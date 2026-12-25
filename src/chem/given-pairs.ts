@@ -11,6 +11,9 @@ import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLab
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
+/** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
+const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
+
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
  * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
@@ -201,8 +204,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     if (a.hCount !== undefined) {
       // (only an atom with a lone pair to give: not the C of CH3Pt, CH4 or SiH4, nor B of BH3)
       // (and a carbene's C, IMes or a CAAC, whose pair it is)
-      // (and an isocyanide's C, written C⁻≡N⁺)
-      if ((a.hCount === 0 && (isCarbene(a, own) || (a.z === 6 && a.charge === -1 && own === 3))) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
+      // (and an isocyanide's C, written C⁻≡N⁺, but on a main-group metal, whose files have it as a plain bond with the charge of an ate complex: labelAdductsAsAte)
+      if ((a.hCount === 0 && (isCarbene(a, own) || (a.z === 6 && a.charge === -1 && own === 3 && !mine.some((b) => ADDUCT_METALS.includes(g.atoms[other(b, i)].z))))) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
       return;
     }
     // (or which the bond would take past the most it can have: the N of NMe3, whose fourth bond it would be)
@@ -264,7 +267,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     }
     // (nor has any alkene or arene on a main-group metal, the cod of AlCl3(cod), whatever its charge or bonds: one carbon has no bond of its own to it)
     if (opts.sideOn !== false) {
-      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && bonds.some((b) => (b.a === i || b.b === i) && [4, 13, 31, 49, 50, 82].includes(g.atoms[other(b, i)].z)));
+      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && bonds.some((b) => (b.a === i || b.b === i) && ADDUCT_METALS.includes(g.atoms[other(b, i)].z)));
       if (beside.length) d.bonds = d.bonds.filter((b) => b.order !== 9 || !beside.includes(b.a));
       for (const i of beside) given.delete(i);
     }
