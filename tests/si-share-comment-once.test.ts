@@ -142,12 +142,33 @@ it('a new comment written and an older one deleted in one save: rejected and reo
     later(); expect([k, await a.live.review(cardsOf(a, was).done.at(-1)!.reopen!)]).toMatchObject([k, { isIn: true, stuck: [] }]); await sync(); expect([k, open(), list(a), list(b)]).toEqual([k, 0, now, now]);
   }
 });
-it('both reject a new comment at once, and one reopens it', async () => {
+for (const choice of [null, 'accept'] as const) it(`an older comment deleted and put back by one while the other moved it, who deletes it later with an answer to the new one: rejecting the answer leaves it deleted once the question is answered (the question: ${choice ?? 'open'})`, async () => {
+  const { a, b, sync, open } = await pair(), settleOnly = async (p: Program): Promise<void> => { expect((await p.live.save()).problems).toEqual([]); };
+  await flag(a, 'OLD'); later(); await a.project.resolveFlag(at, true); await sync();
+  // (neither has the other's yet)
+  later(); await a.project.deleteFlag(at); await settleOnly(a); later(); await undoLast(a); await flag(b, 'NEW'); await sync();
+  // (whether the move is right is asked: the other one had to do with it too)
+  expect([open(), list(b)]).toEqual([1, ['open NEW', 'resolved OLD']]);
+  if (choice) { await a.live.review([{ decide: a.live.session.state.conflicts.find((c) => c.state === 'open')!.id, choice }]); await sync(); expect([open(), list(b)]).toEqual([0, ['open NEW', 'resolved OLD']]); }
+  const was = seenAll(a.live.session.state);
+  await answer(b, 'answer'); later(); await b.project.deleteFlag(b.project.allFlags().find((f) => f.flag.comment === 'OLD')!.anchor); await sync(); expect(list(a)).toEqual(['open NEW answer']);
+  const card = cardsOf(a, was).open.find((c) => JSON.stringify(c.parts).includes('answer'))!;
+  expect(await a.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [] }); await sync();
+  // (while the question is open, each computer shows its own person's side; the answer settles it)
+  if (!choice) {
+    expect([open(), list(a), list(b)]).toEqual([1, ['open NEW', 'resolved OLD'], ['open NEW']]);
+    await a.live.review([{ decide: a.live.session.state.conflicts.find((c) => c.state === 'open')!.id, choice: 'accept' }]); await sync();
+  }
+  for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, ['open NEW']]);
+});
+it('both reject a new comment at once: it stays rejected until both reopen it', async () => {
   const { a, b, sync, open } = await pair();
   await flag(a, 'OLD'); later(); await a.project.resolveFlag(at, true); await sync(); const was = seenAll(a.live.session.state);
   await flag(a, 'NEW'); await sync(); const id = a.live.session.state.entries.at(-1)!.id, now = list(a);
   later(); await a.live.review([{ undo: id }]); await b.live.review([{ undo: id }]); await sync();
   for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, ['resolved OLD']]);
-  later(); expect(await b.live.review(cardsOf(b, was).done.at(-1)!.reopen!)).toMatchObject({ isIn: true, stuck: [] }); await sync();
+  const own = a.live.session.state.entries.filter((e) => e.changes.some((c) => c.undo === id) && e.who === a.live.session.who).at(-1)!.id;
+  later(); await b.live.review(cardsOf(b, was).done.at(-1)!.reopen!); await sync(); expect(list(b)).toEqual(['resolved OLD']);
+  later(); expect(await a.live.review([{ undo: own }])).toMatchObject({ isIn: true, stuck: [] }); await sync();
   for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, now]);
 });

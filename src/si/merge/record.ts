@@ -652,9 +652,14 @@ function commentThread(k: string): string | null { return threadOn(k) ?? (k.star
 function movedFrom(s: State, e: Entry, main: string): string[] {
   const saidOn = (t: string): string[] => s.versions(`${t}@resolved`).flatMap((x) => (x.value !== null ? [saidIn(x.value, true) ?? ''] : [])), said = new Set(saidOn(main));
   // (only what went out of the field's thread with that save, or into it: another one deleted in the same save is no part of it)
-  // bounded: what was taken back, and what that was written over, is older each time
-  const ord = s.entries.indexOf(e), valueOf = (v: Ver | undefined): string | null => { let x = v; while (x?.undo) x = x.undo.undo ?? x.undo.over[0]; return x?.value ?? null; };
-  const at = (key: string, until: number): string | null => valueOf(s.versions(key).filter((v) => v.ord < until).reduce<Ver | undefined>((m, v) => (m && m.ord > v.ord ? m : v), undefined));
+  const ord = s.entries.indexOf(e);
+  /** What a register was for whoever made that save, just before or just after it: of what they had seen, what stands when all that was taken back is left out. */
+  const at = (key: string, until: number): string | null => {
+    const l = s.versions(key).filter((v) => v.ord < until && (!v.entry || hasSeen(e, v.entry))), back = new Set<Ver>();
+    for (let i = l.length - 1; i >= 0; i--) if (l[i].undo && !back.has(l[i])) back.add(l[i].undo!);
+    const left = l.filter((v) => !v.undo && !back.has(v));
+    return left.filter((v) => !left.some((x) => x !== v && replaces(x, v))).at(-1)?.value ?? null;
+  };
   const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
   // (or that was open there until that save, which resolved it and wrote the new one)
   const opened = saidIn(at(flagOf(main), ord), false);
