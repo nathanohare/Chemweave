@@ -682,8 +682,11 @@ export class SiSpectraPage {
         if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
           const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
           void this.write((page) => {
-            Object.assign(page, { x: eff.x, y: eff.y }, ofFile ? {} : { struct_scale: scale });
-            if (ofFile) item.layout = { ...(isObj(item.layout) ? item.layout : {}), struct_scale: scale };
+            Object.assign(page, { x: eff.x, y: eff.y });
+            const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
+            // (the size it has anyway is no setting of its own, as in set())
+            if (same(this.inherited(ofFile ? 'file' : 'page', e).struct_scale, scale)) delete own.struct_scale; else own.struct_scale = scale;
+            if (ofFile) { if (Object.keys(own).length) item.layout = own; else delete item.layout; }
           }, 'page');
         }
         else if (resizing) void this.resized(scale);

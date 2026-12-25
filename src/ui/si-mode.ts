@@ -971,7 +971,10 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     if (!left || !to) return true;
     if (lineAt(left, copy) === line) {
       // (a line break right after it is put back with the rest)
-      const begins = (line ?? copy).firstChild?.nodeName === 'BR' ? end : to;
+      // (in the bold it is in, too)
+      let first = (line ?? copy).firstChild;
+      while (first?.firstChild) first = first.firstChild; // bounded: down to the first thing in the line
+      const begins = first?.nodeName === 'BR' ? end : to;
       r.setStart(begins[0], begins[1]);
       return true;
     }
@@ -980,6 +983,13 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     while (top.previousSibling) top.previousSibling.remove(); // bounded: each turn takes one away
     r.setStart(to[0], to[1]);
   }
+}
+
+/** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
+function isPageNumber(typed: string, v: { number_prefix: string; number_style: string }): boolean {
+  const w = typed.toLowerCase(), prefix = v.number_prefix.trim().toLowerCase();
+  const num = prefix && w.startsWith(prefix) ? w.slice(prefix.length) : w.replace(/^s(?=\d)/, '');
+  return /^\d+$/.test(num) || (v.number_style !== '1' && /^[ivxlcdm]+$/.test(num));
 }
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
@@ -8527,7 +8537,7 @@ export class SiMode {
     }
     if (c) { this.go({ kind: 'compound', id: c.id }); return; }
     if (pv && page >= 0) { pv.goToPage(page); return; }
-    if (!pv && /^S?\d+$/i.test(w)) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
+    if (!pv && isPageNumber(w, pageSettings(p.settings))) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
     this.host.flash(`No compound has the ID “${w}”${pv ? ', and no page is numbered that' : ''}.`);
   }
 

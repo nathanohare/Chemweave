@@ -230,14 +230,14 @@ export class SiXrayPage {
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
-      capBox.replaceChildren();
+      this.emptySlot(capBox);
       if (!typed) { capBox.append(this.automaticCaption(autoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); else emptied(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
       const emptied = this.whenEmptied(box, 'caption', showCaption);
       this.boxes.push(box);
       capBox.append(box.el);
     };
-    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText() }).then(showCaption));
+    auto.addEventListener('change', () => void this.setCaption('caption', auto.checked ? undefined : autoText()).then(showCaption));
     showCaption();
 
     // the crystal data table
@@ -288,14 +288,14 @@ export class SiXrayPage {
     const showTableCaption = (): void => {
       const typed = str(this.data.table_caption).trim();
       tcapAuto.checked = !typed;
-      tcapBox.replaceChildren();
+      this.emptySlot(tcapBox);
       if (!typed) { tcapBox.append(this.automaticCaption(() => tAutoText)); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); else emptied(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
       const emptied = this.whenEmptied(box, 'table_caption', showTableCaption);
       this.boxes.push(box);
       tcapBox.append(box.el);
     };
-    tcapAuto.addEventListener('change', () => void this.save({ table_caption: tcapAuto.checked ? '' : tAutoText }).then(showTableCaption));
+    tcapAuto.addEventListener('change', () => void this.setCaption('table_caption', tcapAuto.checked ? undefined : tAutoText).then(showTableCaption));
     showTableCaption();
     tc.append(tcapLab, tcapBox);
     // its rows
@@ -351,6 +351,17 @@ export class SiXrayPage {
     };
     box.el.addEventListener('focusout', () => setTimeout(check, 0));
     return check;
+  }
+
+  /** A caption typed over the automatic one, or none (undefined). Emptied already, as leaving its box does, there is nothing to save: one step of Undo, not two. */
+  private async setCaption(key: 'caption' | 'table_caption', to: string | undefined): Promise<void> {
+    if (to !== undefined || str(this.data[key]).trim()) await this.save({ [key]: to });
+  }
+
+  /** Empty a caption's place: the box that was there is gone for good. */
+  private emptySlot(slot: HTMLElement): void {
+    for (const b of [...this.boxes]) if (slot.contains(b.el)) { b.dispose(); this.boxes.splice(this.boxes.indexOf(b), 1); }
+    slot.replaceChildren();
   }
 
   /** The compounds' IDs as they are now, in the captions typed in and in the automatic ones. */
