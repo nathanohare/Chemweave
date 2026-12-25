@@ -218,12 +218,12 @@ describe('a group between two bonds with a hydrogen or ionic bond as well', () =
 describe('a complex with its places taken', () => {
   it.each([
     ['Cr(CO)5OEt2', 'Cr(CO)5(OEt2)'], ['Mo(CO)5SMe2', 'Mo(CO)5(SMe2)'], ['W(CO)5OH2', 'W(CO)5(OH2)'], ['Fe(CO)4OMe2', 'Fe(CO)4(OMe2)'], ['Mn(CO)5OH2+', 'Mn(CO)5(OH2)+'], ['CpMn(CO)2SMe2', 'CpMn(CO)2(SMe2)'],
-    ['PdCl2(Me2O)2', 'PdCl2(OMe2)2'], ['Co(NH3)5OH23+', '[Co(NH3)5(OH2)]3+'],
-  ])('%s has one ether, sulfide or water', (label, bracketed) => same(label, bracketed, [0]));
+    ['PdCl2(Me2O)2', 'PdCl2(OMe2)2'], ['Ru(CO)2(PPh3)2SPh2', 'Ru(CO)2(PPh3)2(SPh)2'], ['Re(CO)3OMe2-', 'Re(CO)3(OMe)2-'], ['Co(NH3)5OH23+', '[Co(NH3)5(OH2)]3+'],
+  ])('%s is %s', (label, bracketed) => same(label, bracketed, [0]));
 
   it('reads the same ligands wherever the charge is written', () => {
     // no source needed: aluminum(III), zirconium(IV) and palladium(II) with the ligands and the charge given
-    const typed: [string, number, string][] = [['AlCl2OMe2', -1, 'AlCl2(OMe)2'], ['AlCl2OEt2', 1, 'AlCl2(OEt2)'], ['ZrCl3OMe2', -1, 'ZrCl3(OMe)2'], ['PdOMe2', 2, 'Pd(OMe2)'], ['PdClOH2', 1, 'PdCl(OH2)']];
+    const typed: [string, number, string][] = [['AlCl2OMe2', -1, 'AlCl2(OMe)2'], ['AlOMe2Cl2', -1, 'Al(OMe)2Cl2'], ['AlCl2OEt2', 1, 'AlCl2(OEt2)'], ['ZrCl3OMe2', -1, 'ZrCl3(OMe)2'], ['PdOMe2', 2, 'Pd(OMe2)'], ['PdClOH2', 1, 'PdCl(OH2)']];
     for (const [label, charge, bracketed] of typed) {
       const beside = (text: string) => { const r = drawn(text); r.doc.edit('Charge', () => { r.doc.atoms.get(r.id)!.charge = charge; }); return r; };
       const signs = (charge < 0 ? '-' : '+').repeat(Math.abs(charge));

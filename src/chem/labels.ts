@@ -2445,11 +2445,12 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
   const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + (charge ? signedCharge(charge) : 0));
   // (OH2 on a platinum metal, silver or gold is water, as PdOH2 is counted)
   const water = n === 2 && plainItem(one, 'H') && PRECIOUS.has(metal);
-  // (and beside carbon monoxide or five other donors, Cr(CO)5·OEt2, Mo(CO)5·SMe2 and Co(NH3)5·OH2: no metal has the places, or in a carbonyl the charge, for both)
+  // (and beside three or more CO, two and a Cp, or five other donors, Cr(CO)5·OEt2, CpMn(CO)2·SMe2 and Co(NH3)5·OH2: no metal has the places, or in a
+  // carbonyl the charge, for both; but not in an anion, Re(CO)3(OMe)2−, nor with two CO, Ru(CO)2(PPh3)2(SPh)2)
   const pairs = items.reduce((t, x, k) => t + (k && 'group' in x && !ligandCharge(items, k) ? x.count : 0), 0), carbonyls = items.reduce((t, x) => t + ('group' in x && /^(?:CO|OC)$/.test(x.group.map(itemText).join('')) ? x.count : 0), 0);
   const halides = items.reduce((t, x) => t + (['F', 'Cl', 'Br', 'I'].some((sym) => plainItem(x, sym)) ? Math.max(1, (x as { tok: Token }).tok.count) : 0), 0);
   const sandwich = items.some((x) => !isBond(x) && 'tok' in x && x.tok.kind === 'nick' && /^Cp/.test(x.tok.text));
-  const neutral = n === 2 && (water || carbonyls > 1 || pairs > 4 || others + 2 > (metal === 'Cr' && plainItem(items[1], 'O') ? 6 : USUAL_STATE[metal] ?? 3) || (!oxygen && others > 0 && !GROUP_4.has(metal) && !sandwich) || (halides === others && !!LOWER_HALIDES[metal]?.includes(others)));
+  const neutral = n === 2 && (water || (others >= 0 && (carbonyls > 2 || (carbonyls > 1 && sandwich) || pairs > 4)) || others + 2 > (metal === 'Cr' && plainItem(items[1], 'O') ? 6 : USUAL_STATE[metal] ?? 3) || (!oxygen && others > 0 && !GROUP_4.has(metal) && !sandwich) || (halides === others && !!LOWER_HALIDES[metal]?.includes(others)));
   return neutral ? { group: [it, { tok: { ...on.tok, charge: '' } }], count: 1, charge } : { group: [it, one], count: n, charge };
 }
 
