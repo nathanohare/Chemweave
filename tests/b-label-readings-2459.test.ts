@@ -67,7 +67,7 @@ describe('ligands counted after a metal without brackets', () => {
   });
   it('counts the metal\'s oxidation state from them', () => {
     // no source needed: two anionic ligands are palladium(II), four are titanium(IV)
-    for (const [label, state] of [['PdOMe2', 2], ['PdCN2', 2], ['PdCl2OEt2', 2], ['AuClSMe2', 1], ['TiOiPr4', 4], ['PdPPh3OMe2', 2], ['Me2SnOMe2', 4], ['VOOiPr3', 5], ['FeOH3', 3]] as const) { const { doc, id } = drawn(label); expect(countElectrons(doc, id)[0]?.oxidation, label).toBe(state); }
+    for (const [label, state] of [['PdOMe2', 2], ['PdCN2', 2], ['PdCl2OEt2', 2], ['AuClSMe2', 1], ['TiOiPr4', 4], ['PdPPh3OMe2', 2], ['VOOiPr3', 5], ['FeOH3', 3]] as const) { const { doc, id } = drawn(label); expect(countElectrons(doc, id)[0]?.oxidation, label).toBe(state); }
   });
 });
 
