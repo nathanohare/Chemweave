@@ -10,6 +10,8 @@ import { emptyLibrary, type LibraryData } from '../src/library/library';
 import type { Library } from '../src/library/library-store';
 import * as st from '../src/settings';
 import { CompoundLibraryWindow, type CompoundLibraryHost } from '../src/ui/compound-library';
+import { newThemeId, SLIDE_TEMPLATES } from '../src/deck/templates';
+import { cardPixels, type Pixels } from '../src/recognise/picture';
 
 type Tab = { s: st.Settings; m: typeof st; save: (more: Partial<st.Settings>) => Promise<void> };
 /** Two tabs of the page: each has a copy of the module of its own. */
@@ -194,5 +196,39 @@ describe('structures left out as others are added to the Compound Library', () =
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(said).toEqual({ stopped: 'It stopped.', missed: 2, unread: 2 });
+  });
+});
+
+describe('what the second outside review of this group found', () => {
+  it('gives two windows that each add a slide theme ids of their own', () => {
+    const made = new Set<string>();
+    // (each window reads its own list, so both start from the same one: the number is the same, the id is not)
+    for (let i = 0; i < 50; i++) made.add(newThemeId([]));
+    expect([...made].every((id) => /^mine-1-[0-9a-f]{4}$/.test(id))).toBe(true);
+    expect(made.size).toBeGreaterThan(40);
+    // (and the number still counts on from the themes a list holds, whatever tail they carry)
+    const theme = (id: string) => ({ ...SLIDE_TEMPLATES[0], id, name: id, group: 'Mine' as const });
+    expect(newThemeId([theme('mine-1-ab12'), theme('mine-4-00ff')])).toMatch(/^mine-5-/);
+  });
+
+  it('keeps colored ink whose solid patch is too small for a card, however much of that ink there is', () => {
+    const width = 700, height = 300, n = width * height;
+    const p: Pixels = { width, height, data: new Uint8ClampedArray(n * 4) };
+    for (let i = 0; i < n; i++) p.data.set([255, 255, 255, 255], i * 4);
+    // (a gray card over the left of the picture)
+    for (let y = 20; y < 280; y++) for (let x = 20; x < 400; x++) p.data.set([190, 190, 190, 255], (y * width + x) * 4);
+    // (orange of the card's own luminance: 0.299 r + 0.587 g + 0.114 b, as in tests/a-makeedit.test.ts)
+    const orange: [number, number, number] = [255, 178, 81];
+    // (a solid patch of it well under the 2% a card covers, and strokes of the same orange over the card that
+    // hold more than 2% of the picture between them: the patch is no card, so none of the orange is a card's)
+    for (let y = 60; y < 80; y++) for (let x = 500; x < 520; x++) p.data.set([...orange, 255], (y * width + x) * 4);
+    let strokes = 0;
+    for (let y = 40; y < 270; y += 6) for (let x = 30; x < 390; x++) { p.data.set([...orange, 255], (y * width + x) * 4); strokes++; }
+    expect(20 * 20).toBeLessThan(0.02 * n);
+    expect(20 * 20 + strokes).toBeGreaterThan(0.02 * n);
+    const card = cardPixels(p, 20);
+    expect(card[70 * width + 510]).toBe(0);
+    expect(card[40 * width + 200]).toBe(0);
+    expect(card[43 * width + 200]).toBe(1);
   });
 });
