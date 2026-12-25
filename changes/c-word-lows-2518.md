@@ -1,5 +1,5 @@
 Fixed: Document: in a saved file, text after a table in a heading's line is bold or italic only where it was, instead of all bold as the heading's style is.
-Fixed: Document: a line that a Word table's style takes off its heading row, such as the one under it, stays off when the table has lines of its own.
+Fixed: Document: a line that a Word table's style takes off its heading row, such as the one under it, stays off when the table, or the style for the whole table, has lines there.
 Fixed: Document: text a Word comment holds in two versions, for newer and older programs, is in the comment once instead of twice.
 Fixed: Document: a symbol deleted from a Word comment with Track Changes on is no longer in the comment's text.
 Fixed: Document: check marks and other signs of Wingdings, Webdings, MT Extra and similar fonts stay as they are in Word files from programs that list these fonts as ordinary ones, instead of turning into letters.

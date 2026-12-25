@@ -510,10 +510,11 @@ const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0x80: 'shi
 const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x82, 0x86, 0x88]);
 /** The character at a code of a font's character set. */
 function inCharset(code: number, charset: number): string {
+  if (code < 0x80) return String.fromCharCode(code);
   const page = CHARSET_PAGES[charset];
   const ch = page ? new TextDecoder(page).decode(new Uint8Array([code])) : '\ufffd';
-  // (half of a two-byte character there, so no letter by itself: the font's own sign)
-  if (ch === '\ufffd' && EAST_ASIAN.has(charset)) return String.fromCharCode(0xf000 + code);
+  // (half of a two-byte character there, or a code with no letter, so none by itself: the font's own sign)
+  if (/[\ufffd\u0080-\u009f]/.test(ch) && (page || EAST_ASIAN.has(charset))) return String.fromCharCode(0xf000 + code);
   return ch === '\ufffd' ? fromCp1252(code) : ch;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;

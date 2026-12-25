@@ -63,7 +63,8 @@ describe('lines set on a table whose style takes off a line of its heading row',
   const tbl = `<w:tbl><w:tblPr><w:tblStyle w:val="Open"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('')}</w:tblBorders><w:tblLook w:val="0020" w:firstRow="1"/></w:tblPr>`
     + `<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${[['a', 'b'], ['c', 'd']].map((r) => `<w:tr>${r.map(cell).join('')}</w:tr>`).join('')}</w:tbl>`;
   it('leaves that line off, whether the style gives the whole table a line there or none', async () => {
-    for (const whole of ['', '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="000000"/></w:tblBorders>']) await check(whole);
+    for (const whole of ['', '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="000000"/></w:tblBorders>',
+      `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((n) => `<w:${n} w:val="single" w:sz="4" w:color="000000"/>`).join('')}</w:tblBorders>`]) await check(whole);
   });
   it('has the table\'s line where a part has a thinner one than the whole style', async () => {
     const t = await read(wordFile(tbl + p(''), styles(`<w:style w:type="table" w:customStyle="1" w:styleId="Open"><w:name w:val="Open"/><w:tblPr><w:tblBorders>${['top', 'bottom', 'insideH'].map((n) => `<w:${n} w:val="single" w:sz="12" w:color="000000"/>`).join('')}</w:tblBorders></w:tblPr>`
@@ -129,6 +130,8 @@ describe('a symbol from a Japanese, Korean or Chinese font', () => {
     // (B1 is the half-width katakana A, U+FF71, in Shift JIS: Unicode, CP932.TXT. In the others it is the first half of a two-byte character: CP949.TXT, CP936.TXT, CP950.TXT)
     const t = await read(wordFile(sym('Lab Jp', 'F0B1') + sym('Lab Kr', 'F0B1') + sym('Lab Sc', 'F0B1') + sym('Lab Tc', 'F0B1') + sym('Lab Kr', 'F041'), fonts(['Lab Jp', '80'], ['Lab Kr', '81'], ['Lab Sc', '86'], ['Lab Tc', '88'])));
     expect(textOf(t)).toBe('\uff71\n\uf0b1\n\uf0b1\n\uf0b1\nA');
+    // (a code with no letter in the font's set is the font's own sign: 80 in Shift JIS, D2 in Greek, CP1253.TXT; a plain A stays one in Johab)
+    expect(textOf(await read(wordFile(sym('Lab Jp', 'F080') + sym('Lab Gr', 'F0D2') + sym('Lab Jo', 'F041'), fonts(['Lab Jp', '80'], ['Lab Gr', 'A1'], ['Lab Jo', '82']))))).toBe('\uf080\n\uf0d2\nA');
   });
 });
 
