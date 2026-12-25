@@ -20,7 +20,8 @@ import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
-import { onContactsOnly } from './stereo';
+import { onContactsOnly, wedgeEnd } from './stereo';
+import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
@@ -643,6 +644,16 @@ function givesEZ(a: Atom, ext: number): boolean {
   return /[/\\]/.test(a.group ?? (a.label ? NICKNAMES[a.label] : undefined) ?? '') || !!atomLabelGraph(a, ext)?.atoms.some((x) => x.dbl?.length);
 }
 
+/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. */
+export function plainWedges(doc: Doc, id: number): void {
+  const wedges = unsaidWedges(doc, doc.atoms.get(id));
+  for (const bid of wedges) doc.updateBond(bid, { display: 'solid' });
+  // (nor an and/or mark, which says how sure an R or S is, unless a wedge stays on the label's first atom: the CHMe of CHMeCMe(OH))
+  const far = labelBridge(doc, doc.atoms.get(id))?.second;
+  const stays = (doc.adj.get(id) ?? []).some((bid) => bid !== far && wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
+  if (wedges.length && !stays && doc.atoms.get(id)!.enhStereo) doc.updateAtom(id, { enhStereo: undefined });
+}
+
 /**
  * Replace a label by the structure in a molfile (laid out from "*" + its SMILES, the * standing
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
@@ -655,6 +666,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
   // with nothing but the * read)
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
+  plainWedges(doc, labelId);
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -1027,6 +1039,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
+  plainWedges(doc, a.id);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
   const head = elementNumber(o.sym) ?? 6;

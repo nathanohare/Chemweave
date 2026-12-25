@@ -6120,7 +6120,7 @@ async function expandLabel(full = false): Promise<void> {
   const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
   // (why the engine was not ready when a label was asked about: it may be by the end)
   let down = '';
-  let n = 0, changed = 0;
+  let n = 0, changed = 0, madePlain = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
   let join = made.length > 0;
@@ -6144,14 +6144,18 @@ async function expandLabel(full = false): Promise<void> {
     const got = same.length ? editor.expandLabels(same, mbs, join, full) : 0;
     if (!got) break;
     n += got;
+    madePlain += editor.wedgesMadePlain;
     join = true;
     for (const id of editor.sel.atoms) all.add(id);
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(notExpanded([...new Set(failed)], down), 6000);
-  else if (changed) flash(CHANGED_MEANWHILE, 6000);
+  const plain = madePlain ? ' Wedges at labels such as CMe(OH) are now plain bonds, since the label does not say which side each group is on. Add a wedge to show R or S.' : '';
+  const left = notExpanded([...new Set(failed)], down);
+  if (failed.length) flash(plain && !/[.!?]$/.test(left) ? `${left}.${plain}` : left + plain, 6000);
+  else if (changed) flash(CHANGED_MEANWHILE + plain, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
+  else if (plain) flash(plain.trim(), 8000);
 }
 /** What Expand Label says of labels and text changed or deleted while the engine drew them. */
 const CHANGED_MEANWHILE = 'Labels changed in the meantime were left as they are: use Expand Label again to expand them.';
