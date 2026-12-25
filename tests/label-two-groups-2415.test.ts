@@ -195,6 +195,8 @@ describe('a label with two groups on its atom, between two bonds', () => {
     expect([wedges('BMeEt', 1), wedges('AlMeEt', 1), wedges('PdMeCl', 1)]).toEqual([1, 1, 1]);
     // (drawn to a letter of the first atom, or to a contracted group's label, it is that atom's too)
     expect([wedges('AlMeEt', 1, 1, 1), wedges('PdMeCl', 1, 1, 1), wedges('BX2', 1, 1, 1, 'B(C)CC')]).toEqual([1, 1, 1]);
+    // (a hydride is one of the bonds round a metal)
+    expect([wedges('PdHMeCl', 1), wedges('RhH2MeCl', 1), wedges('PdHMeCl', 0), wedges('PdMeCl', 1)]).toEqual([0, 0, 1, 1]);
     // (one to a later atom is that atom's: the B of PdMe(CH2BMe2), which leaves Pd with three bonds)
     expect([wedges('PdMe(CH2BMe2)', 1, 1, 8), wedges('PdMe(CH2BMe2)', 1)]).toEqual([0, 1]);
     // (tin with a lone pair more than its four bonds is drawn in space: two alike on it, or a double bond, or none alike)

@@ -46,14 +46,16 @@ export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; g
   const link = own.end ? towards(g, at, own.end.other) : -1;
   // (a written hydrogen is none of the groups, as the file writer has it; a D is one)
   const isGroup = (k: number): boolean => k !== link && (g.atoms[k].z !== 1 || !!g.atoms[k].iso);
+  // (a metal's hydrides are four or more round it with the rest, PdHMeCl)
+  const hydrides = (head.hCount ?? 0) + g.bonds.filter((b) => { const k = b.a === at ? b.b : b.b === at ? b.a : -1; return k >= 0 && g.atoms[k].z === 1 && !g.atoms[k].iso; }).length;
   const many = g.atoms.length > MOST_ATOMS ? g.bonds.filter((b) => (b.a === at && isGroup(b.b)) || (b.b === at && isGroup(b.a))).length : 0;
-  if (many) return many > 1 && !(isMetal(head.z) && many + drawn !== 4);
+  if (many) return many > 1 && !(isMetal(head.z) && many + hydrides + drawn !== 4);
   // (alternating ring bonds and hydrogens as the bonds leave them, so an aromatic spelling is its Kekulé one)
   const { kind: form, nb: next } = groupForm(g), groups = next[at].filter((n) => isGroup(n.to));
   if (groups.length < 2) return false;
   if (isMetal(head.z) && !TETRAHEDRAL_METALS.has(head.z)) {
     // (a metal's wedge shows an R or S where it has four groups; one with more is drawn in space, which stays, and one with three is flat)
-    if (groups.length + drawn !== 4) return false;
+    if (groups.length + hydrides + drawn !== 4) return false;
   } else if (drawn === 1) {
     // (a flat C, or one with a charge or an odd electron, has no sides; nor has an N or B with three bonds, NMeEt, or a double one, NO2; nor an O or halogen)
     const flat = groups.some((n) => n.order !== 1);
