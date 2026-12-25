@@ -3809,14 +3809,17 @@ export class Deck {
     }
   }
 
+  /** Whether `asSaved` is doing its work now with Slide Master view open. */
+  viewSaved = false;
+
   /**
    * Do `fn` with the deck as it is saved: in Slide Master view, the deck's own slides with the
    * master and layouts as the view's pages now have them (as Close Master View would make them),
    * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
    * master from before the view opened would lose its changes once the file counts as saved.)
-   * `after`: run on the deck's own slides once they are put back, for what `fn` changed that is to stay.
+   * So are the pictures of the slide zooms that `fn` draws again (`viewSaved` is true for it): the view's own steps, undone later, must not hold them.
    */
-  asSaved<T>(fn: () => T, after?: () => void): T {
+  asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
     const next = this.master, styles = this.view.styles;
     return this.outOfView(() => {
@@ -3829,11 +3832,14 @@ export class Deck {
       try {
         this.applyMaster(next, undefined, styles);
         const step = this.undoList.pop();
+        const zooms = this.slides.map((_, i) => this.docOf(i)).flatMap((doc) => [...doc.shapes.values()].filter((x) => x.kind === 'picture' && x.zoom).map((x) => ({ doc, id: x.id, src: x.src, px: x.px })));
+        this.viewSaved = true;
         try {
           return fn();
         } finally {
+          this.viewSaved = false;
+          for (const { doc, id, src, px } of zooms) if (doc.shapes.has(id) && doc.shapes.get(id)!.src !== src) doc.bulk(() => doc.updateShape(id, { src, px }));
           if (step?.kind === 'deck') step.undo();
-          after?.();
         }
       } finally {
         this.edits = keep.edits;

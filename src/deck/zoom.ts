@@ -85,20 +85,26 @@ function slidePictures(deck: Deck, i: number): string[] {
  */
 export async function zoomsReady(deck: Deck, ms = 3000): Promise<void> {
   const until = performance.now() + ms, left = () => Math.max(0, until - performance.now());
+  const drawn: (() => void)[] = [];
+  viewZooms.set(deck, drawn);
   await picturesShown(deck, left());
   let changed = new Set(deck.asSaved(() => deck.slides.map((s) => s.id)));
   // bounded: a zoom in a zoom in a zoom at most (slides that zoom to each other would never end)
   for (let k = 0; k < 2 && changed.size; k++) {
-    // (in Slide Master view the slides are put back as they were: with the new pictures, for the save or PDF after this)
-    const drawn: (() => void)[] = [];
-    changed = deck.asSaved(() => refreshInner(deck, changed, drawn), () => drawn.forEach((put) => put()));
+    // (in Slide Master view the slides are put back as they were: the new pictures are kept for the save or PDF after this)
+    changed = deck.asSaved(() => { putViewZooms(deck); return refreshInner(deck, changed, drawn); });
     if (changed.size) await picturesShown(deck, left());
   }
 }
 
+/** What puts each picture that zoomsReady drew on its zoom again, for a deck saved from Slide Master view: the slides themselves don't keep them there. */
+const viewZooms = new WeakMap<Deck, (() => void)[]>();
+const putViewZooms = (deck: Deck): void => { if (deck.viewSaved) for (const put of viewZooms.get(deck) ?? []) put(); };
+
 /** Wait (a few seconds at most) for the pictures on the slides that zooms show. */
 function picturesShown(deck: Deck, ms: number): Promise<void> {
   const srcs = deck.asSaved(() => {
+    putViewZooms(deck);
     const shown = new Set(deck.slides.flatMap((_s, i) => zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!))));
     return deck.slides.flatMap((s, i) => (shown.has(s.id) ? slidePictures(deck, i) : []));
   });
@@ -122,6 +128,7 @@ function refreshInner(deck: Deck, changed: Set<number>, drawn: (() => void)[]): 
  * is, rather than losing them; Slide Master view's pages have none.
  */
 export function refreshZooms(deck: Deck, only?: number): void {
+  putViewZooms(deck);
   redrawZooms(deck, (i) => only === undefined || i === only);
 }
 

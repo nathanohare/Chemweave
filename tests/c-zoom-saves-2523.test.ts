@@ -55,7 +55,25 @@ describe('A zoom to a slide with a zoom of its own, saved from Slide Master view
     expect(d.asSaved(() => { Z.refreshZooms(d); return [text(d, 0), text(d, 1)]; })).toEqual(['1(2New())', '2New()']);
     expect(d.inMasterView).toBe(true);
     d.closeMasterView();
+    // (closed as the app does)
+    Z.refreshZooms(d);
     expect([d.slides.length, text(d, 1)]).toEqual([3, '2New()']);
+  });
+  it('leaves the slides and the undo steps as they were, whatever changed in the view', async () => {
+    for (const change of ['box', 'background', 'none'] as const) {
+      const d = threeSlides(), was = [text(d, 0), text(d, 1)];
+      d.openMasterView();
+      if (change === 'box') d.host.edit('Box', () => { d.host.addShape({ kind: 'rect', x1: 10, y1: 10, x2: 60, y2: 60 } as never); });
+      if (change === 'background') d.setMaster({ ...d.master, background: '#ffeecc' } as never);
+      await Z.zoomsReady(d);
+      expect(d.asSaved(() => { Z.refreshZooms(d); return text(d, 0); }), change).toBe('1(2New())');
+      expect(d.asSaved(() => [text(d, 0), text(d, 1)]), change).toEqual(was);
+      d.closeMasterView();
+      expect([text(d, 0), text(d, 1)], change).toEqual(was);
+      if (change === 'none') continue;
+      expect(d.undo(), change).toBe(true);
+      expect([text(d, 0), text(d, 1)], change).toEqual(was);
+    }
   });
   it('is not a change to undo', async () => {
     const d = threeSlides(), edits = d.edits;
