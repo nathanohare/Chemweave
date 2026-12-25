@@ -34,7 +34,7 @@ import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, imp
 import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
-import { ionOfOne } from '../chem/species';
+import { ionOfOneMass } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
@@ -512,12 +512,12 @@ function cmlElementType(a: Atom): string {
  */
 function chargeBeside(a: Atom, bonds: number): Atom {
   if (!a.label || a.charge || a.group || !/[+\-−–⁺⁻]/.test(a.label)) return a;
-  const only = ionOfOne(a.label, bonds);
+  const only = ionOfOneMass(a.label, bonds);
   if (!only) return a;
   const typed = only.hCount ?? 0;
   // (an OH, NH2 or SH joined to the rest with a −: one hydrogen fewer, as the molfile and ChemDraw writers have it)
   const h = only.charge === -1 && bonds && [7, 8, 15, 16, 33, 34].includes(only.z) ? Math.min(typed, ruleHydrogens(only.z, bonds, -1)) : typed;
-  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge };
+  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge, ...(only.iso ? { isotope: only.iso } : {}) };
 }
 
 /**

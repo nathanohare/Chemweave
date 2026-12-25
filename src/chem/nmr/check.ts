@@ -8,9 +8,9 @@ import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
 import { reportSolvent, samplesOf } from './known-peaks';
-import { preferredSolvent } from './solvents';
+import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, standsAsShift, type LongNumber } from './long-numbers';
-import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
+import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter } from './frequency';
 import { outsideBrackets, plainReport, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -299,7 +299,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header names
   // the solvent, and plain acetone and methanol-d say so in a note; with no bracketed header, a solvent
   // on its own before the first δ)
-  const named = reportSolvent(text);
+  const named = reportSolvent(plainChars(text));
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
     // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a
@@ -313,6 +313,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (with only conditions after a late header, "7 (ArH) (400 MHz, CDCl3), 25 C", the list ends there, as in the SI Project)
   const conditionsAfter = !!head?.late && lastNumberEnd(text) < head.index + head.length;
   let body = head && !head.late ? own.slice(head.index + head.length) : head ? own.slice(0, head.index) + ' ' + (conditionsAfter ? '' : own.slice(head.index + head.length)) : own;
+  // (the list may stand in a bracket before the header's, with nothing after them, "13C NMR (δ 25.6) (101 MHz, CDCl3)")
+  const early = head && !head.late ? own.slice(0, head.index) : '', at = early.search(/δ[\s:=,]{0,4}(?:ppm|[HC])?[\s:=,]{0,4}[-−]?\d/);
+  // (not a literature's or a reference's there, "(lit. δ 14.0)", "(referenced to CDCl3, δ 77.16)")
+  if (at >= 0 && !shiftsAfter(body) && !/(?:^|[^A-Za-z])(?:lit|cf|ref|reported|literature|reference|referenced|relative|TMS)(?![A-Za-z])/i.test(early.slice(0, at))) body = early;
   // (a frequency outside the header, "13C NMR, 100.6 MHz, δ 170.5" or a later "(cf. lit. 100.6 MHz, CDCl3)", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
   body = withoutFrequencies(body);
@@ -374,6 +378,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       // (a temperature given both ways at the end of the heading, "(δ 20 (293 K)): 7.26", is no shift)
       if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
+      // ("pH 7.4 (phosphate buffer)": what the solvent is, as in a 13C list)
+      if (isAcidity(body, m.index)) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
       if (a > 20 || b > 20) { if (a > 0 && standsAsShift(body, m.index, m.index + m[1].length)) range.push(a > 20 ? m[1] : m[2]); continue; }
@@ -406,7 +412,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
         || (delta < 0 && !out.peaks.length && conditionsToColon(body, m.index, m.index + m[1].length))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       // (nor, after the list, the number of a compound or table the text turns to, "See compound 1.2.")
-      if (out.peaks.length && isCited(body, m.index)) { run = false; continue; }
+      if (isAcidity(body, m.index) || (out.peaks.length && isCited(body, m.index))) { run = false; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
       // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene")
       const locants = locantsEnd(body, m.index);

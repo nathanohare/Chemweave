@@ -129,7 +129,7 @@ describe('What a paste says it left out', () => {
     ta.dispatchEvent(c.e);
     return c.set;
   };
-  it('names a citation, whose number goes in as text', async () => {
+  it('names a citation put in a header, whose number goes in as text, and none in a note, where it stays a citation', async () => {
     for (const [name, open] of [['a header or footer', (p: Private) => p.startHf(0, 'header')], ['a note', (p: Private) => p.startBox(3)]] as const) {
       const flash = vi.fn();
       const { dm, f, ta } = await made({ flash });
@@ -137,8 +137,10 @@ describe('What a paste says it left out', () => {
       expect(open(dm as never as Private)).toBe(true);
       ta.dispatchEvent(clipEvent('paste', set).e);
       await settle();
-      expect(f.box!.ed.text).toContain('See 1');
-      expect(f.box!.ed.t.runs.some((r) => r.obj === 4)).toBe(false);
+      expect(f.box!.ed.text).toContain(name === 'a note' ? 'See ' : 'See 1');
+      const cites = f.box!.ed.t.runs.filter((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'cite');
+      if (name === 'a note') { expect(cites).toHaveLength(1); expect(said(flash)).toEqual([]); continue; }
+      expect(cites).toEqual([]);
       expect(said(flash)).toEqual([`Left out of the paste into ${name}: citations. The numbers of the citations went in as text.`]);
     }
   }, 60000);

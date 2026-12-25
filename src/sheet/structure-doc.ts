@@ -57,7 +57,9 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   // never the propane its drawn atoms alone are; one too large to draw out gives no answer, not one unit's)
   const species = drawingSpecies(d);
   const m = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true, ...(species.length ? { species } : {}), ...(opts.attachKinds ? { attachKinds: true } : {}) });
-  if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}`, unknown: true };
+  // (each once, however many units of a repeat group have it)
+  const unread = [...new Set(m.unknownLabels)];
+  if (unread.length) return { molblock: null, problem: `Can't read the label${unread.length > 1 ? 's' : ''} ${unread.join(', ')}`, unknown: true };
   if (opts.molecule && isPolymer(d.atoms.keys(), repeatGroups(d))) return { molblock: null, problem: 'The structure is a polymer (a repeat group labeled n), so it has no one formula, weight, SMILES or InChI' };
   if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
   // (the engine's molfile leaves out a bond drawn dative to a metal and an η-bonded ring, so which of a metal's ligands are opposite each

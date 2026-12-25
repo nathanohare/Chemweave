@@ -19,7 +19,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, withoutStates, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -962,7 +962,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
   };
   const out: StructureInfo[] = [];
-  const groups = repeatGroups(doc);
+  // (as the Analysis panel counts them: brackets marked ‡ or • repeat nothing)
+  const groups = withoutStates(repeatGroups(doc));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -992,7 +993,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const moved = movedCuts(x, raw);
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
-    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
+    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: [...new Set(ex.unknownLabels)] };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
