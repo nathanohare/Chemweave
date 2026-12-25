@@ -9,6 +9,7 @@ import { Doc, type Arrow, type Atom, type Bond, type Contents, type Shape } from
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scaleOwnLabels, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
+import { lobeLine } from './chem/orbitals';
 import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
 import { bracketedCopy, refitBrackets, repeatReadings } from './chem/bracket-refit';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
@@ -361,7 +362,10 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // and arrows and shapes that "new work only" left at an earlier style's line width follow the new one, as bonds do
     const styles = keptStyles(old, own);
     for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, styles); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
-    for (const s of [...doc.shapes.values()]) { const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
+    // (an orbital's lobes have a line that goes by the style's too)
+    const lobes = [old, ...styles].map((style) => lobeLine({ style })), lobe = lobeLine({ style: next });
+    for (const s of [...doc.shapes.values()]) if (s.orb && s.lineWidth && lobes.some((w) => same(w, s.lineWidth))) doc.updateShape(s.id, { lineWidth: lobe });
+    for (const s of [...doc.shapes.values()]) { if (s.orb) continue; const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;

@@ -20,7 +20,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { facingViewer, isUpper, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { piSurface, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
@@ -31,7 +31,7 @@ export const PI_KIND = 'pi';
 export const isPiPart = (s: Pick<Shape, 'orb'>): boolean => s.orb?.kind === PI_KIND && !!s.orb.pi;
 
 /** Whether a part is one of the blended surface's, not a lobe. */
-const isSheet = (s: Pick<Shape, 'orb'>): boolean => s.orb!.style === 'mo' && s.orb!.pi!.sheet !== undefined;
+export const isSheet = (s: Pick<Shape, 'orb'>): boolean => s.orb!.style === 'mo' && s.orb!.pi!.sheet !== undefined;
 
 /** The place in the system of the atom a lobe is on. */
 const half = (s: Pick<Shape, 'orb'>): number => Math.floor(s.orb!.part / 2);
@@ -297,10 +297,6 @@ const round = (v: number, k: number): number => Math.round(v * k) / k || 0;
 /** The part of an atom at a node: a speck with no line and no fill. */
 const nothing = (a: Vec): Omit<Shape, 'id'> => ({ kind: 'geo', geo: ORBITAL_LOBE, x1: a.x - 0.05, y1: a.y - 0.05, x2: a.x + 0.05, y2: a.y + 0.05, filled: false, lineWidth: 0 });
 
-/** What of a lobe's outline can be changed by hand, and what of its paint, which its phase gives it otherwise. */
-const OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency', 'color'] as const;
-const PAINT = ['filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
-
 /** The paint of a part, by its place in the object and the sign of its coefficient. */
 function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear' | 'line'>, orb: OrbitalTag): Partial<Shape> {
   const pi = orb.pi!;
@@ -320,20 +316,6 @@ function sheetPaint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'clear' | '
   return edge < 4 ? { filled: true, fillColor: c, color: c, lineWidth: 0, transparency: see(0.82) } : { filled: true, fillColor: tint(c, 0.9), color: c, lineWidth: 0, transparency: see(0.9) };
 }
 
-/** What was changed by hand on a lobe, against the paint its object gave it. */
-function byHand(s: Shape, look: PiLook): Partial<Shape> {
-  const given = paint(look, s.orb!) as Record<string, unknown>, now = s as unknown as Record<string, unknown>, out: Record<string, unknown> = {};
-  // (a color is the same in small letters and capitals; "off" is the same as not set)
-  const plain = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v || undefined);
-  for (const k of [...OUTLINE, ...PAINT]) if (plain(now[k]) !== plain(given[k])) out[k] = now[k];
-  return out;
-}
-/** What all of these have alike. */
-function shared(all: Partial<Shape>[]): Partial<Shape> {
-  const [first, ...rest] = all as Record<string, unknown>[];
-  return Object.fromEntries(Object.entries(first ?? {}).filter(([k, v]) => rest.every((o) => k in o && o[k] === v)));
-}
-
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
 function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; clear?: boolean } = {}): number[] {
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
@@ -351,14 +333,14 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
     if (s.orb!.pi!.off && !(isSheet(s) && old.look.level !== m.look.level)) off.add(lobe(s, atom));
     // (in another style the lobes are other things, or there are none)
     if (!shows(s) || restyle) continue;
-    const h = byHand(s, drawnAs!);
+    const h = lobeByHand(s, paint(drawnAs!, s.orb!));
     // (new phases, or their colors, chosen for the whole object: painted in them)
-    if (repaint.paint) for (const k of PAINT) delete h[k];
+    if (repaint.paint) for (const k of LOBE_PAINT) delete h[k];
     if ((repaint.paint || repaint.clear) && isSheet(s)) delete h.transparency;
     hand.set(lobe(s, atom), h);
   }
   // (what every lobe has, and what every edge of a surface's light)
-  const common = shared([...hand].flatMap(([k, h]) => (k[0] === 's' ? [] : [h])));
+  const common = sharedLook([...hand].flatMap(([k, h]) => (k[0] === 's' ? [] : [h])));
   // (a lobe deleted by hand stays deleted; one missing beside its other half was taken off in another program)
   for (const k of there.keys()) if (k[0] !== 's') { const other = `${k.slice(0, -1)}${1 - Number(k.slice(-1))}`; if (!there.has(other)) off.add(other); }
   const wanted = partsOf(doc, { ...m, off });
@@ -439,7 +421,8 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (one limit of the perspective changed: each object keeps its other one)
   const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
-  if (!sol) return null;
+  // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are)
+  if (!sol) { if ('sigma' in asked) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi: asked.sigma ? { ...pi, sigma: true } : pi } }); } return null; }
   const next = { ...o.look, ...look };
   // (no more than a file is read with, or it would be another size when it is opened again)
   const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));

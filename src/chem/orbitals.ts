@@ -19,6 +19,7 @@ import { newGroupNumber } from '../group-numbers';
 import { mix } from '../render/fills';
 import { arialWidth } from '../text-metrics';
 import { labelBonds, labelSpec, layoutLabel } from './labels';
+import { ringsThroughBond } from './rings-through-bond';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'solid' | 'colour' | 'outline';
@@ -80,13 +81,31 @@ export interface OrbitalSpec {
 }
 
 /** The line of a lobe in a drawing: thinner than its bonds, so the structure is what stands out. */
-export const lobeLine = (doc: Doc): number => Math.round(doc.style.lineWidth * 60) / 100;
+export const lobeLine = (doc: Pick<Doc, 'style'>): number => Math.round(doc.style.lineWidth * 60) / 100;
 /** The gray of the lobes' lines in a line drawing: lighter than the bonds'. */
 const LOBE_INK = '#444444';
 /** How many tones a matte lobe has: close enough together to run into each other, as on the blended surface. */
 const MATTE_TONES = 16;
 
 export const PHASE_COLOURS: [string, string] = ['#3b6fb6', '#d0453b'];
+
+/** What of a lobe's outline can be changed by hand, and what of its paint, which its phase gives it otherwise. */
+export const LOBE_OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency', 'color'] as const;
+export const LOBE_PAINT = ['filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
+
+/** What was changed by hand on a lobe, against the look its orbital gave it. */
+export function lobeByHand(s: Shape, look: Partial<Shape>): Partial<Shape> {
+  const given = look as Record<string, unknown>, now = s as unknown as Record<string, unknown>, out: Record<string, unknown> = {};
+  // (a color is the same in small letters and capitals; "off" is the same as not set)
+  const plain = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v || undefined);
+  for (const k of [...LOBE_OUTLINE, ...LOBE_PAINT]) if (plain(now[k]) !== plain(given[k])) out[k] = now[k];
+  return out;
+}
+/** What all of these have alike. */
+export function sharedLook(all: Partial<Shape>[]): Partial<Shape> {
+  const [first, ...rest] = all as Record<string, unknown>[];
+  return Object.fromEntries(Object.entries(first ?? {}).filter(([k, v]) => rest.every((o) => k in o && o[k] === v)));
+}
 
 /** The two colors chosen for the phases; the usual one for any that is no color (a damaged file). */
 const chosen = (spec: Pick<OrbitalSpec, 'colours'>): [string, string] => PHASE_COLOURS.map((c, i) => (/^#[0-9a-f]{6}$/i.test(spec.colours?.[i] ?? '') ? spec.colours![i] : c)) as [string, string];
@@ -518,12 +537,17 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   if (spec.kind === 'd' && spec.up && !spec.right) spec.right = across(spec.up);
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
+  // what was changed by hand on a lobe stays on it (new phases, colors or shading paint its fill anew); a lobe that wasn't there gets what all the others have
+  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, lobeByHand(s, given[s.orb!.part] ?? s)]));
+  if (spec.look !== now.spec.look || spec.style !== now.spec.style || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
+  const common = sharedLook([...hand.values()]);
   const keep = parts[0];
   const grp = keep.grp;
   for (const s of parts) doc.removeShape(s.id);
   const ids = putOrbital(doc, spec, { x: at.x, y: at.y }, atom, grp);
   // (in its group's name too, and in the group inside that group it was in)
   if (grp !== undefined && (keep.grpName || keep.grpPath)) for (const id of ids) doc.updateShape(id, { ...(keep.grpName ? { grpName: keep.grpName } : {}), ...(keep.grpPath ? { grpPath: [...keep.grpPath] } : {}) });
+  for (const id of ids) { const h = (spec.kind === now.spec.kind && hand.get(doc.shapes.get(id)!.orb!.part)) || common; if (Object.keys(h).length) doc.updateShape(id, h); }
   // in front of or behind other things as it was
   // (unless its lobes go to other sides of the structure now)
   const front = new Map(parts.map((s) => [s.orb!.part, !!s.orb!.front]));
@@ -565,6 +589,19 @@ export function readAngle(text: string | undefined): number | 'auto' {
   if (!t || /^auto/i.test(t)) return 'auto';
   const v = Number(t);
   return Number.isFinite(v) ? degrees(v) : 'auto';
+}
+
+/**
+ * Which way a p orbital starts on a flat drawing, in degrees clockwise from up: up the page, as textbooks draw it, but level
+ * on an atom of a chain with a bond that runs up the page: along the bond it would be read as a σ orbital. (A ring's stand up, as its π orbitals do.)
+ */
+export function pageAngle(doc: Doc, atom: number): number {
+  const a = doc.atoms.get(atom);
+  if (!a) return 0;
+  const bonds = (doc.adj.get(atom) ?? []).map((id) => { const b = doc.bonds.get(id)!, o = doc.atoms.get(b.a1 === atom ? b.a2 : b.a1)!; return { id, x: Math.abs(o.x - a.x), y: Math.abs(o.y - a.y) }; });
+  // (within 10 degrees)
+  const along = (p: number, q: number) => q > 0 && p < 0.18 * q;
+  return bonds.some((b) => along(b.x, b.y)) && !bonds.some((b) => along(b.y, b.x) || ringsThroughBond(doc, b.id).length) ? 90 : 0;
 }
 
 /** Degrees clockwise from up for a direction. */

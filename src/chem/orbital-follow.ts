@@ -9,7 +9,7 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pageAngle, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
@@ -222,7 +222,7 @@ function flattened(doc: Doc, parts: Shape[], atom: number): void {
   if (!now?.spec.up) return;
   const { up, right: _, ...spec } = now.spec, on = Math.hypot(up[0], up[1]) > 0.1;
   const away = on || spec.kind === 'lobe' || spec.kind === 'd' || spec.kind === 'dz2' ? null : awayFromBonds(doc, atom);
-  draw(doc, parts, { ...spec, angle: spec.kind === 'p' && !spec.fixed ? 0 : on ? spec.angle : away ? angleOfDir({ x: away[0], y: away[1] }) : 0 }, doc.atoms.get(atom)!);
+  draw(doc, parts, { ...spec, angle: spec.kind === 'p' && !spec.fixed ? pageAngle(doc, atom) : on ? spec.angle : away ? angleOfDir({ x: away[0], y: away[1] }) : 0 }, doc.atoms.get(atom)!);
 }
 
 /**
