@@ -148,7 +148,9 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       if (isError(code)) return code;
       if (v === null) v = 0;
       if (typeof v === 'string') { const n = toNumber(v); if (!isError(n) && v.trim() !== '') v = n; }
-      return formatValue(v, code || 'General').text;
+      const { text, align } = formatValue(v, code || 'General');
+      // (a number too large for its percent format, whose #NUM! is in the middle as an error's is)
+      return typeof v === 'number' && text === '#NUM!' && align === 'center' ? ERR.num() : text;
     },
   },
   VALUE: { min: 1, max: 1, fn: (args) => textValue(scalar(args[0])) },

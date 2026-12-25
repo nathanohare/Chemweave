@@ -48,7 +48,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { PartRefused, PartTooDeep, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
@@ -91,6 +91,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, foldedSpans, FOLDED_ANY } from '../sheet/outline';
+import { trimEndChars } from '../text/space-runs';
 import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
@@ -203,7 +204,8 @@ export const MONEY_FORMATS: Record<number, string> = {
 
 // FIELDVALUE too: Excel has it, but for its own data types, and would find no compound here
 // (and the chemistry functions that need no structure: SIGMA)
-const CHEM_FUNCTION = new RegExp(`\\b(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'i');
+// (the whole of a function's name: ADDIN.MW is an add-in's own)
+const CHEM_FUNCTION = new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{Nd}_.])(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'iu');
 // Functions newer than Excel 2007 are written in the file with a prefix (_xlfn.), which Excel
 // needs to know them; reading a file takes the prefix off, so saving puts it back.
 const XLFN = new Set(['AGGREGATE', 'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM.INV', 'CEILING.MATH', 'CHISQ.DIST', 'CHISQ.DIST.RT',
@@ -335,6 +337,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.t === 'ws') continue;
+      if (t.t === 'fn' && t.v.includes('!')) { pendingFn = ''; used.push(nameParts(t.v).name.toUpperCase()); loose = true; continue; }
       if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, ''); used.push(String(t.v).toUpperCase()); continue; }
       if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0, own: new Map() }); pendingFn = ''; continue; }
       pendingFn = '';
@@ -450,6 +453,8 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // read against our copy as Excel would have it
   const flipped = (was.kind === 'bar' && excel.kind === 'column') || (was.kind === 'column' && excel.kind === 'bar');
   const mine: Chart = flipped ? { ...was, kind: excel.kind, x: was.y, y: was.x } : was;
+  // (a combo chart with nothing on its first value axis goes to Excel without one, which says nothing of ours)
+  if (mine.kind === 'combo' && [mine, excel].every((c) => c.series.every((s, i) => onSecondAxis(s, i)))) excel = { ...excel, y: mine.y };
   const out: Chart = { ...mine };
   const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
   // (the looks Excel's file can say and is given, xlsx-chart.ts titleParas: bold, italic, underline,
@@ -788,6 +793,8 @@ export interface ModelSheet {
    * cleared in Excel (filterHid tells that).
    */
   filterMarked?: true;
+  /** The last row the filter was given to Excel with, past its own where data below was taken in: another one there now was put there in Excel. */
+  filterTo?: number;
   /** Rows a filter left out that is not on the sheet any more (Advanced Filter, in place), as runs: Excel's file says only that they are hidden. */
   leftOut?: [number, number][];
   /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
@@ -1106,6 +1113,10 @@ class Strings {
       try {
         const k = JSON.parse(r.xr) as { x: string; k: string };
         if (k.k === runShown(style, r)) { if (this.themeLinks) return k.x; const l = lookOver(style, r); return unthemed(k.x, l.color, l.font); }
+        // (lowered, raised or slanted by Formula Style, which is on still: its rPr with that added)
+        const added = `${r.italic && !/<i[ /]/.test(k.x) ? '<i/>' : ''}${r.pos && r.pos !== 'base' && !k.x.includes('<vertAlign') ? `<vertAlign val="${r.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`;
+        const plain = { ...r, ...(added.includes('<vertAlign') ? { pos: undefined } : {}), ...(added.includes('<i/>') ? { italic: undefined } : {}) };
+        if (added && k.k === runShown(style, plain)) { const l = lookOver(style, r), x = k.x.replace('</rPr>', `${added}</rPr>`); return this.themeLinks ? x : unthemed(x, l.color, l.font); }
       } catch { /* written from its look */ }
     }
     return this.runLook(lookOver(style, r));
@@ -1250,7 +1261,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // calls to defined names (LAMBDA ones) are dynamic array formulas in Excel
   const lambdaNames = new Set(book.names.map((n) => n.name.toUpperCase()));
   /** Whether a cell's formula goes to Excel as a dynamic array formula. */
-  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames);
+  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames) || !!s.cells.get(k)?.dynamic;
   const nameCase = book.nameCase();
   const persons = new Persons(book.excel?.persons);
   // (threaded comments' ids, each used once in the workbook)
@@ -1710,6 +1721,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // the rows it filters: to the last row with data, stopping above a table below it (a sheet filter can't take in a table)
       const R = { ...s.filter.range, r2: s.filterRows()!.r2 };
       const ref = `${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}`;
+      ms.filterTo = R.r2;
       const colsXml = Object.entries(s.filter.conditions).map(([col, cond]) => filterColumnXml(Number(col) - R.c1, withLimits(cond, limitIn(colBelow(R, Number(col)))))).filter(Boolean).join('');
       filterXml = `<autoFilter ref="${ref}">${colsXml}</autoFilter>`;
       filterNames.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">${xml(quoteSheet(s.name))}!${absRef(R)}</definedName>`);
@@ -1727,6 +1739,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const dataEnd = t.totals ? R.r2 - 1 : R.r2;
       let af = '';
       if (t === filterTable) {
+        ms.filterTo = dataEnd;
         const colsXml = Object.entries(s.filter!.conditions).filter(([col]) => Number(col) >= R.c1 && Number(col) <= R.c2)
           .map(([col, cond]) => filterColumnXml(Number(col) - R.c1, withLimits(cond, limitIn(colBelow({ ...R, r2: dataEnd }, Number(col)))))).filter(Boolean).join('');
         af = `<autoFilter ref="${cellName(R.r1, R.c1)}:${cellName(dataEnd, R.c2)}">${colsXml}</autoFilter>`;
@@ -1952,7 +1965,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
   const cross = crossRefs(gridSheets);
-  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
+  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
   for (const { ms, name, si } of gridSheets) {
     // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
     const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
@@ -2394,7 +2407,7 @@ export const excelEscape = (s: string) => s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_
 /** A run of a shared string as the file has it: its whole look, or none (the cell's). */
 interface FileRun {
   text: string;
-  look?: { raw?: string; bold: boolean; italic: boolean; underline: boolean; ukind?: string; strike: boolean; color?: string; pos?: 'sub' | 'sup'; size?: number; font?: string; minor: boolean };
+  look?: { raw?: string; bold: boolean; italic: boolean; underline: boolean; ukind?: string; strike: boolean; color?: string; pos?: 'sub' | 'sup'; size?: number; font?: string; minor: boolean; /** Italic as Formula Style has it (n-BuLi), not by hand. */ styled?: boolean; /** Lowered and raised only as Formula Style has it. */ placed?: boolean };
 }
 
 /** A shared string's text, whether some of it is lowered or raised (chemistry), and its runs. */
@@ -2436,9 +2449,20 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
   // on, it would restyle the plain text on screen and on save, and the cell's own raised run keeps automatic
   // chemistry off while it stands (showsChem), so typing new text in the cell is formatted again (the maintainer).
   if (chem) {
-    const want: string[] = [];
-    for (const p of chemPieces(text)) for (let i = 0; i < p.text.length; i++) want.push(p.pos);
+    const want: string[] = [], slanted: boolean[] = [];
+    for (const p of chemPieces(text)) for (let i = 0; i < p.text.length; i++) { want.push(p.pos); slanted.push(!!p.italic); }
     if (want.length !== placed.length || want.some((w, i) => w !== placed[i])) chem = false;
+    // (that formatting lowers, raises and slants them then: no looks of the cell's own, which would stay when it is turned off)
+    else {
+      let at = 0;
+      for (const { text: part, look } of runs) {
+        if (look) {
+          look.placed = true;
+          if (look.italic && slanted.slice(at, at + part.length).every((x) => x)) look.styled = true;
+        }
+        at += part.length;
+      }
+    }
   }
   return { text, chem, ...(runs.some((x) => x.look) ? { runs } : {}) };
 }
@@ -2451,8 +2475,11 @@ function cellRuns(runs: FileRun[] | undefined, style: CellStyle | undefined, min
   if (!runs) return undefined;
   const size = style?.size ?? 11;
   const out: TextRun[] = runs.map((r) => {
-    const l = r.look;
-    if (!l) return { text: r.text };
+    if (!r.look) return { text: r.text };
+    // (in a cell that is italic itself nothing says which of its text is by the style)
+    let l = r.look.styled && !style?.italic ? { ...r.look, italic: false, raw: r.look.raw?.replace(/<i(?: [^>]*)?\/>/, '') } : r.look;
+    // (nor, in one lowered or raised itself, which is by the style)
+    if (l.placed && !style?.pos) l = { ...l, pos: undefined, raw: l.raw?.replace(/<vertAlign[^>]*>/, '') };
     // (the body font by the theme, which is the workbook's own: a font of its own where the cell has another)
     const face = l.minor ? minorFont : l.font;
     const font = face && face !== (style?.font ?? minorFont) ? face : undefined;
@@ -2734,7 +2761,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
         return shown.includes(',') ? v : shown;
       };
-      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
+      const text = t === 's' ? (v.trim() === '' ? '' : shared[Number(v)]?.text ?? '') : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v.trim() === '' ? '' : isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -3218,13 +3245,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // a cell's format is all of it, a plain one too (no s is style 0), where its column's or the Normal style would otherwise show
           const style = xfs[Number(c.getAttribute('s') ?? 0)] ?? (s.colStyles.has(col) || s.rowStyles.has(r) || book.normalStyle ? {} : undefined);
           const t = c.getAttribute('t') ?? 'n';
-          const v = kid(c, 'v')?.textContent ?? null;
+          // (a value with nothing in it is none, but for text: not 0, nor the first of the shared texts)
+          const v0 = kid(c, 'v')?.textContent ?? null, v = v0 !== null && t !== 'str' && v0.trim() === '' ? null : v0;
           const f = kid(c, 'f');
           let input: string | undefined;
           let chem = false;
           let value: Wrote = null;
           let fileRuns: FileRun[] | undefined;
-          let legacyArray: { rows: number; cols: number } | undefined;
+          let legacyArray: { rows: number; cols: number } | undefined, dynamic = false;
           /** The block a dynamic array formula here fills in the file. */
           let spillsOver: Range | undefined;
           if (t === 's' && v !== null) {
@@ -3241,7 +3269,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             fileRuns = item.runs;
           } else if (t === 'str') value = excelUnescape(v ?? '');
           else if (t === 'e') value = v ?? '';
-          else if (t === 'b') value = isOn(v);
+          else if (t === 'b') value = v === null ? null : isOn(v);
           else if (t === 'd' && v) value = isoSerial(v);
           else if (v !== null && v !== '') value = Number(v);
           raw.set(keyOf(r, col), value);
@@ -3297,6 +3325,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
                 if (c.hasAttribute('cm') && R.r1 === r && R.c1 === col) spillsOver = R;
               }
               // an array formula not marked as dynamic (cm, Excel 365's cell metadata) is a legacy one: it fills its block and no more
+              // (marked as a dynamic one in the file, which its text doesn't show here: a table's columns, GROUPBY, a name)
+              dynamic = isArray && c.hasAttribute('cm') && !needsDynamic(input);
               if (isArray && !c.hasAttribute('cm')) legacyArray = R && R.r1 === r && R.c1 === col ? { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 } : { rows: 1, cols: 1 };
               if (v !== null && value !== null) {
                 let list = formulaValues.get(s);
@@ -3327,7 +3357,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // part of the text bold, italic, coloured… (rich text)
           const runs = !f && typeof value === 'string' && input ? runsOf({ input, runs: cellRuns(fileRuns, style, baseFont) }) : undefined;
           if (!input && st && !legacyArray) blanks.add(r, col, st);
-          else if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : {}) });
+          else if (input || st) s.setCell(r, col, { input: input || undefined, style: st, ...(runs ? { runs } : {}), ...(legacyArray && input ? { array: legacyArray } : dynamic ? { dynamic: true } : {}) });
           // (the block a dynamic array fills, for one this program can't work out: A1# reads all of it)
           if (spillsOver) noteFileSpill(s.cells.get(keyOf(r, col)), spillsOver);
         }
@@ -3488,7 +3518,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = overRows(mine, afRange, ms, mover);
           else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       } else if (savedStructures.size) {
@@ -3591,7 +3621,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(tf, { range: x.range, conditions: x.conditions }, x.marked, !ms.filterMarked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         // (Excel's, with our substructure tests on the columns Excel still has them on)
-        if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
+        // (over the rows Excel's has now: some may have been added at its end, or taken off)
+        if (pick) filters.push({ s, f: ours && tf ? overRows(tf, ours.range, ms!, mover) : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
       if (tables.length) {
         s.setTables(tables);
@@ -3957,7 +3988,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         ...(isOn(d.getAttribute('hidden')) ? { hidden: true } : {}),
       });
     }
-    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
+    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
@@ -4264,7 +4295,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
   const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
     grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
-    chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
+    filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
     extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
@@ -4587,6 +4618,12 @@ function markFiltered(s: Sheet, R: Range): void {
   for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
 }
 
+/** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */
+function overRows(ours: Filter, excel: Range, ms: ModelSheet, m: Mover): Filter {
+  // (a file saved before that was kept says nothing of them: ours as it is)
+  return ms.filterTo === undefined || (m.row(ms.filterTo) ?? ms.filterTo) === excel.r2 ? ours : { ...ours, range: excel };
+}
+
 /** Rows under a filter's header row hidden now. */
 function hidesRows(s: Sheet, f: Filter): boolean {
   for (const r of s.hiddenRows.keys()) if (r > f.range.r1 && r <= f.range.r2) return true;
@@ -4675,8 +4712,9 @@ function readFilterColumn(fc: Element): Condition | null {
     const one = (el: Element): { op: CompareOp; value: number | string; contains?: string } => {
       const op = OP_BACK[el.getAttribute('operator') ?? 'equal'] ?? '=';
       const raw = el.getAttribute('val') ?? '';
-      const m = /^\*(.*)\*$/.exec(raw);
-      const plain = m && op === '=' ? unescapeWildcards(m[1]) : null;
+      // (not one whose last * is escaped, *foo~*: text that ends with foo*)
+      const m = /^\*([\s\S]*)\*$/.exec(raw), marks = m ? m[1].length - trimEndChars(m[1], '~').length : 0;
+      const plain = m && op === '=' && marks % 2 === 0 ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
       // (only spaces are not the number 0)
       if (op === '<>' && raw === NOT_BLANK) return { op, value: '' };

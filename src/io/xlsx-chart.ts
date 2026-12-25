@@ -5,7 +5,7 @@
 
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { dmlFraction } from './dml-color';
+import { customDash, dmlFraction } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -316,8 +316,10 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
         if (lines) groups.push(`<c:lineChart>${v('grouping', 'standard')}${v('varyColors', false)}${lines}${v('marker', true)}${ids}</c:lineChart>`);
       }
       const second = c.series.some((s, i) => onSecondAxis(s, i));
-      plot = groups.join('') + axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') +
-        (second ? axisXml('cat', 103, 104, 'b', {}, true, false) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
+      // (with everything on the second axis there is no first one, and the categories shown are the second's)
+      const first = !second || c.series.some((s, i) => !onSecondAxis(s, i));
+      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') : '') +
+        (second ? (first ? axisXml('cat', 103, 104, 'b', {}, true, false) : axisXml('cat', 103, 104, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel)) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
       break;
     }
     case 'pie':
@@ -586,7 +588,9 @@ function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size
     const title = titleMarkup(runs);
     return title.trim() ? { title, ...(more ? { runs } : {}), ...(size ? { size } : {}) } : {};
   }
-  const plain = kid(t, 'tx', 'txData', 'v')?.textContent;
+  // (one linked to a cell: the words it had, kept in the file; those of several cells with a space between, as Excel shows them)
+  const linked = kid(t, 'tx', 'strRef', 'strCache');
+  const plain = kid(t, 'tx', 'txData', 'v')?.textContent ?? (linked ? kids(linked, 'pt').map((p, i) => ({ p, at: Number(p.getAttribute('idx') ?? i) || 0 })).sort((a, b) => a.at - b.at).map(({ p }) => kid(p, 'v')?.textContent ?? '').join(' ').trim() : undefined);
   return plain ? { title: plain.replace(/([\\_^])/g, '\\$1'), ...(size ? { size } : {}) } : {};
 }
 
@@ -716,7 +720,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (line?.color) s.color = line.color;
     const w = emuOf(ln?.getAttribute('w'));
     if (w && !noLine && Math.abs(w / 9525 - 2) > 0.3) s.lineWidth = Math.round((w / 9525) * 10) / 10;
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dash = kid(ln, 'prstDash')?.getAttribute('val') ?? customDash(ln);
     if (dash && dash !== 'solid') s.dash = /dot/i.test(dash) && !/dash/i.test(dash) ? 'dot' : 'dash';
     const m = kid(ser, 'marker');
     const sym = val(m, 'symbol');
@@ -866,6 +870,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const isRight = (g: Element) => { const a = groupAxis(g); return !!a && (axPos(a) === 'r' || val(a, 'crosses') === 'max'); };
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
+  // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)
+  if (found.length === 1 && comboable(main) && val(groupAxis(main), 'axId') === '104' && isRight(main)) kind = 'combo';
   const lost = new Set<string>();
   // (a combo chart's columns and lines are drawn side by side and saved unstacked: a stacked group of Excel's
   // is said on opening, not lost without a word)
@@ -891,7 +897,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
     const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
-    xAx = catAxes.find((a) => !onOff(val(a, 'delete'))) ?? catAxes[0] ?? null;
+    xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
     yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
     y2Ax = rights[0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
