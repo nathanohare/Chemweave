@@ -328,6 +328,8 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     if (rules && rules[kind] === false) return;
     if (!edits.length || skip.subarray(start, end).some((x) => x) || (kind === 'solvent' ? isLeft : (t: string) => leave.has(t))(text.slice(start, end).toLowerCase())) return;
     if (taken.subarray(start, end).some((x) => x)) return;
+    // (in a raised note or a lowered label, "ᵃ in H2O": its digits have no line to be lowered from, and are left as typing leaves them)
+    if (kind !== 'range' && text.slice(start, end).split('').every((c, i) => !/[A-Za-z]/.test(c) || look(start + i).pos !== 'base')) return;
     taken.fill(1, start, end);
     found.push({ kind, start, end, message, fixed, edits });
   };

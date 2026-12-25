@@ -1343,8 +1343,9 @@ button.hk-add.recording { color: var(--on-accent); background: var(--accent); bo
 /* right-click menu on text being typed */
 .text-menu { position: absolute; z-index: 9; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); font: var(--fs-sm) var(--ui-font); }
 .text-menu button { text-align: left; border: 0; background: transparent; padding: 4px 10px; border-radius: var(--r-control); font: inherit; color: inherit; }
-.text-menu button:is(:hover, .at):not(:disabled) { background: var(--accent-soft); }
-.text-menu button:disabled { color: var(--muted); }
+.text-menu:not(.by-keys) button:hover:not(:disabled), .text-menu button.at { background: var(--accent-soft); }
+/* (a press on an item that does nothing is the menu's, not the page's: the text stays open) */
+.text-menu button:disabled { color: var(--muted); pointer-events: none; }
 .text-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
 /* put at the point clicked (src/ui/text-menu.ts): over everything, and scrolling in a short window */
 .text-menu.at-point { position: fixed; z-index: 110; max-height: calc(100vh - 8px); overflow-y: auto; overscroll-behavior: contain; }
@@ -6233,6 +6234,8 @@ dialog.si-import .ask-buttons { margin: 0; }
 .si-read-only input:read-only:not([type=checkbox]):not([type=radio]), .si-read-only textarea:read-only { border-color: transparent; background: transparent; box-shadow: none; }
 .si-rich.si-empty::before { content: attr(data-placeholder); position: absolute; left: 6px; right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); pointer-events: none; }
 .si-rich > div { min-height: 1.45em; }
+/* (Chromium writes a subscript put in at the end of a paragraph as a style: the size of the <sub> it is saved as) */
+.si-rich span:is([style*='vertical-align: sub'], [style*='vertical-align: super']) { font-size: smaller; }
 .si-rich .si-h1, .si-rich .si-h2, .si-rich .si-h3 { font-weight: 700; }
 .si-rich .si-h1 { font-size: 1.2em; }
 .si-rich .si-object { color: var(--muted); font-style: italic; }

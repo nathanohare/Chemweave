@@ -129,7 +129,7 @@ import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, 
 import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
-import { formulaStyleRange } from './si-formula';
+import { formulaStyleRange, raisedAt, raisedBy } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
@@ -2261,8 +2261,8 @@ export class SiMode {
     const at: [Text, number][] = [];
     for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
     const text = nodes.map((n) => n.data).join('');
-    const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
-    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
+    const up = (i: number) => !!at[i] && raisedAt(at[i][0]) === 'sup';
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i] && raisedAt(at[i][0]) === 'sub');
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
@@ -2270,7 +2270,7 @@ export class SiMode {
       const rest = node.splitText(i);
       rest.splitText(1);
       const sup = document.createElement('sup');
-      const sub = rest.parentElement?.nodeName === 'SUB' ? rest.parentElement : null;
+      const sub = rest.parentElement && raisedBy(rest.parentElement) === 'sub' ? rest.parentElement : null;
       if (sub) {
         // (out of a lowered run: the <sub> split round it)
         const after = sub.cloneNode(false) as HTMLElement;
