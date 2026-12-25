@@ -123,7 +123,12 @@ describe('a neutral complex printed with a proton', () => {
     // (tris(2-phenylpyridinato)iridium(III), C33H24IrN3: 655.1599 from C 12, H 1.007825, N 14.003074 and Ir 192.962926 (NIST, Atomic Weights and
     // Isotopic Compositions), and 1.0073 for a proton)
     for (const ion of ['Ir(ppy)3H+', '[Ir(ppy)3H]+', '(Ir(ppy)3H)+']) expect(stored(`${ion} 656.1672`), ion).toMatchObject({ adduct: '[M+H]+', formula: 'C33H24IrN3' });
-    // (a hydride of a carbonyl complex, and a complex that is a cation itself, stay M)
+    // (whatever the compound is called)
+    const into = I.newCompound('1', 'fac-Tris(2-phenylpyridinato)iridium(III)');
+    I.parseData('HRMS (ESI) m/z: calcd for Ir(ppy)3H+ 656.1672, found 656.1670.', into);
+    expect(into.values.hrms).toMatchObject({ adduct: '[M+H]+', formula: 'C33H24IrN3' });
+    // (a hydride with neutral ligands, formylferrocene, and a complex that is a cation itself, stay M)
+    for (const ion of ['[Ru(bpy)2(PPh3)H]+ 677.1408', '[Pt(PEt3)3H]+ 550.2455', '[Ru(CO)(bpy)2H]+ 443.0446', 'Fe(C5H5)(C5H4C(O)H)+ 214.0076']) expect(stored(ion)?.adduct, ion).toBe('[M]+');
     expect(stored('[Ru(C10H8N2)2(CO)H]+ 443.0446')?.adduct).toBe('[M]+');
     expect(stored('[Ir(ppy)3]+ 655.1594')?.adduct).toBe('[M]+');
   });
@@ -154,6 +159,7 @@ it('a group’s name typed with no braces goes to EndNote as a group', () => {
   const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
   const typed = (a: string) => cites.endNoteRecord({ id: 'typed', type: ref.type, title: 'T', authors: [a], journal: '', year: '', volume: '', issue: '', pages: '', doi: '', url: '', publisher: '' } as never);
   for (const name of ["Institut d'Example", 'Example Chemical Society']) expect(typed(name), name).toContain(`<author>${name},</author>`);
+  expect(typed('LEE')).toContain('<author>LEE</author>');
   expect(typed('Jane Example')).toContain('<author>Jane Example</author>');
   expect(typed('Example, Jane')).toContain('<author>Example, Jane</author>');
 });

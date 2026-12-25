@@ -330,8 +330,8 @@ function endNoteName(a: string): string {
   const group = groupName(a);
   // (a group's name ends with a comma, or has two for its first: how EndNote tells it from a person's)
   if (group !== null) return group.includes(',') ? group.replace(',', ',,') : `${group},`;
-  // (one typed or imported with no braces, by its words: Institut d'Example, Example Chemical Society)
-  if (!a.includes(',') && groupLike(a) && surname(a) === a.trim()) return `${a.trim()},`;
+  // (one typed or imported with no braces, by its words: Institut d'Example, Example Chemical Society; a single one in capitals can be a person's, LEE)
+  if (/^[^,]*\S\s[^,]*$/.test(a.trim()) && groupLike(a) && surname(a) === a.trim()) return `${a.trim()},`;
   const n = nameParts(a);
   return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
 }
