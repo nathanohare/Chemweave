@@ -543,7 +543,9 @@ const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
  */
 function statedValence(ga: { z: number; hCount?: number; charge: number }, used: number, charge = ga.charge, oxo = false, given = 0): number | undefined {
   // (a hypophosphite's or phosphite's P–H too, H2PO2−: with a P=O (`oxo`) and three bonds or more the engine adds no hydrogen of its own)
-  if (!ga.hCount || !(STATED_H(ga.z) || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
+  // (and an anion of silicon or phosphorus with more bonds than it has uncharged, SiH2Cl2(py)2 or SiH2F4 2−)
+  const ate = charge < 0 && [14, 15, 32, 33, 51].includes(ga.z) && used + (ga.hCount ?? 0) > (maxValence(ga.z, 0) ?? 0);
+  if (!ga.hCount || !(STATED_H(ga.z) || ate || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
   const val = Math.round(used) + ga.hCount;
   // (an anion holds one more bond for each −: SnH5−, and beryllium up to four, BeH3−)
   const max = ga.z === 4 && charge < 0 ? Math.min(4, 2 - charge) : hypervalentAnionMax(ga.z, charge) ?? maxValence(ga.z, charge);

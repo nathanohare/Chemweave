@@ -51,16 +51,35 @@ describe('an adduct in one label', () => {
     expect([engine(d), warned(d)]).toEqual([canonical('C[BH2-][S+](C)C'), '']);
   });
 
-  it('what has too many bonds and no donor is still marked', () => {
-    for (const label of ['BF4', 'BH3(OMe)', 'SiCl5', 'BF3(OEt2)2']) expect(warned(drawn(label)), label).not.toBe('');
+  it('a silane\'s or phosphorane\'s hydrogens stay in the file', () => {
+    // no source needed: the two hydrogens typed
+    reads('SiH2Cl2(py)2', 'Cl[SiH2-2](Cl)([n+]1ccccc1)[n+]1ccccc1');
+    reads('PH2F3(py)', 'F[PH2-](F)(F)[n+]1ccccc1');
+  });
+
+  it('what is no adduct is still marked: too many bonds, a silyl group with a solvent, a charge beside one, two bonds', () => {
+    for (const label of ['BF4', 'BH3(OMe)', 'SiCl5', 'BF3(OEt2)2', 'SiMe4(py)', 'POCl3(py)', 'PCl5(PCl3)']) expect(warned(drawn(label)), label).not.toBe('');
+    for (const [label, bonds, charge] of [['CH2SiMe3(THF)', 1, 0], ['BH3(THF)', 0, -1], ['BF3OEt2', 0, -1], ['H3NBH3', 0, 1], ['(Me3Si)2O', 2, 0], ['BcatNMe3', 2, 0]] as const) expect(warned(drawn(label, bonds, charge)), label).not.toBe('');
   });
 });
 
 describe('an alkali metal with whole molecules on it', () => {
   // no source needed: each molecule by itself, and the metal's own charge or halide, as typed
   it.each([
-    ['Na(H2O)6+', 'O.O.O.O.O.O.[Na+]'], ['[Li(THF)4]+', '[Li+].C1CCOC1.C1CCOC1.C1CCOC1.C1CCOC1'], ['Li(NH3)4+', '[Li+].N.N.N.N'], ['LiCl(THF)3', '[Li]Cl.C1CCOC1.C1CCOC1.C1CCOC1'], ['LiPh(OEt2)2', '[Li]c1ccccc1.CCOCC.CCOCC'],
+    ['Na(H2O)6+', 'O.O.O.O.O.O.[Na+]'], ['[Li(THF)4]+', '[Li+].C1CCOC1.C1CCOC1.C1CCOC1.C1CCOC1'], ['Li(NH3)4+', '[Li+].N.N.N.N'], ['LiCl(THF)3', '[Li+].[Cl-].C1CCOC1.C1CCOC1.C1CCOC1'], ['Li(THF)3Cl', '[Li+].[Cl-].C1CCOC1.C1CCOC1.C1CCOC1'],
+    ['LiPh(OEt2)2', '[Li+].[c-]1ccccc1.CCOCC.CCOCC'], ['LiN(SiMe3)2(THF)', '[Li+].C[Si](C)(C)[N-][Si](C)(C)C.C1CCOC1'], ['LiCH2SiMe3(THF)', '[Li+].[CH2-][Si](C)(C)C.C1CCOC1'], ['Li(THF)4BF4', '[Li+].F[B-](F)(F)F.C1CCOC1.C1CCOC1.C1CCOC1.C1CCOC1'],
+    ['K(18-crown-6)+', '[K+].C1COCCOCCOCCOCCOCCO1',
   ])('%s', reads);
+
+  it('the + set beside the label is the metal\'s too', () => {
+    // no source needed: the same ion, its + from the charge tool
+    const d = drawn('Na(H2O)6', 0, 1);
+    expect([engine(d), warned(d)]).toEqual([canonical('O.O.O.O.O.O.[Na+]'), '']);
+  });
+
+  it('one with no +, on a structure or with something that is no solvent is marked', () => {
+    for (const [label, bonds] of [['Na(H2O)6', 0], ['Li(THF)3', 1], ['Na(H2O)6+', 1], ['Li(TMEDA)+', 1], ['K(NO3)2+', 0], ['Li(O2)+', 0], ['Na(H2O)62+', 0], ['Na(18-crown-6)99+', 0]] as const) expect(warned(drawn(label, bonds)), label).toContain('can\'t be read');
+  });
 });
 
 describe('a diazo compound typed as its anion', () => {
@@ -68,14 +87,22 @@ describe('a diazo compound typed as its anion', () => {
   // ethyl diazoacetate, trimethylsilyldiazomethane and diazomethane)
   it.each([
     ['EtO2CCN2-', 'CCOC(=O)[C-]=[N+]=[N-]'], ['EtO2CC(N2)-', 'CCOC(=O)[C-]=[N+]=[N-]'], ['Me3SiCN2-', 'C[Si](C)(C)[C-]=[N+]=[N-]'], ['CHN2-', '[CH-]=[N+]=[N-]'], ['LiC(N2)CO2Et', '[Li+].CCOC(=O)[C-]=[N+]=[N-]'], ['LiCHN2', '[Li+].[CH-]=[N+]=[N-]'],
+    ['AcCN2-', 'CC(=O)[C-]=[N+]=[N-]'], ['PhCN2-', '[N-]=[N+]=[C-]c1ccccc1'], ['(MeO)2POCN2-', 'COP(=O)(OC)[C-]=[N+]=[N-]'], ['Me3SiCN2Li', '[Li+].C[Si](C)(C)[C-]=[N+]=[N-]'], ['TMSC(Li)N2', '[Li+].C[Si](C)(C)[C-]=[N+]=[N-]'],
+    ['LiC(N2)TMS', '[Li+].C[Si](C)(C)[C-]=[N+]=[N-]'], ['LiC(=N2)CO2Et', '[Li+].CCOC(=O)[C-]=[N+]=[N-]'], ['CsCHN2', '[Cs+].[CH-]=[N+]=[N-]'],
   ])('%s', reads);
 
   it('one whose carbon still has its hydrogen is marked, not read as a hydrazine', () => {
-    for (const label of ['EtO2CCHN2-', 'PhCHN2-', 'LiCH2N2']) { expect(warned(drawn(label)), label).toContain('can\'t be read'); expect(labelTip(label, []), label).toBe(null); }
+    for (const label of ['EtO2CCHN2-', 'PhCHN2-', 'LiCH2N2', 'KCN2', 'AgC(N2)CO2Et', 'CH2CN2-']) { expect(warned(drawn(label)), label).toContain('can\'t be read'); if (label !== 'CH2CN2-') expect(labelTip(label, []), label).toBe(null); }
   });
 
-  it('a carboxylate of a diazo compound keeps its charge on the oxygen', () => {
-    // no source needed: diazoacetate, the ion of diazoacetic acid
-    reads('N2CHCO2-', '[N-]=[N+]=CC(=O)[O-]');
+  it('the − set beside the label is the diazo carbon\'s too', () => {
+    // no source needed: the same anion, its − from the charge tool
+    const d = drawn('EtO2CCN2', 0, -1);
+    expect([engine(d), warned(d)]).toEqual([canonical('CCOC(=O)[C-]=[N+]=[N-]'), '']);
+  });
+
+  it('a − typed after another atom of a diazo compound is that atom\'s', () => {
+    // no source needed: diazoacetate, diazoacetone's enolate and a diazo amide's anion, as typed
+    for (const [label, smiles] of [['N2CHCO2-', '[N-]=[N+]=CC(=O)[O-]'], ['N2CHCOCH2-', '[N-]=[N+]=CC(=O)[CH2-]'], ['N2CHCONH-', '[N-]=[N+]=CC(=O)[NH-]']]) reads(label, smiles);
   });
 });
