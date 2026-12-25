@@ -108,6 +108,10 @@ function textOf(block: Block): { text: string; at: At[] } {
   return { text, at };
 }
 
+/** Whether an element makes its text a subscript or a superscript: its tag, or the style Chromium writes instead at the end of a paragraph. */
+const raisedBy = (n: HTMLElement): 'sub' | 'sup' | null =>
+  n.tagName === 'SUB' || n.style.verticalAlign === 'sub' ? 'sub' : n.tagName === 'SUP' || n.style.verticalAlign === 'super' ? 'sup' : null;
+
 /** How a character looks now (subscript, superscript, italic), for the formatting check. */
 function lookOf(at: At[], block: Block): (i: number) => CharLook {
   const top = block.top();
@@ -117,9 +121,8 @@ function lookOf(at: At[], block: Block): (i: number) => CharLook {
     let pos: CharLook['pos'] | null = null;
     while (n && n !== top) {
       if (n instanceof HTMLElement) {
-        if (!pos && n.tagName === 'SUB') pos = 'sub';
-        else if (!pos && n.tagName === 'SUP') pos = 'sup';
-        else if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
+        pos ??= raisedBy(n);
+        if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
       }
       n = n.parentNode;
     }
@@ -267,8 +270,7 @@ function fullLookOf(t: Text, top: Node): Look {
   let pos: Look['pos'] | null = null;
   for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
     if (!(n instanceof HTMLElement)) continue;
-    if (!pos && n.tagName === 'SUB') pos = 'sub';
-    else if (!pos && n.tagName === 'SUP') pos = 'sup';
+    pos ??= raisedBy(n);
     if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
     if (n.tagName === 'B' || n.tagName === 'STRONG' || n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) look.bold = true;
     if (n.tagName === 'U' || /underline/.test(n.style.textDecoration)) look.underline = true;
@@ -286,7 +288,9 @@ const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g,
  */
 function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): boolean {
   const { text, at } = textOf(block);
-  const lo = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
+  const first = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
+  // (a browser can drop a space that what is put in starts with, the one of "2 mmol": the character before it goes with it)
+  const lo = edits.some((e) => e.start === first && e.text?.startsWith(' ')) && at[first - 1]?.[0] ? first - 1 : first;
   if (lo < 0 || hi > text.length || hi <= lo) return false;
   const chars: { ch: string; look: Look }[] = [], top = block.top();
   for (let i = lo; i < hi; i++) {
@@ -365,12 +369,14 @@ function fix(box: HTMLElement, found: Found): void {
   const issue = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)
     .find((i) => i.kind === found.issue.kind && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
   if (!issue) return;
-  const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
   applyEdits(box, block, issue.edits);
-  caretAt(block, issue.end + grow);
+  caretAt(block, issue.end + growth(issue.edits));
   // (its underline goes with it, not after the wait for typing)
   checkSpelling(box);
 }
+
+/** How many characters longer these changes make their text. */
+const growth = (edits: readonly FixEdit[]): number => edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
 
 /** The caret after character `index - 1` of a paragraph. */
 function caretAt(block: Block, index: number): void {
@@ -385,6 +391,10 @@ function caretAt(block: Block, index: number): void {
   r.collapse(true);
   sel.removeAllRanges();
   sel.addRange(r);
+  // (after the ₄ of H₂SO₄ what is typed next is on the line, not part of the subscript)
+  const look = lookOf(at, block), pos = look(index - 1).pos;
+  const command = pos === 'sub' ? 'subscript' : 'superscript';
+  if (before?.[0] && pos !== 'base' && look(index).pos !== pos && document.queryCommandState?.(command)) document.execCommand(command);
 }
 
 /** Every formatting problem in a box fixed (Fix All in This Text). */
@@ -393,8 +403,11 @@ function fixAll(box: HTMLElement): number {
   for (const block of blocksOf(box)) {
     const { text, at } = textOf(block);
     const issues = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules);
+    if (!issues.length) continue;
     n += issues.length;
-    applyEdits(box, block, issues.flatMap((i) => i.edits));
+    const edits = issues.flatMap((i) => i.edits);
+    applyEdits(box, block, edits);
+    caretAt(block, issues.reduce((e, i) => Math.max(e, i.end), 0) + growth(edits));
   }
   checkSpelling(box);
   return n;

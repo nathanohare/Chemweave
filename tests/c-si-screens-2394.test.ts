@@ -89,6 +89,17 @@ describe('a compound’s page', () => {
     expect(JSON.parse(decode(f, `${c.folder}/compound.json`)).values.hrms.adduct).toBe('[M+NH4]+');
   });
 
+  it('saves a found m/z as it was typed, whatever the box shows by its turn', async () => {
+    const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0], found = document.querySelector<HTMLInputElement>('input[aria-label="HRMS Found m/z"]')!;
+    // (no source needed: a made-up number, only typed and saved)
+    type(found, '100.5');
+    // (an earlier save's end shows the box as saved before this one's turn)
+    found.value = '';
+    await tick(60);
+    expect((valuesOf(c).hrms as Json).found).toBe('100.5');
+  });
+
   it('keeps changes made to the other NMR reports when one is typed in', async () => {
     const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
     const c = p.compounds[0];
@@ -102,6 +113,18 @@ describe('a compound’s page', () => {
     first.commit();
     await tick(40);
     expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(['first, typed', 'second, changed']);
+    // (known by their ids: the first of two of one nucleus taken out and the second changed elsewhere, what is typed in the
+    // first is a report of its own, and what is typed in the second is typed over the second)
+    for (const [typed, texts] of [[-2, ['b, changed', 'typed']], [-1, ['typed']]] as const) {
+      await p.setValue(c, 'nmr', [{ id: 'r1', nucleus: '1H', text: 'a' }, { id: 'r2', nucleus: '1H', text: 'b' }]);
+      inside(mode).nmrEditor(body, c);
+      const typedIn = (inside(mode).boxes as unknown as SiRichBox[]).at(typed)!;
+      await p.setValue(c, 'nmr', [{ id: 'r2', nucleus: '1H', text: 'b, changed' }]);
+      typedIn.el.textContent = 'typed';
+      typedIn.commit();
+      await tick(40);
+      expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(texts);
+    }
   });
 
   it('leaves the next NMR report alone when one is typed in and removed, here or by another program', async () => {
@@ -261,6 +284,18 @@ describe('the ribbon’s commands', () => {
     expect(valuesOf(c).hrms).toEqual({ reports: [{ file: 'a.csv' }], found: '' });
     works();
     await inside(mode).saveFound(c, p);
+    expect((valuesOf(c).hrms as Json).found).toContain('100.5');
+    // (drawn again after the save that failed, it is not tried again and again; it is once the value changes)
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
+    const again = failing(p, 'compound.json'), tries = vi.spyOn(p, 'saveCompound');
+    inside(mode).paintReports(c);
+    await tick(80);
+    for (let k = 0; k < 3; k++) { inside(mode).paintReports(c); await tick(20); }
+    expect(tries).toHaveBeenCalledTimes(1);
+    again();
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '', adduct: '[M+H]+' };
+    inside(mode).paintReports(c);
+    await tick(80);
     expect((valuesOf(c).hrms as Json).found).toContain('100.5');
   });
 
