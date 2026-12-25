@@ -1647,7 +1647,9 @@ export class DocLayouter {
           while (row < i && pl[i - row - 1].block === pl[i].block) row++;
           // (room its line has above it already, to clear a figure)
           const gap = Math.max(0, hs[i] - (tbk.hs[row] ?? hs[i]));
-          const to = hasContent || i > 0 ? kept?.groups.get(row) : undefined, group = to === undefined ? [pl[i]] : pl.slice(i, i + to - row);
+          // (of this table: a paragraph can hold two; and at the top of a column too, where the check above has nothing to do)
+          if (tbk.merges && kept?.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
+          const to = tbk.merges ? kept?.groups.get(row) : undefined, group = to === undefined ? [pl[i]] : pl.slice(i, i + to - row);
           const all = group.flatMap(lineFeet), high = sum(hs.slice(i, i + group.length)) - gap;
           const left = pl[i].x, right = left + (pl[i].width || textW);
           const inWay = () => rects.filter((r) => r.wrap === 'square' || r.wrap === 'topBottom').sort((q, z) => q.y1 - z.y1);

@@ -57,6 +57,14 @@ describe('A table carried over to a column with a figure in it', () => {
     expect(r.rows).toBeGreaterThan(5);
     expect(r).toMatchObject({ under: 0, all: 60 });
   }, 60000);
+  it('keeps the rows of a merged cell together in a table that starts at the top of the column', async () => {
+    const table = emptyTable(6, 2, 10), page = { ...newDocument().page, cols: 2 };
+    table.rows[0][0].rowSpan = 6;
+    // (the figure, at the top of the second column, leaves room for a row or two under it)
+    const { f } = await start([objectRun(5, {}), { text: 'Start\n' }, objectRun(6, {})], { 5: pic({ xFrom: 'margin', yFrom: 'margin', x: 260, y: 0 }, { h: page.h - page.top - page.bottom - 40 }), 6: { kind: 'table', table } }, [{}, { colBreak: true }], { page });
+    const lay = f.layout(), pages = lay.text.lines.flatMap((l, i) => (l.block !== undefined ? [lay.pages.findIndex((p) => i >= p.first && i < p.end)] : []));
+    expect(pages).toEqual([1, 1, 1, 1, 1, 1]);
+  }, 60000);
 });
 
 describe('A hidden figure picked in the Selection Pane', () => {
@@ -64,10 +72,13 @@ describe('A hidden figure picked in the Selection Pane', () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
     const flash = vi.fn();
-    const { dm, f } = await docMode({ runs: [objectRun(5, {}), objectRun(6, {}), { text: 'Text' }], objects: { 5: pic({ name: 'A' }), 6: pic({ name: 'B', hidden: true }) }, paras: [{}] } as never, { flash });
+    const { dm, f } = await docMode({ runs: [objectRun(5, {}), objectRun(6, {}), objectRun(7, {}), { text: 'Text' }], objects: { 5: pic({ name: 'A' }), 6: pic({ name: 'B', hidden: true }), 7: { kind: 'textbox', w: 100, h: 40, runs: [{ text: 'box' }], float: { wrap: 'square', x: 0, y: 200, name: 'C' } } }, paras: [{}] } as never, { flash });
     inner(dm).arranging.selectionPane();
+    // (not the text box being typed in when it is chosen)
+    (dm as unknown as { startBox(id: number): boolean }).startBox(7);
     [...document.querySelectorAll<HTMLElement>('.sel-row .sel-name')].find((e) => e.textContent === 'B')!.click();
     dm.run('wrap-behind');
+    expect((f.t.objects[7] as { float?: Float }).float!.wrap).toBe('square');
     expect((f.t.objects[6] as { float?: Float }).float).toMatchObject({ wrap: 'behind', hidden: true });
     expect((f.t.objects[5] as { float?: Float }).float!.wrap).toBe('square');
     for (const cmd of ['alt-text', 'picture-format']) {

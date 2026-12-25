@@ -810,6 +810,8 @@ export class DocumentMode {
       },
       unpick: () => {
         const f = this.file;
+        // (typing in a text box or cell ends: the ribbon's commands are for the figure chosen now)
+        this.stopBox();
         if (f && this.pickedObject() !== null) { f.textEd.select(f.textEd.end, f.textEd.end); this.changed('selection'); }
       },
       float: (id) => this.setWrap(id, 'square'),
