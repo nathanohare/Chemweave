@@ -58,6 +58,50 @@ describe('a line break added or deleted with Track Changes on in a Word file', (
     expect([shape(decideEverywhere(back, true)), shape(decideEverywhere(back, false))]).toEqual(['OneTwo', 'One | Two']);
   }, SLOW);
 
+  it('is kept from a file Word wrote in a table cell', async () => {
+    const files = unzipSync(await saved(inside('a table cell', { runs: [{ text: 'OneTwo' }], paras: [{}] })));
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace('OneTwo</w:t></w:r>', `One</w:t></w:r><w:ins w:id="901" w:author="Researcher"><w:r><w:br/></w:r></w:ins><w:r><w:t>Two</w:t></w:r>`));
+    for (const name of Object.keys(files)) if (/chemweave/i.test(name)) delete files[name];
+    const back = await opened(zipSync(files));
+    expect([shape(back), shape(decideEverywhere(back, false))]).toEqual(['One | Two', 'OneTwo']);
+  }, SLOW);
+
+  it('stays one in a file with an embedded part, and beside the part', async () => {
+    const files = unzipSync(await saved(doc({ runs: [{ text: 'OneTwo\nMark' }], paras: [{}, {}] })));
+    const ins = '<w:ins w:id="901" w:author="Researcher"><w:r><w:br/></w:r></w:ins>';
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace('OneTwo</w:t></w:r>', `One</w:t></w:r>${ins}<w:r><w:t>Two</w:t></w:r>`)
+      .replace(/<w:p>(?:(?!<w:p>).)*Mark/s, (m) => `<w:altChunk xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdC"/>${m}`));
+    files['word/part.bin'] = new Uint8Array([1, 0, 2, 0, 3]);
+    files['word/_rels/document.xml.rels'] = strToU8(strFromU8(files['word/_rels/document.xml.rels']).replace('</Relationships>', '<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="part.bin"/></Relationships>'));
+    files['[Content_Types].xml'] = strToU8(strFromU8(files['[Content_Types].xml']).replace(/(<Types[^>]*>)/, '$1<Default Extension="bin" ContentType="application/octet-stream"/>'));
+    for (const name of Object.keys(files)) if (/chemweave/i.test(name)) delete files[name];
+    const first = await opened(zipSync(files)), part = first.runs.find((r) => r.obj !== undefined)!;
+    expect(first.kept?.chunks).toBeTruthy();
+    const back = await reopened(first);
+    expect(shape(back)).toMatch(/^One \| Two \//);
+    expect(shape(decideEverywhere(back, false))).toMatch(/^OneTwo \//);
+    // (the part's own line: a paragraph whose change is kept)
+    const beside = await reopened({ ...first, runs: [{ text: 'One' }, { text: '\n', rev: rev('ins') }, { text: 'Two' }, part, { text: '\n' }, { text: 'Three' }], paras: [{}, { soft: true }, {}] });
+    expect(said(decideEverywhere(beside, false))).toMatch(/^OneTwo/);
+  }, SLOW);
+
+  it('changes no paragraph end beside a drawing with only a table in it', async () => {
+    const table = { cols: [100], head: 0, rows: [[{ runs: [{ text: 'x' }] }]] };
+    const drawing = { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 100, y2: 20, table }] } } as never as DocObject;
+    const xml = strFromU8(unzipSync(await saved(doc({ runs: [{ text: 'One\nTwo ' }, objectRun(1, {}), { text: '\n', rev: rev('del') }, { text: 'Three' }], paras: [{}, { soft: true }, {}], objects: { 1: drawing } })))['word/document.xml']);
+    // (the deleted paragraph end is the one of the Word paragraph both lines are in)
+    const paras = xml.split('</w:p>').filter((p) => /<w:t[ >]/.test(p));
+    expect(paras.map((p) => [/<w:pPr>.*<w:del .*<\/w:pPr>/.test(p), /One/.test(p), /Two/.test(p), /Three/.test(p)])).toEqual([[true, true, true, false], [false, false, false, true]]);
+  }, SLOW);
+
+  it('is moved with the text round it', async () => {
+    const mv = (kind: 'ins' | 'del') => revText({ kind, author: 'Researcher', date: '2026-01-01T00:00:00Z', move: 'move1' });
+    const b = await saved(doc({ runs: [{ text: 'One\nTwo', rev: mv('del') }, { text: ' stays\n' }, { text: 'One\nTwo', rev: mv('ins') }], paras: [{}, { soft: true }, {}, { soft: true }] }));
+    const xml = strFromU8(unzipSync(b)['word/document.xml']);
+    expect([/<w:moveFrom [^>]*><w:r><w:br\/>/.test(xml), /<w:moveTo [^>]*><w:r><w:br\/>/.test(xml), /<w:(?:ins|del) /.test(xml)]).toEqual([true, true, false]);
+    expect(said(decideEverywhere(await opened(b), true))).toBe(' stays\nOne\nTwo');
+  }, SLOW);
+
   it('is a page break with its change where the line starts a page', async () => {
     const back = await reopened(doc({ runs: [{ text: 'One' }, { text: '\n', rev: rev('ins') }, { text: 'Two' }], paras: [{}, { soft: true, pageBreak: true }] }));
     expect([shape(back), !!back.paras[1].pageBreak]).toEqual(['One | Two', true]);

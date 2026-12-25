@@ -13,12 +13,12 @@ import { Workbook } from '../src/sheet/workbook';
 
 const none = { picture: async () => null } as never;
 /** A sheet Report with a PivotTable of the table Runs on the sheet Data, after it. */
-function book(): Workbook {
+function book(source = '=Runs'): Workbook {
   const wb = new Workbook(['Report', 'Data']), [s, data] = wb.sheets;
   wb.edit('Data', () => {
     [['Run', 'Yield'], ['a', '5'], ['b', '7']].forEach((r, i) => r.forEach((v, c) => data.setInput(i, c, v)));
     data.setTables([{ ...newTable(parseRange('A1:B3')!, []), name: 'Runs', columns: [{ name: 'Run' }, { name: 'Yield' }] } as never]);
-    s.setPivots([{ id: newPivotId(), name: 'P', source: '=Runs', at: { row: 6, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true }]);
+    s.setPivots([{ id: newPivotId(), name: 'P', source, at: { row: 6, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true }]);
     writePivot(s, s.pivots[0]);
   });
   return wb;
@@ -43,7 +43,13 @@ describe('a PivotTable\'s source in a workbook changed in Excel', () => {
     expect(got.source).toBe('=Data!Runs');
     expect(got.id).not.toBe(wb.sheets[0].pivots![0].id);
   });
-  it('is the table\'s on a later sheet, also one given another name', async () => {
+  it('is the table\'s once its sheet has another name there', async () => {
+    const wb = book('=Data!Runs'), files = unzipSync(await writeXlsx(wb, none));
+    changed(files, /xl\/workbook\.xml$/, 'name="Data"', 'name="Results"');
+    const got = await pivotOf(files);
+    expect([got.id, got.source.replace(/^=.*!/, '=')]).toEqual([wb.sheets[0].pivots![0].id, '=Runs']);
+  });
+  it('is the table\'s on a later sheet', async () => {
     const wb = book(), files = unzipSync(await writeXlsx(wb, none));
     scoped(files);
     expect([(await pivotOf(files)).id, (await pivotOf(files)).source]).toEqual([wb.sheets[0].pivots![0].id, '=Runs']);
