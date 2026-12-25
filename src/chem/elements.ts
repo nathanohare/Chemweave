@@ -365,7 +365,7 @@ function metalFirst(label: string): string | null {
     if (digits.startsWith('0')) return null;
     if (halide) halides.push(halide[0] + digits);
     else {
-      const own = MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || phosphorusLigand(name) !== null;
+      const own = MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || phosphorusLigand(name) !== null || smallMolecule(name) !== null;
       if (!own && !NAMED_LIGAND.test(name)) return null;
       moves ||= own;
       groups.push(`(${name})${digits}`);
@@ -562,7 +562,7 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
+    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || smallMolecule(name) ? metalLigand(g) : g));
   }
   const spelt = nestedLigands(t);
   return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
@@ -585,8 +585,57 @@ function ligandOfItsOwn(label: string, at: number, end: number): boolean {
 const DONOR_LAST = /^\((?:((?:Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn|Ac|Bz|Piv|Tf|Ts|Ms))([OS])|(Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn)3(P|N|As))\)$/;
 /** The same written donor first, where S or N and the i or n of the group would be read as silicon, tin or nickel: (SiPr), (NiPr3). */
 const DONOR_FIRST = /^\((?:(S)([in](?:Pr|Bu))|(N)([in](?:Pr|Bu))3)\)$/;
-/** Isocyanides written so whose name the other way round, tBuNC and CyNC, the label reader knows. */
-const ISOCYANIDE_N_LAST = /^\(CN(t-?Bu|Cy)\)$/;
+/** A group as written at the start of a small molecule's name, and at its end (smallMolecule). */
+const GROUP_FIRST = /^(CH3CH2|C2H5|CH3|H3C|C6H5|Me(?!s)|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Bz|Piv|Mes|Xyl|Tol|Ad)(2?)/;
+const GROUP_ALONE = /^(?:CH2CH3|CH3CH2|C2H5|CH3|C6H5|Me|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Mes|Xyl|Tol|Ad)$/;
+/** Those groups by the names the label reader knows. */
+const GROUP_NAMES: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, { CH3: 'Me', H3C: 'Me', C2H5: 'Et', CH3CH2: 'Et', CH2CH3: 'Et', C6H5: 'Ph' });
+const groupName = (g: string): string => GROUP_NAMES[g] ?? g.replace('-', '');
+/** The group on an acyl's C=O: Ac, Bz and Piv. */
+const ACYL_GROUPS: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, { Ac: 'Me', Bz: 'Ph', Piv: 'tBu' });
+
+/**
+ * A small neutral molecule in brackets on a metal written as it is on its own, with its donor atom first as the label reader
+ * reads a ligand: MeOH as HO(Me), PhNH2 as NH2(Ph), Me2CO and OCMe2 as O=C(Me)2, EtOAc as O=C(OEt)Me, MeNO2 as O=N(=O)Me,
+ * Ph2POH as P(OH)(Ph)2, and an isocyanide, CNMe, as MeNC. Read from its first letter each would be a chain on the metal,
+ * the CH2OH of a hydroxymethyl. Null for anything else, a charged ligand (OMe, MeO, O2CMe) among them.
+ */
+function smallMolecule(name: string): string | null {
+  if (name === 'acetone') return 'O=C(Me)2';
+  if (name === 'pyridine') return 'py';
+  // (written donor first, or its other end first: CNMe, OCMe2, PPh2OH)
+  if (name.startsWith('CN')) return GROUP_ALONE.test(name.slice(2)) && name !== 'CNAc' ? `${groupName(name.slice(2))}NC` : null;
+  if (name.startsWith('OC') && name.endsWith('2')) return GROUP_ALONE.test(name.slice(2, -1)) ? `O=C(${groupName(name.slice(2, -1))})2` : null;
+  if (/^P(?!h|r).+2OH$/.test(name)) return GROUP_ALONE.test(name.slice(1, -3)) ? `P(OH)(${groupName(name.slice(1, -3))})2` : null;
+  const m = GROUP_FIRST.exec(name);
+  if (!m) return null;
+  const acyl = ACYL_GROUPS[m[1]], r = groupName(m[1]), rest = name.slice(m[0].length);
+  if (m[2]) {
+    if (acyl) return null;
+    return rest === 'NH' ? `NH(${r})2` : rest === 'CO' ? `O=C(${r})2` : rest === 'POH' ? `P(OH)(${r})2` : null;
+  }
+  const last = (from: string): string | null => (rest.startsWith(from) && GROUP_ALONE.test(rest.slice(from.length)) ? groupName(rest.slice(from.length)) : null);
+  if (acyl) {
+    const ester = last('O');
+    return rest === 'OH' ? `O=C(OH)${acyl}` : rest === 'Cl' ? `O=C(Cl)${acyl}` : ester && ester !== 'Ac' ? `O=C(O(${ester}))${acyl}` : null;
+  }
+  switch (rest) {
+    case 'OH': return `HO(${r})`;
+    case 'SH': return `HS(${r})`;
+    case 'NH2': return `NH2(${r})`;
+    case 'NC': return `${r}NC`;
+    case 'CHO': return `O=CH(${r})`;
+    case 'COCl': return `O=C(Cl)${r}`;
+    case 'NO2': return `O=N(=O)${r}`;
+    case 'CO2H': case 'COOH': return `O=C(OH)${r}`;
+  }
+  const ester = last('CO2') ?? last('COO');
+  if (ester) return ester === 'Ac' ? null : `O=C(O(${ester}))${r}`;
+  const ketone = last('CO');
+  if (ketone) return ketone === 'Ac' ? null : `O=C(${r})${ketone}`;
+  const other = last('O');
+  return other === 'Ac' ? `O=C(O(${r}))Me` : other ? `O(${r})${other}` : null;
+}
 /** Nitriles written carbon first, with a dash, or as a chain: (EtCN), (NCt-Bu), (NCCH2CH3). */
 const NITRILE = /^\((?:(Et|t-?Bu|i-?Pr|CD3)CN|NC(t-Bu|i-Pr|CH2CH3|C2H5))\)$/;
 /**
@@ -637,8 +686,8 @@ function metalLigand(g: string): string {
   // (an acetate written out carbon last, whose O2 would read as a chain O–O)
   if (/^\((?:O2C|OOC|OCO)(?:Me|CH3)\)$/.test(g)) return '(OAc)';
   if (g === '(OPPh3)' || g === '(Ph3PO)') return '(TPPO)';
-  const cn = ISOCYANIDE_N_LAST.exec(g);
-  return cn ? `(${cn[1].replace('-', '')}NC)` : g;
+  const own = smallMolecule(g.slice(1, -1));
+  return own ? `(${own})` : g;
 }
 
 /**

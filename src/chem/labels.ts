@@ -92,6 +92,12 @@ for (const lig of LIGANDS) if (lig.x === 2 && !lig.hapto) for (const a of lig.ab
 /** The L-type ligand labels (whole molecules when written on their own). */
 export const L_LIGAND_NAMES = L_LIGANDS;
 
+/** The common isocyanides beside the Ligand Library's tBuNC and CyNC, a ligand's name in a metal's label: PdCl2(MeNC)2. */
+const ISOCYANIDES: Record<string, string> = {
+  MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', PrNC: '[C-]#[N+]CCC', nPrNC: '[C-]#[N+]CCC', iPrNC: '[C-]#[N+]C(C)C', BuNC: '[C-]#[N+]CCCC', nBuNC: '[C-]#[N+]CCCC', iBuNC: '[C-]#[N+]CC(C)C',
+  sBuNC: '[C-]#[N+]C(C)CC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', TolNC: '[C-]#[N+]c1ccc(C)cc1', XylNC: '[C-]#[N+]c1c(C)cccc1C', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', AdNC: '[C-]#[N+]C12CC3CC(CC(C3)C1)C2',
+};
+
 /**
  * Does this label, bonded to a metal, give it a lone pair or π-bond rather than share an
  * electron (PPh3, NH3, OH2, NEt3, COD: yes; Cl, OMe, Me, OAc, Cp: no)? Written formulas give
@@ -397,7 +403,7 @@ export function anyGroupNames(a: { label: string | null; group?: string }): stri
 // (and nitriles written from their N, whose first letters would take the NCiPr of NCiPr2)
 const WHOLE_ONLY = new Set<string>(['NCEt', 'NCiPr', 'NCtBu']);
 /** The Ligand Library's abbreviations. */
-const LIGAND_NAMES: ReadonlySet<string> = new Set(LIGANDS.flatMap((l) => l.abbr));
+const LIGAND_NAMES: ReadonlySet<string> = new Set([...LIGANDS.flatMap((l) => l.abbr), ...Object.keys(ISOCYANIDES)]);
 
 // Formula-like entries (CO2Me, NO2, CF3…) are shown as their elements so they can be
 // reversed the ChemDraw way (MeO2C, O2N, F3C); true abbreviations stay whole. Phosphines
@@ -444,6 +450,7 @@ for (const lig of LIGANDS) {
     NICKNAMES[a] = lig.smiles;
   }
 }
+for (const [name, smiles] of Object.entries(ISOCYANIDES)) { WHOLE_ONLY.add(name); NICKNAMES[name] ??= smiles; L_LIGANDS.add(name); }
 NICK_NAMES = nickNames();
 
 /** The built-in nicknames, which one of the person's own can't replace. */

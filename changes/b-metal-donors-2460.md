@@ -1,0 +1,2 @@
+Fixed: Canvas: a small molecule in brackets on a metal, as in PdCl₂(MeOH)₂, TiCl₄(EtOAc)₂, AlCl₃(Me₂CO) or PdCl₂(PhNH₂)₂, was read as a chain on the metal, the CH₂OH of a hydroxymethyl. It now stays whole, joined by its O, S, N or P.
+Fixed: Canvas: isocyanides in a metal's label, as in PdCl₂(CNMe)₂, Fe(CNPh)₅ or PdCl₂(iPrNC)₂, were read as chains of carbons and nitrogens. Only CNtBu and CNCy were known.

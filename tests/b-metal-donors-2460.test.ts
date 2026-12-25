@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+//
+// Small neutral molecules in brackets on a metal, written as they are on their own (MeOH, PhNH2, Me2CO, EtOAc, CNMe): each was read
+// from its first letter as a chain on the metal, a hydroxymethyl for MeOH.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { labelTip } from '../src/chem/label-tip';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { countElectrons } from '../src/chem/electrons';
+import { molfileToSave, readMolfile } from '../src/io/chem-formats';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** A label, with a methyl on it or none. */
+function drawn(label: string, bonds = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  const id = doc.edit('Draw', () => {
+    const l = doc.addAtom(0, 0, 6, { label }).id;
+    if (bonds) doc.addBond(doc.addAtom(-20, 0, 6).id, l);
+    return l;
+  });
+  return { doc, id };
+}
+const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+const saved = ({ doc }: { doc: Doc }): string => canonical(toMolfile(doc, doc.atoms.keys()).molblock);
+/** The two labels are the same compound, whole and on a methyl, and neither has a warning. */
+function same(label: string, other: string): void {
+  for (const on of [0, 1]) {
+    const [a, b] = [drawn(label, on), drawn(other, on)];
+    expect([saved(a), warned(a)], `${label} on ${on}`).toEqual([saved(b), warned(b)]);
+  }
+}
+
+describe('a small molecule in brackets on a metal', () => {
+  // The free molecules by name in PubChem: methanol, ethanol, 2-propanol, phenol, methanethiol, aniline, dimethylamine, tert-butylamine,
+  // acetone, butanone, benzophenone, ethyl acetate, methyl benzoate, acetic acid, benzaldehyde, acetyl chloride, benzoyl chloride,
+  // nitromethane, dimethyl ether, anisole, diphenylphosphinous acid, pyridine
+  it.each([
+    ['MeOH', 'CO'], ['CH3OH', 'CO'], ['EtOH', 'CCO'], ['C2H5OH', 'CCO'], ['CH3CH2OH', 'CCO'], ['iPrOH', 'CC(C)O'], ['i-PrOH', 'CC(C)O'], ['PhOH', 'Oc1ccccc1'], ['MeSH', 'CS'],
+    ['PhNH2', 'Nc1ccccc1'], ['Me2NH', 'CNC'], ['tBuNH2', 'CC(C)(C)N'],
+    ['Me2CO', 'CC(C)=O'], ['OCMe2', 'CC(C)=O'], ['acetone', 'CC(C)=O'], ['CH3COCH3', 'CC(C)=O'], ['MeCOEt', 'CCC(C)=O'], ['Ph2CO', 'O=C(c1ccccc1)c1ccccc1'],
+    ['EtOAc', 'CCOC(C)=O'], ['AcOEt', 'CCOC(C)=O'], ['MeCO2Et', 'CCOC(C)=O'], ['PhCO2Me', 'COC(=O)c1ccccc1'], ['AcOH', 'CC(=O)O'], ['MeCO2H', 'CC(=O)O'],
+    ['PhCHO', 'O=Cc1ccccc1'], ['AcCl', 'CC(=O)Cl'], ['PhCOCl', 'O=C(Cl)c1ccccc1'], ['MeNO2', 'C[N+](=O)[O-]'], ['CH3NO2', 'C[N+](=O)[O-]'], ['MeOMe', 'COC'], ['PhOMe', 'COc1ccccc1'],
+    ['Ph2POH', 'OP(c1ccccc1)c1ccccc1'], ['PPh2OH', 'OP(c1ccccc1)c1ccccc1'], ['pyridine', 'c1ccncc1'],
+  ])('PdCl2(%s)2 and its zinc and aluminum complexes hold it whole', (name, smiles) => {
+    for (const [label, metal, n] of [[`PdCl2(${name})2`, '[Cl][Pd][Cl]', 2], [`(${name})2PdCl2`, '[Cl][Pd][Cl]', 2], [`Pd(${name})2Cl2`, '[Cl][Pd][Cl]', 2], [`ZnCl2(${name})`, '[Cl][Zn][Cl]', 1], [`AlCl3(${name})`, '[Cl][Al]([Cl])[Cl]', 1]] as const) {
+      const d = drawn(label);
+      expect([saved(d), warned(d)], label).toEqual([canonical([...Array<string>(n).fill(smiles), metal].join('.')), '']);
+    }
+  });
+
+  // no source needed: each isocyanide by its name, R–N≡C, in RDKit's own dative form
+  it.each([
+    ['MeNC', 'C'], ['CNMe', 'C'], ['CH3NC', 'C'], ['CNCH3', 'C'], ['EtNC', 'CC'], ['CNEt', 'CC'], ['iPrNC', 'C(C)C'], ['CNi-Pr', 'C(C)C'], ['PhNC', 'c1ccccc1'], ['CNPh', 'c1ccccc1'],
+    ['CNBn', 'Cc1ccccc1'], ['CNXyl', 'c1c(C)cccc1C'], ['MesNC', 'c1c(C)cc(C)cc1C'],
+  ])('PdCl2(%s)2 is the isocyanide complex, with no hydrogen added', (name, r) => {
+    const complex = canonical(`[C-](#[N+]${r})->[Pd]([Cl])([Cl])<-[C-]#[N+]${r}`);
+    for (const label of [`PdCl2(${name})2`, `(${name})2PdCl2`]) { const d = drawn(label); expect([saved(d), warned(d)], label).toEqual([complex, '']); }
+  });
+
+  // no source needed: the same ligand with its donor atom first, which was read right
+  it.each([
+    ['PdCl2(MeOH)(PPh3)', 'PdCl2(HOMe)(PPh3)'], ['Pd(MeOH)(OAc)2', 'Pd(OAc)2(HOMe)'], ['CpFe(CO)2(Me2CO)+', 'CpFe(CO)2(O=CMe2)+'], ['(MeOH)4Ni2+', 'Ni(HOMe)42+'], ['TiCl4(EtOH)2', 'TiCl4(HOEt)2'],
+  ])('%s is %s', (label, other) => same(label, other));
+
+  it('has the formula and the electron count of the complex', () => {
+    // Counted by hand: Pd C2H8Cl2O2 for two methanols; hexakis(methyl isocyanide)iron(2+) has 18 electrons, d6 and six pairs
+    expect(labelTip('PdCl2(MeOH)2', [])?.formula).toBe('C2H8Cl2O2Pd');
+    for (const label of ['Fe(CNMe)62+', '(MeNC)6Fe2+']) { const { doc, id } = drawn(label); expect(countElectrons(doc, id)[0]?.electrons, label).toBe(18); }
+  });
+
+  it('comes back from a saved molfile', () => {
+    // (a saved file keeps the pairs given to the metal as bonds)
+    // no source needed: two methanols, two acetones and two methyl isocyanides on the metal
+    for (const [label, smiles] of [['PdCl2(MeOH)2', 'C[OH]->[Pd]([Cl])([Cl])<-[OH]C'], ['SnCl4(Me2CO)2', 'CC(C)=[O]->[Sn]([Cl])([Cl])([Cl])([Cl])<-[O]=C(C)C'], ['PdCl2(CNMe)2', 'C[N+]#[C-]->[Pd]([Cl])([Cl])<-[C-]#[N+]C']]) {
+      const { doc, id } = drawn(label);
+      const file = molfileToSave(doc, [id]).molblock;
+      expect(canonical(file), label).toBe(canonical(smiles));
+      expect(readMolfile(file)!.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  });
+});
+
+describe('what is not such a molecule stays as it was', () => {
+  // no source needed: a charged ligand, or a group joined by its carbon, by its own formula
+  it.each([
+    ['Pd(MeO)2', '[Pd](OC)OC'], ['Pd(OCMe3)2', '[Pd](OC(C)(C)C)OC(C)(C)C'], ['Pd(OCHMe2)2', '[Pd](OC(C)C)OC(C)C'], ['Pd(CH2OH)2', '[Pd](CO)CO'], ['Zn(Me2N)2', '[Zn](N(C)C)N(C)C'],
+    ['(MeNH)2CO', 'CNC(=O)NC'], ['(PhNH)2CO', 'O=C(Nc1ccccc1)Nc1ccccc1'], ['PhNCO', 'O=C=Nc1ccccc1'], ['MeNCS', 'CN=C=S'], ['MeNC', '[C-]#[N+]C'],
+  ])('%s', (label, smiles) => {
+    const d = drawn(label);
+    expect([saved(d), warned(d)]).toEqual([canonical(smiles), '']);
+  });
+});
