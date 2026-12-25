@@ -24,7 +24,7 @@ import { drawMath } from './math';
 import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
 import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
 import { fillLeftOut } from '../render/fx-ready';
-import { drawParaBorders, drawParaShading } from './para-borders';
+import { drawBoxShading, drawParaBorders, drawParaShading } from './para-borders';
 import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
 import type { PdfHeading, PdfLink } from '../io/pdf';
@@ -110,6 +110,7 @@ export function drawHfBodies(ctx: CanvasRenderingContext2D, t: DocText, lay: Doc
   for (const h of lay.hfs) {
     if (h.page !== page) continue;
     for (const o of h.objects) if (o.wrap === 'behind') object(o);
+    drawBoxShading(ctx, h.whole, 0, 0);
     for (const l of h.texts) drawLayout(ctx, l, 0, 0);
     for (const { id, tb } of h.tables) {
       const o = t.objects[id];
@@ -428,6 +429,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (obj?.kind === 'note') {
         const n = lay.notes.get(o.id);
         if (n) {
+          drawBoxShading(c, n.lay, 0, 0);
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -472,6 +474,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         const bl = lay.boxes.get(o.id);
         if (bl) {
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
+          drawBoxShading(c, bl, bx, by);
           drawLayout(c, bl, bx, by);
           for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -600,6 +603,7 @@ export function drawDocTable(ctx: CanvasRenderingContext2D, t: TableData, tb: Ta
         ctx.rect(x + tb.xs[c], y, tb.xs[c + spanOf(t, r, c)] - tb.xs[c], tb.hs.slice(r, r + down).reduce((a, b) => a + b, 0));
         ctx.clip();
       }
+      drawBoxShading(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       drawLayout(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       if (marks) drawMarks(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1, 0, cl.lines.length, true);
       if (cut) ctx.restore();

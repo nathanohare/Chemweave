@@ -612,7 +612,7 @@ export class PackageReader {
     return h;
   }
 
-  /** Was the list of the parts' types found damaged? */
+  /** Was the list of the parts' types found damaged, or not there? */
   typesDamaged = false;
   /** Whether the list of the parts' types can be read, for a reader that asks it for few parts or none. */
   typesSound(): boolean {
@@ -626,7 +626,8 @@ export class PackageReader {
     if (!this.types) {
       let doc: Document | null = null;
       // (damaged, or nested too deep and so never parsed: no part's type is known)
-      try { doc = this.xml('[Content_Types].xml'); } catch { this.typesDamaged = true; }
+      try { doc = this.xml('[Content_Types].xml'); } catch { /* said below */ }
+      this.typesDamaged = !doc;
       this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';

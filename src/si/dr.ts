@@ -120,8 +120,8 @@ const NOT_HOW = String.raw`[^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|Et
 /** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge); "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
 const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
 export const ER_GAP = String.raw`\s?(?:${HOW}\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
-const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?[\/%]|[A-Za-z]))/gi;
-const ER_LAST = /(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
+const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?)(?!\.?\d|\s?[\/%]|[A-Za-z])/gi;
+const ER_LAST = /([([]\s?)?(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
 /** Whether two numbers with "to" between them are a ratio, "97 to 3", not a range, "90 to 95". */
 const addsUp = (text: string): boolean => { const n = (text.match(/\d{1,3}(?:[.,]\d{1,3})?/g) ?? []).slice(-2).map((x) => parseFloat(x.replace(',', '.'))); return n.length === 2 && Math.abs(n[0] + n[1] - 100) <= 1; };
 
@@ -146,10 +146,17 @@ export function aloneInBrackets(text: string, at: number, end: number): boolean 
  */
 export function slashErs(text: string, cell = false): string {
   if (!/\/|to/i.test(text)) return text;
-  const colon = (sep: string): string => (sep.length > 1 ? ': ' : ':');
   // (the label first, "er 97/3", "e.r. = 97/3", "er (97/3)", "er of 97/3", "er (HPLC) 97/3", "e.r. (S/R = 3/97)")
-  const first = text.replace(ER_FIRST, (m, before: string, sep: string, at: number) => (sep.length > 1 && !addsUp(before + ' ' + (/^\s?[\d.,]+/.exec(text.slice(at + m.length))?.[0] ?? '')) ? m : before + colon(sep)));
-  const own = first.replace(ER_LAST, (m, a: string, sep: string, b: string, at: number) => (/[\w./]/.test(first[at - 1] ?? '') || labelHasOwn(first, at + m.length) || (sep.length > 1 && !addsUp(m)) || (/^[)\]]/.test(first.slice(at + m.length)) && !aloneInBrackets(first, at, at + m.length)) ? m : `${a}${colon(sep)}${b}`));
+  const first = text.replace(ER_FIRST, (m, before: string, sep: string, second: string) => {
+    if (sep.length === 1) return `${before}:${second}`;
+    // (the room "to" took goes before the label, not into the ratio or its brackets: "er (97 to 3)" is "   er (97:3)")
+    return addsUp(`${before} ${second}`) ? `${before.trimEnd()}:${second.trim()}`.padStart(m.length) : m;
+  });
+  const own = first.replace(ER_LAST, (m, open: string | undefined, a: string, sep: string, b: string, start: number) => {
+    const at = start + (open ?? '').length, end = start + m.length;
+    if ((!open && /[\w./]/.test(first[at - 1] ?? '')) || labelHasOwn(first, end) || (sep.length > 1 && !addsUp(m)) || (/^[)\]]/.test(first.slice(end)) && !aloneInBrackets(first, at, end))) return m;
+    return sep.length > 1 ? `${(open ?? '').trimEnd()}${a.trimEnd()}:${b.trim()}`.padStart(m.trimEnd().length).padEnd(m.length) : `${open ?? ''}${a}:${b}`;
+  });
   if (!cell || own !== text) return own;
   const m = /^(\s?[([]?\s?[<>≥≤]?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?)\/(\s?(\d{1,3}(?:[.,]\d{1,3})?))(?=\s?[)\]]?\s?$|\s?[(,;])/.exec(text);
   if (!m || Math.abs(parseFloat(m[2].replace(',', '.')) + parseFloat(m[4].replace(',', '.')) - 100) > 1) return text;
@@ -172,8 +179,8 @@ export function plainRatios(textIn: string): string {
   if (!/\d\s?(?::|\/|to)\s?\d/.test(textIn)) return textIn;
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
   const text = slashErs(textIn
-    .replace(/(\d\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?![A-Za-z.\d])))/g, lower)
-    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[:/]\s?\d)/g, lower));
+    .replace(/(\d\s?(?:[:/]|to)\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?!\.?[A-Za-z\d])))/g, lower)
+    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
     const pad = m.length - label.length - ratio.length - after.length - 1;
     return pad < 0 ? m : `${label}${' '.repeat(pad)}=${ratio}${after}`;

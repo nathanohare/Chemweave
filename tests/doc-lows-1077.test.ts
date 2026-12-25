@@ -131,11 +131,11 @@ describe('Check Accessibility and a paragraph\'s shading', () => {
     t.paras = t.paras.map((p) => ({ ...p, shade: 'no-such-color' }));
     expect(contrast(checkDocument(t))).toEqual([]);
   });
-  it('is not looked at in a table cell, where shading is not drawn', () => {
+  it('is what is behind the text in a table cell too, where it is drawn with the cell and not as a frame of the page', () => {
     const table: TableData = { cols: [100], head: 1, rows: [[{ runs: [{ text: 'white', color: '#ffffff' }], paras: [{ shade: '#000080' }] }]] };
     const t = docOf([objectRun(1, {})], { objects: { 1: { kind: 'table', table } } });
     expect(new DocLayouter({ measure: (s, n) => s.length * n * 0.5, drawingSize: () => ({ w: 10, h: 10 }) }).layout(t).frames).toEqual([]);
-    expect(contrast(checkDocument(t))).toHaveLength(1);
+    expect(contrast(checkDocument(t))).toEqual([]);
   });
   it('compares the text with the shading behind it, not the page', () => {
     const t = docOf([{ text: 'white on navy', color: '#ffffff' }, { text: '\nblack on navy' }]);

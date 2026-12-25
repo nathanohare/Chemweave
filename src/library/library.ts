@@ -414,6 +414,9 @@ export function unreadNote(lib: Pick<LibraryData, 'unread'>): string {
   return n ? `${n} item${n === 1 ? '' : 's'} in your library’s file can’t be read, so ${n === 1 ? 'it isn’t' : 'they aren’t'} listed. ${n === 1 ? 'It stays' : 'They stay'} in the file.` : '';
 }
 
+/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
+export const UNKNOWN_LIBRARY = 'unknown';
+
 type Stamped = { id: string; modified: number };
 
 function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, number>, both?: (x: T, y: T) => T): T[] {
@@ -430,18 +433,58 @@ function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, nu
   return [...out.values()].filter((x) => !(deleted[x.id] !== undefined && deleted[x.id] >= x.modified));
 }
 
+/** The id of a Zotero collection whose key another library's collection has here too. */
+export const zoteroLongId = (library: string, id: string): string => `z-${library}-${id.slice(2)}`;
+
+/** The Zotero library a collection is known to come from, when it goes by its short id. */
+const shortOwner = (c: LibCollection): string | undefined => (c.zotero && c.zotero !== UNKNOWN_LIBRARY && c.id.startsWith('z-') && !c.id.startsWith(`z-${c.zotero}-`) ? c.zotero : undefined);
+
+/**
+ * `lib` with its Zotero collections that `other` has another library's collection under the same id for (two computers,
+ * each synced with its own library before it saw the other's) given their long id, but for the library whose name sorts
+ * first: which one keeps the short id is the same on both computers. One that goes by its long id in either already does in both.
+ */
+function apartFrom(lib: LibraryData, other: LibraryData): LibraryData {
+  const theirs = new Map(other.collections.map((c) => [c.id, shortOwner(c)]));
+  const known = new Set([...lib.collections, ...other.collections].map((c) => c.id));
+  const ids = new Map<string, string>();
+  for (const c of lib.collections) {
+    const own = shortOwner(c), z = theirs.get(c.id);
+    if (own && ((z && z < own) || known.has(zoteroLongId(own, c.id)))) ids.set(c.id, zoteroLongId(own, c.id));
+  }
+  if (!ids.size) return lib;
+  const to = (id: string) => ids.get(id) ?? id;
+  const moved = <T extends { collections?: string[] }>(x: T): T => (x.collections?.some((id) => ids.has(id)) ? { ...x, collections: x.collections.map(to) } : x);
+  return { ...lib, references: lib.references.map(moved), compounds: lib.compounds.map(moved),
+    collections: lib.collections.map((c) => (ids.has(c.id) || (c.parent && ids.has(c.parent)) ? { ...c, id: to(c.id), ...(c.parent ? { parent: to(c.parent) } : {}) } : c)) };
+}
+
+/** When each collection was deleted: a mark on a short id that a sync made for another library's collection of that key (it has one on that library's long id too) is not this one's. */
+function collectionsDeleted(all: LibCollection[], deleted: Record<string, number>): Record<string, number> {
+  const out = { ...deleted };
+  for (const c of all) {
+    const own = shortOwner(c), at = deleted[c.id];
+    if (!own || at === undefined) continue;
+    const long = zoteroLongId(own, c.id), tail = `-${c.id.slice(2)}`;
+    const others = Object.keys(deleted).some((k) => k !== long && k !== c.id && k.startsWith('z-') && k.endsWith(tail) && deleted[k] === at);
+    if (others) { if (deleted[long] === undefined) delete out[c.id]; else out[c.id] = deleted[long]; }
+  }
+  return out;
+}
+
 /**
  * Two copies of the library made one: every item either has, the newer change of each winning;
  * something deleted in one stays deleted unless it was changed again after. A compound's files
  * come from both (seeing a compound in a file is not a change to it).
  */
-export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
+export function mergeLibraries(a0: LibraryData, b0: LibraryData): LibraryData {
+  const a = apartFrom(a0, b0), b = apartFrom(b0, a0);
   const deleted: Record<string, number> = { ...a.deleted };
   for (const [k, v] of Object.entries(b.deleted)) deleted[k] = Math.max(deleted[k] ?? 0, v);
   const lists = {
     references: mergeList(a.references, b.references, deleted),
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
-    collections: mergeList(a.collections, b.collections, deleted),
+    collections: mergeList(a.collections, b.collections, collectionsDeleted([...a.collections, ...b.collections], deleted)),
   };
   const unread = mergeUnread(a.unread, b.unread, lists, deleted);
   return {

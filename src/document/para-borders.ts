@@ -5,6 +5,7 @@
 // at the sides (Word's spacing), and the space above and below is taken from the page.
 
 import type { BorderLine, ParaBorders, ParaStyle } from '../model';
+import type { TextLayout } from '../text/layout';
 
 /** Room between a border and the text it is round (Word's defaults): above and below, and at the sides. */
 export const BORDER_SPACE = { y: 1, x: 4 };
@@ -159,6 +160,28 @@ export function drawParaShading(ctx: CanvasRenderingContext2D, frames: ParaFrame
     if (f.page !== page || !f.shade) continue;
     ctx.fillStyle = f.shade;
     ctx.fillRect(f.x1, f.y1, f.x2 - f.x1, f.y2 - f.y1);
+  }
+}
+
+/**
+ * Draw the shading of the paragraphs of a table cell, text box, note, header or footer, under its
+ * text: from each one's start indent to its end one, paragraphs one after another in the same color
+ * as one piece.
+ */
+export function drawBoxShading(ctx: CanvasRenderingContext2D, lay: Pick<TextLayout, 'lines'>, dx: number, dy: number): void {
+  const blocks: { color: string; para: number; x1: number; x2: number; y1: number; y2: number }[] = [];
+  let cur: (typeof blocks)[number] | null = null;
+  for (const l of lay.lines) {
+    const s = l.shade;
+    if (!s) { cur = null; continue; }
+    const y1 = l.y - (l.above ?? l.ascent), y2 = l.y + (l.below ?? l.descent);
+    if (cur && cur.color === s.color && l.para - cur.para <= 1) {
+      cur.para = l.para; cur.x1 = Math.min(cur.x1, s.x1); cur.x2 = Math.max(cur.x2, s.x2); cur.y2 = y2;
+    } else blocks.push(cur = { color: s.color, para: l.para, x1: s.x1, x2: s.x2, y1, y2 });
+  }
+  for (const b of blocks) {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(dx + b.x1, dy + b.y1, b.x2 - b.x1, b.y2 - b.y1);
   }
 }
 

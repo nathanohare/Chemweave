@@ -5,7 +5,7 @@ import { keyOf } from './refs';
 import type { Sheet } from './workbook';
 import { dateKind, formatValue } from './numfmt';
 import { readTyped } from './values';
-import { formatUnit } from './units';
+import { formatUnit, powerTyped } from './units';
 
 type Rows = Pick<Range, 'r1' | 'r2'>;
 
@@ -40,11 +40,11 @@ const UNIT_CELLS = 1000;
 function inUnit(s: Sheet, row: number, col: number, typed: unknown, text: string): number | string {
   const unit = formatUnit(s.styleAt(row, col)?.numFmt ?? '');
   // (a minus sign, −, before a number is read as a hyphen is: this column holds numbers)
-  const as = text.replace(/^\s*−/, '-');
+  const as = text.replace(/^\s*−/, '-').replace(/^(\s*[+-]?[\d.,]+e)−(?=\d)/i, '$1-');
   if (as !== text) typed = readTyped(as).value;
   // (a unit only this column's format knows, "0 kg", typed the same way)
-  const same = unit ? /^\s*([+-]?[\d.,]+)\s*(\S.*)$/.exec(as) : null;
-  const { input } = same && same[2].trim() === unit ? { input: same[1] } : s.unitEntryAt(row, col, as);
+  const same = unit ? /^\s*([+-]?[\d.,]+(?:e([+-]?\d+))?)(\s*)(\S.*)$/i.exec(as) : null;
+  const { input } = same && same[4].trim() === unit && powerTyped(same[2], !same[3]) !== null ? { input: same[1] } : s.unitEntryAt(row, col, as);
   if (input.startsWith("'")) return text;
   const v = readTyped(input).value;
   return typeof v === 'number' ? v : typeof typed === 'number' ? typed : text;
