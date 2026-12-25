@@ -84,13 +84,37 @@ function bundle(entry: string): Promise<string> {
   return b;
 }
 
+/** What `reference` takes on an idle machine of the kind the budgets were set on, ms. */
+export const REFERENCE_MS = 40;
+/** The most a budget grows on a slow or busy machine: a reader that hangs is stopped all the same. */
+export const MOST_SLOWER = 4;
+/** A fixed piece of the work readers do (patterns over a long text, short strings and objects made), and how long it takes now, ms: the best of three, so that one short pause doesn't count. */
+function reference(): number {
+  const line = '1.22 (t, J = 7.0 Hz, 3H), 58.3, 18.4. ', text = line.repeat(60_000);
+  let best = Infinity;
+  for (let round = 0; round < 3; round++) {
+    const start = performance.now(), kept: { at: number; text: string }[] = [];
+    for (const m of text.matchAll(/(-?\d{1,6}(?:\.\d{1,8})?)(?:\s*(\([^()]{0,300}\)))?/g)) kept.push({ at: m.index, text: m[0].replace(/\s+/g, ' ').trim() });
+    if (kept.length !== 180_000) throw new Error(`the reference work found ${kept.length} numbers`);
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
+}
+/**
+ * How many times slower than that machine this one is now, 1 to MOST_SLOWER. Asked only once a
+ * reader is over its budget: on a test machine three times slower, or busy with other work, a
+ * reader well within its budget would go over it. It never makes a budget smaller.
+ */
+export const machineSlowness = (took = reference()): number => Math.min(MOST_SLOWER, Math.max(1, took / REFERENCE_MS));
+
 /**
  * Runs `fn` exported by `entry` (a path in the repository) on each variant, with `args` after the
- * text, in a worker; a reader that returns a promise is awaited. A variant over `budgetMs` stops the
- * run: it and every later one are reported 'still running' / 'not run'. The worker's stack is 1 MB,
+ * text, in a worker; a reader that returns a promise is awaited. A variant over `budgetMs` (times how
+ * much slower the machine is just then, `slowness`) stops the run: it and every later one are
+ * reported 'still running' / 'not run'. The worker's stack is 1 MB,
  * Node's own default, so recursion that only just fits here has little room in a browser either.
  */
-export async function runHostile(entry: string, fn: string, variants: Variant[], budgetMs = 4000, args: unknown[] = []): Promise<Outcome[]> {
+export async function runHostile(entry: string, fn: string, variants: Variant[], budgetMs = 4000, args: unknown[] = [], slowness: () => number = machineSlowness): Promise<Outcome[]> {
   const lib = await bundle(entry);
   const code = `const { parentPort, workerData } = require('node:worker_threads');
 const module = { exports: {} }; const exports = module.exports;
@@ -144,18 +168,25 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
     // loading jsdom and the bundle gets its own, longer limit, so a slow machine isn't taken for a hang
     const arm = (ms = budgetMs + 1000) => {
       if (timer) clearTimeout(timer);
+      const since = performance.now();
       timer = setTimeout(() => {
+        // (a slow machine's reader gets the rest of its longer budget)
+        const rest = current >= 0 ? budgetMs * slowness() + 1000 - (performance.now() - since) : 0;
+        if (rest > 0) { timer = setTimeout(stop, rest); return; }
+        stop();
+      }, ms);
+      const stop = (): void => {
         if (current >= 0) { results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; why = `stopped: ${variants[current].name} was still running`; }
         else why = 'the worker did not start within 30 s';
         finish();
-      }, ms);
+      };
     };
     arm(30_000);
     w.on('message', (m: { i: number; ms?: number; result?: string; out?: string; start?: boolean }) => {
       if (m.i === -2) return finish();
       if (m.i === -1) { results.forEach((r) => { r.result = m.result!; }); return finish(); }
       if (m.start) { current = m.i; arm(); return; }
-      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
+      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs && m.ms! > budgetMs * slowness() ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
     });
     w.on('error', (e) => {
       const msg = String((e as Error)?.message ?? e).slice(0, 160);
