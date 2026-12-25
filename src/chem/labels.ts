@@ -5402,13 +5402,19 @@ function solventMolecule(label: string): boolean {
   });
 }
 
+/** Whether every atom of an alkali metal's salt but the metal has all its bonds: LiOCH2 and LiSiMe2 are parts of something. */
+function saltFull(g: MiniGraph, metal: number): boolean {
+  const lack = (a: MiniGraph['atoms'][number], i: number) => (lowestValence(a.z, a.charge) ?? 0) - g.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0) - (a.hCount ?? 0);
+  return g.atoms.every((a, i) => a.z === metal || a.dummy || a.aromatic || isMetal(a.z) || (a.hCount === undefined && (a.charge >= 0 || a.z === 6 || a.z === 8)) || lack(a, i) <= 0);
+}
+
 /**
  * An alkali metal's ion or salt with whole molecules on it, Na(H2O)6+, [Li(THF)4]+, LiCl(THF)3, LiN(SiMe3)2(THF) or Li(THF)3Cl: the ion or salt
  * as it reads by itself, and each molecule by itself on the metal, as on magnesium. `charge`: the + set beside the label. Null, not read, for an
- * ion with no + (Na(H2O)6), one on a structure, or more than twelve of a molecule. Undefined for any other label.
+ * ion with no + (Na(H2O)6), one on a structure, or more than twelve of a molecule (three of a crown ether). Undefined for any other label.
  */
 function solvatedAlkali(label: string, ext: number, charge: number): MiniGraph | null | undefined {
-  const m = label.length > 120 ? null : /^\[?(Li|Na|K|Rb|Cs)(?=[A-Z(])([^+[\]]*\))(\d{0,3})((?:F|Cl|Br|I|BF4|PF6|SbF6|ClO4|OTf|BPh4)?)\]?(\+?)$/.exec(label);
+  const m = label.length > 120 ? null : /^\[?(Li|Na|K|Rb|Cs|Fr)(?=[A-Z(])([^+[\]]*\))(\d{0,3})((?:F|Cl|Br|I|BF4|PF6|SbF6|ClO4|OTf|BPh4)?)\]?(\+?)$/.exec(label);
   if (!m || label.startsWith('[') !== label.includes(']')) return undefined;
   const parts = ligandTexts(m[2] + m[3]);
   let from = parts.length;
@@ -5416,8 +5422,13 @@ function solvatedAlkali(label: string, ext: number, charge: number): MiniGraph |
   // (an ion with something else in brackets, K(NO3)2+ or Li(O2)+: not read)
   if (from === parts.length) return m[5] && !m[4] && parts.every((x) => x.startsWith('(')) ? null : undefined;
   const anion = parts.slice(0, from).join('') + m[4], plus = !!m[5] || charge === 1;
-  if ((from && m[4]) || ext || !!anion === plus || (charge && (m[5] || charge !== 1)) || parts.slice(from).some((x) => Number(/\d*$/.exec(x)![0] || 1) > 12)) return null;
-  const salt = anion ? buildLabel(m[1] + anion, 0) : null, on = buildLabel(metalFormula(`Mg${parts.slice(from).join('')}`), 0).g;
+  if ((from && m[4]) || ext || !!anion === plus || (charge && (m[5] || charge !== 1)) || parts.slice(from).some((x) => Number(/\d*$/.exec(x)![0] || 1) > (x.includes('crown') ? 3 : 12))) return null;
+  // (a nitrate as its ion: as a formula its nitrogen has a bond too many)
+  const nitrate = anion === 'NO3' && parseSmiles(`[${m[1]}+].[O-][N+](=O)[O-]`);
+  const salt = nitrate ? { g: nitrate, over: [], doubt: undefined } : anion ? buildLabel(m[1] + anion, 0) : null, on = buildLabel(metalFormula(`Mg${parts.slice(from).join('')}`), 0).g;
+  // (another metal's salt has them on that metal, KPtCl3(NH3) or NaCo(CO)3(PPh3): read as the complex)
+  if (salt?.g?.atoms.some((a) => a.z !== elementNumber(m[1]) && isMetal(a.z) && ![13, 31, 32, 49, 50, 51, 82, 83].includes(a.z))) return undefined;
+  if (anion === 'C' || salt?.doubt || (salt?.g && !saltFull(salt.g, elementNumber(m[1])!))) return null;
   const base = salt ? salt.g : { atoms: [{ z: elementNumber(m[1])!, charge: m[5] ? 1 : 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
   const metal = base?.atoms.findIndex((a) => a.z === elementNumber(m[1])) ?? -1;
   if (!base || salt?.over.length || metal < 0 || on?.atoms[0].z !== 12) return null;
@@ -5433,14 +5444,16 @@ function solvatedAlkali(label: string, ext: number, charge: number): MiniGraph |
  */
 function diazoAnion(label: string, ext: number, charge: number): MiniGraph | null | undefined {
   if (!label.includes('N2') || label.length > 60) return undefined;
-  const first = /^(Li|Na|K|Rb|Cs)(?=C(?:[HD]\d?)?(?:N2|\(=?N2\)|=N2))(.+)$/.exec(label), last = first ? null : /^(.*C)(\((?:Li|Na|K|Rb|Cs)\)(?:N2|\(=?N2\))|(?:N2|\(=?N2\))(?:Li|Na|K|Rb|Cs))$/.exec(label);
-  const metal = first?.[1] ?? (last ? /Li|Na|K|Rb|Cs/.exec(last[2])![0] : null), typed = metal || charge ? null : /^(.*C.*?)[-−]$/.exec(label);
+  const first = /^(Li|Na|K|Rb|Cs|Fr)(?=C(?:[HD]\d?)?(?:N2|\(=?N2\)|=N2))(.+)$/.exec(label), last = first ? null : /^(.*C)(\((?:Li|Na|K|Rb|Cs|Fr)\)(?:N2|\(=?N2\))|(?:N2|\(=?N2\))(?:Li|Na|K|Rb|Cs|Fr))$/.exec(label);
+  const metal = first?.[1] ?? (last ? /Li|Na|K|Rb|Cs|Fr/.exec(last[2])![0] : null), typed = metal || charge ? null : /^(.*C.*?)[-−]$/.exec(label);
   if (metal && charge) return null;
   if (charge && charge !== -1) return undefined;
   // (nor on another metal, AgC(N2)CO2Et or MgBrCHN2: not read, rather than as a hydrazine)
   if (!NICKNAMES[label] && !/^(?:Ac|Pr)/.test(label) && /^\[?[A-Z][a-z]?(?:Cl|Br|I)?C(?:HN2$|\(=?N2\))/.test(label) && isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)![1]) ?? 0) && !metal) return null;
-  const text = first?.[2] ?? (last ? last[1] + last[2].replace(/\((?:Li|Na|K|Rb|Cs)\)|(?:Li|Na|K|Rb|Cs)$/, '') : typed?.[1] ?? (charge ? label : undefined));
+  const text = first?.[2] ?? (last ? last[1] + last[2].replace(/\((?:Li|Na|K|Rb|Cs|Fr)\)|(?:Li|Na|K|Rb|Cs|Fr)$/, '') : typed?.[1] ?? (charge ? label : undefined));
   if (metal && ext) return null;
+  // (the C of an ester written before its carbon, EtO2CN2−, is the C=O's: no diazo carbon there)
+  if (text && /(?:^|[^SP])O2CN2$/.test(text)) return null;
   if (!text || /[+\-−]$/.test(text) || (!metal && /(?:O\d?|S)$/.test(text) && !/(?:TMS|TBS|TES|TIPS|TBDMS|TBDPS)$/.test(text)) || /^NCN2$/.test(text) || (!/^(?:Ac|Pr)(?=[A-Z(])/.test(text) && /^[A-Z][a-z]?/.test(text) && isMetal(elementNumber(/^[A-Z][a-z]?/.exec(text)![0]) ?? 0))) return undefined;
   // (a phosphonate's PO, (MeO)2POCN2−, has its double bond as in a phosphoryl; the group's =N2 as N2)
   const own = text.replace('(=N2)', '(N2)').replace(/=?N2$/, 'N2').replace(/C(D?)N2$/, 'C$1(N2)').replace(/^(\((?:MeO|EtO|PhO|iPrO|BnO)\)2P)O(?=C)/, '$1(O)');

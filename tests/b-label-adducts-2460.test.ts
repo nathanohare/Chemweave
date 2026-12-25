@@ -4,6 +4,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { labelTip } from '../src/chem/label-tip';
+import { atomLabelGraph } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { molfileToSave, readMolfile } from '../src/io/chem-formats';
@@ -77,6 +78,22 @@ describe('an alkali metal with whole molecules on it', () => {
     expect([engine(d), warned(d)]).toEqual([canonical('O.O.O.O.O.O.[Na+]'), '']);
   });
 
+  it('another metal beside it keeps its own ligands', () => {
+    // no source needed: the ligands of a platinate, a cobaltate, an aurate and a tungstate are on that metal (two electrons each), none on the alkali metal
+    for (const label of ['KPtCl3(NH3)', 'KPtCl3(PPh3)', 'KPtCl3(DMSO)', 'NaCo(CO)3(PPh3)', 'NaAuCl2(py)', 'NaW(CO)5(NH3)']) {
+      const { doc } = drawn(label), g = atomLabelGraph({ label }, 0)!, metal = (i: number) => [11, 19].includes(g.atoms[i].z);
+      expect(g.bonds.some((b) => metal(b.a) || metal(b.b)), label).toBe(false);
+      expect(atomWarnings(doc, doc.atoms.values().next().value!), label).toEqual([]);
+    }
+  });
+
+  it('a salt with its solvent is the salt as it reads alone, and a part of one is marked', () => {
+    reads('LiSnMe3(THF)', '[Li+].C[Sn-](C)C.C1CCOC1'); // no source needed: the salt and its solvent, as typed
+    reads('LiNO3(H2O)3', '[Li+].[O-][N+](=O)[O-].O.O.O'); // no source needed: lithium nitrate trihydrate, as typed
+    reads('Fr(H2O)6+', '[Fr+].O.O.O.O.O.O'); // no source needed: as sodium's
+    for (const label of ['LiOCH2(THF)', 'LiCH2CH2(THF)', 'LiN(THF)', 'LiC(THF)', 'LiSiMe2(PMe3)']) expect(warned(drawn(label)), label).toContain('can\'t be read');
+  });
+
   it('one with no +, on a structure or with something that is no solvent is marked', () => {
     for (const [label, bonds] of [['Na(H2O)6', 0], ['Li(THF)3', 1], ['Na(H2O)6+', 1], ['Li(TMEDA)+', 1], ['K(NO3)2+', 0], ['Li(O2)+', 0], ['Na(H2O)62+', 0], ['Na(18-crown-6)99+', 0]] as const) expect(warned(drawn(label, bonds)), label).toContain('can\'t be read');
   });
@@ -92,7 +109,7 @@ describe('a diazo compound typed as its anion', () => {
   ])('%s', reads);
 
   it('one whose carbon still has its hydrogen is marked, not read as a hydrazine', () => {
-    for (const label of ['EtO2CCHN2-', 'PhCHN2-', 'LiCH2N2', 'KCN2', 'AgC(N2)CO2Et', 'CH2CN2-']) { expect(warned(drawn(label)), label).toContain('can\'t be read'); if (label !== 'CH2CN2-') expect(labelTip(label, []), label).toBe(null); }
+    for (const label of ['EtO2CCHN2-', 'PhCHN2-', 'LiCH2N2', 'KCN2', 'AgC(N2)CO2Et', 'EtO2CN2-', 'CH2CN2-']) { expect(warned(drawn(label)), label).toContain('can\'t be read'); if (label !== 'CH2CN2-') expect(labelTip(label, []), label).toBe(null); }
   });
 
   it('the − set beside the label is the diazo carbon\'s too', () => {
