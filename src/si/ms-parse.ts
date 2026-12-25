@@ -249,7 +249,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     const v = m.groups!.v.replace(/\s+/g, '');
     // ("3a, 85% yield by NMR, 98% purity": the purity is no yield)
     const purity = /^\s?(?:(?:HPLC|GC|NMR|chemical|isomeric)\s)?(?:pur(?:e|ity)|conv(?:erted|ersion))(?![A-Za-z])/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 40));
-    if (!('yield' in found) && labelish && !purity) { found.yield = v; found.yield_assumed = true; }
+    // (or named before it, "94% ee. Purity 98% by GC")
+    const named = /(?:^|[^A-Za-z])(?:(?:im)?purity|conversion)(?:\s?\([^()]{1,30}\)|\s(?:determined\s|measured\s)?by\s(?:(?:chiral|quantitative|analytical|reversed?[- ]phase)\s)?(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:[HBCFNP]|S[ein]|Pt)(?:\s?\{[1¹]H\})?\s)?[\w/-]{1,10}(?:\s?\([^()]{1,30}\))?|\sof\s\d{1,3}[a-z]?(?=\s?[=:]))?\s?(?:(?:of|was|is|[=:])\s?)?(?:[<>≥≤~≈]\s?)?$/i.test(t.slice(Math.max(0, m.index - 100), m.index));
+    if (!('yield' in found) && labelish && !purity && !named) { found.yield = v; found.yield_assumed = true; }
     else ((found.other_percent ??= []) as string[]).push(v);
     spans.push([m.index, m.index + m[0].length]);
   }

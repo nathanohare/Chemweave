@@ -33,6 +33,8 @@ import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, 
 export const KEEP_DAYS = 14;
 /** How often a save starts again because someone else's got in between. */
 const TRIES = 5;
+/** How long a file beside the project that is no second version of it is left unread (it may be written anew). */
+const COPY_AGAIN_MS = 60_000;
 
 /** The shared folder. Reading gives null for what is not there (yet), and throws for what can't be read now. */
 export interface Store {
@@ -68,7 +70,7 @@ export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<st
 export interface Me { by: string; computer: string; device: string }
 
 /** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. `names`: two files' names differ only in capitals, and this computer has room for one of them. `older`: the project file was saved from an older copy; what had been saved after that copy was opened was kept. The rest: that source was left as it is. */
-export type Problem = { what: 'later' | 'names' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string };
+export type Problem = { what: 'later' | 'names' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string; /** Whether it was found while the copies beside the project file were read (they are read only by a save). */ ofCopy?: boolean };
 export interface Got {
   /** Whether the working copy was changed. */
   isChanged: boolean;
@@ -78,7 +80,7 @@ export interface Got {
   missing: string[];
   problems: Problem[];
 }
-export interface Saved extends Got { saved: boolean }
+export interface Saved extends Got { saved: boolean; /** Whether the copies beside the project file were read this time (only a save reads them). */ sawCopies: boolean }
 
 /** One thing a person does in a review: decide a conflict, take back what an entry changed (`keys`: only these registers of it), or say something about a change. */
 export type ReviewStep = { decide: string; choice: 'accept' | 'reject'; note?: string } | { undo: string; keys?: readonly string[]; note?: Entry['note'] } | { note: NonNullable<Entry['note']> };
@@ -130,6 +132,12 @@ export function isConflictCopy(rest: string, whos: Iterable<string>): boolean {
 const isSameFiles = (a: Files, b: Files): boolean => a.size === b.size && [...a].every(([p, x]) => { const y = b.get(p); return !!y && (x === y || (x.length === y.length && hashOf(x) === hashOf(y))); });
 /** (Whatever else goes wrong with what someone else wrote: it can't be used, and that never stops this person's own work.) */
 const whyNot = (e: unknown): Problem['what'] => (e instanceof LostError ? 'lost' : e instanceof SameEntryError ? 'same-entry' : e instanceof OtherHistoryError ? 'other' : e instanceof HistoryError && e.why === 'newer' ? 'newer' : 'damaged');
+/** A mark on an error from `Store.readCopy`: the file is no project file, so reading it again gives the same error. */
+const NOT_A_PROJECT = 'siNotAProject';
+/** Mark an error from `readCopy` as one that reading the file again would give again (see `isNotAProject`). */
+export const notAProject = (e: unknown): Error => Object.assign(e instanceof Error ? e : new Error(String(e)), { [NOT_A_PROJECT]: true });
+/** Whether `readCopy` said that the file is no project file at all. */
+export const isNotAProject = (e: unknown): boolean => typeof e === 'object' && e !== null && (e as Record<string, unknown>)[NOT_A_PROJECT] === true;
 const problemOf = (e: unknown, where: string): Problem => ({ what: whyNot(e), where, detail: e instanceof Error ? e.message : String(e) });
 /** Whether two are one project, by the compounds and sections in them: at least half of the ones in the smaller (one without any is never the same as one with some). */
 function isSameProject(a: Items, b: Items): boolean {
@@ -309,11 +317,11 @@ export class Session {
       const copies = await this.takeCopies();
       if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
-      if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return { ...got, saved: false };
+      if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return { ...got, saved: false, sawCopies: true };
       // (nothing new for it: not read nor written, so the folder has nothing to send, nor to make a second version of)
       if (this.made && !copies.names.length && this.made.stamp === this.stamp && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
         await this.tidy(this.whole(this.history, null)).catch(() => {});
-        return { ...got, saved: true };
+        return { ...got, saved: true, sawCopies: true };
       }
       const at = await this.store.project().catch(() => null);
       if ((at?.stamp ?? null) !== this.stamp) continue;
@@ -329,9 +337,9 @@ export class Session {
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
-      return { ...got, saved: true };
+      return { ...got, saved: true, sawCopies: true };
     }
-    return { ...got, saved: false };
+    return { ...got, saved: false, sawCopies: true };
   }
 
   /** What the project file is to hold: everyone's changes and the history. `there`: what it holds now. */
@@ -373,7 +381,8 @@ export class Session {
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);
       if (isChanged && isOpen) {
         const isIn = await this.copy.apply(files, old, await this.copy.backUp(old));
-        if (isIn !== true) { back(); return { isChanged: false, brought: [], missing: [], problems: [isIn ? { what: 'names', where: '', detail: isIn.clash } : { what: 'later', where: '' }] }; }
+        // (what was found before this is still so: it is said with the one that stopped it, not in its place)
+        if (isIn !== true) { back(); return { isChanged: false, brought: [], missing: [], problems: [...problems, isIn ? { what: 'names', where: '', detail: isIn.clash } : { what: 'later', where: '' }] }; }
       }
       this.files = files;
       if (isOpen) await this.remember();
@@ -605,21 +614,28 @@ export class Session {
       if (!/^(-| \()/.test(name)) continue;
       const whos = [this.who, ...this.state.entries.map((e) => e.who)], isKnown = isConflictCopy(name, whos);
       // (one that a person named: read once, for whether the computer it may be named by is in it)
-      if (!isKnown && this.notCopies.has(name)) continue;
-      const files = await this.store.readCopy(name).catch(() => null);
+      const not = this.notCopies.get(name);
+      if (!isKnown && not !== undefined && this.now().getTime() < not) continue;
+      // (a file that is no project file at all is not read again for a while, as one whose history rules it out)
+      const files = await this.store.readCopy(name).catch((e: unknown) => { if (!isKnown && isNotAProject(e)) this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); return null; });
       if (!files) { if (isKnown) problems.push({ what: 'later', where: name }); continue; }
       let its: ReturnType<typeof openHistory>;
-      try { its = openHistory(lowered(files)); } catch { if (isKnown) problems.push({ what: 'damaged', where: name }); continue; }
+      // (one that can't be read, or that is of another project: not read again for a while, since every save
+      // would otherwise read every file a person named like the project, which is slow on a network folder)
+      try { its = openHistory(lowered(files)); } catch (e) { if (isKnown) problems.push(problemOf(e, name)); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (another project, or one without a history: said, and left alone)
-      if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); continue; }
+      if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (the computer that made it may have changed nothing before that is known here: then it says so itself)
-      if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.add(name); continue; }
+      if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.set(name, Infinity); continue; }
       if (this.merge(its.history, its.blobs, name, problems)) names.push(name);
     } });
-    return { got, names: got.problems.some((p) => p.where === '') ? [] : names };
+    // (a clash in the working copy while the copies were being read belongs to them: it is said again only when they are read again)
+    const problems = got.problems.map((p): Problem => (p.what === 'names' && !p.where ? { ...p, ofCopy: true } : p));
+    return { got: { ...got, problems }, names: problems.some((p) => p.where === '') ? [] : names };
   }
 
-  private notCopies = new Set<string>();
+  /** Copies read and of no use, by when they may be read again (Infinity: their own history says they never are). */
+  private notCopies = new Map<string, number>();
 
   private isDone(id: string): boolean { return this.now().getTime() - Date.parse(this.done.get(id) ?? '') > KEEP_DAYS * 86400e3; }
 

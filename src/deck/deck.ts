@@ -221,6 +221,9 @@ export interface Master {
   /** What else a PowerPoint file's Notes Master and Handout Master hold (a logo, a line), kept as it is and saved back. */
   notesMasterShapes?: KeptXmlPart[];
   handoutMasterShapes?: KeptXmlPart[];
+  /** Their own themes, which the colors of those are from. */
+  notesTheme?: KeptXmlPart;
+  handoutTheme?: KeptXmlPart;
   /** Size and colour of the slide numbers and footer. */
   footerSize: number;
   footerColor: string;
@@ -248,6 +251,8 @@ export interface Master {
   itemsUnlocked?: boolean;
   /** The rest of each kind of placeholder's look on the master (italic, paragraph spacing, bullets; see masterFmt). */
   phFmt?: Partial<Record<Placeholder, Pick<PlaceholderFmt, 'bold' | 'italic' | 'lineSpacing' | 'spaceBefore' | 'spaceAfter' | 'bullet'>>>;
+  /** How large PowerPoint's levels 2 to 9 of the body text are beside the first (0.8: 80%), as an opened file's master has them, for lines typed there later. */
+  bodyScale?: number[];
   /** Where the master's own title and text boxes are (Slide Master view); layouts whose boxes are there follow them. Title and Content's when not set. */
   phBoxes?: PlaceholderBox[];
   /** What is drawn on the master itself (Slide Master view): on every slide, behind its layout's things. */
