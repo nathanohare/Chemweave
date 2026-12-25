@@ -5012,9 +5012,11 @@ function bracketedNC(before: Token[], more: boolean): 'NC' | 'CN' | null {
     if (t.kind === 'other' && t.text === ')') {
       let depth = 1, from = k - 1;
       for (; from >= 0; from--) { const x = before[from]; if (x.kind !== 'other') continue; if (x.text === ')') depth++; else if (x.text === '(' && !--depth) break; }
+      // (brackets that don't pair up: not read)
+      if (from < 0 || from + 1 === k) return null;
       const first = before[from + 1];
       // (a C=O or C=N, written (O) or (=NMe))
-      if (from < 0 || first.text === '=' || (from + 2 === k && first.kind === 'el' && ['O', 'S', 'Se'].includes(first.text))) open = true;
+      if (first.text === '=' || (from + 2 === k && first.kind === 'el' && ['O', 'S', 'Se'].includes(first.text))) open = true;
       // (its last atom too: not the O of (CH2O)(NC) or the CO2 of (CO2)(NC))
       let end = k - 1;
       for (let inside = 0; end > from && (inside || h(before[end]) || before[end].text === ')'); end--) {
@@ -5043,10 +5045,25 @@ function bracketedNC(before: Token[], more: boolean): 'NC' | 'CN' | null {
   if (at.text !== 'C' && at.text !== 'Si') return more ? 'CN' : null;
   // (C2H5 and C3F7, whole, and a link C2H4)
   if (at.count > 1) return on === 2 * at.count + 1 ? (more ? 'CN' : 'NC') : on === 2 * at.count ? 'NC' : null;
-  const last = before[before.length - 1], lead = before[k - 1], first = h(lead) && (k < 2 || before[k - 2].text === '(') ? h(lead) : 0;
+  const last = before[before.length - 1], lead = before[k - 1];
+  // (what is written before the atom: the groups on it, Me3C or (Me)3C, or else a chain by one bond, two after a =)
+  let first = 0;
+  for (let j = k - 1; j >= 0 && before[j].text !== '('; j--) {
+    const t = before[j];
+    if (h(t)) first += h(t);
+    else if (t.kind === 'nick' || t.kind === 'generic') first += Math.max(1, t.count);
+    else if (t.kind === 'other' && t.text === ')') {
+      const end = j;
+      for (let depth = 1; j > 0 && depth;) { const x = before[--j]; if (x.kind === 'other') depth += x.text === ')' ? 1 : x.text === '(' ? -1 : 0; }
+      // (a link of a chain, the (CH2)2 of (CH2)2CH(NC), by one bond)
+      const inside = before.slice(j + 1, end), carbons = inside.reduce((n, x) => n + (x.kind === 'el' && x.text === 'C' ? Math.max(1, x.count) : 0), 0);
+      if (carbons && inside.every((x) => h(x) || (x.kind === 'el' && x.text === 'C')) && inside.reduce((n, x) => n + h(x), 0) === 2 * carbons) { first = 1; break; }
+      first += Math.max(1, t.count);
+    } else { first = lead.text === '=' ? 2 : 1; break; }
+  }
   // (a C=O or C=N of its own, and an aryl after the C, CH2Ph(NC))
   if (open || (lead?.text === '=' && ['O', 'S', 'N'].includes(before[k - 2]?.text)) || (last === group && on > Math.max(1, last.count) && !alkylOnly(last))) return null;
-  on += first || (k > 0 && lead.text !== '(' ? 1 : 0);
+  on += first;
   return on > 3 ? null : on === 3 && more ? 'CN' : 'NC';
 }
 
