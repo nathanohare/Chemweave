@@ -35,6 +35,50 @@ describe('an adduct in one label, saved', () => {
     expect(readMolfile(text)!.atoms.map((a) => a.sym)).toEqual([label]);
   });
 
+  // no source needed: the same rule, with the ion's own charge kept in the sum
+  it.each([
+    ['[Be(H2O)4]2+', '[OH2+][Be-2]([OH2+])([OH2+])[OH2+]'],
+    ['Al(H2O)63+', '[OH2+][Al-3]([OH2+])([OH2+])([OH2+])([OH2+])[OH2+]'],
+    ['[SnCl5(THF)]-', 'Cl[Sn-2](Cl)(Cl)(Cl)(Cl)[O+]1CCCC1'],
+    ['SnCl3(THF)2+', 'Cl[Sn-](Cl)(Cl)([O+]1CCCC1)[O+]1CCCC1'],
+    ['SnMe3(py)+', 'C[Sn](C)(C)[n+]1ccccc1'],
+    ['AlCl4(THF)-', 'Cl[Al-2](Cl)(Cl)(Cl)[O+]1CCCC1'],
+  ])('the ion %s is a file other programs read, and the label when opened again', (label, smiles) => {
+    const text = file(labelled(label));
+    expect(smilesOf(text)).toBe(same(smiles));
+    expect(readMolfile(text)!.atoms.map((a) => [a.sym, a.charge ?? 0])).toEqual([[label, 0]]);
+  });
+
+  it('keeps a charge set beside the label', () => {
+    // no source needed: the label and charge given
+    for (const [label, charge] of [['Be(H2O)4', 2], ['SnCl5(THF)', -1], ['SnCl3(THF)2', 1]] as const) {
+      const doc = labelled(label);
+      doc.edit('Charge', () => { [...doc.atoms.values()][0].charge = charge; });
+      const text = file(doc);
+      expect(smilesOf(text), label).not.toBeNull();
+      expect(readMolfile(text)!.atoms.map((a) => [a.sym, a.charge]), label).toEqual([[label, charge]]);
+    }
+  });
+
+  it('writes a carbene donor with no radical left on its carbon', () => {
+    // no source needed: the ligand's own atoms, its carbon with three bonds and a + charge
+    for (const label of ['AlCl3(IMes)', 'GaCl3(IPr)', 'BeCl2(IMes)2']) {
+      const text = file(labelled(label));
+      expect(text, label).not.toMatch(/M {2}RAD|RAD=/);
+      expect(smilesOf(text), label).not.toBeNull();
+      expect(readMolfile(text)!.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  });
+
+  it('writes an isocyanide adduct, M⁻–C≡N⁺', () => {
+    // no source needed: the ligand's own atoms, its C⁻'s charge given to the metal
+    for (const [label, smiles] of [['AlCl3(CNtBu)', 'Cl[Al-](Cl)(Cl)C#[N+]C(C)(C)C'], ['SnCl4(tBuNC)2', 'Cl[Sn-2](Cl)(Cl)(Cl)(C#[N+]C(C)(C)C)C#[N+]C(C)(C)C']]) {
+      const text = file(labelled(label));
+      expect(smilesOf(text), label).toBe(same(smiles));
+      expect(readMolfile(text)!.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  });
+
   it('keeps coordination bonds where the metal has room for them', () => {
     // no source needed: two bonds and two given pairs, four in all
     for (const label of ['ZnCl2(THF)2', 'SnCl2(THF)2', 'TiCl4(THF)2', 'MgBr2(OEt2)2']) {

@@ -2452,13 +2452,20 @@ const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 
 /** The most bonds, coordination bonds counted, RDKit reads on a neutral atom of each main-group metal a label's donors can take past it (its atomic_data.cpp valence lists): beryllium, aluminum, gallium, indium, tin and lead (not bismuth, whose BiCl3(THF)3 RDKit refuses either way: three charges or six bonds). */
 export const ADDUCT_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 50: 4, 82: 4 };
 
+/** The same for their cations, by charge, where RDKit has a highest number of bonds for one: it counts an ion as the element with as many electrons, Be²⁺ as helium. */
+const ADDUCT_MOST_CATION: Readonly<Record<number, Readonly<Record<number, number>>>> = { 4: { 2: 0 }, 13: { 3: 0 }, 50: { 1: 3 } };
+
+/** The most bonds RDKit reads on one of these metals with a charge: one more for each −, as many as it is given on most cations. */
+const adductMost = (z: number, charge: number): number => (charge > 0 ? ADDUCT_MOST_CATION[z]?.[charge] ?? Infinity : ADDUCT_MOST[z] - charge);
+
 /**
  * A file's adduct written in one label, AlCl3(OEt2), SnCl4(THF)2 or BeCl2(OEt2)2, whose metal has
  * its full number of bonds before its donors are counted: RDKit, and the programs built on it,
  * count a coordination bond toward the metal's valence and refuse the whole file. The donors' bonds
  * are written as ordinary ones instead, with the charges of an ate complex (Et2O⁺–Al⁻Cl3), as the
  * engine gets a donor drawn on aluminum: every reader takes these, and the label still comes back
- * by its superatom group. A metal with room (SnCl2(THF)2) keeps its coordination bonds, and so does
+ * by its superatom group. An ion's charge is kept in the sum: SnCl5(THF)− has Sn²⁻ and one O⁺, Be(H2O)4 2+ Be²⁻ and four.
+ * An isocyanide's bond, M–C⁻≡N⁺, is a plain one already: only its − goes to the metal. A metal with room (SnCl2(THF)2) keeps its coordination bonds, and so does
  * one with a coordination bond drawn on the page, from a THF label or atom: the file holds that as drawn, and
  * reopened it is the same drawing (no charge on either label).
  */
@@ -2466,23 +2473,30 @@ function labelAdductsAsAte(atoms: MAtom[], bonds: MBond[], drawnBonds: Iterable<
   // (the bonds of the page, from their two atoms: the rest are a label's own)
   const page = new Set<string>();
   for (const [a, b] of drawnBonds) page.add(`${a} ${b}`).add(`${b} ${a}`);
-  const at = new Map<number, { used: number; given: MBond[]; drawn: boolean }>();
+  const triple = new Set<number>();
+  for (const b of bonds) if (b.order === 3) for (const [c, n] of [[b.a, b.b], [b.b, b.a]]) if (atoms[c].sym === 'C' && atoms[c].charge === -1 && atoms[n].sym === 'N' && atoms[n].charge === 1) triple.add(c);
+  const at = new Map<number, { used: number; given: MBond[]; isocyanides: number[]; drawn: boolean }>();
   for (const b of bonds) for (const k of [b.a, b.b]) {
     if (ADDUCT_MOST[elementNumber(atoms[k].sym) ?? 0] === undefined) continue;
-    const n = at.get(k) ?? { used: 0, given: [], drawn: false };
+    const n = at.get(k) ?? { used: 0, given: [], isocyanides: [], drawn: false };
+    const other = b.a === k ? b.b : b.a;
+    if (b.order === 1 && triple.has(other) && !page.has(`${b.a} ${b.b}`)) n.isocyanides.push(other);
     if (b.order !== 9) n.used += b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order;
     else if (b.b === k && !page.has(`${b.a} ${b.b}`) && !b.endpts) n.given.push(b);
     else n.drawn = true;
     at.set(k, n);
   }
-  for (const [k, { used, given, drawn }] of at) {
-    const m = atoms[k], held = Math.max(used, m.val ?? 0), most = ADDUCT_MOST[elementNumber(m.sym)!]!;
-    if (!given.length || drawn || m.charge || held + given.length <= most) continue;
+  for (const [k, { used, given, isocyanides, drawn }] of at) {
+    const m = atoms[k], held = Math.max(used, m.val ?? 0);
+    if (!(given.length + isocyanides.length) || drawn || held + given.length <= adductMost(elementNumber(m.sym)!, m.charge)) continue;
     for (const b of given) {
       b.order = 1;
-      atoms[b.a] = { ...atoms[b.a], charge: atoms[b.a].charge + 1, ...(atoms[b.a].val !== undefined ? { val: atoms[b.a].val! + 1 } : {}) };
+      const d = atoms[b.a];
+      // (a carbene's pair is given: a C⁺ with three bonds, no carbene)
+      atoms[b.a] = { ...d, charge: d.charge + 1, rad: d.rad === 1 ? 0 : d.rad, ...(d.val !== undefined ? { val: d.val + 1 } : {}) };
     }
-    atoms[k] = { ...m, charge: -given.length, ...(m.val !== undefined ? { val: m.val + given.length } : {}) };
+    for (const c of isocyanides) atoms[c] = { ...atoms[c], charge: atoms[c].charge + 1 };
+    atoms[k] = { ...m, charge: m.charge - given.length - isocyanides.length, ...(m.val !== undefined ? { val: m.val + given.length } : {}) };
   }
 }
 

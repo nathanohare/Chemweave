@@ -1234,33 +1234,36 @@ function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<ty
 /**
  * A group's adduct written with the charges of an ate complex (Et2O⁺–Al⁻Cl3, as AlCl3(OEt2) is
  * saved: labelAdductsAsAte) with its donors' coordination bonds instead, to compare with the label;
- * null when it has none. A main-group metal with a charge of −n in the group must have exactly n
- * donors there: neighbors with a + of their own, or carbon monoxide's carbon (C≡O⁺).
+ * null when it has none. A donor is a neighbor of a main-group metal with a + of its own, or the carbon of carbon
+ * monoxide (C≡O⁺) or an isocyanide (C≡N⁺, whose bond stays a plain one, as in the label); each gives its + back to the
+ * metal, so an ion's charge is what is left there.
  */
 function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { mol: FMol; near: FBond[] } | null {
   const inGroup = new Set(ids);
-  const metals = new Set(ids.filter((k) => (mol.atoms[k]?.charge ?? 0) < 0 && ADDUCT_MOST[elementNumber(mol.atoms[k].sym) ?? 0] !== undefined));
+  const metals = new Set(ids.filter((k) => ADDUCT_MOST[elementNumber(mol.atoms[k]?.sym ?? '') ?? 0] !== undefined));
   if (!metals.size) return null;
   // (only the atoms that are asked about, not the whole file's for each group)
   const atoms: FAtom[] = [], out = near.slice();
   for (const k of ids) atoms[k] = mol.atoms[k];
   for (const b of near) for (const k of [b.a, b.b]) atoms[k] = mol.atoms[k];
   const inside = near.map((b, i) => ({ b, i })).filter(({ b }) => inGroup.has(b.a) && inGroup.has(b.b));
-  const oxide = new Set(inside.flatMap(({ b }) => (b.order !== 3 ? [] : (mol.atoms[b.a]?.charge ?? 0) > 0 ? [b.b] : (mol.atoms[b.b]?.charge ?? 0) > 0 ? [b.a] : [])));
-  for (const m of metals) {
-    const given = inside.filter(({ b }) => {
-      if (b.order !== 1 || b.dative || (b.a !== m && b.b !== m)) return false;
-      const d = b.a === m ? b.b : b.a, q = mol.atoms[d]?.charge ?? 0;
-      return !metals.has(d) && (q > 0 || (!q && mol.atoms[d]?.sym === 'C' && oxide.has(d)));
-    });
-    if (given.length !== -mol.atoms[m].charge!) return null;
-    for (const { b, i } of given) {
-      const d = b.a === m ? b.b : b.a;
-      out[i] = { ...b, a: d, b: m, dative: true };
-      atoms[d] = { ...atoms[d], charge: (atoms[d].charge ?? 0) - 1 };
-    }
-    atoms[m] = { ...atoms[m], charge: 0 };
+  // (carbons with a triple bond to an atom with a +, and that atom)
+  const triple = new Map(inside.flatMap(({ b }): [number, string][] => (b.order !== 3 ? [] : mol.atoms[b.a]?.charge === 1 ? [[b.b, mol.atoms[b.a].sym]] : mol.atoms[b.b]?.charge === 1 ? [[b.a, mol.atoms[b.b].sym]] : [])));
+  let changed = false;
+  for (const { b, i } of inside) {
+    const m = metals.has(b.a) ? b.a : b.b, d = m === b.a ? b.b : b.a;
+    if (b.order !== 1 || b.dative || !metals.has(m) || metals.has(d)) continue;
+    const q = atoms[d]?.charge ?? 0, by = mol.atoms[d]?.sym === 'C' ? triple.get(d) : undefined;
+    // (one + each: a donor between two metals gives it to one of them)
+    if (q !== 1 && (q || !by)) continue;
+    if (by !== 'N') out[i] = { ...b, a: d, b: m, dative: true };
+    // (a carbene's carbon has its pair again)
+    const carbene = q === 1 && atoms[d].sym === 'C' && !atoms[d].rad;
+    atoms[d] = { ...atoms[d], charge: q - 1, ...(carbene ? { rad: 1 as const } : {}) };
+    atoms[m] = { ...atoms[m], charge: (atoms[m].charge ?? 0) + 1 };
+    changed = true;
   }
+  if (!changed) return null;
   return { mol: { ...mol, atoms }, near: out };
 }
 
