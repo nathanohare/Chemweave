@@ -8089,7 +8089,7 @@ export class Editor {
     // (all structures are taken at first, so a number under a held one folds into it and stays with it below)
     const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? { atoms: new Set([...doc.atoms.keys()].filter((id) => !this.lockHolds(id))), bonds: new Set([...doc.bonds.values()].filter((b) => !this.lockHolds(b.a1)).map((b) => b.id)), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinTied(doc, joinGroups(doc, units(doc, sel, m)));
     // numbers under the chosen structures come along, picked or not
@@ -8097,7 +8097,7 @@ export class Editor {
     const folded = withLabels(doc, [...chosen, ...others], doc.style.bondLength);
     const loose = new Set(others.flatMap((u) => u.captions));
     // (nothing picked: a structure hidden in the Selection Pane, a hidden ChemDraw object's or a hidden or locked
-    // figure's stays where it is, with its number, which folded into it above)
+    // figure's or one Lock Structures holds stays where it is, with its number, which folded into it above)
     const shown = none ? new Set(this.shownAtoms()) : null;
     const pickable = (id: number) => !!shown?.has(id) && !held.has(id) && !isHidden(doc.atoms.get(id)!);
     return folded.filter((u) => (!shown || u.atoms.every(pickable)) && (u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length));
@@ -9130,8 +9130,7 @@ export class Editor {
     // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
     const ids = this.sel.atoms.size ? this.sel.atoms : this.shownAtoms();
     // (an empty list would mean every atom, the hidden ones too)
-    if (!this.sel.atoms.size && this.structuresLocked) return LOCKED_WHY;
-    if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
+    if (!this.sel.atoms.size && ![...ids].length) return this.structuresLocked ? LOCKED_WHY : 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.doc.edit('Show/Hide Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.changed();
@@ -12117,7 +12116,7 @@ export class Editor {
     const points = new Set<number>();
     for (const a of doc.atoms.values()) {
       // (not a hidden or locked figure's, nor a hidden ChemDraw object's: not drawn, so no circles on it)
-      if (!a.variable || !a.multi || !atomPickable(doc, a.id)) continue;
+      if (!a.variable || !a.multi || !this.pickableAtom(a.id)) continue;
       const picked = this.sel.atoms.has(a.id) || (doc.adj.get(a.id) ?? []).some((bid) => this.sel.bonds.has(bid));
       if (tool || picked) points.add(a.id);
     }

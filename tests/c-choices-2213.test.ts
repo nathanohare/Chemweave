@@ -105,6 +105,26 @@ describe('Lock Structures', () => {
     doc.edit('metal', () => { const c = doc.addAtom(7.2, 0, 6, { multi: old }), m = doc.addAtom(7.2, 40, 26); doc.addBond(c.id, m.id); });
     expect(ed.hitTest({ x: 7.2, y: 40 })).toBeNull();
   });
+  it('Show/Hide Terminal Methyls with nothing selected writes them on the structures drawn since only', () => {
+    const doc = new Doc(), old = bond(doc, 0), ed = editor(doc);
+    ed.structuresLocked = true;
+    expect(ed.toggleChainEnds()).toMatch(/Lock Structures/);
+    const drawn = bond(doc, 200);
+    expect(ed.toggleChainEnds()).toMatch(/written out at 2 chain ends/);
+    expect(old.map((id) => doc.atoms.get(id)!.label)).toEqual([null, null]);
+    expect(drawn.every((id) => doc.atoms.get(id)!.label)).toBe(true);
+  });
+  it('Arrange in a Row leaves the compound label under a held structure where it is', () => {
+    const doc = new Doc(), old = bond(doc, 0), ed = editor(doc);
+    const label = doc.edit('label', () => doc.addCaption({ x: 7.2, y: 12, justify: 'center', runs: [{ text: '1' }] }).id);
+    ed.structuresLocked = true;
+    bond(doc, 200);
+    doc.edit('low', () => { const a = doc.addAtom(300, 60), b = doc.addAtom(314.4, 60); doc.addBond(a.id, b.id); });
+    expect(ed.gridCount()).toBe(2);
+    expect(ed.arrangeGrid({ kind: 'row', gap: 20 })).toBe(true);
+    expect(doc.captions.get(label)).toMatchObject({ x: 7.2, y: 12 });
+    expect(doc.atoms.get(old[0])).toMatchObject({ x: 0, y: 0 });
+  });
   it('picks only the new ones with Tab', () => {
     const doc = new Doc(), ed = (bond(doc, 0), editor(doc));
     ed.structuresLocked = true;
