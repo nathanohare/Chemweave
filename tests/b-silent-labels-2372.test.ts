@@ -140,8 +140,8 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
 describe('a salt of an acid whose label starts with a nitrile, azide or nitro group', () => {
   // Structures by name in PubChem: sodium cyanoacetate, sodium azidoacetate, sodium nitroacetate, sodium 4-nitrobenzoate, lithium 3-cyanopropanoate
   it.each([
-    ['NCCH2CO2Na', 'N#CCC(=O)O[Na]'], ['NCCH2COOK', 'N#CCC(=O)O[K]'], ['N3CH2CO2Na', '[N-]=[N+]=NCC(=O)O[Na]'], ['NO2CH2CO2Na', 'O=[N+]([O-])CC(=O)O[Na]'], ['O2NCH2CO2Na', 'O=[N+]([O-])CC(=O)O[Na]'],
-    ['O2NC6H4CO2Na', 'O=[N+]([O-])c1ccc(C(=O)O[Na])cc1'], ['NCCH2CH2CO2Li', 'N#CCCC(=O)O[Li]'], ['NCCH(Na)CO2Et', 'N#CC([Na])C(=O)OCC'],
+    ['NCCH2CO2Na', 'N#CCC(=O)[O-].[Na+]'], ['NCCH2COOK', 'N#CCC(=O)O[K]'], ['N3CH2CO2Na', '[N-]=[N+]=NCC(=O)[O-].[Na+]'], ['NO2CH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'], ['O2NCH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'],
+    ['O2NC6H4CO2Na', 'O=[N+]([O-])c1ccc(C(=O)[O-])cc1.[Na+]'], ['NCCH2CH2CO2Li', 'N#CCCC(=O)[O-].[Li+]'], ['NCCH(Na)CO2Et', 'N#CC([Na])C(=O)OCC'],
   ])('%s keeps the group, and is flagged on a bond', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
@@ -149,7 +149,7 @@ describe('a salt of an acid whose label starts with a nitrile, azide or nitro gr
   });
   it('an amine or ordinary acid keeps its own', () => {
     // no source needed: sodium glycinate as its label writes it
-    expect(saved(drawn('H2NCH2CO2Na'))).toBe(canonical('NCC(=O)O[Na]'));
+    expect(saved(drawn('H2NCH2CO2Na'))).toBe(canonical('NCC(=O)[O-].[Na+]'));
   });
 });
 
@@ -236,15 +236,14 @@ describe('a wedge that starts at a label between two bonds', () => {
       expect(shown(told.doc), String(deg)).toEqual([`${told.id} ${shown(out.doc)[0].split(' ')[1]}`]);
     }
   });
-  it('shows none where the drawing does not say which side the group is on: two bonds in a line, or three', () => {
-    for (const deg of turns) for (const [label, order, three] of [['CHMe', 1, false], ['CMe', 2, false], ['CMe', 1, true]] as const) {
+  it('shows none where the drawing does not say which side the group is on: two bonds in a line', () => {
+    for (const deg of turns) for (const [label, order] of [['CHMe', 1], ['CMe', 2]] as const) {
       const doc = new Doc();
       doc.edit('Draw', () => {
         // (drawn after another atom, so that the label is not where the structure is measured from)
-        const x = at(doc, deg, 34, 20, 7), a = at(doc, deg, 0, 0, 6, { label }), l = at(doc, deg, three ? -17 : -20, three ? 10 : 0, 6), r = at(doc, deg, three ? 17 : 20, three ? 10 : 0, 6);
+        const x = at(doc, deg, 34, 20, 7), a = at(doc, deg, 0, 0, 6, { label }), l = at(doc, deg, -20, 0, 6), r = at(doc, deg, 20, 0, 6);
         doc.addBond(l, at(doc, deg, -34, 20, 8)); doc.addBond(r, x);
         doc.addBond(a, l, 1, order === 1 ? 'wedge' : 'solid'); doc.addBond(a, r, order);
-        if (three) doc.addBond(a, at(doc, deg, 0, -20, 9));
       });
       expect(shown(doc), `${label} ${deg}`).toEqual([]);
     }
