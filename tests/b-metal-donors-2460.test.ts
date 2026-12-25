@@ -47,6 +47,8 @@ describe('a small molecule in brackets on a metal', () => {
     ['PhNH2', 'Nc1ccccc1'], ['Me2NH', 'CNC'], ['tBuNH2', 'CC(C)(C)N'],
     ['Me2CO', 'CC(C)=O'], ['OCMe2', 'CC(C)=O'], ['acetone', 'CC(C)=O'], ['CH3COCH3', 'CC(C)=O'], ['MeCOEt', 'CCC(C)=O'], ['Ph2CO', 'O=C(c1ccccc1)c1ccccc1'],
     ['EtOAc', 'CCOC(C)=O'], ['AcOEt', 'CCOC(C)=O'], ['MeCO2Et', 'CCOC(C)=O'], ['PhCO2Me', 'COC(=O)c1ccccc1'], ['AcOH', 'CC(=O)O'], ['MeCO2H', 'CC(=O)O'],
+    // (the same list in PubChem, with dimethyl sulfoxide, methyl phenyl sulfoxide, triethylamine, N,N-dimethylacetamide, N-methylacetamide and N,N-dimethylformamide)
+    ['(CH3)2SO', 'CS(C)=O'], ['PhSOMe', 'CS(=O)c1ccccc1'], ['(C2H5)3N', 'CCN(CC)CC'], ['AcNMe2', 'CC(=O)N(C)C'], ['MeCONHMe', 'CNC(C)=O'], ['Me2NCHO', 'CN(C)C=O'],
     ['PhCHO', 'O=Cc1ccccc1'], ['AcCl', 'CC(=O)Cl'], ['PhCOCl', 'O=C(Cl)c1ccccc1'], ['MeNO2', 'C[N+](=O)[O-]'], ['CH3NO2', 'C[N+](=O)[O-]'], ['MeOMe', 'COC'], ['PhOMe', 'COc1ccccc1'],
     ['Ph2POH', 'OP(c1ccccc1)c1ccccc1'], ['PPh2OH', 'OP(c1ccccc1)c1ccccc1'], ['pyridine', 'c1ccncc1'],
   ])('PdCl2(%s)2 and its zinc and aluminum complexes hold it whole', (name, smiles) => {
@@ -95,14 +97,14 @@ function reads(label: string, smiles: string): void { const d = drawn(label); ex
 describe('the ligands of a metal written one after another, without brackets', () => {
   // no source needed: each ligand by its own formula, on the metal by its first atom (the dative bonds of PPh3 are left out of the engine's text)
   it.each([
-    ['AlEt2OH', 'CC[Al](O)CC'], ['AlEt2OAc', 'CC[Al](CC)OC(C)=O'], ['AuSiPr', '[Au]SC(C)C'],
+    ['AlEt2OH', 'CC[Al](O)CC'], ['AlEt2OAc', 'CC[Al](CC)OC(C)=O'], ['AuSiPr', '[Au]SC(C)C'], ['AuSiPr-', '[Au-]SC(C)C'], ['AlEt2OTBDMS', 'CC[Al](CC)O[Si](C)(C)C(C)(C)C'],
     ['PdPPh3OTMS', `C[Si](C)(C)O[Pd].${PPH3}`], ['PdPPh3OsBu', `CCC(C)O[Pd].${PPH3}`], ['AuPPh3SiMe3', `C[Si](C)(C)[Au].${PPH3}`],
     ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['AgNO3(PPh3)', `O=[N+]([O-])O[Ag].${PPH3}`], ['PdMeNO3', 'C[Pd]O[N+](=O)[O-]'], ['CuNO3', '[Cu]O[N+](=O)[O-]'], ['CuClO4(MeCN)4', 'CC#N.CC#N.CC#N.CC#N.[Cu]OCl(=O)(=O)=O'], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)O[Pd].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
     ['PtMe(Cl)(Me2S=O)', 'CS(C)=O.C[Pt][Cl]'], ['Pd(MeCO2)2', 'CC(=O)O[Pd]OC(C)=O'], ['Pd(PhCO2)2', 'O=C(O[Pd]OC(=O)c1ccccc1)c1ccccc1'],
   ])('%s', reads);
 
   // no source needed: an ether after a metal with no alkyl count of its own is still the ether
-  it.each([['AlCl3OEt2', 'AlCl3(OEt2)'], ['AlMe3OEt2', 'AlMe3(OEt2)']])('%s is still %s', (label, other) => same(label, other));
+  it.each([['ZnCl2Et2O', 'ZnCl2(OEt2)'], ['AlCl3OEt2', 'AlCl3(OEt2)'], ['AlMe3OEt2', 'AlMe3(OEt2)']])('%s is still %s', (label, other) => same(label, other));
 
   it('an isocyanide is read where the label starts with another ligand', () => {
     // no source needed: the same complex with the ligands in another order
@@ -120,8 +122,8 @@ describe('a charge typed at the end of a metal\'s label', () => {
 });
 
 it('counts the R groups of a metal alkoxide with an open R', () => {
-  // no source needed: four O–R on titanium and two on palladium, as typed
-  for (const [label, n] of [['TiOR4', 4], ['PdOR2', 2]] as const) {
+  // no source needed: as many O–R as typed, with a charge or none
+  for (const [label, n] of [['TiOR4', 4], ['PdOR2', 2], ['TiOR3+', 3], ['AlOR4-', 4]] as const) {
     const text = toMolfile(drawn(label).doc, [drawn(label).id]).molblock;
     const m = RDKit.get_mol(text), smiles = m.get_smiles() as string; m.delete();
     expect([(smiles.match(/\[O\]/g) ?? []).length, (smiles.match(/\*/g) ?? []).length], label).toEqual([n, n]);

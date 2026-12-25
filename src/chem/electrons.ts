@@ -682,7 +682,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     const at = text.slice(pos);
     if (!at || free <= 0) break;
     // (the T of OTMS or OTf is no tritium)
-    if (/^(?:[HD]|T(?!MS|ES|BS|IPS|BDPS|FA|HP))(?![a-z])/.test(at)) {
+    if (/^(?:[HD]|T(?!MS|ES|BS|IPS|BDPS|BDMS|FA|HP))(?![a-z])/.test(at)) {
       const d = digits(pos + 1), n = Number(d || 1);
       if (n > free) break;
       if (n < 1) return null;

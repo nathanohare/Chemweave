@@ -605,9 +605,9 @@ function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: s
  */
 const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
 
-/** Whether what follows Et2O in a label is on its O, so that the ethyls are two groups of their own: AlEt2OMe, AlEt2OH, AlEt2OAc. `at`: where the Et2O starts (Et2OH+ is a protonated ether). */
+/** Whether what follows Et2O in a label is on its O, so that the ethyls are two groups of their own: AlEt2OMe, AlEt2OH, AlEt2OAc. `at`: where the Et2O starts (Et2OH+ is a protonated ether; before water or HCl, ZnCl2Et2OHCl, it is an ether). */
 export const oxygenIsNext = (after: string, at: number): boolean =>
-  /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu)|Ac|Bz|Piv|Tf|Ts|Ms|TFA|TMS|TES|TBS|TIPS|TBDPS|SiMe3|SiEt3)/.test(after) || (at > 0 && /^H(?![a-z])/.test(after));
+  /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu)|Ac|Bz|Piv|Tf|Ts|Ms|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|Si(?:Me|Et|Ph)3)/.test(after) || (at > 0 && /^H(?!2O|OH|Cl|Br|[a-z])/.test(after));
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
@@ -2361,10 +2361,12 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     }
     // (alkoxides, thiolates and hydroxides counted without brackets, Ti(OiPr)4 written TiOiPr4, or the ether, sulfide or water they spell: PdCl2SMe2)
     // (and with an R or Ar group, whose count is no number of its own there: TiOR4, Al(OAr)3 written AlOAr3)
-    const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' && !next.tok.charge ? /^(R|Ar)([2-6])?$/.exec(next.tok.text) : null;
+    const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' ? /^(R|Ar)([2-6])?$/.exec(next.tok.text) : null;
     const n = generic ? Number(generic[2] ?? (next as { tok: Token }).tok.count) : 0;
-    if (generic && (n !== 2 || n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + charge))) {
-      out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, text: generic[1], count: 1 } }], count: n, charge: '' });
+    // (as many as the metal holds: PdOR3 has one group with a number)
+    const typed = generic ? (next as { tok: Token }).tok.charge : '', most = generic ? (USUAL_STATE[metal.text] ?? 6) - Math.min(0, typed ? signedCharge(typed) : charge) : 0;
+    if (generic && (n !== 2 || typed ? n > 0 && n <= most : n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + charge))) {
+      out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, text: generic[1], count: 1, charge: '' } }], count: n, charge: typed });
       i++;
       counted = i + 1;
       continue;
