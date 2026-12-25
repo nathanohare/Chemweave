@@ -4,7 +4,7 @@
 import type { Atom, Bond, Doc } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
-import { labelBridge, type LabelBridge } from './diatomic-bridge';
+import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { diatomicOrder } from './labels';
 import { moveRigid } from './join';
 import { hasImplicitH } from './elements';
@@ -21,6 +21,8 @@ function planOf(doc: Doc, a: Atom | undefined): Plan | null {
   if (!a?.label || a.group || a.xyz || a.depth !== undefined || a.isotope || diatomicOrder(a.label)) return null;
   const link = labelBridge(doc, a);
   // (nor one with an atom whose hydrogens a drawing doesn't add by itself, a charge, a radical or an isotope: CD2CH2)
+  // (a hydrogen or ionic bond on it would have to follow one of the atoms, which the drawing doesn't say)
+  if ((doc.adj.get(a.id) ?? []).length !== 2) return null;
   if (!link?.at || link.gives !== undefined || link.graph.atoms.some((x) => x.dummy || x.charge || x.rad || x.iso || !hasImplicitH(x.z))) return null;
   // (nor one with a ring in it, whose shape a chain doesn't give: NPhCO)
   if (link.graph.bonds.length >= link.graph.atoms.length) return null;
@@ -54,7 +56,7 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const past = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, second = doc.bonds.get(link.second)!;
   const out = bendSide(past(doc.bonds.get((doc.adj.get(id) ?? []).find((b) => b !== link.second)!)!), a, past(second));
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
-  const brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  const group = a.enhStereo, brackets = bracketedCopy(doc, doc.fragmentOf(id));
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
   const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
   const wedged = (b: Bond) => said.get(b.id)!.wedge;
@@ -105,9 +107,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
     // (a plain bold or hashed bond read for the atom past it, which the atom drawn out here would now take: started at that one)
     else if (said.get(b.id)!.of !== id && now.a1 === ids[k] && stereoAnchor(doc, now) === ids[k]) doc.updateBond(now.id, { a1: now.a2, a2: now.a1, beginAttach: now.endAttach, endAttach: now.beginAttach });
   }
-  // (the label's and/or mark goes to the atom its wedge is at, the first where both ends have one: the atom left where the label was may be the other)
-  const [firstBond, secondBond] = here === 0 ? [kept, bond] : [bond, kept], marked = ids[!wedged(firstBond) && wedged(secondBond) ? link.at! : 0];
-  if (a.enhStereo && marked !== id) { const enhStereo = structuredClone(a.enhStereo); doc.updateAtom(id, { enhStereo: undefined }); doc.updateAtom(marked, { enhStereo }); }
+  // (its stereo group goes to the atom that is the stereocentre)
+  const centre = ids[laterCentre(link) ?? 0];
+  if (group && centre !== id) { doc.updateAtom(id, { enhStereo: undefined }); doc.updateAtom(centre, { enhStereo: group }); }
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
@@ -126,7 +128,7 @@ function keepWedge(doc: Doc, link: LabelBridge, out: 1 | -1, ids: readonly numbe
   const seen = (q: Vec) => Math.atan2(at.y - q.y, q.x - at.x);
   const drawn = inside.map((j) => seen(doc.atoms.get(ids[j])!)), saved = inside.map((j) => Math.atan2(laid[j][1] - laid[k][1], laid[j][0] - laid[k][0]));
   // (with three bonds the wedge's own place counts; with four it is the three others seen past it that do)
-  if (inside.length === 2) { drawn.push(seen(doc.atoms.get(wedge.a2)!)); saved.push(k === 0 ? Math.PI : 0); }
+  if (inside.length === 2) { drawn.push(seen(doc.atoms.get(wedge.a1 === ids[k] ? wedge.a2 : wedge.a1)!)); saved.push(k === 0 ? Math.PI : 0); }
   const round = ([p, q, r]: number[]) => { const turn = (x: number) => (((x - p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); return turn(q) < turn(r); };
   if (round(drawn) !== round(saved)) doc.updateBond(wedge.id, { display: other });
 }
