@@ -6611,12 +6611,12 @@ async function copySvgOfSelection(): Promise<void> {
 let lastTurn = { angle: '90', dir: 'cw' };
 async function rotateDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.rotate); return; }
-  const here = sameDrawing('The rotation', 'applied');
+  const here = sameDrawing('The rotation', 'applied'), picked = sameSelection('The rotation');
   const r = await ask('Rotate', [
     { name: 'angle', label: 'Angle', value: lastTurn.angle, unit: 'degrees', type: 'number' },
     { name: 'dir', label: 'Direction', value: lastTurn.dir, options: [{ value: 'cw', label: 'Clockwise' }, { value: 'ccw', label: 'Counterclockwise' }] },
   ], { ok: 'Rotate' });
-  if (!r || here.left()) return;
+  if (!r || here.left() || picked.changed()) return;
   const a = parseFloat(r.angle);
   if (!Number.isFinite(a)) { flash('Type the angle in degrees.'); return; }
   lastTurn = { angle: r.angle, dir: r.dir };
@@ -6627,7 +6627,7 @@ async function scaleDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.scale); return; }
   const L = editor.selectionBondLength();
   const shown = L ? L.toFixed(1) : '';
-  const here = sameDrawing('The scaling', 'applied');
+  const here = sameDrawing('The scaling', 'applied'), picked = sameSelection('The scaling');
   const r = await ask('Scale', [
     { name: 'pct', label: 'Size', value: '100', unit: '%', type: 'number' },
     ...(L ? [{ name: 'len', label: 'or bond length', value: shown, unit: 'pt', type: 'number' as const }] : []),
@@ -6635,7 +6635,7 @@ async function scaleDialog(): Promise<void> {
     ok: 'Scale',
     note: L ? `The selected bonds are ${shown} pt long; the drawing's standard is ${doc.style.bondLength.toFixed(1)} pt. Change either box.` : undefined,
   });
-  if (!r || here.left()) return;
+  if (!r || here.left() || picked.changed()) return;
   const f = scaleFactor(r.pct, r.len, shown, L);
   if (!Number.isFinite(f) || f <= 0) { flash('Type a size above zero.'); return; }
   editor.scaleSelection(f);
@@ -11497,6 +11497,8 @@ function customShowMenu(anchor: HTMLElement): void {
 
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
+  // (the drawing it was asked in, whichever is showing once it is answered)
+  const style = { ...doc.style };
   const files = await openManyBytesDialog('Drawings and structure files', BATCH_INPUTS).catch(async (e) => { await showError(String(e)); return []; });
   if (!files.length) return;
   const desktopApp = isTauri() && !iPadApp;
@@ -11509,7 +11511,7 @@ async function batchConvert(): Promise<void> {
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
   if (format === 'smi' && !chem.ready) { flash(engineDownText('')); return; }
-  const deps: BatchDeps = { style: { ...doc.style }, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb), progress: sdProgress };
+  const deps: BatchDeps = { style, smilesToMol: (smi) => chem.smilesToMol(smi), molToSmiles: (mb) => chem.molToSmiles(mb), flatten3D: (mb) => chem.flatten3D(mb), progress: sdProgress };
   const needsChem = files.some((f) => /\.(smi|smiles)$/i.test(f.name));
   if (needsChem && !chem.ready) { flash(engineDownText()); return; }
   const toFolder = desktopApp && v.to === 'folder';
@@ -17601,10 +17603,10 @@ function toggleHighlight(key: HighlightToggle, on: string, off: string): void {
 const allLooks = (): HighlightLookPreset[] => [...BUILT_IN_LOOKS, ...ownLooks];
 
 /** Give the selection a look (the selected highlights keep their colour unless the look has its own). */
-function applyHighlightLook(look: HighlightLookPreset): void {
+function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel): void {
   // nothing highlighted in the selection yet: highlight it in the last colour used
-  const any = [...editor.sel.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...editor.sel.bonds].some((id) => doc.bonds.get(id)?.highlight);
-  if (!editor.highlightLook(look.colour ?? (any ? undefined : highlightColour), look.style)) { flash('Select the atoms and bonds to give the style to.'); return; }
+  const any = [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
+  if (!editor.highlightLook(look.colour ?? (any ? undefined : highlightColour), look.style, on)) { flash('Select the atoms and bonds to give the style to.'); return; }
   highlightStyle = tidyStyle(look.style);
   if (look.colour) highlightColour = look.colour;
 }
@@ -17612,12 +17614,14 @@ function applyHighlightLook(look: HighlightLookPreset): void {
 /** Chemistry > Highlight and Fill > Highlight Look…: pick a look for the selection. */
 async function chooseHighlightLook(): Promise<void> {
   const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
+  // (what is selected now, not when it is answered)
+  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] };
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look && !here.left()) applyHighlightLook(look);
+  if (look && !here.left()) applyHighlightLook(look, on);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */
@@ -17715,8 +17719,8 @@ function tickMethylStyle(): void {
 }
 
 /** Write terminal methyls as CH3 or Me from now on; the ones already shown in the selection (or the drawing) change too. */
-function chooseMethylStyle(style: MethylStyle): void {
-  const n = editor.setMethylStyle(style);
+function chooseMethylStyle(style: MethylStyle, /** The atoms to change, in place of what is selected (or the whole drawing): none for methyls shown from now on only. */ on?: number[]): void {
+  const n = editor.setMethylStyle(style, on);
   tickMethylStyle();
   storeSettings();
   const how = style === 'Me' ? 'Me' : 'CH₃';
@@ -18252,6 +18256,8 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
   const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
+  // (the drawing showing and what is selected now: what is changed in a drawing is changed there only)
+  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : undefined;
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
@@ -18432,7 +18438,7 @@ async function drawingPreferences(): Promise<void> {
   const look = parseAlkylLook(r.alkylLook);
   const alkylChanged = look !== alkylPrefs.look;
   alkylPrefs.look = look;
-  if (r.methyl !== editor.options.methylStyle) chooseMethylStyle(r.methyl as MethylStyle);
+  if (r.methyl !== editor.options.methylStyle) chooseMethylStyle(r.methyl as MethylStyle, doc.contentsKey !== asked ? [] : chosen);
   else storeSettings();
   if (alkylChanged && look !== 'typed') await offerAlkylRestyle(look);
 }

@@ -8,7 +8,12 @@ export const MAX_CHARGE = 15;
 /** The net charge written at the end of a label ("CO2-" -1, "NH3+" +1, "Fe3+" +3, "S2-" -2); 0 when it writes none. */
 export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
-  label = numberFirst(label.trim());
+  // (a charge typed with an en dash for its sign, (CO)4Fe2–, as the label is read: otherwise the label would
+  // seem to write none and the atom's own charge would be added to it)
+  label = numberFirst(label.trim()).replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
+  // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
+  // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
+  label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) => [...digits].map((c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('') + sign);
   // (a metal alone whose symbol is a group's name too, Pr3⁺ and Ac3⁺: its ion, as the label is read)
   const lone = oneAtomsCharge(label);
   if (lone) return lone.charge;

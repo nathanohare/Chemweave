@@ -290,7 +290,7 @@ describe('SI Project text', () => {
     const box = boxOf('<div>SO<span style="vertical-align: sub;">42-</span></div>'), put: string[] = [];
     getSelection()!.selectAllChildren(box.firstChild!);
     const raise = (SiMode.prototype as unknown as { raiseCharges(this: object): void }).raiseCharges;
-    raise.call({ host: { flash: () => {} }, putFormatted: (html: string) => { put.push(html); } });
+    raise.call(Object.assign(Object.create(SiMode.prototype) as object, { host: { flash: () => {} }, putBack: (_r: Range, copy: HTMLElement) => { put.push(copy.innerHTML); } }));
     // (the charge comes out of the lowered run, not into it)
     expect(put[0]).toMatch(/^SO<span style="vertical-align: sub;">4<\/span><sup>2<\/sup>/);
   });
