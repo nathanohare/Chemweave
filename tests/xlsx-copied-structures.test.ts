@@ -403,3 +403,20 @@ describe('different molecules with one SMILES', () => {
     }
   });
 });
+
+describe('a copy whose picture Excel gave a name of its own', () => {
+  it('is the structure, with no second picture over it', async () => {
+    const f = await book([[ether(R1, R2)]]);
+    copy(f, [1, 'A2'], [1, 'A5']);
+    const rename = (t: string, to: string) => { const at = t.lastIndexOf('name="Structure A2"'); return t.slice(0, at) + `name="${to}"` + t.slice(at + 19); };
+    edit(f, drawingFile(1), (t) => rename(t, 'Picture 17'));
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(1, 4, 0), got.objects]).toEqual(['R1 R2', 'R1 R2', [0]]);
+    // (over a cell with no structure, or with another image, it is a picture)
+    const g = await book([[ether(R1, R2)]]);
+    copy(g, [1, 'A2'], [1, 'A5']);
+    edit(g, drawingFile(1), (t) => rename(t, 'Picture 17'));
+    edit(g, sheetFile(1), (t) => t.replace(cellOf(t, 'A5')!, ''));
+    expect((await open(g)).objects).toEqual([1]);
+  }, 30_000);
+});

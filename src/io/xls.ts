@@ -15,6 +15,7 @@ import { keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 import { nameProblem } from '../sheet/names';
+import { linkOfRecord } from './xls-links';
 
 export { isXls } from './sheet-sniff';
 
@@ -26,7 +27,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
-  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225,
+  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225, HLINK: 0x01b8,
 } as const;
 
 /** The parts of a stream read so far for its sheets. Each sheet has its own, so only a damaged file has several name the same. */
@@ -650,18 +651,19 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   });
   const newer = new Map(nameRecs.flatMap((n, i) => { const fn = n.builtin ? undefined : newerFunction(n.name); return fn ? [[i, fn] as const] : []; }));
   // names that are cells in a sheet of today's size (RUN1, TAX2024), which had no such column when the file was made: with a _ before them, as Excel gives them
-  const taken = new Set(nameRecs.map((n) => n.name.toLowerCase())), renamed: { i: number; says: string }[] = [];
+  const taken = new Set(nameRecs.map((n) => n.name.toLowerCase())), renamed: { all: number[]; says: string }[] = [];
   // (one of two sheets, or of a sheet and the workbook, has one new name too: which of them a formula means stays as it was)
-  const given = new Map<string, string>();
+  const given = new Map<string, { to: string; all: number[] }>();
   const usable = nameRecs.map((n, i) => {
     if (n.builtin || newer.has(i) || !nameProblem(n.name) || nameProblem(`_${n.name}`)) return n.name;
     const had = given.get(n.name.toLowerCase());
-    if (had !== undefined) return had;
+    if (had) { had.all.push(i); return had.to; }
     let to = `_${n.name}`;
     while (taken.has(to.toLowerCase())) to = `_${to}`; // bounded: by the file's names
     taken.add(to.toLowerCase());
-    given.set(n.name.toLowerCase(), to);
-    renamed.push({ i, says: `${n.name} is ${to}` });
+    const all = [i];
+    given.set(n.name.toLowerCase(), { to, all });
+    renamed.push({ all, says: `${n.name} is ${to}` });
     return to;
   });
   const world: FormulaWorld = { sheetNames: names, xti, names: usable, scopes: nameRecs.map((n) => (n.itab ? tabs[n.itab - 1] : undefined)), newer };
@@ -676,6 +678,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
+  // (as many linked cells as an .xlsx file's: 250,000 in a sheet and a million in the workbook)
+  let linksLeft = 1_000_000, linksCut = false;
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0, longNames = 0;
   /** Comments, which aren't read, and the sheets whose filter (not read either) hides rows. */
   let comments = 0;
@@ -710,6 +714,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const s = book.sheets[si];
       const recs = records(stream, sh.at, parts);
       const merges: Range[] = [];
+      const links: { R: Range; link: string }[] = [];
       let filtering = false, active = false;
       const listed = new Set<number>();
       // (Excel's column records don't overlap: a damaged file's are read only so far)
@@ -846,6 +851,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
               merges.push(m);
             }
             break;
+          case R.HLINK: {
+            const R8 = { r1: u16(d, 0), r2: u16(d, 2), c1: u16(d, 4), c2: u16(d, 6) };
+            if (!biff8 || d.length < 32 || R8.r2 < R8.r1 || R8.c2 < R8.c1 || R8.c2 >= XLS_COLS) break;
+            const link = linkOfRecord(d, (bytes) => ansi.decode(bytes));
+            if (link) links.push({ R: R8, link });
+            break;
+          }
           case R.COLINFO: {
             // (one that ends before its width is from a damaged file)
             if (d.length < 6) break;
@@ -900,6 +912,16 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
       if (merges.length) s.setMerges(merges);
+      // (once every cell is in: a cell put in again would lose its link)
+      let sheetLinks = Math.min(250_000, linksLeft);
+      for (const { R: b, link } of links) {
+        const width = Math.min(b.c2 - b.c1 + 1, sheetLinks), rows = width > 0 ? Math.min(b.r2 - b.r1 + 1, Math.floor(sheetLinks / width)) : 0;
+        if (rows <= b.r2 - b.r1 || width <= b.c2 - b.c1) linksCut = true;
+        sheetLinks -= rows * width;
+        linksLeft -= rows * width;
+        // budget: 250,000 linked cells at most (sheetLinks, above)
+        for (let r = b.r1; r < b.r1 + rows; r++) for (let c = b.c1; c < b.c1 + width; c++) s.setLink(r, c, link);
+      }
       // (rows hidden unless listed: up to the last listed here, the rest by the sheet's own setting, as for an .xlsx)
       if (s.fileRowHeight?.zero) {
         let last = -1;
@@ -932,7 +954,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       }
     }
     if (defined.length) book.setNames(defined);
-    const kept = renamed.filter((x) => world.names[x.i]);
+    const kept = renamed.filter((x) => x.all.some((i) => world.names[i]));
     if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
   keepFileValues(book, fileVals);
@@ -945,6 +967,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (longNames) warnings.push(`${longNames.toLocaleString('en-US')} defined name${longNames > 1 ? 's' : ''} with a long formula ${longNames > 1 ? 'were' : 'was'} left out: the workbook has more long formulas than can be read here.`);
   if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
   if (parts.cut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${parts.cut.toLocaleString('en-US')} of them ${parts.cut > 1 ? 'are' : 'is'} empty or cut short here.`);
+  if (linksCut) warnings.push('Links past the first 250,000 linked cells of a sheet, or the first million of the workbook, were left out.');
   if (comments) warnings.push(`${comments.toLocaleString('en-US')} comment${comments > 1 ? 's were' : ' was'} left out.`);
   if (filteredSheets.length) warnings.push(`Rows hidden by a filter on ${filteredSheets.join(', ')} stay hidden, but the filter was left out: show them with Show Hidden Rows.`);
   if (filterOnly.length) warnings.push(`The filter on ${filterOnly.join(', ')} was left out.`);

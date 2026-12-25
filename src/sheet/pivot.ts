@@ -81,6 +81,8 @@ export interface PivotTable {
 /** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
 export interface KeptPivotCache {
   xml: string;
+  /** A number for what was typed in the cells of its records when it was read (sourcePrint), or null where they aren't a block of this workbook. */
+  typed?: number | null;
   records?: string;
   /** Its links outside the file (the workbook its records are in), by the ids its XML has them by. */
   links: { id: string; type: string; target: string }[];

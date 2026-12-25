@@ -6,9 +6,10 @@
 
 import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
+import { hashLong } from '../long-hash';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { parseRange, rangeName, type Range } from '../sheet/refs';
+import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
@@ -95,7 +96,7 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
 const noRecords = new WeakSet<KeptPivotCache>();
 
 /** Keep a PivotTable's parts with it, now that it is known to need them (with its records, which can be large, only now). */
-export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>): void {
+export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>, typed: () => number | null = () => null): void {
   const part = [...caches].find(([, c]) => c === file.cache)?.[0];
   // (looked for once: records that couldn't be read aren't read again for every PivotTable of theirs)
   if (part && file.cache.records === undefined && !noRecords.has(file.cache)) {
@@ -106,8 +107,24 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
     if (read) file.cache.records = HEAD + bare(read);
     else noRecords.add(file.cache);
   }
+  // (once for all the PivotTables of these records)
+  if (file.cache.typed === undefined) file.cache.typed = typed();
   const L = pt.last;
   pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: reportSize(pt, L) } : {}), toJSON: asPrint };
+}
+
+/** A number for what is typed in the cells of a PivotTable's source, to tell whether they were changed since (null where it isn't a block of this workbook). */
+export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable): number | null {
+  const at = sourceRange(wb, pt.source, s);
+  if (typeof at === 'string') return null;
+  const { r1, c1, r2, c2 } = at.range, { cells } = at.sheet;
+  let sum = Math.imul(r2 - r1, 31) + (c2 - c1);
+  // (its rows and columns counted from its corner, as moved whole it is the same; added up, whatever order the cells were typed in)
+  const put = (r: number, c: number, input: string | undefined) => { if (input) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${input}`).split(':')[1], 36)) | 0; };
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size) { for (const [k, cell] of cells) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k), cell.input); }
+  // budget: no more cells than the sheet has
+  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c, cells.get(keyOf(r, c))?.input);
+  return sum;
 }
 
 /** How big a report is, and how far into it the PivotTable's own corner is (below its filters). */
@@ -174,6 +191,9 @@ export function writeKeptPivot(
     followSource(wb, s, pt, file, kid(c, 'cacheSource', 'worksheetSource'));
     const path = `xl/pivotCache/pivotCacheDefinition${cacheNo}.xml`;
     for (const l of file.cache.links) pkg.relate(path, l.type, l.target, true, l.id);
+    // (records typed over here: Excel works its report out again when it opens the file)
+    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt);
+    if (now !== null && now !== was) c.setAttribute('refreshOnLoad', '1');
     c.removeAttributeNS(RNS, 'id');
     if (file.cache.records) {
       c.setAttributeNS(RNS, 'r:id', pkg.relate(path, PIVOT_REL.records, `pivotCacheRecords${cacheNo}.xml`));
