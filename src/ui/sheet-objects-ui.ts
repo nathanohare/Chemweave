@@ -194,6 +194,7 @@ export class SheetObjects {
     if (!o) return;
     const look = objectLook(o);
     const pic = o.kind === 'picture', ink = isSheetInk(o), line = isLine(o) || ink;
+    const on = this.view.sheet;
     const fields = [
       ...(!pic && !line ? [
         { name: 'fill', label: 'Fill color', value: look.fill === 'none' ? '#ffffff' : look.fill, type: 'color' as const },
@@ -220,7 +221,7 @@ export class SheetObjects {
       { name: 'descr', label: 'Alt text', value: o.descr ?? '', type: 'textarea' as const, placeholder: 'What it shows, for screen readers' },
     ];
     const got = await ask(pic ? 'Format Picture' : ink ? 'Format Ink' : o.kind === 'text' ? 'Format Text Box' : 'Format Shape', fields, { ok: 'Apply' });
-    const cur = this.view.sheet?.objects.find((x) => x.id === o.id);
+    const cur = got && this.still(o, on, pic ? 'Format Picture' : ink ? 'Format Ink' : 'Format Shape');
     if (!got || !cur) return;
     const n = (v: string | undefined, d: number, lo: number, hi: number) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
     let next: SheetObject = { ...cur };
@@ -249,12 +250,21 @@ export class SheetObjects {
     this.view.replaceObject(next, pic ? 'Format Picture' : ink ? 'Format Ink' : 'Format Shape');
   }
 
-  async altText(o = this.picked): Promise<void> {
-    if (!o) return;
+  /** The object a window was opened for, as it is now on its sheet; says so when it is gone or another sheet is showing. */
+  private still(o: SheetObject, on: Sheet | null, label: string): SheetObject | null {
+    const cur = this.view.sheet === on ? on?.objects.find((x) => x.id === o.id) : undefined;
+    if (!cur) this.host.flash(`${label} was not done: ${this.view.sheet === on ? 'the object is no longer there' : 'another sheet is showing now'}.`, 6000);
+    return cur ?? null;
+  }
+
+  async altText(o = this.picked): Promise<boolean> {
+    if (!o) return false;
+    const on = this.view.sheet;
     const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
-    const cur = this.view.sheet?.objects.find((x) => x.id === o.id);
-    if (got === null || !cur) return;
+    const cur = got === null ? null : this.still(o, on, 'Alt Text');
+    if (got === null || !cur) return false;
     this.view.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
+    return true;
   }
 
   /** Bring to Front (+1) or Send to Back (−1). */
