@@ -3,7 +3,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
@@ -508,6 +508,8 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
         const [key, entry] = p, l = loose(s, key).filter((v) => (goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v))));
+        // (also what a decision about another of these was made over, which was taken back)
+        if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
         // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
@@ -540,7 +542,9 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  * Taking back what one save (or decision) did, or only some of it (`which`): each thing is again
  * what it was before, unless something was made of it since. Those stay, and are in `stuck`.
  */
-export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+export function undoing(s: State, who: string, e: Entry, only: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+  // (a new comment's card is taken back with what it moved: the older comment of the field comes back to it)
+  const moved = new Set(only === e.changes ? [] : [...new Set(only.flatMap((c) => commentThread(c.key) ?? []))].flatMap((t) => movedFrom(s, e, t))), which = moved.size ? e.changes.filter((c) => only.includes(c) || (c.key.startsWith(THREADS) && moved.has(commentThread(c.key)!))) : only;
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
   // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
@@ -637,6 +641,17 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
+/** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
+function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
+/** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there (or that a save took this back for). */
+function movedFrom(s: State, e: Entry, main: string): string[] {
+  const said = new Set(s.versions(`${main}@resolved`).flatMap((x) => (x.value !== null && x.entry !== e ? [saidIn(x.value, true)] : [])));
+  return !said.size ? [] : e.changes.flatMap(({ key }) => {
+    if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
+    const [made, done] = [key, `${key}@resolved`].map((k) => { const v = s.version(k, e.id); return v?.undo ?? v; });
+    return made?.value && !made.over.some((x) => x.value !== null) && done?.value && said.has(saidIn(done.value, true)) ? [key] : [];
+  });
+}
 /** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
 function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
@@ -647,11 +662,10 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
  */
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w;
-  const onThread = (k: string): string | null => threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null);
   // bounded: each round holds back a comment that is in the changes, or ends
   for (;;) {
     const about = new Map<string, string[]>();
-    for (const k of w.changes.keys()) { const t = onThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
+    for (const k of w.changes.keys()) { const t = commentThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
     if (!about.size) return;
     const next = newState(s.start);
     for (const x of s.entries) next.add(x);
@@ -664,7 +678,9 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
       if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
       // (an older resolved comment of the field, which this moved to a thread of its own, and which doesn't come back to the field's)
       const main = mainThread(t);
-      if (main && s.version(main, e.id) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
+      if (main && (s.version(main, e.id) ?? s.version(`${main}@resolved`, e.id)) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
+      // (and one that was answered, changed or deleted there since doesn't come back as it was)
+      if (movedFrom(s, e, t).some((u) => !isThere(view, u) || isThere(after, u))) return true;
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;

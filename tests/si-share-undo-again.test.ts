@@ -1,5 +1,5 @@
 // Rejecting others' changes in a shared SI project, and taking that back, over and over (src/si/merge/record.ts).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
 import { type ConflictCard, type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2, enc, S } from './si-merge-helpers';
@@ -121,6 +121,11 @@ const comments = async (p: Program): Promise<[string | null, Record<string, (str
   const f = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: { flag: { comment: string } }; replies?: { text: string }[] }> }, o = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, { comment: string }> };
   return [o.flags?.yield?.comment ?? null, Object.fromEntries(Object.entries(f.threads ?? {}).map(([k, x]) => [k.startsWith('n:') ? 'note' : 'main', [x.resolved?.flag.comment ?? null, ...(x.replies ?? []).map((r) => r.text)]]))];
 };
+/** Two answers of one person within a second count as one: a second goes by. */
+const later = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 2000); };
+afterEach(() => { vi.useRealTimers(); });
+/** The older comment of the field, which has a thread of its own since a new one was written. */
+const old = (p: Program): string => p.project.allFlags().find((f) => f.anchor.startsWith('n:'))!.anchor;
 describe('a comment is in its field or resolved, and has its answers, whatever is rejected', () => {
   const cases: [string, (x: Doing) => Promise<void>, string | null, Record<string, (string | null)[]>][] = [
     ['a new one with a reply over a resolved one, answered since', async ({ a, b, undo, all, flag }) => { await flag('OLD'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await a.project.replyToFlag(at, 'ANSWER'); await all(); await undo(id); }, 'NEW', {'main': [null, 'r1', 'ANSWER'], 'note': ['OLD']}],
@@ -140,6 +145,13 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
     ['resolved, in a project that had no comments', async ({ b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await all(); await undo(id); }, 'M', {}],
     ['resolved, in a project that had no comments, and its text changed since', async ({ b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await b.project.editFlagNote(at, null, 'M2'); await all(); await undo(id); }, null, { 'main': ['M2'] }],
     ['a new one over a resolved one with an answer, deleted since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await b.project.deleteFlag(at); await all(); await undo(id); }, null, { 'note': ['OLD', 'OLD-A'] }],
+    ['a new one with a reply, in one save, over a resolved one with an answer', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD', 'OLD-A'] }],
+    ['a new one with a reply, in one save, over a resolved one', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.resolveFlag(at, true); await all(); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD'] }],
+    ['a new one over a resolved one that was answered since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.resolveFlag(old(b), false); await b.project.replyToFlag(old(b), 'MORE'); await b.project.resolveFlag(old(b), true); await all(); await undo(id); }, 'NEW', { 'note': ['OLD', 'OLD-A', 'MORE'] }],
+    ['a new one over a resolved one whose text was changed since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.editFlagNote(old(b), null, 'OLD2'); await all(); await undo(id); }, 'NEW', { 'note': ['OLD2', 'OLD-A'] }],
+    ['a new one over a resolved one that was deleted since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.deleteFlag(old(b)); await all(); await undo(id); }, 'NEW', {}],
+    ['resolved without replies, and rejected by both at once', async ({ a, b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await all(); await b.live.review([{ undo: id }]); await undo(id); }, 'M', {}],
+    ['resolved without replies, opened again by one and rejected by the other', async ({ b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await all(); await b.project.resolveFlag(at, false); await undo(id); }, 'M', {}],
   ];
   for (const [name, act, open, threads] of cases) it(name, async () => {
     const t = await two(), { a, b } = t, all = (): Promise<void> => sync(t);
@@ -149,6 +161,30 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
     expect([await comments(b), t.a.live.session.state.conflicts.filter((c) => c.state === 'open').length]).toEqual(name.startsWith('deleted while') ? [[open, {}], 1] : [[open, threads], 0]);
   });
 });
+
+it('a new comment over a resolved one is rejected by its own card, and the older one comes back to its place', async () => {
+  const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+  await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t);
+  const was = seenAll(a.live.session.state); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await sync(t);
+  const card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('NEW'))!;
+  expect(await a.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [] }); await sync(t);
+  for (const p of [a, b]) expect(await comments(p)).toEqual([null, { main: ['OLD', 'OLD-A'] }]);
+  expect(updates(t, was)).toEqual([]);
+});
+
+it('rejecting a comment by its own card leaves what the same save did to the older one of that field', async () => {
+  for (const what of ['answered', 'opened', 'another resolved'] as const) {
+    const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+    await flag('OLD'); await b.project.resolveFlag(at, true); await flag('NEW'); const it2 = what === 'another resolved' ? await b.project.addFlagNote({ compound: C, field: 'yield' }, 'SECOND', true) : old(b); await sync(t);
+    const was = seenAll(a.live.session.state);
+    await b.project.replyToFlag(at, 'on new'); if (what === 'answered') { await b.project.resolveFlag(it2, false); await b.project.replyToFlag(it2, 'on older'); await b.project.resolveFlag(it2, true); } else await b.project.resolveFlag(it2, what === 'another resolved');
+    await sync(t);
+    const text = async (): Promise<string> => `${await a.folder.readText('chemweave-flags.json')}`, card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('on new'))!, before = JSON.parse(await text()).threads[it2] as unknown;
+    expect([what, await a.live.review(card.reject)]).toMatchObject([what, { isIn: true, stuck: [] }]); await sync(t);
+    expect([(await text()).includes('on new'), JSON.parse(await text()).threads[it2]]).toEqual([false, before]);
+  }
+});
+
 describe('three people', () => {
   const three = async () => {
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);
@@ -185,6 +221,20 @@ describe('three people', () => {
     await a.live.review([{ decide: other, choice: 'accept' }]); await sync();
     expect(open()).toEqual([]);
     for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[2 - nth]]);
+  });
+  for (const order of ['01', '10']) for (const last of ['accept', 'reject'] as const) it(`a file that one edited and two replaced: both decided, both reopened and decided again (${order}, ${last})`, async () => {
+    const { all, sync } = await three(), [a] = all, at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bytes = [enc('One, more.'), Uint8Array.of(0xff, 0xfe, 0, 0x81), Uint8Array.of(0xff, 0xfe, 0, 0x82)];
+    await a.folder.writeBytes(at(a), enc('One.')); await sync();
+    for (const [i, p] of all.entries()) await p.folder.writeBytes(at(p), bytes[i]);
+    await sync();
+    const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id), ids = open(), made: string[] = [], [x, y] = [...order].map((n) => ids[+n]);
+    for (const id of [x, y]) { const { made: m } = await a.live.review([{ decide: id, choice: 'accept' }]); made.push(...m); await sync(); }
+    expect(open()).toEqual([]);
+    for (const id of made.reverse()) { expect(await a.live.review([{ undo: id }])).toMatchObject({ isIn: true, stuck: [] }); await sync(); }
+    expect(open().sort()).toEqual([...ids].sort());
+    await a.live.review([{ decide: x, choice: last }]); await sync(); expect(open()).toEqual([y]);
+    await a.live.review([{ decide: y, choice: last }]); await sync(); expect(open()).toEqual([]);
+    for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[last === 'accept' ? 1 + +order[1] : 0]]);
   });
   // (the contents of a file that a person put there, by the first letter: one that can't be read as text, a text, or none)
   for (const by of ['bbd', 'btd', 'tbd', 'dbb', 'dbt']) for (const first of ['accept', 'reject'] as const) it(`a file that two replaced and one deleted: what was put there waits when the deletion is decided first (${by}, ${first})`, async () => {

@@ -7,3 +7,6 @@ Fixed: SI Project ▸ Review: when one person edited a file and two others repla
 Fixed: SI Project ▸ Review: Reject and Reopen no longer leave answers without their comment, or lose an older resolved comment of the same field. What can't be put back whole stays as it is, and a message says so.
 Fixed: SI Project ▸ Shared projects: a comment that one person deleted while another took back that it was resolved keeps its answers until someone decides.
 Fixed: SI Project ▸ Review: a file that one person deleted and others replaced or edited can be decided. Accept and Reject of its deletion did nothing, as what one of them put there was in no question any more.
+Fixed: SI Project ▸ Review: rejecting a new comment that was saved together with an answer brings back the older resolved comment of that field. The older comment was lost.
+Fixed: SI Project ▸ Review: rejecting the first comment ever made in a project no longer removes what others commented since.
+Fixed: SI Project ▸ Review: no needless question comes up when two people open the same resolved comment again at the same time, or when two decisions about one file are reopened and decided again.

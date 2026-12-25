@@ -1,2 +1,1 @@
-Fixed: SI Project ▸ Review: when one person rejects a new comment while another changes its text, the comment stays, and what else the rejection removed waits for a decision. The two copies of the project ended up different, and the changes of neither reached the other.
-Fixed: SI Project ▸ Shared projects: taking back a change to something that is in the Trash already no longer keeps the copies of two people from being put together.
+Fixed: SI Project ▸ Shared projects: when someone takes back their own change to something that is in the Trash already, the copies of two people can still be put together. The other copy's changes no longer came in.

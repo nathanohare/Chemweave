@@ -118,7 +118,7 @@ export const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.
 export const hasSeen = (e: Entry, was: Entry): boolean => e.who === was.who || (e.saw[was.who] ?? 0) >= seqOf(was);
 const apart = (a: Entry | null, b: Entry | null): boolean => !!a && !!b && !hasSeen(a, b) && !hasSeen(b, a);
 /** Whether `b` is one of the versions `a` replaced, directly or by way of others. */
-function replaces(a: Ver, b: Ver): boolean {
+export function replaces(a: Ver, b: Ver): boolean {
   if (a.over.includes(b)) return true;
   const seen = new Set<Ver>(), left = [...a.over];
   for (let v = left.pop(); v; v = left.pop()) {
@@ -489,9 +489,12 @@ export class State {
         // (a thread that goes as its comment is put back in the field, which was flagged again)
         if (reg.item.startsWith(':chemweave-flags.json#/threads/')) {
           const at = flagOf(reg.item);
-          if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null);
+          // (both put the same comment there again: nothing to decide)
+          const put = (x: Ver | undefined): string | null => (x?.undo ? (x.undo.over.find((o) => o.value !== null)?.value ?? null) : (x?.value ?? null)), own = put(this.version(at, g.entry.id));
+          const isSame = (x: Ver): boolean => own !== null && put(x) === own;
+          if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) { const had = new Set(out); look(at, (x) => x.value !== null); for (const x of out) if (!had.has(x) && isSame(x)) out.delete(x); }
           // (or that it was resolved was taken back, which puts its comment in the field again)
-          for (const x of this.versions(at)) if (x.entry && x.undo?.value === null && x.undo.entry && unseen(x.entry) && hasSeen(g.entry, x.undo.entry) && puts(x) && x.undo.over.some((o) => o.value !== null)) out.add(x);
+          for (const x of this.versions(at)) if (x.entry && x.undo?.value === null && x.undo.entry && unseen(x.entry) && hasSeen(g.entry, x.undo.entry) && puts(x) && !isSame(x) && x.undo.over.some((o) => o.value !== null)) out.add(x);
         }
         const inside = (k: string): boolean => reg.type === 'file' || k.startsWith(`${reg.item}/`) || k.startsWith(`${reg.item}@`);
         for (const l of [f.paras, f.values, ...[...f.parts.values()].flatMap((x) => Object.values(x))]) for (const k of l) if (k !== v.key && inside(k)) { const t = regOf(k)!.type; look(k, t === 'row' || t === 'col' ? (x) => x.value !== null : undefined); }
