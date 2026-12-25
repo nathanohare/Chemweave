@@ -81,10 +81,11 @@ export class SheetCharts {
     if (c) this.change(fn(c), label);
   }
 
-  /** Whether the chart a window was opened for is still the one selected; says so when not. */
-  private still(c: Chart | null, on: Sheet | null, label: string): boolean {
-    if (c && this.chart?.id === c.id && this.view.sheet === on) return true;
-    this.host.flash(`${label} was not done: the chart is no longer selected.`, 6000);
+  /** Whether the chart a window was opened for is still the one selected, and as it was then (`anyState`: or changed since); says so when not. */
+  private still(c: Chart | null, on: Sheet | null, label: string, anyState = false): boolean {
+    const now = this.chart, same = !!c && now?.id === c.id && this.view.sheet === on;
+    if (same && (anyState || now === c)) return true;
+    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : 'the chart is no longer selected'}.`, 6000);
     return false;
   }
 
@@ -498,12 +499,11 @@ export class SheetCharts {
 
   /** Alt Text… for the chart picked on the sheet. */
   async altText(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const got = await askAltText(plainTitle(c.title) ? `"${plainTitle(c.title)}"` : 'chart', c.alt);
-    const cur = this.chart;
-    if (got === null || !cur || cur.id !== c.id) return;
-    this.change({ ...cur, alt: got || undefined }, 'Alt Text');
+    if (got === null || !this.still(c, on, 'Alt Text', true)) return;
+    this.change({ ...this.chart!, alt: got || undefined }, 'Alt Text');
   }
 
   contextMenu(x: number, y: number): void {

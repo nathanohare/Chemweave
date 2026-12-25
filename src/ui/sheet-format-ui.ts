@@ -299,7 +299,7 @@ export class SheetFormatting {
   /** The window for a new rule (or changing one): what kind, its settings, its look. */
   async ruleDialog(start: CfRule | null, existing?: CondFormat): Promise<void> {
     // (what is showing and selected now, not once the window is answered)
-    const place = this.host.view.place(), sheet = this.sheet, targets = this.targets();
+    const place = this.host.view.place(), sheet = this.sheet, targets = this.targets(), wb = this.host.view.wb;
     const kinds = [
       { value: 'scale', label: 'Color scale' },
       { value: 'bar', label: 'Data bar' },
@@ -316,6 +316,7 @@ export class SheetFormatting {
     if (!kind) {
       const k = await ask('New Formatting Rule', [{ name: 'kind', label: 'Format', value: 'cells', options: kinds }]);
       if (!k) return;
+      if (this.host.view.wb !== wb || !wb?.sheets.includes(sheet)) { this.host.flash('New Rule was not done: its sheet was deleted or closed meanwhile.', 6000); return; }
       kind = k.kind as CfRule['kind'];
     }
     const r = start;
@@ -477,6 +478,9 @@ export class SheetFormatting {
   // ---------------------------------------------------------------- Manage Rules
 
   manage(): void {
+    const home = this.host.view.sheet;
+    // (after a rule's own window: on the sheet the list was for, not on another that came up meanwhile)
+    const again = () => { if (home && this.host.view.sheet === home) this.manage(); };
     const d = document.createElement('dialog');
     d.className = 'ask cf-manage';
     const h = document.createElement('h2');
@@ -551,7 +555,7 @@ export class SheetFormatting {
       if (!cf) return;
       d.close();
       await this.ruleDialog(cf.rule, cf);
-      this.manage();
+      again();
     };
     const remove = () => {
       if (picked === null) return;
@@ -568,7 +572,7 @@ export class SheetFormatting {
     const upButton = btn('▲', () => move(-1));
     const downButton = btn('▼', () => move(1));
     buttons.append(
-      btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(() => this.manage()); }),
+      btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(again); }),
       editButton,
       deleteButton,
       upButton,

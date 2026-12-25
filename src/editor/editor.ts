@@ -9134,8 +9134,9 @@ export class Editor {
   setMethylStyle(style: MethylStyle, chosen?: Iterable<number>): number {
     this.options.methylStyle = style;
     // (nothing selected: the structures that are shown; none shown, nothing to rewrite, as an empty list means every atom)
-    const ids = chosen ?? (this.sel.atoms.size ? this.sel.atoms : this.shownAtoms());
-    if (![...ids].length) return 0;
+    // (nor do atoms deleted since they were chosen stand for every atom)
+    const ids = [...(chosen ?? (this.sel.atoms.size ? this.sel.atoms : this.shownAtoms()))].filter((id) => this.doc.atoms.has(id));
+    if (!ids.length) return 0;
     let n = 0;
     this.doc.edit(`Terminal Methyls as ${style === 'CH3' ? 'CH₃' : style}`, () => { n = setMethylStyle(this.doc, ids, style); });
     if (n) this.changed();
