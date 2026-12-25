@@ -16,6 +16,7 @@ import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revi
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
+import { pictureTurn } from '../render/image-header';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
@@ -2145,6 +2146,8 @@ function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | 
     const [rx, ry] = unit === 1 || unit === 2 ? [x, y].map((v) => believableDpi(unit === 1 ? v : v * 2.54)) : [null, null];
     if (rx && ry) { dx = rx; dy = ry; }
   }
+  // (the file gives them for the pixels as stored: a picture shown turned a quarter has its rows across)
+  if (pictureTurn(b) >= 5) [dx, dy] = [dy, dx];
   return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
 }
 
