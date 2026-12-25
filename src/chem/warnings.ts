@@ -16,7 +16,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
+import { acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { oneCharge } from '../label-charge';
@@ -281,7 +281,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
   // (a double bond to a metal is no lone pair given it: COPh on Pd=)
-  const ext = a.label && toMetal && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
+  const ext = a.label && toMetal && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || acylHead(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
@@ -344,8 +344,12 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       }
     }
   } else {
-    const max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
+    let max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
     const rad = radicalElectrons(a);
+    // (a sulfur, selenium or tellurium drawn with an odd number of bonds past its own two, and no charge
+    // or radical, is one bond past a valence it has: three bonds are a sulfonium's, as the label SMe says
+    // when it is drawn between two atoms. Aromatic bonds, a thiophene's, are left to the ring)
+    if (max !== undefined && !a.charge && !rad && [16, 34, 52].includes(a.z) && !orders.includes(1.5) && bonds >= 3 && bonds % 2 === 1 && bonds < max) max = bonds - 1;
     // a carbonyl ligand's O (M–C≡O)
     const carbonyl = metalCarbonyl(doc, a) ? 1 : 0;
     if (max !== undefined && bonds + rad > max + toMetal + carbonyl) {

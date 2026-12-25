@@ -22,7 +22,7 @@ import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
-import { chemText, readSpecies } from '../chem/species';
+import { chemText, ionOfOneMass, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
@@ -755,6 +755,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // instead, and one the label doesn't show (no sign, and no circled charge beside it) isn't shown,
         // nor is one written where it can't be taken out (N+H3, or a + for each of two charges): the text
         // keeps its signs, and a charge drawn beside them would be there twice
+        // (spaces round it are no part of the ion)
+        const spaced = !!atom.charge && txt !== txt.trim() && (!type || type === 'Element') && withoutCharge(txt.trim(), atom.charge) !== txt.trim();
+        if (spaced) txt = txt.trim();
         let bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
         // (its own mass typed raised before an ion's symbol, ²³Na⁺: drawn from the isotope instead, as its charge is)
@@ -763,6 +766,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         bare = bare.slice(ownMass);
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
+        // (an ion this program saved without its charge, as O⁻, which would be hydroxide with it: its mass typed before it, ¹⁸O⁻, is this one)
+        if (ownFile && atom.isotope && !atom.charge && (!type || type === 'Element')) {
+          const ion = ionOfOneMass(shown, 0);
+          if (ion?.iso === atom.isotope && ion.z === atom.z) atom.isotope = 0;
+        }
         // a group's node gives no element: its mass number is that of the atom the label joins by
         if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') {
           atom.z = isotopeZ ?? fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
@@ -787,7 +795,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           atom.cdxInner = { label: txt, type, xml: '' };
         }
         // (the characters bonds meet are counted in the text as written, its charge in front too)
-        const lead = chargelessSpan(shown, atom.charge).from + ownMass;
+        const lead = chargelessSpan(spaced ? shown.trim() : shown, atom.charge).from + ownMass + (spaced ? shown.length - shown.trimStart().length : 0);
         if (lead) labelLeads.set(id, lead);
         const look = labelLookOf(runs, txt, lead);
         if (look.supDigits !== undefined) atom.supDigits = look.supDigits;

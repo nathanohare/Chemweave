@@ -406,7 +406,7 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
 // ------------------------------------------------------------------ formatting as you type
 
 /** Keys that end a word, so the word before them is looked at. */
-export const WORD_ENDS = ' ,.;:!?)]}/–-\t\n ';
+export const WORD_ENDS = ' ,.;:!?)]}/–-\t\r\n ';
 
 /**
  * The formatting to give the word that ends at `end` (just before a word-ending key): its

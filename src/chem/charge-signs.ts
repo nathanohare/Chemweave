@@ -10,8 +10,9 @@ import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { angleOf, dist, fromAngle, inPolygon, normAngle, passParam, sub } from '../geom';
 import { doubleBondGap } from '../style';
 import { ringsThroughBond } from './rings-through-bond';
-import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, withoutCharge } from './mechanism';
+import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, symbolAtom, withoutCharge } from './mechanism';
 import { makePin } from './pins';
+import { isHidden } from '../live/visible';
 import { carbonCharge } from '../render/carbon-charge';
 import { plainMeasure } from './reaction';
 
@@ -22,12 +23,15 @@ const apart = (a: Rect, b: Rect) => Math.hypot(Math.max(a.x1 - b.x2, b.x1 - a.x2
 /** The size of a sign taken out of a label whose charge fills this box. */
 export const signSize = (box: Rect): number => Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) * 0.8);
 
+/** Is this a sign, dot or shape of a structure that isn't drawn, a hidden figure's: stuck to an atom or bond of it, or with only its atoms near? */
+const undrawn = (doc: Doc, s: Shape): boolean =>
+  (s.pin ? s.pin.ref.slice(0, s.pin.on === 'atom' ? 1 : 2).some((id) => doc.atoms.has(id) && !atomDrawn(doc, id)) : s.kind === 'symbol' && symbolAtom(doc, s).unseen);
+
 /** Every shown symbol, sign or shape with its middle within `r` of a point. */
 const shown = (doc: Doc, p: Vec, r: number): Shape[] => {
   const out: Shape[] = [];
   for (const s of doc.shapes.values()) if (Math.abs((s.x1 + s.x2) / 2 - p.x) < r && Math.abs((s.y1 + s.y2) / 2 - p.y) < r && !s.hidden && !s.ole?.hidden
-    // (nor on an atom that isn't drawn, a hidden figure's)
-    && !(s.pin?.on === 'atom' && doc.atoms.has(s.pin.ref[0]) && !atomDrawn(doc, s.pin.ref[0]))) out.push(s);
+    && !undrawn(doc, s)) out.push(s);
   return out;
 };
 
@@ -133,6 +137,26 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
     if (bad < least - 1e-9) { least = bad; best = at; }
   }
   return best;
+}
+
+/**
+ * Put the charges of these atoms back in their labels, where chargesByAtoms took them out as plain signs: only a sign
+ * that is as it was put (not moved, resized or recolored by hand), and none by an arrow or an atom that still has a
+ * lone pair or dot drawn on it. Inside an edit.
+ */
+export function chargesBack(doc: Doc, m: Measure, ids: Iterable<number>): void {
+  const all = new Set(ids), arrows = lines(doc), L = doc.style.bondLength;
+  for (const s of [...doc.shapes.values()]) {
+    const id = s.symbol === 'Plus' || s.symbol === 'Minus' ? placedSign(doc, m, s) : null;
+    if (id === null || !all.has(id) || isHidden(s)) continue;
+    const a = doc.atoms.get(id)!;
+    if (s.color !== a.color || pairsOn(doc, id).length || arrows.some((p) => dist(p, a) < 1.5 * L)) continue;
+    doc.updateAtom(id, { hideCharge: undefined });
+    const boxes = plainMeasure(doc).atomBoxes(doc.atoms.get(id)!), side = 0.72 * carbonCharge(doc, a).size;
+    const size = signSize(boxes[boxes.length - 1] ?? { x1: 0, y1: 0, x2: side, y2: side });
+    if (Math.abs(Math.abs(s.x2 - s.x1) - size) < 0.01 * L) doc.removeShape(s.id);
+    else doc.updateAtom(id, { hideCharge: true });
+  }
 }
 
 /** Where a charge's sign, circled or not, goes when it is put on an atom: where chargesByAtoms would put it. */

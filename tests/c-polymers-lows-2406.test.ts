@@ -47,11 +47,13 @@ describe('brackets marked with a double dagger', () => {
       const map = [...doc.atoms.keys()];
       return withLeftUnits(doc, groups, { molblock: '', map, left: groups } as never, answer as never, vi.fn(async () => []) as never);
     };
-    for (const text of ['‡', '•', '•‡']) expect(await weigh(text), text).toEqual({ r: answer });
+    // (a charge, alone or beside the mark, says the same: it is an ion, not a unit repeated, as the
+    // outside review of the ion batch asked)
+    for (const text of ['‡', '•', '•‡', '2+', '•+', '‡2−']) expect(await weigh(text), text).toEqual({ r: answer });
     // (and the command line says the same: the drawing is butane, C4H10)
-    for (const text of ['‡', '•']) expect(await structures(chain(text)), text).toMatchObject([{ smiles: 'CCCC', formula: 'C4H10' }]);
-    // (a polymer's own, and an ion's, whose charge would have to be counted, are still weighed by their unit)
-    for (const text of ['n', '2+', '•+']) await expect(weigh(text), text).rejects.toThrow();
+    for (const text of ['‡', '•', '•+']) expect(await structures(chain(text)), text).toMatchObject([{ smiles: 'CCCC', formula: 'C4H10' }]);
+    // (a polymer's own n is still weighed by its unit)
+    for (const text of ['n']) await expect(weigh(text), text).rejects.toThrow();
   });
 });
 

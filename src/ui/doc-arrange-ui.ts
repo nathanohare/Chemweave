@@ -68,7 +68,7 @@ export class DocArrangeUI {
   }
 
   /** The figure the ribbon's commands work on: the one picked on the page, else a hidden one picked in the pane (it can't be picked on the page). */
-  private onRibbon(): number | null {
+  onRibbon(): number | null {
     const picked = this.host.picked();
     if (picked !== null) return picked;
     const id = this.toMove();
