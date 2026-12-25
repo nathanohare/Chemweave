@@ -41,10 +41,10 @@ const COLUMN = 280;
 /**
  * Another card sharing the comment column (the original picture beside a figure converted from
  * it): where it wants to be (a point down the pages, in the document's points), its element (kept
- * on the page by its owner, fixed above the drawing layer) and its width in pixels. The comments
+ * on the page by its owner, fixed above the drawing layer) and its width in pixels, also at another zoom. The comments
  * and these make room for each other, so none covers another.
  */
-export interface ColumnCard { el: HTMLElement; y: number; width: number }
+export interface ColumnCard { el: HTMLElement; y: number; width: number; widthAt?: (zoom: number) => number }
 
 /**
  * How much of a card fixed on the window (an original picture's) is cut off at the top and bottom
@@ -55,6 +55,9 @@ export function clipToPane(top: number, height: number, pane: { top: number; bot
   if (top >= pane.bottom || top + height <= pane.top) return null;
   return { top: Math.max(0, pane.top - top), bottom: Math.max(0, top + height - pane.bottom) };
 }
+
+/** How wide the column beside the page is: a column of comments, or of their markers, and room for the widest of the other cards. */
+const columnWidth = (narrow: boolean, extra: ColumnCard[]): number => Math.max(narrow ? MARKER : COLUMN, ...extra.map((e) => e.width + 24));
 
 export class DocComments {
   /** Review > Show Comments. */
@@ -75,6 +78,10 @@ export class DocComments {
     this.layer = document.createElement('div');
     this.layer.className = 'doc-comments';
     host.append(this.layer);
+    view.gutterAt = () => {
+      const extra = this.file ? this.extras() : [], narrow = !!this.h.narrow?.();
+      return extra.length ? (zoom) => columnWidth(narrow, extra.map((e) => ({ ...e, width: e.widthAt?.(zoom) ?? e.width }))) : null;
+    };
     // (in a narrow pane, a click on the page puts the open card back to its marker)
     host.addEventListener('pointerdown', (e) => {
       if (this.active === null || this.editing !== null || !this.h.narrow?.() || this.layer.contains(e.target as Node)) return;
@@ -118,7 +125,7 @@ export class DocComments {
     const list = f && this.shown ? this.placed() : [];
     const extra = f ? this.extras() : [];
     const narrow = !!this.h.narrow?.();
-    const gutter = list.length || extra.length ? Math.max(narrow ? MARKER : COLUMN, ...extra.map((e) => e.width + 24)) : 0;
+    const gutter = list.length || extra.length ? columnWidth(narrow, extra) : 0;
     if (gutter !== this.view.gutter) {
       this.view.gutter = gutter;
       this.view.sizeSpace();
@@ -167,6 +174,10 @@ export class DocComments {
     // (the pane made wider or narrower than a column of cards needs: shown the other way)
     const narrow = !!this.h.narrow?.();
     if (this.built && this.built.narrow !== narrow) { this.update(); return; }
+    // (an original picture is wider zoomed in and narrower zoomed out: the column beside the page goes
+    // with it, and the zoom the person chose stays)
+    const wide = columnWidth(narrow, extra);
+    if (extra.length && wide !== this.view.gutter) { this.view.gutter = wide; this.view.sizeSpace(); this.view.redraw(); }
     const host = this.layer.parentElement!.getBoundingClientRect();
     this.layer.style.left = '0';
     this.layer.style.width = `${host.width}px`;
