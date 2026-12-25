@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, CYANAMIDES, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { BRACKETED_GROUP, CYANAMIDES, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -3450,9 +3450,31 @@ class LabelBuilder {
     }
     this.halidesCharge();
     this.sharedCharge();
+    this.adductCharges();
     // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
     if (this.hasLigands()) for (const m of this.g.atoms) if (!m.dummy && [13, 31, 49, 50, 81, 82, 83].includes(m.z)) m.hCount ??= 0;
     return this.g.atoms.length ? this.g : null;
+  }
+
+  /**
+   * An adduct's donor and acceptor get the charges of their shared pair, BF3(OEt2) as F3B⁻–O⁺Et2, as BF3OEt2 and BH3·THF are read:
+   * a boron, silicon, germanium, phosphorus, arsenic or antimony with more bonds than it has uncharged, and as many neighbors
+   * (O, S, N, P with a bond more than theirs) as it has bonds too many. Anything else is left as it is, to be flagged.
+   */
+  private adductCharges(): void {
+    this.g.atoms.forEach((c, i) => {
+      if (c.dummy || c.charge || c.z === 13 || !(ATE.has(c.z) || c.z === 32) || this.body.has(i)) return;
+      const most = c.z === 5 ? 3 : [14, 32].includes(c.z) ? 4 : 5, extra = this.used(i) - most;
+      if (extra < 1 || most + extra > (c.z === 5 ? 4 : 6)) return;
+      const donors = this.g.bonds.filter((b) => (b.a === i || b.b === i) && b.order === 1).map((b) => (b.a === i ? b.b : b.a))
+        .filter((k) => { const d = this.g.atoms[k], own = { 7: 3, 15: 3, 33: 3, 8: 2, 16: 2, 34: 2 }[d.z]; return own !== undefined && !d.dummy && !d.charge && this.used(k) === own + 1; });
+      // (a donor's own atoms are not donors themselves: no O(OAc)2 on germanium, and no Ph3P–PPh3 chain on boron)
+      const to = (k: number) => this.g.bonds.filter((b) => b.a === k || b.b === k).map((b) => (b.a === k ? b.b : b.a)).filter((n) => n !== i);
+      if (donors.length !== extra || donors.some((k) => this.g.atoms[k].z === 8 && to(k).some((n) => [7, 8, 9, 17, 35, 53].includes(this.g.atoms[n].z)))) return;
+      if (to(i).some((k) => this.g.atoms[k].z === 15 && to(k).some((n) => this.g.atoms[n].z === 15))) return;
+      for (const k of donors) this.g.atoms[k].charge = 1;
+      c.charge = -extra;
+    });
   }
 
   /**
@@ -5180,9 +5202,49 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
   return used(0) + h > 3 ? [{ atom: 0, z: 6, used: used(0) + h, max: 3, h }] : [];
 }
 
+/**
+ * An alkali metal's ion or halide with whole molecules on it, Na(H2O)6+, [Li(THF)4]+ or LiCl(THF)3: each molecule by itself on the
+ * metal, as on magnesium. Undefined for any other label.
+ */
+function solvatedAlkali(label: string, ext: number): MiniGraph | undefined {
+  const m = ext ? null : /^\[?(Li|Na|K|Rb|Cs)(F|Cl|Br|I|Me|Et|Ph|(?:[nst]-?)?Bu)?((?:\((?:[^()]|\([^()]{1,12}\)){2,20}\)\d{0,2}){1,4})\]?(\+?)$/.exec(label);
+  if (!m || !!m[2] === !!m[4] || (label.startsWith('[') !== label.includes(']'))) return undefined;
+  const mg = metalFormula(`Mg${m[2] ?? ''}${m[3]}${m[4]}`);
+  if (![...mg.matchAll(/\(((?:[^()]|\([^()]*\))+)\)/g)].every((x) => labelDonates(x[1]))) return undefined;
+  const g = buildLabel(mg, 0).g;
+  return g?.atoms[0].z === 12 ? { atoms: g.atoms.map((a, k) => (k ? a : { ...a, z: elementNumber(m[1])! })), bonds: g.bonds } : undefined;
+}
+
+/**
+ * A diazo compound with the hydrogen of its carbon taken off, typed with its − (EtO2CCN2−, Me3SiC(N2)−, CHN2−) or as its alkali metal's salt
+ * (LiCHN2, LiC(N2)CO2Et): the − is that carbon's. Null, not read, where the carbon has no room for it (EtO2CCHN2−, whose hydrogen is still
+ * there): as a chain it would be a hydrazine. Undefined for any other label, a carboxylate's among them (N2CHCO2−).
+ */
+function diazoAnion(label: string, ext: number, charge: number): MiniGraph | null | undefined {
+  if (!label.includes('N2') || charge || label.length > 60) return undefined;
+  const salt = /^(Li|Na|K)(?=C(?:H\d?)?(?:N2|\(N2\)))(.+)$/.exec(label), typed = salt ? null : /^(.*C.*?)[-−]$/.exec(label);
+  const own = salt?.[2] ?? typed?.[1];
+  if (salt && ext) return null;
+  if (!own || /[+\-−]$|(?:O\d?|S)$/.test(own) || /^[A-Z][a-z]?/.test(own) && isMetal(elementNumber(/^[A-Z][a-z]?/.exec(own)![0]) ?? 0)) return undefined;
+  // (the carbon that would have the label's bond is the one with the −: read as a group, the diazo carbon first)
+  for (const [bond, room] of ext ? [[ext, 3], [0, 3]] : [[1, 4], [0, 3]]) {
+    const g = buildLabel(own, bond).g, order = (i: number) => g!.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), i === 0 ? bond : 0);
+    const diazo = (i: number) => g!.atoms[i].z === 6 && g!.bonds.some((b) => b.order === 2 && (b.a === i || b.b === i) && g!.atoms[b.a + b.b - i].z === 7 && g!.atoms[b.a + b.b - i].charge === 1);
+    const at = g ? g.atoms.flatMap((_, i) => (diazo(i) ? [i] : [])) : [];
+    if (!g || at.length !== 1) continue;
+    const c = g.atoms[at[0]];
+    if ((bond === 1 && !ext && at[0]) || order(at[0]) + (c.hCount ?? 0) !== room || (ext && !bond)) { if (bond === 1 && !ext) continue; return null; }
+    const atoms = g.atoms.map((a, i) => (i === at[0] ? { ...a, charge: -1, hCount: a.hCount ?? 0 } : a));
+    return salt ? { atoms: [{ z: elementNumber(salt[1])!, charge: 1, aromatic: false, dummy: false }, ...atoms], bonds: g.bonds.map((b) => ({ ...b, a: b.a + 1, b: b.b + 1 })) } : { atoms, bonds: g.bonds };
+  }
+  return undefined;
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
-  if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
+  if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? lewisAdduct(metalFormula(label));
+  const special = NICKNAMES[label] || mass ? undefined : solvatedAlkali(label, ext) ?? diazoAnion(label, ext, charge);
+  if (special !== undefined) { r.g = special; return r; }
   // (a germanium halide's thioethers, Cl2Ge(Me2S)2, whose S the reader has no pair for: not read, rather than as thiolates)
   if (/Ge/.test(label) && /\((?:(?:Me|Et|Ph|Bn|(?:[int]-?)?(?:Pr|Bu))2SO?|S(?:Me|Et|Ph|Bn)2)\)/.test(label)) return r;
   // (nor a diazo compound's alkali metal salt on a structure, whose carbon has no bond left)

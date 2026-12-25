@@ -725,6 +725,21 @@ function metalLigand(g: string): string {
   return own ? `(${own})` : g;
 }
 
+/** Halides, alkyls and hydrides with every bond taken that a donor adds one to (Greenwood and Earnshaw, 2nd ed., chapters 6, 9 and 13): BF3, BH3, B(C6F5)3, SiCl4, SbCl5; the donor after it, or before it. */
+const ACID_FIRST = /^(B(?:(?:[HDFI]|Cl|Br|Ph|Me|Et)3|\((?:C6F5|OMe|OH|OPh)\)3)|(?:Si|Ge)(?:F|Cl|Br)4|(?:P|As|Sb)(?:F|Cl)5)(\([A-Za-z\d-]{2,16}\))(2?)$/;
+const DONOR_THEN_ACID = /^(\([A-Za-z\d-]{2,16}\)|Et2O|Me2O)(2?)(B(?:(?:[HDFI]|Cl|Br|Ph|Me|Et)3|\((?:C6F5|OMe|OH|OPh)\)3)|(?:Si|Ge)(?:F|Cl|Br)4|(?:P|As|Sb)(?:F|Cl)5)$/;
+/**
+ * An adduct of one of those in one label with its acid first and its donor joined by the atom with the pair, as a metal's
+ * ligand is spelled (metalLigand): (Et2O)BF3 and F3BOEt2 as BF3(OEt2), BH3(Me2S) as BH3(SMe2). Any other label as it is.
+ */
+export function lewisAdduct(label: string): string {
+  const t = /^[HF]3B|^(?:Cl|Br)3B/.test(label) ? label.replace(/^(H|F|Cl|Br)3B(?=\(|N(?:H3|Me3|Et3)$|(?:OEt2|OMe2|SMe2|THF|py|PPh3|PMe3)$)/, 'B$13') : label;
+  const m = ACID_FIRST.exec(t);
+  if (m) return `${m[1]}${metalLigand(m[2])}${m[3]}`;
+  const d = DONOR_THEN_ACID.exec(t);
+  return d ? `${d[3]}${metalLigand(d[1].startsWith('(') ? d[1] : `(${d[1]})`)}${d[2]}` : t;
+}
+
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
  * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run

@@ -1,0 +1,3 @@
+Fixed: Canvas: the adducts of boron, silicon, phosphorus, arsenic and antimony halides typed as one label, as in BF₃(OEt₂), BH₃(THF), BF₃(MeOH), SiCl₄(py)₂ or SbCl₅(OEt₂), were marked as having too many bonds and could not be read. They are now read with the donor's + and the acceptor's −, as BF₃OEt₂ was, whichever is typed first.
+Fixed: Canvas: an alkali metal typed with whole solvent molecules on it, as in Na(H₂O)₆⁺, [Li(THF)₄]⁺, LiCl(THF)₃ or LiPh(OEt₂)₂, was read as another structure. The molecules now stay whole.
+Fixed: Canvas: a diazo compound typed as its anion, as in EtO₂CCN₂⁻, Me₃SiCN₂⁻ or LiCHN₂, was read as a hydrazine. Its − is now on the diazo carbon, and one with a hydrogen too many, such as EtO₂CCHN₂⁻, is marked instead.
