@@ -3,10 +3,11 @@
 // Formulas formatted as they are typed in SI Project text, and what comes after them (coordinators #2495). What the browser's
 // own editing does (Chromium, tried by hand) is made up here, as jsdom has none. No chemistry values are checked.
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SiMode } from '../src/ui/si-mode';
 import { setTypingPrefs } from '../src/text/typing';
 import { changeSelected, formatTyped } from '../src/ui/si-spell';
+import { SiRichBox, type SiRichHost } from '../src/ui/si-rich';
 import { typingFormats } from '../src/text/chemtext';
 
 const boxOf = (html: string): HTMLElement => {
@@ -46,13 +47,41 @@ function typed(): { box: HTMLElement; line: Element; space: Text } {
 }
 
 describe('the space after a formula formatted as it was typed', () => {
-  it('is an ordinary one before pasted italics and before a line break', () => {
-    for (const html of ['<i>it</i>', '<br><br>']) {
-      const { box, line } = typed();
-      line.append(document.createRange().createContextualFragment(html));
-      input(box, 'insertHTML');
-      expect(box.innerHTML).toBe(`<div>see PdCl<sub>2</sub> ${html}</div>`);
+  it('is an ordinary one before pasted italics', () => {
+    const { box, line } = typed();
+    line.append(document.createRange().createContextualFragment('<i>it</i>'));
+    input(box, 'insertHTML');
+    expect(box.innerHTML).toBe('<div>see PdCl<sub>2</sub> <i>it</i></div>');
+  });
+  it('is saved as an ordinary one before a line break', () => {
+    for (const word of ['PdCl<sub>2</sub>', 'was']) {
+      const box = new SiRichBox('', { label: (r) => r, changed: () => {}, flash: () => {} } as unknown as SiRichHost);
+      box.el.innerHTML = `<div>a ${word}&nbsp;<br>5&nbsp;mL</div>`;
+      expect(box.text.replace(/\u00a0/g, '~')).toMatch(/ \n5~mL$/);
     }
+  });
+  it('is a non-breaking one again once bold text after it is undone, as that would not show, and so is the first of two', () => {
+    const { box, line } = typed();
+    line.lastChild!.replaceWith(' ', document.createRange().createContextualFragment('<b>x</b>'));
+    input(box, 'insertText');
+    // (Chromium: another text for the space, and the caret before it)
+    line.lastChild!.remove();
+    line.lastChild!.replaceWith(' ');
+    caret(line.querySelector('sub')!.firstChild!, 1);
+    input(box, 'historyUndo');
+    expect([box.innerHTML, at()]).toEqual(['<div>see PdCl<sub>2</sub>&nbsp;</div>', ['\u00a0', 1]]);
+    // (put back by Redo with a space of the browser's own)
+    line.lastChild!.replaceWith('\u00a0foo');
+    input(box, 'historyRedo');
+    expect(box.innerHTML).toBe('<div>see PdCl<sub>2</sub> foo</div>');
+  });
+  it('typed by the writer as a non-breaking one stays so', () => {
+    const { box } = typed();
+    const other = document.createElement('div');
+    other.innerHTML = '5&nbsp;mL H<sub>2</sub>O<sub>2</sub>&nbsp;was';
+    box.append(other);
+    input(box, 'insertText');
+    expect(other.innerHTML).toBe('5&nbsp;mL H<sub>2</sub>O<sub>2</sub>&nbsp;was');
   });
   it('is an ordinary one before bold text typed after it, which takes over its text', () => {
     const { box, line, space } = typed();
@@ -108,14 +137,14 @@ describe('Undo and Redo in SI text', () => {
     input(box, 'historyUndo');
     const s = getSelection()!;
     expect([s.toString(), (s.anchorNode as Text).data]).toEqual(['H2O', 'H2O']);
-    // (beside a mention its place can't be told: the browser's own is left)
-    const other = boxOf('<div><span data-ref="1">1a</span>H2O</div>'), only = other.firstElementChild!;
+    // (beside a mention and before a line break too)
+    const other = boxOf('<div><span data-ref="1">1a</span>H2O<br>was</div>'), only = other.firstElementChild!;
     getSelection()!.setBaseAndExtent(only, 1, only, 2);
-    changeSelected(other, () => { only.lastChild!.replaceWith('HDO'); return true; });
-    only.lastChild!.replaceWith('H2O');
-    caret(only.lastChild!, 2);
+    changeSelected(other, () => { only.childNodes[1].replaceWith('HDO'); return true; });
+    only.childNodes[1].replaceWith('H2O');
+    caret(only.childNodes[1], 2);
     input(other, 'historyUndo');
-    expect(at()).toEqual(['H2O', 2]);
+    expect([getSelection()!.toString(), at()]).toEqual(['H2O', ['H2O', 0]]);
   });
 });
 
@@ -132,6 +161,18 @@ describe('Formula Style and Raise Charge Digits in SI text', () => {
     document.execCommand = (...a) => { const did = put(...a); (box.lastChild as Text).data = '\u00a0was'; return did; };
     act('formulaStyle');
     expect(box.innerHTML).toBe('PdCl<sub>2</sub> was');
+  });
+  it('Formula Style leaves the caret after the formula, not in its subscript', () => {
+    const box = boxOf('<div>in PdCl2 was</div>'), t = box.firstChild!.firstChild!;
+    getSelection()!.setBaseAndExtent(t, 3, t, 8);
+    // (Chromium leaves it in the subscript)
+    const put = document.execCommand;
+    document.execCommand = (...a) => { const did = put(...a), sub = box.querySelector('sub'); if (sub) caret(sub.firstChild!, 1); return did; };
+    document.queryCommandState = () => true;
+    const ran = vi.spyOn(document, 'execCommand');
+    act('formulaStyle');
+    expect(box.innerHTML).toBe('<div>in PdCl<sub>2</sub> was</div>');
+    expect(ran.mock.calls.map((c) => c[0])).toEqual(['insertHTML', 'subscript']);
   });
   // the sulfate ion, SO₄²⁻, its count and charge lowered together
   it.each([

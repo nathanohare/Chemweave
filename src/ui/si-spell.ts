@@ -63,7 +63,8 @@ export function setSiDictionary(d: SiDictionary | null): void {
 /** Words the formatting check leaves alone: the project's dictionary and those ignored. */
 const leave = (): ReadonlySet<string> => new Set([...projectWords, ...ignored]);
 
-type At = [Text | null, number];
+/** Where a character is: its text and place there; a mention or a line break (one character) has no text, but the element it is. */
+type At = [Text, number] | [null, number, HTMLElement];
 
 /**
  * A paragraph of a box: the nodes it is made of (asked for again after an edit, which can replace them), and the element around them, whose
@@ -82,7 +83,7 @@ function textOf(block: Block): { text: string; at: At[] } {
       text += t.data;
       return;
     }
-    if (n instanceof HTMLElement && (n.dataset.ref || n.tagName === 'BR')) { text += ' '; at.push([null, 0]); return; }
+    if (n instanceof HTMLElement && (n.dataset.ref || n.tagName === 'BR')) { text += ' '; at.push([null, 0, n]); return; }
     for (const c of n.childNodes) walk(c);
   };
   for (const n of block.nodes()) walk(n);
@@ -248,13 +249,12 @@ function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[], c
 /** The place in a text of one end of the selection; null when it is beside a mention or outside the text. */
 function indexOf(at: At[], node: Node, offset: number): number | null {
   if (!(node instanceof Text)) {
-    // (given as a child's number, as Select All gives it: before the first character that is not before that child)
+    // (given as a child's number, as Select All gives it: after the last character that is before that child)
     const child = node.childNodes[offset];
-    const before = (t: Node): boolean => !!((child ? child.compareDocumentPosition(t) : 0) & Node.DOCUMENT_POSITION_PRECEDING) || (!child && (node.contains(t) || !!(node.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)));
+    const past = (t: Node): boolean => !!((child ? child.compareDocumentPosition(t) : 0) & Node.DOCUMENT_POSITION_PRECEDING) || (!child && (node.contains(t) || !!(node.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)));
     let i = at.length;
-    while (i > 0 && at[i - 1][0] && !before(at[i - 1][0]!)) i--; // bounded: i goes down
-    // (beside a mention or a line break its place can't be told)
-    return i > 0 && !at[i - 1][0] ? null : i;
+    while (i > 0 && !past(at[i - 1][0] ?? at[i - 1][2]!)) i--; // bounded: i goes down
+    return i;
   }
   for (let i = 0; i < at.length; i++) {
     if (at[i][0] !== node) continue;
@@ -296,8 +296,8 @@ interface Kept {
   now: string;
   /** The right-click menu open over it. */
   menu: HTMLElement | null;
-  /** The text that a space typed after a word just formatted starts. */
-  typed: Text | null;
+  /** The spaces typed after a word that was formatted then, each by the text of its paragraph up to it (Undo and Redo put other nodes in). */
+  typed: Set<string>;
 }
 const kept = new WeakMap<HTMLElement, Kept>();
 
@@ -305,7 +305,7 @@ const kept = new WeakMap<HTMLElement, Kept>();
 function keptOf(box: HTMLElement): Kept {
   const had = kept.get(box);
   if (had) return had;
-  const k: Kept = { changes: [], now: box.innerHTML, menu: null, typed: null };
+  const k: Kept = { changes: [], now: box.innerHTML, menu: null, typed: new Set() };
   kept.set(box, k);
   box.addEventListener('input', (e) => {
     // (text put in while the menu is open, a paste or a word typed after Shift+Tab: its items are for the text as it was)
@@ -313,45 +313,52 @@ function keptOf(box: HTMLElement): Kept {
     k.menu = null;
     if (applying || !k.changes.length) return;
     const was = k.now, how = (e as InputEvent).inputType;
-    if (k.typed?.isConnected) {
-      const { space, more } = spaceOf(box, k.typed);
-      k.typed = space;
-      if (space && more && space.data[0] === '\u00a0') space.replaceData(0, 1, ' ');
-      // (what was typed after it taken back: at the end of the line an ordinary one would not show, and the caret goes after it)
-      else if (space && !more && space.data === ' ') { space.replaceData(0, 1, '\u00a0'); if (getSelection()?.isCollapsed) getSelection()!.collapse(space, 1); }
-    }
+    settleSpaces(box, k, how);
     k.now = box.innerHTML;
     // Ctrl+Z puts the caret back where it was before a change made here too: the browser's own Undo selects the characters
     // that were changed, so what is typed next would take the place of a digit
     if (how === 'historyUndo') {
       // (the latest one: the same change made twice is there twice)
-      const c = [...k.changes].reverse().find((x) => x.was === k.now && x.now === was);
+      const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(k.now) && plain(x.now) === plain(was));
       if (c?.caret) putCaret(box, c.caret);
     }
     // (and Redo makes the browser's non-breaking spaces again, and leaves the caret in the subscript it made)
     if (how === 'historyRedo') {
-      const plain = (html: string): string => html.replace(/&nbsp;/g, ' ');
-      const c = [...k.changes].reverse().find((x) => x.was === was && plain(x.now) === plain(k.now));
-      if (c) { ordinary(box, c.spaces); k.now = box.innerHTML; }
+      const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now));
+      if (c) ordinary(box, c.spaces);
       const block = c?.after && blocksOf(box)[c.after.block];
       if (block) caretAt(block, c.after!.to);
+      if (c) { settleSpaces(box, k, how); k.now = box.innerHTML; }
     }
   });
   return k;
 }
 
+/** A box's HTML with the browser's non-breaking spaces as ordinary ones, to compare. */
+const plain = (html: string): string => html.replace(/&nbsp;/g, ' ');
+const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
+
 /**
- * The text that the space typed after a formatted word starts, and whether anything but a space comes after that space in its
- * paragraph: text, a mention or a line break. (Bold text typed after it, Chromium gives the text it was in and leaves the
- * space in a new one before it.)
+ * The spaces typed after a formatted word, which start a text of their own after a subscript: Chromium leaves each
+ * non-breaking when something comes after it, and an ordinary one would not show at the end of its line. So: ordinary
+ * with text or a mention after it, non-breaking at the end of its line (SiRichBox reads that one as an ordinary one). One that is at the end again because what came
+ * after it was undone or deleted has the caret after it (Chromium puts it in the subscript, where typing would go on).
  */
-function spaceOf(box: HTMLElement, t: Text): { space: Text | null; more: boolean } {
-  const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(t)));
-  const { text, at } = block ? textOf(block) : whole(box);
-  let i = at.findIndex((a) => a[0] === t);
-  if (i > 0 && !/\s/.test(text[i])) i--;
-  const space = i >= 0 && /\s/.test(text[i]) && at[i][1] === 0 ? at[i][0] : null;
-  return { space, more: i + 1 < at.length && (!at[i + 1][0] || !/\s/.test(text[i + 1])) };
+function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
+  if (!k.typed.size) return;
+  for (const block of blocksOf(box)) {
+    const { text, at } = textOf(block), look = lookOf(at, block);
+    for (let i = 1; i < text.length; i++) {
+      const [t, start] = at[i];
+      if (!t || start || !/[ \u00a0]/.test(text[i]) || look(i - 1).pos === 'base' || !k.typed.has(spaced(text.slice(0, i + 1)))) continue;
+      const next = at[i + 1];
+      const last = !next || next[2]?.tagName === 'BR';
+      if (last && text[i] === ' ') {
+        t.replaceData(0, 1, '\u00a0');
+        if (/^(?:history|delete)/.test(how) && getSelection()?.isCollapsed) getSelection()!.collapse(t, 1);
+      } else if (!last && text[i] === '\u00a0' && !(next[0] && /\s/.test(text[i + 1]))) t.replaceData(0, 1, ' ');
+    }
+  }
 }
 
 const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
@@ -500,7 +507,14 @@ function fix(box: HTMLElement, found: Found): void {
 function caretAfter(box: HTMLElement, block: Block, index: number): void {
   caretAt(block, index);
   const last = keptOf(box).changes.at(-1);
-  if (last) last.after = caretIn(box);
+  // (not an older one, where nothing could be changed)
+  if (last && last.now === box.innerHTML) last.after = caretIn(box);
+}
+
+/** The caret after what `changeSelected` just put in a box, on the line and not in the subscript that ends it; Redo puts it there too. */
+export function caretPast(box: HTMLElement): void {
+  const p = getSelection()?.isCollapsed ? caretIn(box) : null;
+  if (p) caretAfter(box, blocksOf(box)[p.block], p.to);
 }
 
 /** How many characters longer these changes make their text. */
@@ -623,10 +637,13 @@ export function formatTyped(box: HTMLElement, key: string): void {
   if (!edits.length) return;
   applyEdits(box, block, edits, caretIn(box));
   caretAfter(box, block, index);
-  // (a space at the end of a line is a non-breaking one until something is typed after it; one that then starts a text of its
-  // own, after a subscript, the browser leaves so)
+  // (the space typed after it, when it starts a text of its own after a subscript, is kept right from here on)
   const after = textOf(block);
-  if (key === ' ' && after.text[index - 1] === '\u00a0' && after.at[index - 1][1] === 0) keptOf(box).typed = after.at[index - 1][0];
+  if (key === ' ' && /[ \u00a0]/.test(after.text[index - 1]) && after.at[index - 1][1] === 0) {
+    const k = keptOf(box);
+    if (k.typed.size > 500) k.typed.clear();
+    k.typed.add(spaced(after.text.slice(0, index)));
+  }
 }
 
 /**
