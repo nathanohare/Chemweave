@@ -186,6 +186,31 @@ describe('other ligands of a metal written in one label', () => {
   });
 });
 
+describe('a metal whose state its label tells', () => {
+  const states = (label: string) => { const { doc, id } = drawn(label); return countElectrons(doc, id)[0]?.oxidation; };
+  // no source needed: carbonate is 2−, nitrate, alkoxides, thiolates and Cp are 1− each, counted by hand from each label
+  it.each([['Co(NH3)4CO3NO3', 3], ['FeCO3NO3', 3], ['Fe(CO)3NO3', 1], ['Cp2TiOMe2', 4], ['Cp2TiSPh2', 4], ['Cp2ZrSMe2', 4], ['CpTiOMe3', 4], ['TiCp2OMe2', 4]])('%s is counted as %s', (label, state) => {
+    expect(states(label)).toBe(state);
+  });
+
+  it('a carbonate before a nitrate is the carbonate in the structure too', () => {
+    same('FeCO3NO3', 'Fe(CO3)(NO3)');
+    same('Co(NH3)4CO3NO3', 'Co(NH3)4(CO3)(NO3)');
+  });
+
+  it('a BF4 and the charge after a halogen: the ion beside the metal, and no charge on the halogen', () => {
+    // no source needed: each label's own atoms
+    expect(saved(drawn('Pd(BF4)Cl2-'))).toBe(canonical('[Cl][Pd][Cl].F[B-](F)(F)F'));
+    expect(saved(drawn('PdCl2OAr22-'))).toBe(saved(drawn('PdCl2(OAr)22-')));
+    expect(saved(drawn('PdCl2OAr22-')).match(/O/g)).toHaveLength(2);
+  });
+
+  it('is said to be too high where the metal has no such state', () => {
+    for (const label of ['PdCl2Et2OH', 'ZnCl2Et2OH', 'TiCl3Et2OH', 'Zn(OMe)5', 'AgCl4']) expect(warned(drawn(label)), label).toContain('higher oxidation state');
+    for (const label of ['AlEt2OH', 'Zr(CO)5', 'Zn(NH3)62+', 'Fe(CNMe)62+', 'Pd(NH3)4Ph2', 'WMe6', 'OsO4', 'KMnO4', 'ZnCl42-', 'AuCl4-', 'PtCl62-', 'ZnCl2Et2O', 'PdCl4(PPh3)2', 'TiCl4(NO)', 'Zn(acac)2']) expect(warned(drawn(label)), label).not.toContain('oxidation state');
+  });
+});
+
 describe('what is not such a molecule stays as it was', () => {
   // no source needed: a charged ligand, or a group joined by its carbon, by its own formula
   it.each([

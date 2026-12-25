@@ -3087,6 +3087,27 @@ class LabelBuilder {
     return this.g.atoms.every((a, i) => this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : !a.dummy && hasImplicitH(a.z) && implicitHydrogens(a.z, this.used(i), a.charge) === 0));
   }
   hasLigands(): boolean { return this.ligands.size > 0; }
+
+  /**
+   * Whether the label's one transition metal, with no charge, has more bonds than the highest oxidation state it is known in (HIGHEST_STATE):
+   * PdCl2Et2OH, read as two chlorides, two ethyls and a hydroxide. A ligand's lone pair isn't counted, nor a drawn bond, which may be one;
+   * and an aluminum or tin may have a halide that bridges, Me2AlCl2.
+   */
+  overHighestState(): boolean {
+    const metals = this.g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : []));
+    const at = metals[0], m = this.g.atoms[at], top = metals.length === 1 ? HIGHEST_STATE[SYMBOLS[m.z]] : undefined;
+    if (!top || m.charge || [13, 31, 49, 50, 81, 82, 83].includes(m.z)) return false;
+    const own = this.g.bonds.reduce((t, b) => {
+      const other = b.a === at ? b.b : b.b === at ? b.a : -1;
+      if (other < 0 || b.order === 9) return t;
+      // (an O with three bonds or an N with four gives its lone pair, the ether of ZnCl2Et2O; of other atoms the whole ligands in brackets do, (cod))
+      const o = this.g.atoms[other], given = ({ 7: [4], 8: [3], 15: [4, 6], 16: [3, 5, 7], 33: [4, 6], 34: [3, 5] } as Record<number, number[] | undefined>)[o.z];
+      // (nor is a nitrosyl counted, NO+ on most metals)
+      if (o.z === 7 && this.g.bonds.some((x) => x.order === 2 && (x.a === other || x.b === other) && this.g.atoms[x.a === other ? x.b : x.a].z === 8)) return t;
+      return (given ? !o.charge && !o.dummy && given.includes(this.used(other)) : this.ligands.has(other)) ? t : t + b.order;
+    }, 0);
+    return own + (m.hCount ?? 0) > top;
+  }
   /** The bonds the S, Se, P and other atoms of a group in brackets with one bond to make can have (freeAtom): the S of (SMe) two, not the four or six S can make. */
   private caps = new Map<number, number>();
   /** A repeated CH2O, CH2S or CH2Se in brackets, (CH2S)2: a link of a chain joined at both ends, not formaldehyde or thioformaldehyde. */
@@ -3574,8 +3595,8 @@ class LabelBuilder {
       if (n === 2) this.bond(h, this.add(1));
       this.setCharge(h, q);
     }
-    this.anionsBeside();
     this.halidesCharge();
+    this.anionsBeside();
     this.sharedCharge();
     // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
     if (this.hasLigands()) for (const m of this.g.atoms) if (!m.dummy && [13, 31, 49, 50, 81, 82, 83].includes(m.z)) m.hCount ??= 0;
@@ -5143,7 +5164,7 @@ function phenylenePosition(toks: Token[]): Token[] {
 interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; pos?: Map<number, number>; written?: Set<number>; doubt?: LabelDoubt; salt?: Set<number> }
 
 /** What says that a label may have been read wrongly: hydrogens it doesn't write (Me2CHX joined by its X), or two of its oxygens joined to each other. */
-export type LabelDoubt = 'hydrogens' | 'oxygens';
+export type LabelDoubt = 'hydrogens' | 'oxygens' | 'state';
 
 const graphCache = new Map<string, LabelRead>();
 
@@ -6398,6 +6419,7 @@ const PEROXIDE = /O[-–=]?O|\(O2\)|2O2$|^H?O[23]H?[-−]?$|^(?!Li|Na|K|Rb|Cs)(?
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {
   if (g.atoms.length < 2) return undefined;
   if (b.joinsOxygens() && !PEROXIDE.test(label) && (ext || !/SO5$/.test(label))) return 'oxygens';
+  if (b.overHighestState()) return 'state';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
   return ext > 0 && label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : undefined;
 }
@@ -6422,8 +6444,8 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   // (a group on its own, MeO2C or O2CPh, is saved as it reads with a bond)
   const joined = alone && r.doubt === 'oxygens' ? buildLabel(label, 1, charge) : null;
   if (joined?.g && !joined.over.length && !joined.doubt && !joined.g.atoms.some((x) => isMetal(x.z))) return undefined;
-  // (two oxygens joined are said even where another atom has too many bonds, which a metal may take)
-  return r.g && (!r.over.length || r.doubt === 'oxygens') ? r.doubt : undefined;
+  // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; so is a metal over its highest state)
+  return r.g && (!r.over.length || r.doubt !== 'hydrogens') ? r.doubt : undefined;
 }
 
 /**

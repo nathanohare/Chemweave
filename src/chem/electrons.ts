@@ -343,10 +343,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     charged = true;
   }
   if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
+  // (a Cp before the metal, with ligands in brackets after it, CpCo(CNMe)2, or none, Cp2TiOMe2: the metal's first ligand)
+  label = label.replace(/^(Cp\*?\d?)([A-Z][a-z]?)(?![a-z])/, (t, cp: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? `${sym}(${cp.replace(/\d$/, '')})${/\d$/.exec(cp)?.[0] ?? ''}` : t));
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
   label = countedInBrackets(organicAnions(label), ext, q);
-  // (a Cp before the metal, with ligands in brackets after it, CpCo(CNMe)2: the metal's first ligand)
-  label = label.replace(/^(Cp\*?\d?)([A-Z][a-z]?)(?![a-z])/, (t, cp: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? `${sym}(${cp.replace(/\d$/, '')})${/\d$/.exec(cp)?.[0] ?? ''}` : t));
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
