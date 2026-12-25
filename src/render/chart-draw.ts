@@ -3,11 +3,11 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
-import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitPoints, fitAt, polyTurns, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
 import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
@@ -84,36 +84,8 @@ export const CHART_FONT = 'Arial';
 
 // ---------------------------------------------------------------- text with sub- and superscripts
 
-interface Run { t: string; pos: 'base' | 'sub' | 'sup' }
-
-/** Split "k_{obs} (s^{-1})" into runs; a single character may follow _ or ^ without braces; \_, \^ and \\ are a plain _, ^ and \. */
-export function textRuns(text: string): Run[] {
-  const out: Run[] = [];
-  let buf = '';
-  const flush = () => { if (buf) { out.push({ t: buf, pos: 'base' }); buf = ''; } };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '\\' && (text[i + 1] === '_' || text[i + 1] === '^' || text[i + 1] === '\\')) { buf += text[++i]; continue; }
-    if ((ch === '_' || ch === '^') && i + 1 < text.length) {
-      let t: string;
-      if (text[i + 1] === '{') {
-        const end = text.indexOf('}', i + 2);
-        if (end < 0) { buf += ch; continue; }
-        t = text.slice(i + 2, end);
-        i = end;
-      } else {
-        t = text[i + 1];
-        i++;
-      }
-      flush();
-      if (t) out.push({ t, pos: ch === '_' ? 'sub' : 'sup' });
-      continue;
-    }
-    buf += ch;
-  }
-  flush();
-  return out;
-}
+type Run = MarkupRun;
+export { textRuns };
 
 /**
  * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
@@ -158,6 +130,8 @@ interface TextOpts {
   looks?: LabelLooks;
   /** The whole label a text cut short is of: it is drawn as that one is, not as another that starts the same. */
   of?: string;
+  /** What is written after that label, its number: ' (42)'. */
+  tail?: string;
 }
 
 /** How the cells show a drawing's labels, and what labels in brackets were found to be. */
@@ -207,11 +181,23 @@ function labelLook(s: string, { cells, inBrackets }: LabelLooks): Piece[] | null
   return got;
 }
 
+/** How plain text is drawn, as its cell shows it: a label, one cut short, or either with its number after it. */
+function plainLook(text: string, { looks, of, tail = '' }: TextOpts): Piece[] | null {
+  if (!looks?.cells.size) return null;
+  const cut = text.endsWith('…'), after = tail !== '' && text.endsWith(tail);
+  if (of === undefined || of === text || (!cut && !after)) return labelLook(text, looks);
+  const whole = labelLook(of, looks);
+  if (!whole) return null;
+  const end: Piece = { text: tail, pos: 'base' };
+  if (text === tail) return [end];
+  if (!after) return cutLook(tail ? [...whole, end] : whole, text.length - 1);
+  return [...(text === of + tail ? whole : cutLook(whole, text.length - tail.length - 1)!), end];
+}
+
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
   if (o.plain) {
-    const whole = o.of !== undefined && o.of !== text && text.endsWith('…') ? o.of : null;
-    const look = !o.looks?.cells.size ? null : whole === null ? labelLook(text, o.looks) : cutLook(labelLook(whole, o.looks), text.length - 1);
+    const look = plainLook(text, o);
     return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
   }
   if (!o.rich) return textRuns(text);
@@ -901,11 +887,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    // (a polynomial can turn between two points: the axis reaches its peak, unless it runs far away from the data there)
-    const side = onRight(i) ? 'r' : 'l', [low, high] = lim[side], from = least(xs), to = most(xs);
-    const peaks = !f.kind.startsWith('poly') || logSide[side] ? [] : Array.from({ length: 79 }, (_, k) => lift(i, from + ((to - from) * (k + 1)) / 80, fitAt(f, from + ((to - from) * (k + 1)) / 80))).filter((v) => Number.isFinite(v));
-    for (const v of [least(peaks), most(peaks)]) if (v >= low - (high - low) && v <= high + (high - low)) grow(v, side);
-    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
+    const side = onRight(i) ? 'r' : 'l';
+    for (const x of [a, ...turns(i, a, b), b]) grow(lift(i, x, fitAt(f, x)), side);
+    // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
+    // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
+    const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (at >= low - span && at <= high + span) grow(v, side); }
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -1304,7 +1291,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
     const steps = Array.from({ length: n + 1 }, (_, k) => (along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n));
-    const more = turns(i, a, b);
+    const more = [...turns(i, a, b), ...polyTurns(f, a, b)];
     for (const x of more.length ? [...new Set([...steps, ...more])].sort((p, q) => p - q) : steps) {
       const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
@@ -1415,18 +1402,18 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   return { plot, fitLabels, fits, parts: clickable };
 }
 
-/** Each category's outer groups' labels and its own, the outermost first. A group's label, given where the group starts, is carried over the categories it covers; a level with no label there adds nothing. */
+/** Each category's outer groups' labels and its own, the outermost first. A group's label, given where the group starts, is carried over the categories it covers; a level with no label there has ''. */
 function labelPaths(cats: string[], levels: string[][] | undefined): string[][] {
   const carried = (levels ?? []).map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
-  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean));
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c]);
 }
 
-/** What tells a box and whisker chart's group from the others: all its labels, each by itself ('Run', 'A 1' is not 'Run A', '1'). */
-const pathKey = (path: string[]): string => path.join('\u0001');
+/** What tells a box and whisker chart's group from the others: all its labels, each by itself ('Run', 'A 1' is not 'Run A', '1', nor is 'Run A', '' the '', 'Run A' that a series with one level has as 'Run A'). */
+const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t)).join('\u0001');
 
 /** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
-function oneLine(path: string[], looks: LabelLooks): string {
-  const line = path.join(' ');
+function oneLine(labels: string[], looks: LabelLooks): string {
+  const path = labels.filter(Boolean), line = path.join(' ');
   if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
     looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
   }
