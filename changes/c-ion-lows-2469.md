@@ -2,7 +2,7 @@ Fixed: Files: An ion with its mass typed raised and no hydrogens of its own, suc
 Fixed: Files: Such an ion with a space before or after it opens as that ion, too, and a mass typed before a label is read for the atom it stands before.
 Fixed: Canvas: Brackets marked with a double dagger before the dot or the charge, ‡•, are read as a transition state's, not as a polymer's.
 Fixed: Files: Brackets that only mark a transition state or a radical are no longer saved as polymer brackets in MOL, SDF and RXN files.
-Fixed: Document: Pasted text keeps its own color over a background whose address holds brackets or quote marks, and over a color mixed in the style.
+Fixed: Document: Pasted white text is no longer left white over a background color the style mixes, with color-mix() or light-dark(), which may be pale.
 Fixed: Document: Pasted white text on a pale gradient over a dark color is read against the gradient, and against the color under a gradient that fades out.
 Fixed: Canvas: The R-Group Table puts a shown structure away with Esc wherever the typing point is in the window, and the window stays open.
 Fixed: Canvas: The + menu of the R-Group Table names a column without a heading by whole characters of its first value.

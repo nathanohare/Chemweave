@@ -58,9 +58,10 @@ describe('brackets marked with a double dagger', () => {
 
 describe('pasted white text', () => {
   const color = (style: string) => htmlToRich(`<p style="${style}"><span style="color:#ffffff">Yield</span></p>`).runs.find((r) => r.text.includes('Yield'))!.color;
-  it('keeps to what its background shows, whatever is in an address or a function', () => {
-    expect(color('background:#ffffff url(\'x)linear-gradient(black,black)\')')).toBe('#ffffff');
-    expect(color('background:linear-gradient(color-mix(in srgb, white 95%, black), #ffffff)')).toBe('#ffffff');
+  it('is not left white over a color the style mixes', () => {
+    // (light-dark() shows the second color in a dark theme: white on white)
+    expect(color('background:light-dark(#000000, #ffffff)')).toBeUndefined();
+    expect(color('background:#000000;background-image:linear-gradient(color-mix(in srgb, white, black), #000)')).toBeUndefined();
   });
   it('is read against a pale gradient, and against the color under one that fades out', () => {
     // (pale over a dark color that it covers)
