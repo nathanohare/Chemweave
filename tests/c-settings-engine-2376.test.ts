@@ -111,6 +111,26 @@ describe('settings changed in two browser tabs', () => {
     expect(stored().ai).toMatchObject({ assistantLook: 'window', model: 'theirs' });
   });
 
+  it('keep the other tab\'s other choices in a group where this tab resets only part of a page', async () => {
+    await (await tab()).save({ ai: { provider: 'openai', model: 'theirs', base: '', localOnly: false, assistant: false, assistantLook: 'pane' } } as never);
+    const [a, b] = await both();
+    await b.save({ ai: { ...b.s.ai, model: 'their new one', assistantLook: 'window' } } as never);
+    // (Reset Page on a page that shows only how the Assistant looks: that field is set on purpose, though it is
+    // what this tab has already, and the rest of the AI choices are not the page's)
+    a.m.settingsSet([], { ai: ['assistantLook'] });
+    a.m.saveSettings(a.s);
+    await a.m.flushSettings();
+    expect(stored().ai).toMatchObject({ assistantLook: 'pane', model: 'their new one', provider: 'openai' });
+  });
+
+  it('keep both tabs\' edits to a list where two of its things have one name', async () => {
+    await (await tab()).save({ dictionary: ['one', 'one', 'two'] } as never);
+    const [a, b] = await both();
+    await a.save({ dictionary: ['one', 'one', 'two', 'three'] } as never);
+    await b.save({ dictionary: ['one', 'one', 'four'] } as never);
+    expect(stored().dictionary).toEqual(['one', 'one', 'three', 'four']);
+  });
+
   it('keep both tabs\' templates where two have one name', async () => {
     const t = (id: string, name: string) => ({ id, name, atoms: [[0, 0, 'C']], bonds: [] });
     await (await tab()).save({ templates: [t('1', 'Ring'), t('2', 'Ring')] } as never);

@@ -324,14 +324,18 @@ it('Reset Page on Structure Drawing keeps the depth shading colors and the Distr
   expect(s.focal).toEqual({ ...before.focal, look: DEFAULT_SETTINGS.focal.look });
 });
 
-it('Reset Page writes the keys it resets in part over another tab\'s', () => {
-  const set: string[][] = [];
+it('Reset Page writes the fields it resets over another tab\'s, and leaves the rest of their group alone', () => {
+  const set: { keys: string[]; parts: Record<string, readonly string[]> }[] = [];
   shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('drawingPreferences'), {
-    DEFAULT_SETTINGS, currentSettings: () => DEFAULT_SETTINGS, applySettings: () => {}, settingsSet: (keys: string[]) => set.push(keys), storeSettings: () => {},
+    DEFAULT_SETTINGS, currentSettings: () => DEFAULT_SETTINGS, applySettings: () => {}, storeSettings: () => {},
+    settingsSet: (keys: string[], parts: Record<string, readonly string[]> = {}) => set.push({ keys, parts }),
   })();
-  // (the Structure Drawing page resets only some fields of these two, and they must still be saved over another tab's)
-  expect(set[0]).toContain('depthShade');
-  expect(set[0]).toContain('focal');
+  // (the Structure Drawing page resets only some fields of these two: those fields are saved over another tab's, the others are not)
+  expect(set[0].keys).not.toContain('depthShade');
+  expect(set[0].keys).not.toContain('focal');
+  expect(set[0].parts.depthShade).toContain('on');
+  expect(set[0].parts.focal).toContain('look');
+  expect(set[0].parts.focal).not.toContain('distribute');
 });
 
 /** Run a main.ts function with `vars` as its globals and a harmless stand-in for every other name it uses. */

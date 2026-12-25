@@ -23202,8 +23202,8 @@ function resetSettingsKeys(keys: readonly (keyof Settings)[], parts: { [K in key
     patch[k] = was;
   }
   applySettings({ ...cur, ...patch } as Settings);
-  // (the keys only some fields of which are reset are set on purpose too: another tab's are written over)
-  settingsSet([...keys, ...Object.keys(parts)]);
+  // (the keys only some fields of which are reset are set on purpose too: only those fields are written over another tab's)
+  settingsSet(keys, parts as Record<string, readonly string[]>);
   storeSettings();
 }
 
