@@ -5465,11 +5465,38 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
+/**
+ * A benzene ring written with fewer hydrogens than it has places for what is beside it, NaOC6H3Me2,
+ * NaOC6H2tBu3, NaOC6Cl3Me2 or NaOC6Ph5: the label says which groups sit on the ring but not where, so
+ * there is no one structure to draw. Read atom by atom it would come out as a chain of six carbons,
+ * which is not what anyone wrote, so the label is left unread and flagged instead. C6H5, C6H4, C6F5,
+ * C6D5 and C6H11, whose places are all given, are read as the rings they are.
+ */
+const ringWithoutPlaces = (label: string): boolean => /C6(?:H[0-3](?!\d)|(?!H|F5(?![a-z\d])|D5(?![a-z\d]))[A-Z])/.test(label);
+
+/**
+ * A hydrocarbon ligand written in brackets on a transition metal, the (C2H4) of KPtCl3(C2H4), Zeise's
+ * salt: the formula says which atoms the ligand has but not which of them the metal is joined to, and
+ * a metal holds an ethylene across its double bond, not by one carbon. Read atom by atom it comes out
+ * as an ethyl on the platinum, so the label is left unread and flagged. The complex on its own,
+ * PtCl3(C2H4), is unread already; this is its alkali salt, which alkaliSalt read. A group with a name
+ * of its own, (C2H3), (C5H5) or (C6H5), and an alkyl, (C2H5) or (C6H13), are joined by one atom as
+ * they always were.
+ */
+function sideOnLigand(label: string): boolean {
+  const transition = (sym: string): boolean => { const n = groupNumber(elementNumber(sym) ?? 0); return n !== null && n >= 3 && n <= 12; };
+  if (!/\([A-Z]/.test(label) || ![...label.matchAll(/[A-Z][a-z]?/g)].some((m) => transition(m[0]))) return false;
+  // (fewer hydrogens than an alkyl's 2n+1: an alkene, an alkyne or a ring, which has no one atom to bond by)
+  return [...label.matchAll(/\(C(\d+)H(\d+)\)/g)].some((m) => Number(m[1]) > 1 && Number(m[2]) <= 2 * Number(m[1]) && !FORMULA_GROUPS.includes(`C${m[1]}H${m[2]}`));
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged; by the text as typed)
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
+  if (!NICKNAMES[label] && ringWithoutPlaces(label)) return r;
+  if (!NICKNAMES[label] && sideOnLigand(label)) return r;
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;

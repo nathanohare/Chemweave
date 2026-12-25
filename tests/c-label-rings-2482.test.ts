@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2482: labels whose reading made a structure nobody wrote. Each label is checked by the chemistry engine's
+// own reading of it (no source needed: the atoms counted are the ones the label itself writes).
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { atomWarnings } from '../src/chem/warnings';
+import { labelGraph } from '../src/chem/labels';
+
+/** A label on an atom, with a bond to a methyl on its right where `side` says so. */
+function label(text: string, side = 0): { doc: Doc; a: Atom } {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('d', () => {
+    id = doc.addAtom(0, 0, 6, { label: text }).id;
+    if (side) doc.addBond(doc.addAtom(30, 0, 6).id, id, 1);
+  });
+  return { doc, a: doc.atoms.get(id)! };
+}
+type Atom = ReturnType<Doc['atoms']['get']> extends infer T ? NonNullable<T> : never;
+const warnings = (text: string, side = 0): string[] => { const { doc, a } = label(text, side); return atomWarnings(doc, a); };
+const atoms = (text: string, side = 0): number | null => labelGraph(text, side, 0)?.atoms.length ?? null;
+
+describe('a ring written with fewer hydrogens than the groups beside it', () => {
+  it('is left unread and flagged, rather than read as a chain of six carbons', () => {
+    for (const text of ['NaOC6H3Me2', 'NaOC6H3(Me)', 'NaOC6H2tBu3', 'NaOC6Cl3Me2', 'NaOC6Ph5']) {
+      expect(atoms(text), text).toBeNull();
+      expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
+    }
+  });
+  it('is left unread on a bond as well, where the label sits on a carbon', () => {
+    expect(atoms('NaO2CC6H3(Me)', 1)).toBeNull();
+    expect(warnings('NaO2CC6H3(Me)', 1).join(' ')).toContain("can't be read as chemistry");
+  });
+  it('is read as before where the ring\'s places are all given', () => {
+    // (a phenolate's ring, its para methyl, its five fluorines and its five deuteriums: 8, 9, 13 and 13 atoms)
+    expect([atoms('NaOC6H5'), atoms('NaOC6H4Me'), atoms('NaOC6F5'), atoms('NaOC6D5')]).toEqual([8, 9, 13, 13]);
+    for (const text of ['NaOC6H5', 'NaOC6H4Me', 'NaOC6F5', 'NaOC6D5']) expect(warnings(text), text).toEqual([]);
+    // (nor is a chain of six carbons, hexyl or cyclohexyl, taken for a ring short of places)
+    expect([atoms('NaOC6H13'), atoms('C6H11', 1), atoms('C6H5', 1)]).toEqual([8, 6, 6]);
+  });
+});
+
+describe('a hydrocarbon ligand in brackets on a transition metal', () => {
+  it('leaves Zeise\'s salt unread and flagged, rather than an ethyl on the platinum', () => {
+    for (const text of ['KPtCl3(C2H4)', 'NaPtCl3(C2H4)', 'KPtCl3(C2H2)']) {
+      expect(atoms(text), text).toBeNull();
+      expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
+    }
+  });
+  it('still reads a ligand joined by one atom, and the salt without it', () => {
+    // (an ethyl, a carbonyl, a triphenylphosphine, the bare chloride salt and ferrocene: 7, 7, 24, 5 and 11 atoms)
+    expect([atoms('KPtCl3(C2H5)'), atoms('KPtCl3(CO)'), atoms('KPtCl3(PPh3)'), atoms('KPtCl3'), atoms('Fe(C5H5)2')]).toEqual([7, 7, 24, 5, 11]);
+    // (and a label with no transition metal in it keeps an ethylene bridge, as sodium glycolate is written)
+    expect(atoms('NaO(C2H4)OH')).toBe(5);
+  });
+});
