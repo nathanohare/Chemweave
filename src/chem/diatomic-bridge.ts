@@ -118,6 +118,9 @@ function shownTurned(doc: Doc, a: Atom): boolean {
   return shown.replace(/\W/g, '') !== a.label!.replace(/\W/g, '');
 }
 
+/** An atom's bonds but the hydrogen and ionic bonds, which join no atom of its group: a ring's CH2CH(OH) with a hydrogen bond to its OH still has a bond at each end. */
+const ownBonds = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
+
 /** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
 function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
   // (a plain one can describe the atom at its other end instead)
@@ -133,7 +136,7 @@ function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
  */
 function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
   if (!a.label || a.group || a.charge || a.radical || isMetalAtom(a)) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
@@ -167,10 +170,10 @@ function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
 export function labelBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean, wedges = true): LabelBridge | null {
   const two = diatomicBridge(doc, a, second);
   if (two) return { ...two, at: 1 };
-  if (!a || (doc.adj.get(a.id) ?? []).length !== 2 || !a.label || diatomicOrder(a.label)) return null;
+  if (!a || !a.label || ownBonds(doc, a).length !== 2 || diatomicOrder(a.label)) return null;
   const link = linkBridge(doc, a, wedges);
   if (!link || !second || second(doc.bonds.get(link.second)!)) return link;
-  const other = (doc.adj.get(a.id) ?? []).find((id) => id !== link.second)!;
+  const other = ownBonds(doc, a).find((b) => b.id !== link.second)!.id;
   if (!second(doc.bonds.get(other)!)) return link;
   // (the group told from its other end)
   const swap = (k: number) => (k === 0 ? link.at : k === link.at ? 0 : k);

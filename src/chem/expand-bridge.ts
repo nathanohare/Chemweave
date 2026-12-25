@@ -21,6 +21,8 @@ function planOf(doc: Doc, a: Atom | undefined): Plan | null {
   if (!a?.label || a.group || a.xyz || a.depth !== undefined || a.isotope || diatomicOrder(a.label)) return null;
   const link = labelBridge(doc, a);
   // (nor one with an atom whose hydrogens a drawing doesn't add by itself, a charge, a radical or an isotope: CD2CH2)
+  // (a hydrogen or ionic bond on it would have to follow one of the atoms, which the drawing doesn't say)
+  if ((doc.adj.get(a.id) ?? []).length !== 2) return null;
   if (!link?.at || link.gives !== undefined || link.graph.atoms.some((x) => x.dummy || x.charge || x.rad || x.iso || !hasImplicitH(x.z))) return null;
   // (nor one with a ring in it, whose shape a chain doesn't give: NPhCO)
   if (link.graph.bonds.length >= link.graph.atoms.length) return null;

@@ -270,6 +270,18 @@ function phosphine(name: string): string | null {
   const groups: string[] = [];
   let on = 0, at = 0, donor = false, tert = 0;
   while (at < name.length) { // bounded: each turn moves on by the P or a group
+    // (a group in brackets of its own, the (o-Tol) of (o-Tol)PtBu2 or the (tBu)2 of PhP(tBu)2)
+    const inner = name[at] === '(' ? /^\(([\w,-]{2,8})\)([23]?)/.exec(name.slice(at, at + 12)) : null;
+    if (inner) {
+      ON_PHOSPHORUS.lastIndex = 0;
+      if (ON_PHOSPHORUS.exec(inner[1])?.[0] !== inner[1]) return null;
+      const n = Number(inner[2] || 1);
+      on += n;
+      if (on > 3) return null;
+      if (/^t-?Bu/.test(inner[1])) tert += n; else groups.push(`(${inner[1]})${inner[2]}`);
+      at += inner[0].length;
+      continue;
+    }
     if (!donor && name[at] === 'P' && !/^P[hr]/.test(name.slice(at, at + 2))) { donor = true; at++; continue; }
     ON_PHOSPHORUS.lastIndex = at;
     const m = ON_PHOSPHORUS.exec(name);
@@ -381,7 +393,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|PF6|SbF6)\d?(?:$|[A-Z(+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me|Et|Ph|Bn|TFA|(?:[int]-?)?(?:Pr|Bu))|S(?:Me|Et|Ph|Bn|(?:[int]-?)?(?:Pr|Bu))|OCOCF3|NTf2|CN|BF4|PF6|SbF6)(?:\d?(?:$|[A-Z(+−-])|\d?\d[+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's; never one that a count follows, PdPPh2Me2Cl)
     for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end)) && !/^\d/.test(label.slice(from + end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
@@ -441,11 +453,11 @@ function spellMetal(label: string): string {
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
   const bare = /^\([^()]*\)$/.test(t) ? t.slice(1, -1) : t;
-  if (/Pt-?Bu/.test(bare) && isPhosphine(bare)) return phosphine(bare)!;
+  if (/P(?:t-?Bu|[omp]-Tol)/.test(bare) && isPhosphine(bare)) return phosphine(bare)!;
   if (/^\(.*S\)$/.test(t) && THIOETHER.test(t.slice(1, -1))) return t.slice(1, -1);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
   const ion = metalAfterLigands(t);
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|O[int]-?Bu|OBn|OCy)\)3|\((?:MeO|EtO|PhO|BnO|CyO|i-?PrO|[int]-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
     // (a phosphite written P last, ((MeO)3P)2PdCl2, too: P(OMe)3)
@@ -473,9 +485,9 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + t.slice(from).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
+    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || PHOSPHINITE.test(g) || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
   }
-  const spelt = t.replace(/\(\((Me|Et|Ph|[in]-?Pr|n-?Bu)O\)3P\)/g, (_g, group: string) => `(P(O${group.replace('-', '')})3)`);
+  const spelt = nestedLigands(t);
   return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
@@ -500,6 +512,14 @@ const DONOR_FIRST = /^\((?:(S)([in](?:Pr|Bu))|(N)([in](?:Pr|Bu))3)\)$/;
 const ISOCYANIDE_N_LAST = /^\(CN(t-?Bu|Cy)\)$/;
 /** Nitriles written carbon first, with a dash, or as a chain: (EtCN), (NCt-Bu), (NCCH2CH3). */
 const NITRILE = /^\((?:(Et|t-?Bu|i-?Pr|CD3)CN|NC(t-Bu|i-Pr|CH2CH3|C2H5))\)$/;
+/** A phosphine with its two tert-butyls in brackets, in brackets of its own: (PhP(tBu)2), ((t-Bu)2PPh). */
+const BUTYLS_IN_BRACKETS = /\(((?:3,5-|[omp]-)?[A-Z][a-zA-Z]{1,3}P\(t-?Bu\)2|\(t-?Bu\)2P(?:[omp]-)?[A-Z][a-zA-Z]{1,3})\)/g;
+/** A metal's ligands with brackets in their brackets, each with its P first: ((MeO)3P) as (P(OMe)3), (PhP(tBu)2) as (P(tBu)2Ph). */
+const nestedLigands = (label: string): string => label
+  .replace(/\(\((Me|Et|Ph|Bn|Cy|[in]-?Pr|[int]-?Bu)O\)3P\)/g, (_g, group: string) => `(P(O${group.replace('-', '')})3)`)
+  .replace(BUTYLS_IN_BRACKETS, (g, name: string) => { const own = phosphine(name); return own ? `(${own})` : g; });
+/** A phosphinite written O first, (MeOPPh2). */
+const PHOSPHINITE = /^\((Me|Et|Ph|Bn|Cy|[in]-?Pr|[int]-?Bu)OP(Ph2|Cy2|Me2|Et2|i-?Pr2)\)$/;
 /** Diphosphines written in capitals. */
 const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
 
@@ -512,8 +532,8 @@ function metalLigand(g: string): string {
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
   // (a phosphinite written O first, (MeOPPh2): P(OMe)Ph2; the phosphite ((MeO)3P) is spelled before)
-  const phosphinite = /^\((Me|Et|Ph|[in]-?Pr|n-?Bu)OP(Ph2|Cy2|Me2|Et2)\)$/.exec(g);
-  if (phosphinite) return `(P(O${phosphinite[1].replace('-', '')})${phosphinite[2]})`;
+  const phosphinite = PHOSPHINITE.exec(g);
+  if (phosphinite) return `(P(O${phosphinite[1].replace('-', '')})${phosphinite[2].replace('-', '')})`;
   const thioether = THIOETHER.exec(g.slice(1, -1));
   if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
