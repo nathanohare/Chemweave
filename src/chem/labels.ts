@@ -4643,10 +4643,19 @@ function plainOxo(toks: Token[]): Token[] {
   return out;
 }
 
+/** Whether two tokens are the C2 and H4 of C2H4, with no charge. */
+const plainC2H4 = (c: Token | undefined, h: Token | undefined): boolean => c?.kind === 'el' && c.text === 'C' && c.count === 2 && !c.charge && h?.kind === 'el' && h.text === 'H' && h.count === 4 && !h.charge;
+
 /** Whether these tokens have a transition metal outside brackets, for a ligand in brackets after it. */
 const plainMetal = (before: Token[]): boolean => {
-  let depth = 0;
-  return before.some((t) => { if (t.kind === 'other') depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0; const z = t.kind === 'el' && !depth ? elementNumber(t.text) ?? 0 : 0; return (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 72 && z <= 80); });
+  let depth = 0, metal = false;
+  for (const t of before) {
+    if (t.kind === 'other') depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0;
+    const z = t.kind === 'el' && !depth ? elementNumber(t.text) ?? 0 : 0;
+    metal ||= (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 72 && z <= 80);
+  }
+  // (not inside another ligand, the (C2H4) of PtCl2(NH2(C2H4)NH2))
+  return metal && !depth;
 };
 
 /**
@@ -4728,16 +4737,25 @@ export function formulaGroups(written: Token[]): Token[] {
       i += 2 + long;
       done = true;
     }
-    // (C2H4) and (CH2=CH2) in brackets on a metal, Zeise's KPtCl3(C2H4): ethylene, held by its π-bond
-    if (!done && o1.kind === 'other' && o1.text === '(' && plainMetal(out)) {
+    // (C2H4), (CH2=CH2) and (H2C=CH2) in brackets on a metal, Zeise's KPtCl3(C2H4): ethylene, held by its π-bond
+    if (!done && o1.kind === 'other' && o1.text === '(' && n1?.kind === 'el' && (n1.text === 'C' || n1.text === 'H')) {
       const h = (t: Token | undefined, k: number) => t?.kind === 'el' && t.text === 'H' && t.count === k && !t.charge, end = (t: Token | undefined) => t?.kind === 'other' && t.text === ')';
-      const long = n1?.kind === 'el' && n1.text === 'C' && n1.count === 2 && !n1.charge && h(c1, 4) && end(o2) ? 2
-        : plainEl(n1, 'C') && h(c1, 2) && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5 : 0;
-      if (long) {
+      const long = plainC2H4(n1, c1) && end(o2) ? 2
+        : plainEl(n1, 'C') && h(c1, 2) && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5
+          : h(n1, 2) && plainEl(c1, 'C') && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5 : 0;
+      if (long && plainMetal(out)) {
         out.push(o1, { kind: 'nick', text: 'C2H4', count: 1, charge: '' });
         i += long;
         done = true;
       }
+    }
+    // (else a link of two CH2, ethane-1,2-diyl, as C2H4 is without brackets: O(C2H4)OMe, and the end of a unit, (OC2H4)2OH)
+    const unit = plainC2H4(n1, c1) && o1.kind === 'other' && o1.text === '(' ? 1 : plainC2H4(o1, n1) && c1?.kind === 'other' && c1.text === ')' && out.length > 0 ? 0 : -1;
+    if (!done && unit >= 0 && toks[i + unit + 2]?.kind === 'other' && toks[i + unit + 2].text === ')') {
+      const at = toks[i + unit].at !== undefined ? { at: toks[i + unit].at } : {}, ch2 = (): Token[] => [{ kind: 'el', text: 'C', count: 1, charge: '', ...at }, { kind: 'el', text: 'H', count: 2, charge: '', ...at }];
+      out.push(...(unit ? [o1] : []), ...ch2(), ...ch2());
+      i += unit + 1;
+      done = true;
     }
     // (CH3CN) in brackets: acetonitrile too, held by its N, as (MeCN) is
     if (!done && o1.kind === 'other' && o1.text === '(' && plainEl(n1, 'C') && c1?.kind === 'el' && c1.text === 'H' && c1.count === 3 && !c1.charge && plainEl(o2, 'C') && plainEl(toks[i + 4], 'N')
@@ -5093,7 +5111,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label]) label = metalFormula(label);
   if (!NICKNAMES[label]) {
     // (CNLi and SO2HNa, the cation written last: LiCN and NaHSO2)
-    const last = /^(CN|NC|HSO2|SO2H)(Li|Na|K|Rb|Cs)$/.exec(label);
+    const last = charge ? null : /^(CN|NC|HSO2|SO2H)(Li|Na|K|Rb|Cs)$/.exec(label);
+    // (whole salts, with no atom for a bond)
+    if (ext && (last || /^(?:Li|Na|K|Rb|Cs)HSO2$/.test(label))) return r;
     if (last) return { ...readLabel(last[2] + (last[1].length === 2 ? 'CN' : 'HSO2'), ext, charge, mass, link), pos: undefined };
     // (a ring with three groups or more and no positions for them, C6H3Me2: not read, never as a chain of six carbons)
     if (/C6H[23](?!\d)/.test(label)) return r;
@@ -5235,7 +5255,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       isocyanoEnd(label, r.g, b, ext);
     }
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); r.doubt = doubtOf(label, b, r.g, ext); }
-    if (r.g && !charge && !nick && !mass && /\(OH\)\d?[-−]$/.test(label)) acidMinus(r, ext);
+    if (r.g && !charge && !nick && !mass && label.includes('(OH)') && /[-−]$/.test(label)) acidMinus(r, ext);
     if (r.g && ext === 2 && !nick) ringAnion(r);
     // (a phosphine's abbreviation on one bond, Ph3P or PPh3 on a carbon, is a phosphonium short of its +: four bonds, not a P that takes a hydrogen)
     const p = nick && ext === 1 && !charge && !r.over.length ? r.g?.atoms[0] : undefined;

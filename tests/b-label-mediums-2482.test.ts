@@ -36,11 +36,20 @@ describe('labels saved as another structure', () => {
   it('ethylene in brackets on a metal is a ligand of its own', () => {
     // no source needed: Zeise's salt and other complexes, with their ethylene written out beside them
     for (const [label, smiles] of [['KPtCl3(C2H4)', '[K+].Cl[Pt-](Cl)Cl.C=C'], ['Pt(C2H4)Cl2', 'Cl[Pt]Cl.C=C'], ['Pt(CH2=CH2)Cl2', 'Cl[Pt]Cl.C=C'], ['RhCl(C2H4)2', 'Cl[Rh].C=C.C=C'], ['Ni(C2H4)3', '[Ni].C=C.C=C.C=C'],
-      ['(PPh3)2Pt(C2H4)', '[Pt].C=C.c1ccccc1P(c1ccccc1)c1ccccc1.c1ccccc1P(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
+      ['(PPh3)2Pt(C2H4)', '[Pt].C=C.c1ccccc1P(c1ccccc1)c1ccccc1.c1ccccc1P(c1ccccc1)c1ccccc1'],
+      ['(C2H4)PtCl2', 'Cl[Pt]Cl.C=C'], ['(C2H4)2RhCl', 'Cl[Rh].C=C.C=C'], ['Pt(H2C=CH2)Cl2', 'Cl[Pt]Cl.C=C']]) expectRead(label, smiles);
+  });
+  it('C2H4 in brackets between two atoms is a link of two CH2', () => {
+    // no source needed: ethylenediamine, dppe and glycol ethers written out
+    expectRead('PtCl2(NH2(C2H4)NH2)', 'Cl[Pt]Cl.NCCN');
+    expectRead('RuCl2(PPh2(C2H4)PPh2)', 'Cl[Ru]Cl.c1ccccc1P(c1ccccc1)CCP(c1ccccc1)c1ccccc1');
+    // (IUPAC 2013, P-29.3.2.2: ethane-1,2-diyl)
+    expectRead('O(C2H4)OMe', 'COCCOC', 6);
+    expectRead('(OC2H4)2OH', 'COCCOCCO', 6);
   });
   it('a − typed after an acid\'s OH is on that oxygen', () => {
     // no source needed: the label written out, one OH of the acid without its hydrogen
-    for (const [label, smiles] of [['PO(OH)2-', 'CP(=O)([O-])O'], ['OPO(OH)2-', 'COP(=O)([O-])O'], ['PhP(=O)(OH)-', 'CP(=O)([O-])c1ccccc1'], ['C(O)(OH)-', 'CC(=O)[O-]'], ['S(O)(OH)-', 'CS(=O)[O-]'], ['SO2(OH)-', 'CS(=O)(=O)[O-]']]) expectRead(label, smiles, 6);
+    for (const [label, smiles] of [['PO(OH)2-', 'CP(=O)([O-])O'], ['OPO(OH)2-', 'COP(=O)([O-])O'], ['PhP(=O)(OH)-', 'CP(=O)([O-])c1ccccc1'], ['C(O)(OH)-', 'CC(=O)[O-]'], ['S(O)(OH)-', 'CS(=O)[O-]'], ['SO2(OH)-', 'CS(=O)(=O)[O-]'], ['PO(OH)(OMe)-', 'CP(=O)([O-])OC'], ['PO(OMe)(OH)-', 'CP(=O)([O-])OC']]) expectRead(label, smiles, 6);
     // (a borate's stays on its B)
     expectRead('B(OH)3-', 'C[B-](O)(O)O', 6);
     expect(read('PO(OH)2-', 6, 2).flags).not.toBe('');
@@ -48,7 +57,7 @@ describe('labels saved as another structure', () => {
   it('a cyanide or sulfinate with its alkali metal written last', () => {
     // no source needed: lithium cyanide and sodium hydrogensulfinate, their ions written out
     for (const [label, smiles] of [['CNLi', '[Li+].[C-]#N'], ['CNNa', '[Na+].[C-]#N'], ['HSO2Na', '[Na+].O=[SH][O-]'], ['SO2HNa', '[Na+].O=[SH][O-]']]) expectRead(label, smiles);
-    expect(read('CNLi', 6).flags).not.toBe('');
+    for (const label of ['CNLi', 'HSO2Na', 'SO2HNa', 'NaHSO2']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
   });
   it('two methoxy groups read as one chain are said', () => {
     for (const label of ['((MeO)2S)2O', '((MeO)2CO)2Mg']) expect([label, read(label).flags]).not.toEqual([label, '']);
