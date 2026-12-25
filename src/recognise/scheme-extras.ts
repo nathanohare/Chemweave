@@ -475,7 +475,8 @@ export function chemWord(w: string): string {
   for (let i = 0; i < w.length; i++) {
     const c = w[i], before = out, after = w.slice(i + 1);
     // a comma between a letter (or bracket) and a capital, digit or bracket, with no space: a subscript
-    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after);
+    // (not after a hydroxide's, an alkoxide's or an acetate's own group, which takes none: NaOEt;NH4Cl and KOH,MeOH are two reagents)
+    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && !/[A-Za-z0-9)]O(?:H|Me|Et|Pr|Bu|Ph|Bn|Ac)$/.test(before);
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), Cs,CO, but not THF, or 23,)
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
     // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)

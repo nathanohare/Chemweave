@@ -174,8 +174,8 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
   return { named: more ? authors.slice(0, -1) : authors, more };
 }
 
-/** Words only a group's name has, not a person's ("Example Chemical Society"). */
-const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
+/** Words only a group's name has, not a person's ("Example Chemical Society", "Museum of Example Minerals"). */
+const GROUP_WORD = /\S (?:of|for) \S|(?:^|\s)(?:Society|Research|Group|Team|Network|Project|Institution|Cent(?:er|re)|Authority|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
 
 /**
  * A group's name in capitals: IUPAC, N.I.S.T., U.S. EPA, NIOSH-CDC. J.R. ROE and ROE-SMITH are people's: two initials

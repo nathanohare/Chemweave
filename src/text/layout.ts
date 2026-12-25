@@ -164,6 +164,8 @@ export interface Glyphs {
   unkerned?: true;
   /** Extra width each space gets in a justified line. */
   spread?: number;
+  /** Extra width between two Chinese or Japanese characters in a justified line (stretchesAt). */
+  wide?: number;
   /** A figure, table or field (documents): its id. Its one character isn't drawn. */
   obj?: number;
   /** What a field shows (a figure number, a page number). */
@@ -428,8 +430,19 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
 const WIDE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Bopo}\u3000-\u303f\u30fb\u30fc\u3200-\u33ff\uff01-\uff9f\uffe0-\uffe6]/u;
 const NO_BREAK_BEFORE = /[\s\p{M}、。〉》」』】〕〗〙〛〞〟，．：；！？）］｝｠｡｣､･ﾞﾟ々〻゛゜ゝゞ・ー〜゠ヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ\u31f0-\u31ff\uff67-\uff70,.:;!?)\]}\/|"'’”»›…‥‼⁇⁈⁉\-‐‑–—%‰°℃℉′″％￠¢\u00ad\u200b-\u200d\u2060\ufeff\ufffc]/u;
 const NO_BREAK_AFTER = /[〈《「『【〔〖〘〚〝（［｛｟｢([{"'‘“«‹$£¥€№±＄￡￥￦\u00a0\u00ad\u2007\u200d\u202f\u2011\u2060\ufeff]/u;
+/** Marks that go on the character before them: accents, and the kana's voicing marks. */
+const JOINED = /[\p{M}ﾞﾟ゛゜]/u;
 /** A quick look for such text, a code unit at a time, so other text is not gone through for it (Hangul, which has spaces between words, is caught too and left as it is). */
 const MAYBE_WIDE = /[\u2e80-\ufaff\uff00-\uffef\ud840-\ud8bf]/;
+
+/** Whether a justified line may be stretched before the character at `i`: between two Chinese or Japanese ones (punctuation too), as Word does. */
+export function stretchesAt(text: string, i: number): boolean {
+  if (i <= 0 || i >= text.length) return false;
+  const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
+  if (low(i)) return false;
+  const prev = low(i - 1) ? text.slice(Math.max(0, i - 2), i) : text[i - 1], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
+  return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch);
+}
 
 /** Whether a line may break before the character at `i` for the Chinese or Japanese either side of it. */
 function wideBreak(text: string, i: number): boolean {
@@ -1238,6 +1251,9 @@ function spread(l: LaidLine, room: number, text: string): void {
   for (let i = from; i < end; i++) if (text[i] === ' ') inner++;
   // spaces in hidden text (a markup view's) don't widen
   for (const g of l.pieces) if (g.hidden) for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) inner--;
+  // (Chinese and Japanese have no spaces to widen: the room goes between their characters too)
+  const wide = extra > 0 ? wideGaps(l, from, end) : null;
+  for (const n of wide?.values() ?? []) inner += n;
   if (!inner) return;
   const each = extra / inner;
   let added = 0;
@@ -1246,9 +1262,27 @@ function spread(l: LaidLine, room: number, text: string): void {
     if (g.hidden) continue;
     let k = 0;
     for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) k++;
-    if (k) { g.spread = each; g.w += each * k; added += each * k; }
+    if (k) g.spread = each;
+    const n = wide?.get(g) ?? 0;
+    if (n) { g.wide = each; k += n; }
+    if (k) { g.w += each * k; added += each * k; }
   }
   l.width += added;
+}
+
+/** How many places between Chinese or Japanese characters each piece of a line has (stretchesAt), from `from` to `end`; one between two pieces is the first one's. Null for a line with none. */
+function wideGaps(l: LaidLine, from: number, end: number): Map<Glyphs, number> | null {
+  const mine = l.pieces.filter((g) => !g.hidden && !g.tab && g.obj === undefined && g.shown === undefined && !g.rtl && g.start >= from);
+  if (!mine.some((g) => MAYBE_WIDE.test(g.text))) return null;
+  const out = new Map<Glyphs, number>();
+  mine.forEach((g, i) => {
+    let n = 0;
+    for (let k = 1; k < g.text.length; k++) if (stretchesAt(g.text, k)) n++;
+    const next = mine[i + 1];
+    if (next && next.start < end && next.start === g.start + g.text.length && stretchesAt(g.text + next.text, g.text.length)) n++;
+    if (n) out.set(g, n);
+  });
+  return out.size ? out : null;
 }
 
 // ------------------------------------------------------------------ caret and selection
@@ -1262,6 +1296,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   let w = lay.measure(unshy(t), g.size, g.family, g.unkerned ? g.style + NO_KERN : g.style);
   if (g.spacing) w += g.spacing * charsBefore(g.text, k);
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
+  if (g.wide) for (let i = 1; i <= k; i++) if (stretchesAt(g.text, i)) w += g.wide;
   return w;
 }
 

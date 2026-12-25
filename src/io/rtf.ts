@@ -14,7 +14,7 @@ import { acceptUnkept, goneWith, hasChanges, movedBetween, paraHeads, parasAfter
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
-import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
@@ -4150,7 +4150,9 @@ class RtfWriter {
     const secs = this.secs;
     // (the table just written, when nothing has come after it)
     let after: TableData | null = null;
-    for (const g of lineGroups(own, (p) => !!tableAt(p))) {
+    // (nor does a line go on from a contents or reference list)
+    const alone = ownParagraph(t);
+    for (const g of lineGroups(own, alone)) {
       const p = g[0];
       const sec = p > 0 ? secs.find((x) => x.index > 0 && x.first === p) : undefined;
       const brk = sec ? paras[p].section ?? own[p].section : undefined;

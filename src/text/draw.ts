@@ -2,7 +2,7 @@
 // and PowerPoint).
 
 import type { Glyphs, LaidLine, TextLayout } from './layout';
-import { placeX, pieceX } from './layout';
+import { placeX, pieceX, stretchesAt } from './layout';
 import { charStarts } from './clusters';
 import { withFx } from './fx';
 import type { TextFx } from '../model';
@@ -60,6 +60,13 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
         if (!g.text.trim()) return;
         // spaced out (or condensed): each whole character where the spacing puts it
         eachChar(g.text, (ch, k, end) => { if (ch !== ' ') p(ch, ox + g.x + (g.rtl ? g.w - pieceX(lay, g, end) : pieceX(lay, g, k)) + dx, y + dy); });
+      } else if (g.wide) {
+        // justified Chinese or Japanese: each stretch of text between the places the line is stretched at, the spaces left out
+        for (let a = 0, b = 1; b <= g.text.length; b++) {
+          if (b < g.text.length && g.text[b] !== ' ' && g.text[b - 1] !== ' ' && !stretchesAt(g.text, b)) continue;
+          if (g.text[a] !== ' ') p(g.text.slice(a, b), ox + g.x + pieceX(lay, g, a) + dx, y + dy);
+          a = b;
+        }
       } else if (g.spread) {
         // justified: each word goes where the stretched spaces put it
         let k = 0;
