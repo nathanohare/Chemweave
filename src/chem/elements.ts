@@ -346,14 +346,19 @@ const ALKALI_METAL = /^(?:Li|Na|K|Rb|Cs|Fr)$/;
 export function metalAfterLigands(formula: string): { metal: string; ligands: string[]; signs: string } | null {
   const end = /([A-Z][a-z]?)(?:([2-4])([+\-−])|(\+{1,4}|[\-−]{1,4}))$/.exec(formula);
   if (!end || !end.index || GROUP_LIKE.has(end[1]) || ALKALI_METAL.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
-  if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
+  // (four bridging carboxylates, however they are spelled, hold two metals whatever else stands with them:
+  // (OAc)4Rh2+ and (OAc)4(H2O)2Rh2+ alike are the dimer's, not one metal with a 2+ charge)
+  if (/^\((?:OAc|AcO|OPiv|PivO|OBz|BzO|TFA|O2C[^()]*|[^()]*(?:CO2|COO))\)4(?:\([^()]*\)\d*|(?:F|Cl|Br|I)\d?)*[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
   let at = 0, sites = 0, groups = 0;
   const most = /^(?:(?:F|Cl|Br|I)\d?|\((?:H2O|OH2|NH3)\)\d*)+[A-Z][a-z]?[\d+\-−]+$/.test(formula) ? 10 : 6;
   while (at < end.index) { // bounded: each turn moves on by a halide, a Cp or a bracket
-    const from = at, cp = formula.startsWith('Cp', at), halide = HALIDE_AT.exec(formula.slice(at, at + 3));
+    // (a cyclopentadienyl in brackets of its own, (Cp)2 or (C5H5)2, holds the two sites a bare Cp does)
+    const boxedCp = /^\((?:Cp\*?|C5H5|C5Me5)\)/.exec(formula.slice(at, at + 8));
+    const from = at, cp = formula.startsWith('Cp', at) || !!boxedCp, halide = HALIDE_AT.exec(formula.slice(at, at + 3));
     if (!halide) groups++;
     if (halide) at += halide[0].length;
+    else if (boxedCp) at += boxedCp[0].length;
     else if (cp) at += formula[at + 2] === '*' ? 3 : 2;
     else {
       if (formula[at] !== '(' || formula.startsWith('(L)', at)) return null;
@@ -370,7 +375,11 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   }
   if (!groups) return null;
   // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
-  if (ligands.some((l) => (l.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
+  // (the P of PtBu3 and the N of NiPr2 are no metals where the label reader reads them so: at the start of the
+  // ligand or after an atom a group bonds from. After a group, (Ph2PtBu)2Pd2+, the reader has platinum, so the
+  // label names two metals and is left unread)
+  const notMetal = (l: string): string => l.replace(/(^|[([]|[HCSiNOS])(?:Pt-?Bu|N(?:iPr|iBu))/g, (_all: string, before: string) => before);
+  if (ligands.some((l) => (notMetal(l).match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
 }
 
@@ -409,7 +418,7 @@ function spellMetal(label: string): string {
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
   const ion = metalAfterLigands(t);
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|CN(?:Me|Et|Ph|Cy|Bn|Xyl|Mes|Ad|t-?Bu|i-?Pr|n-?Bu)|(?:Me|Et|Ph|Cy|Bn|Xyl|Mes|Ad|t-?Bu|i-?Pr|n-?Bu)NC|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
     // (a phosphite written P last, ((MeO)3P)2PdCl2, too: P(OMe)3)
@@ -504,6 +513,30 @@ export function isMetalLabel(label: string): boolean {
   // MIDA, MVK, MAO, MBn, MTHP)
   if (sym === 'M') return !/^M(?:PM|TM|MT|TPA|DP|ACHO|TBE|IDA|VK|AO|Bn|THP)/.test(t.slice(m!.index + m![0].length - 1));
   return leadingMetal(t) !== null;
+}
+
+/**
+ * A label written with square brackets where the reading knows round ones: [(PPh3)2Pd]2+ as (PPh3)2Pd2+,
+ * [NH4]2SO4 as (NH4)2SO4, [Fe(CN)6]3− as Fe(CN)63−. Brackets that hold the whole label, but for a charge
+ * typed after them, are dropped; any other pair becomes a round one, so the characters keep their places.
+ * Null for a label whose square brackets say something else: an isotope, [13C], a group of its own, [NiPr2],
+ * an element list, [Cl, Br, I] or [Rh], or an oxidation number, [Fe(III)(CN)6].
+ */
+export function boxedLabel(label: string): string | null {
+  const t = label.trim();
+  if (!t.includes('[') || !t.includes(']') || /\[\d+[A-Z]/.test(t) || startsAsGroup(t)) return null;
+  // (an element list, any one of which the atom may be, is no bracketed formula)
+  const list = /^\[([^[\]]*)\]$/.exec(t);
+  if (list && list[1].split(',').every((x) => elementNumber(x.trim()) !== undefined)) return null;
+  // (brackets round the whole label with a charge typed after them, [BF4]− or [(PPh3)2Pd]2+: the charge is the
+  // complex's. Without one, [Co(NH3)6] or [Fe(CO)4], the brackets are the complex's own and it is read as before)
+  const whole = /^\[([^[\]]+)\](\d{0,2}[+\-−])$/.exec(t);
+  if (whole) return whole[1] + whole[2];
+  if (/^\[[^[\]]+\]$/.test(t)) return null;
+  // (a count after the brackets, [NH4]2SO4: they stand for round ones, as in (NH4)2SO4. Brackets with
+  // anything else after them, H[AuCl4]Cl or [Ph3P]Br, are a salt's own and are read as before)
+  // bounded: one pass over the label's characters
+  return /\[[^[\]]+\]\d/.test(t) ? t.replace(/\[/g, '(').replace(/\]/g, ')') : null;
 }
 
 /** The complex a whole label in round brackets is, the PdCl2 of (PdCl2); null for any other label ((PtBu3) is a phosphine). */

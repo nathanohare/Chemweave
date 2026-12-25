@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -667,8 +667,9 @@ export function tokenize(label: string): Token[] {
       const own = out[out.length - 1]?.text === 'H' && !(out[out.length - 1].count > 1) ? 'H' : '';
       const bracketed = /^[([]$/.test(out[out.length - (own ? 2 : 1)]?.text ?? '') && BRACKETED_GROUP.test(own + rest);
       // (and after its own hydrogen, HPtBu3+ or HPtBu2, a phosphonium or a phosphine)
-      // (and after a metal, ClAuPtBu3, its phosphine)
-      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu[23](?![a-z\d])/.test(rest);
+      // (and after a metal, ClAuPtBu3 or ClAuPtBuMe2, its phosphine: a P with its tert-butyls and the
+      // groups a phosphine's name writes beside them, never platinum with a butyl)
+      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:[23](?:Me|Et|Ph|Cy|H)?|(?:Me|Et|Ph|Cy|H)[23]?)(?![a-z\d])/.test(rest);
       const phosphineP = onMetal || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
@@ -3188,7 +3189,18 @@ class LabelBuilder {
     };
     const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
-    const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
+    // (and an isocyanide, Ni(CNtBu)4 or (CNiPr)4Ni: each copy on the metal by its own carbon, R–N≡C→M, never an N–C chain)
+    const isoCN = isocyanideSub(sub.g);
+    const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || isoCN || whole());
+    // (on the metal its carbon and nitrogen share a double bond and have no hydrogens, as a carbonyl's do:
+    // the pair the carbon gives the metal makes it R–N⁺≡C⁻, which givenPairs writes)
+    if (isoCN && onMetal) {
+      const link = sub.g.bonds.find((x) => x.a === 0 || x.b === 0)!;
+      const k = link.a === 0 ? link.b : link.a;
+      link.order = 2;
+      sub.g.atoms[0] = { ...sub.g.atoms[0], charge: 0, hCount: undefined };
+      sub.g.atoms[k] = { ...sub.g.atoms[k], charge: 0, hCount: 0 };
+    }
     // (so is a group with one bond to make on another atom, CH(SH)CO2H, C(SMe)2 or CH(CH2SH)CO2H: sulfur
     // and phosphorus take more bonds than they have in a group, so theirs are counted as thiol, thioether or phosphine)
     const single = lone >= 0;
@@ -4650,12 +4662,26 @@ const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.cr
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
 
 /** `link`: read to find a bond at each end of it (linkRead), as Me2CO is –CMe2–O– between two atoms, not acetone. */
+/**
+ * A label whose charge is typed raised at its end, or with an en dash for its sign, written as the reading has it:
+ * (PPh3)2Pd²⁺ as (PPh3)2Pd2+, Fe⁺ as Fe+, (CO)4Fe2– as (CO)4Fe2−. Each character stands for one, so the places of
+ * the label's characters stay as they were (labelAtomAt). A raised mass before a symbol, ¹⁸O⁻, keeps its own place.
+ */
+export function chargeOnTheLine(label: string): string {
+  const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻])(\s*)$/.exec(label);
+  // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
+  // writers and the formula read as it is typed: written on the line its digit would count groups)
+  if (end && NICKNAMES[label.slice(0, end.index).trim()]) return label;
+  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' ? '+' : '−') + end[3];
+  return label.replace(/–(\s*)$/, '−$1');
+}
+
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
   if (r) return r;
   try {
-    r = readLabel(label, ext, charge, mass, link);
+    r = readLabel(chargeOnTheLine(label), ext, charge, mass, link);
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;
@@ -4798,6 +4824,38 @@ function acylFirst(label: string): Part | null {
   };
 }
 
+/**
+ * Whether the atom a label joins a metal by has a double bond of its own to a carbonyl or thiocarbonyl: the carbon
+ * of COPh and COMe, of PhCO, MeCO and Ac written the other way round, and the oxygen or sulfur of a label read from
+ * that end, PhCS. Its pair is that bond's, so a double bond to the metal leaves the atom past its valence. A carbonyl
+ * ligand, CO or OC, is no such label: its pair is the metal's to take.
+ */
+export function acylHead(label: string, others = 0): boolean {
+  if (isCarbonylLabel(label)) return false;
+  const g = labelHeadGraph(label, others);
+  const head = g?.atoms[0];
+  if (!g || !head || head.dummy || ![6, 8, 16].includes(head.z)) return false;
+  return g.bonds.some((b) => {
+    const far = g.atoms[b.a === 0 ? b.b : b.a];
+    return (b.a === 0 || b.b === 0) && b.order === 2 && (head.z === 6 ? [8, 16].includes(far.z) : far.z === 6);
+  });
+}
+
+/**
+ * Whether a group read for a bracket of its own is an isocyanide's, CNMe or CNtBu: a carbon with nothing on it but one
+ * bond to a nitrogen, which carries one group and nothing else. Such a group is a ligand of its own on a metal (R–N≡C→M),
+ * not a link in a chain. Not a cyanide, CN, whose nitrogen carries nothing.
+ */
+function isocyanideSub(g: MiniGraph): boolean {
+  const head = g.atoms[0], own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  // (written either way round, CNMe or MeNC: read on its own it is C⁻≡N⁺ already, in a chain a plain C–N)
+  if (!head || head.z !== 6 || head.dummy || head.charge === 1 || (head.charge ?? 0) < -1 || head.hCount || own.length !== 1) return false;
+  const k = own[0].a === 0 ? own[0].b : own[0].a, n = g.atoms[k], onN = g.bonds.filter((b) => b.a === k || b.b === k);
+  if (n.z !== 7 || n.dummy || (n.charge ?? 0) < 0 || (n.charge ?? 0) > 1 || n.hCount || onN.length !== 2) return false;
+  const far = onN.find((b) => b !== own[0])!;
+  return far.order === 1 && g.atoms[far.a === k ? far.b : far.a].z === 6;
+}
+
 /** Whether a label typed on its own is a whole molecule with its acid, ester, amide, aldehyde or acyl halide first (acylFirst). */
 export function isAcylFirst(label: string): boolean {
   try {
@@ -4830,6 +4888,20 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
+  // (a geometry written before a complex, cis-(PPh3)2Pt2+, trans-PdCl2(PPh3)2 or fac-Mn(CO)3: the label behind it)
+  const geo = NICKNAMES[label] ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(label.trim());
+  if (geo) {
+    const own = readLabel(label.trim().slice(geo[0].length), ext, charge, mass, link);
+    return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + geo[0].length, k])) } : {}) };
+  }
+  // (square brackets where the reading knows round ones, [(PPh3)2Pd]2+ or [NH4]2SO4. A charge beside the
+  // label, from the Charge tool or a file, is placed on the complex as it was before: that reading is its own)
+  const boxed = NICKNAMES[label] || charge ? null : boxedLabel(label);
+  if (boxed) {
+    const own = readLabel(boxed, ext, charge, mass, link);
+    const shift = boxed.length === label.trim().length ? 0 : 1;
+    return { ...own, ...(own.pos && shift ? { pos: new Map([...own.pos].map(([at, k]) => [at + shift, k])) } : {}) };
+  }
   // (a complex in round brackets, (FeOHSO4), by what is in them)
   const inner = NICKNAMES[label] ? null : roundComplex(label);
   if (inner) {

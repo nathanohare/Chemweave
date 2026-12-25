@@ -13,7 +13,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalAfterLigands, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -338,7 +338,9 @@ function readFormula(body: string, written: number): Species | null {
   // (more than one charge only on a metal with its ligands in brackets, Fe(CN)6 3−: on the metal, as a label's is; not on a
   // salt that has none, Ca(OTf)2)
   const ion = Math.abs(written) > 1 ? written : 0;
-  if (ion && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
+  // (with its ligands written first too, (PPh3)2Pd2+ or (CNiPr)4Ni2+: the metal is the one after them)
+  const first = ion ? metalAfterLigands(`${body}${Math.abs(ion)}${ion > 0 ? '+' : '-'}`) : null;
+  if (ion && ((leadingMetal(body) === null && !first) || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
@@ -557,6 +559,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
+  // (a geometry written before a complex, cis-(PPh3)2Pt2+ or trans-PdCl2(PPh3)2: the complex it names)
+  const geo = /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body);
+  if (geo) {
+    const own = readSpecies(raw.replace(body, body.slice(geo[0].length)), opts);
+    return own ? { ...own, body } : null;
+  }
   // (Ac3+ is actinium's ion: the acetyl cation has one charge)
   // (a listed cation in brackets, (HPtBu3)+)
   const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;

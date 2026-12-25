@@ -190,6 +190,25 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     given.add(i);
     changed = true;
   });
+  // an isocyanide ligand, Ni(CNtBu)4 or (CNiPr)4Ni: M←C⁻≡N⁺–R, as a carbonyl's carbon gives its pair
+  g.atoms.forEach((a, i) => {
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const off = mine.filter((b) => !metal(other(b, i)));
+    if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    const k = other(off[0], i), near = g.atoms[k], onN = bonds.filter((b) => b.a === k || b.b === k);
+    // (its nitrogen with the group it carries and nothing else: not a cyanide, CN⁻, whose nitrogen carries none)
+    if (near.z !== 7 || near.charge || near.hCount || onN.length !== 2) return;
+    const far = onN.find((b) => b !== off[0])!;
+    if (far.order !== 1 || metal(other(far, k)) || g.atoms[other(far, k)].z !== 6) return;
+    carbonyl.add(i);
+    d.atoms[i].hCount = 0;
+    d.atoms[i].charge = -1;
+    d.atoms[k].charge = 1;
+    for (const b of d.bonds) if ((b.a === i && b.b === k) || (b.a === k && b.b === i)) b.order = 3;
+    given.add(i);
+    changed = true;
+  });
   g.atoms.forEach((a, i) => {
     if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
