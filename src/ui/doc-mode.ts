@@ -5780,9 +5780,9 @@ export class DocumentMode {
     this.focus();
   }
 
-  /** After a command that asks first: when it was canceled, so that the document is as it was, typing goes on where it was. */
+  /** After a command that asks first: when it was canceled, or failed, so that the document is as it was, typing goes on where it was. */
   private thenBack(asked: Promise<unknown>): void {
-    void asked.then(() => this.goBack(true));
+    void asked.finally(() => this.goBack(true));
   }
 
   private runNow(cmd: string): boolean {

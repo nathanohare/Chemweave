@@ -1631,7 +1631,7 @@ function romanValue(text: string): number | null {
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1692,7 +1692,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
     // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those)
     for (const words of [false, true]) {
       const cache = {};

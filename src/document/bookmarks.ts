@@ -84,7 +84,8 @@ function cellFirst(found: Bookmark[]): Map<string, number> {
 export function bookmarksOf(t: Marked): Bookmark[] {
   const out: Bookmark[] = [];
   const met = new Set<string>();
-  const first = (b: Bookmark): boolean => !met.has(b.name) && !!met.add(b.name);
+  // (names that differ only in capitals are one bookmark, as in Word and for a link)
+  const first = (b: Bookmark): boolean => { const k = b.name.toLowerCase(); return !met.has(k) && !!met.add(k); };
   t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) { const b = { name, para: i }; if (first(b)) out.push(b); } });
   const inCells = [...cellBookmarks(t), ...hfBookmarks(t)].filter(first);
   if (!inCells.length) return out;

@@ -614,6 +614,8 @@ class OdtReader {
   private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
+    // (nor has a plain one a place for a bookmark: one that starts with _ is a program's own, which nothing shows)
+    if (ps.marks?.some((m) => !m.startsWith('_'))) return null;
     // (a list item keeps its marker, and a paragraph the lines round it, the shading behind it and its indents: only its paragraphs say so)
     if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;

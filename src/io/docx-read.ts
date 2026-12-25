@@ -2344,7 +2344,7 @@ class DocxReader {
     if (!cell) this.listNumbers(got, count);
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
-      if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
+      if (i > 0) runs.push({ ...got[i - 1].mark, ...(got[i - 1].markRev ? { rev: got[i - 1].markRev } : {}), text: '\n' });
       for (const q of p.runs) runs.push(q);
     });
     if (!runs.length) runs.push({ ...(got[0]?.mark ?? {}), text: '' });

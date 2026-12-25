@@ -6,7 +6,7 @@
 // updates it too, and Word's come back as fields.
 
 import type { ParaStyle, TextRun } from '../model';
-import type { DocObject, PageNumFormat } from './document';
+import type { DocObject, HeaderFooter, PageNumFormat } from './document';
 import { innerMarks, MOST_WORDS, shownInText, type InnerPlace, type PageOf } from './inner-objects';
 import { formatNumber } from '../text/paragraphs';
 import { isCutCell } from './revisions';
@@ -157,6 +157,8 @@ export interface FieldDoc {
   paras: ParaStyle[];
   /** The text's objects: table cells, text boxes and notes are searched for bookmarks (a REF or PAGEREF to one finds it at its object). */
   objects?: Record<number, DocObject>;
+  /** The headers and footers, searched for bookmarks too: one there is where its section starts (its later sections' are on `paras`). */
+  hf?: HeaderFooter;
   props?: DocProps;
   /** Text a markup view leaves out (deleted text in No Markup): not part of a REF's words. */
   gone?: (r: TextRun) => boolean;
@@ -180,9 +182,25 @@ function marksOf(t: FieldDoc, cells?: Map<string, string>, places?: Map<string, 
     const inner = innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown);
     // (those of cells cut with Track Changes on come last: one is where the cells were pasted, as for a link (cellBookmarks in bookmarks.ts))
     const cut = (m: (typeof inner)[number]): boolean => { const o = t.objects![m.at.id]; return o?.kind === 'table' && !!m.at.cell && isCutCell(o.table.rows[m.at.cell.r][m.at.cell.c].paras?.[m.at.para] ?? {}); };
-    for (const last of [false, true]) for (const m of inner) if (cut(m) === last) add(m.name, m.para, m.text, m.at);
-  }
+    for (const m of inner) if (!cut(m)) add(m.name, m.para, m.text, m.at);
+    hfMarks(t, add);
+    for (const m of inner) if (cut(m)) add(m.name, m.para, m.text, m.at);
+  } else hfMarks(t, add);
   return out;
+}
+
+/** The bookmarks in the headers and footers (and in the tables and text boxes there), each at the paragraph its section starts at, in the order a link looks for them (hfBookmarks in bookmarks.ts). */
+function hfMarks(t: FieldDoc, add: (name: string, para: number, text: string) => void): void {
+  const take = (hf: HeaderFooter | undefined, para: number) => {
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      let texts: string[] | undefined;
+      b.paras?.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, para, (texts ??= paraTexts(b.runs, t.gone, t.objects, t.shown))[i] ?? ''); });
+      if (t.objects) for (const m of innerMarks({ runs: b.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, para, m.text);
+    }
+  };
+  take(t.hf, 0);
+  t.paras.forEach((p, i) => take(p?.section?.hf, i));
 }
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */
