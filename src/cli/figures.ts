@@ -33,6 +33,7 @@ import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
 import { addChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
+import { centreMap } from '../chem/live-stereo';
 import { toMolfile } from '../chem/molfile';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile, readMolfile } from '../io/chem-formats';
@@ -774,7 +775,8 @@ async function stereocentres(doc: Doc, ids: number[]): Promise<number[]> {
   const r = await ask<'stereo'>({ type: 'stereo', mols: [{ molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic }] });
   const tags = r.results[0];
   if (!tags?.ok) return [];
-  return tags.atoms.map(([i]) => ex.map[i]).filter((id): id is number => id !== undefined && id >= 0);
+  const map = centreMap(ex);
+  return tags.atoms.map(([i]) => map[i]).filter((id): id is number => id !== undefined && id >= 0);
 }
 
 export interface StereoGroupArg { type: 'abs' | 'and' | 'or' | 'none'; group?: number; atoms: number[] | 'all' }

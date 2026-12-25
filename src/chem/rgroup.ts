@@ -47,7 +47,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
   const toks = tokenize(label);
   const out: { name: string; at: number; end: number; n: number }[] = [];
   toks.forEach((t, k) => {
-    if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
+    if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het(?:Ar)?\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
     const counted = /^R\d$/.test(t.text) && !t.rNum && rCountedAfter((j) => toks[j], k);
     out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
   });

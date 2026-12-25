@@ -55,13 +55,28 @@ describe('labels saved as another structure', () => {
     expect(read('PO(OH)2-', 6, 2).flags).not.toBe('');
     // (a hydrogen the text leaves out is still said)
     for (const z of [0, 6]) expect(read('CHPO(OH)2-', z).flags).not.toBe('');
-    expect(read('((MeO)2S(O)(OH))-', 6).flags).not.toBe('');
+    // (both methoxy groups on the S)
+    expectRead('((MeO)2S(O)(OH))-', 'COS(C)(=O)([O-])OC', 6);
     expect(read('MeP(O)(OH)2-', 0).flags).toBe('');
   });
   it('a cyanide or sulfinate with its alkali metal written last', () => {
     // no source needed: lithium cyanide and sodium hydrogensulfinate, their ions written out
     for (const [label, smiles] of [['CNLi', '[Li+].[C-]#N'], ['CNNa', '[Na+].[C-]#N'], ['HSO2Na', '[Na+].O=[SH][O-]'], ['SO2HNa', '[Na+].O=[SH][O-]']]) expectRead(label, smiles);
     for (const label of ['CNLi', 'HSO2Na', 'SO2HNa', 'NaHSO2']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
+  });
+  it('a salt with its anion in brackets is its ions', () => {
+    // no source needed: K2PtCl4, K3Fe(CN)6 and Na2SO4, the same salts with the anion in brackets
+    for (const [label, bare] of [['K2(PtCl4)', 'K2PtCl4'], ['Na2(PdCl4)', 'Na2PdCl4'], ['K3(Fe(CN)6)', 'K3Fe(CN)6'], ['Na2(SO4)', 'Na2SO4']]) {
+      expect([label, read(label, 0)]).toEqual([label, read(bare, 0)]);
+      expect([label, read(label, 0).smiles.includes('H')]).toEqual([label, false]);
+    }
+    // (one not read so is said)
+    expect(read('Na2(PO3F)', 0).flags).not.toBe('');
+  });
+  it('a vinylidene written from its far end is joined to a metal by its last carbon', () => {
+    // no source needed: palladium vinylidenes, written out
+    expect(read('PhCH=C', 46, 2)).toEqual({ smiles: canonical('[Pd]=C=Cc1ccccc1'), flags: '' });
+    expect(read('Me2C=C', 46, 2)).toEqual({ smiles: canonical('[Pd]=C=C(C)C'), flags: '' });
   });
   it('two methoxy groups read as one chain are said', () => {
     for (const label of ['((MeO)2S)2O', '((MeO)2CO)2Mg']) expect([label, read(label).flags]).not.toEqual([label, '']);
