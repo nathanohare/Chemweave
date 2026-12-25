@@ -73,6 +73,8 @@ export interface DoneCard extends Card {
   /** What opens it again; for an update that was seen: its own ID (`unsee`). */
   reopen: ReviewStep[] | null;
   unsee?: string;
+  /** What a comment on it is about (registers), where one can still be written; none for a conflict. */
+  about?: string[];
 }
 export type ReviewCard = ConflictCard | UpdateCard | DoneCard;
 
@@ -109,6 +111,21 @@ export function markSeen(seen: Seen, card: Pick<UpdateCard, 'id' | 'entries'>): 
   for (const id of card.entries) Object.defineProperty(now, whoOf(id), { value: Math.max(own(now, whoOf(id)), seqOf(id)), enumerable: true, writable: true, configurable: true });
   Object.defineProperty(seen.cards, card.id, { value: now, enumerable: true, writable: true, configurable: true });
 }
+/**
+ * The two together, each count the higher of the two: what another window of the same project marked as seen
+ * is kept, since a count only ever grows (seqOf), so neither window writes the other's marks away.
+ */
+export function mergeSeen(a: Seen, b: Seen): Seen {
+  const both = (x: Record<string, number>, y: Record<string, number>): Record<string, number> => {
+    const out: Record<string, number> = { ...x };
+    for (const k of Object.keys(y)) Object.defineProperty(out, k, { value: Math.max(own(x, k), own(y, k)), enumerable: true, writable: true, configurable: true });
+    return out;
+  };
+  const cards: Record<string, Record<string, number>> = { ...a.cards };
+  for (const k of Object.keys(b.cards)) Object.defineProperty(cards, k, { value: both(Object.hasOwn(a.cards, k) ? a.cards[k] : {}, b.cards[k]), enumerable: true, writable: true, configurable: true });
+  return { base: both(a.base, b.base), cards };
+}
+
 export function readSeen(text: string | null): Seen | null {
   let v: unknown;
   try { v = JSON.parse(text ?? ''); } catch { return null; }
@@ -571,10 +588,14 @@ if (threads.has(thread)) continue;
     for (const { p, l } of back.values()) {
       const [e] = l, isWhole = p.id.endsWith('|@in');
       const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : safely(() => this.sayBack(p, l), null);
-      out.push({ ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [...l].reverse().map((x) => ({ undo: x.id })), ord: ordOf(e.id) });
+      out.push({ ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], about: e.note?.about ?? e.changes.map((c) => c.key), now, reopen: [...l].reverse().map((x) => ({ undo: x.id })), ord: ordOf(e.id) });
     }
+    // (a comment of one's own about a card belongs on it: `updates` lists what others did, so it leaves these out)
+    const myNotes = this.s.entries.filter((e) => this.names.isMine(e) && e.note && !gone.has(e.id));
+    const mineOn = (id: string): Remark[] => myNotes.flatMap((e) => (this.placeOfKeys(e.note!.about)?.id === id ? [{ by: e.by, at: e.at, text: e.note!.text }] : []));
+    for (const c of out) if (c.of === 'update') c.remarks = [...c.remarks, ...mineOn(c.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     for (const u of this.updates((card, e) => isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))) {
-      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
+      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: [...u.remarks, ...mineOn(u.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), about: u.about, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
   }

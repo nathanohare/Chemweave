@@ -177,3 +177,70 @@ describe('the Review tab', () => {
     expect([isOff('review-accept'), isOff('review-accept-all'), [...document.querySelectorAll<HTMLButtonElement>('.si-review-acts button')].every((x) => x.disabled)]).toEqual([true, true, true]);
   });
 });
+
+describe('the Reviewing Pane of a shared project (coordinators #2407)', () => {
+  it('keeps a comment being written when someone else decides that card, on the card under Reviewed', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Weighed again'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    // (the other person settles the conflict, so the card this comment is on is decided)
+    const [c] = b.live.session.state.conflicts.filter((x) => x.state === 'open');
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.save(); settle(cloud);
+    at.m.reviewNow(a.project); await tick(150);
+    expect(tabs()[0]).toBe('Conflicts (0)');
+    expect($<HTMLTextAreaElement>('.si-review-why')?.value).toBe('Weighed again');
+    expect([...document.querySelectorAll('.si-review-tabs button')].find((x) => x.getAttribute('aria-selected') === 'true')?.textContent).toContain('Reviewed');
+  });
+
+  it('puts a comment on a card that was decided, for everyone, without changing the project', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    await press('.si-review-tabs', 'Reviewed (1)');
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Checked the trace'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    await press('.si-review-card', 'Comment');
+    expect(texts('.si-review-card')).toEqual([expect.stringContaining('Checked the trace')]);
+    await a.live.save(); settle(cloud); await b.live.save(); settle(cloud);
+    expect(b.live.session.state.entries.some((e) => e.note?.text === 'Checked the trace')).toBe(true);
+  });
+
+  it('keeps the marks of the projects opened most recently only, and not another window\u2019s', async () => {
+    for (let i = 0; i < 60; i++) localStorage.setItem(`chemweave-si-seen:old-${i}`, JSON.stringify({ base: {}, cards: {}, at: i }));
+    const { a, page: at } = await changed();
+    const key = `chemweave-si-seen:${a.live.session.historyId}`;
+    // (another window of the same project marked an update as seen while this one was open)
+    const mine = JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number> };
+    localStorage.setItem(key, JSON.stringify({ base: { ...mine.base, 'other.1': 7 }, cards: {} }));
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    const now = JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number>; at: number };
+    expect(now.base['other.1']).toBe(7);
+    expect(typeof now.at).toBe('number');
+    const kept = Object.keys(localStorage).filter((k) => k.startsWith('chemweave-si-seen:'));
+    expect(kept.length).toBeLessThanOrEqual(50);
+    expect(kept).toContain(key);
+  });
+
+  it('has an edge that drags the pane wider, and a double-click for the usual width', async () => {
+    const { page: at } = await changed();
+    const g = $('.si-review-grip')!;
+    expect([g.getAttribute('role'), g.getAttribute('aria-orientation')]).toEqual(['separator', 'vertical']);
+    const pane = $('.si-review')!;
+    Object.defineProperty(pane, 'getBoundingClientRect', { value: () => ({ right: 1000, left: 680, top: 0, bottom: 500, width: 320, height: 500 }), configurable: true });
+    g.setPointerCapture = () => undefined;
+    g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+    g.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 600, pointerId: 1 }));
+    g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 600, pointerId: 1 }));
+    expect(pane.style.getPropertyValue('--si-review-w')).toBe('400px');
+    expect(localStorage.getItem('si.reviewWidth')).toBe('400');
+    g.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect([pane.style.getPropertyValue('--si-review-w'), localStorage.getItem('si.reviewWidth')]).toEqual(['', '']);
+    void at;
+  });
+});
