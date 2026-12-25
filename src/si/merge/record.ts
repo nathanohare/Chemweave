@@ -507,10 +507,10 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
   if (c.id.endsWith('|deleted')) {
     const first = puts[0]?.[0], now = first ? all.shown(first) : undefined, there = !!first && isThere(regOf(first)!, now?.value ?? null);
     // (it is there already, wherever it was put since)
-    // (a file that someone else put there waits still, whichever of these it is)
+    // (a file that someone else put there waits still, whichever of these it is, and so does that someone else deleted it)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
+        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && !(v.value === null && valueOf(p) !== null && waiting.includes(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
         // (also what a decision about another of these was made over, which was taken back)
         if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
