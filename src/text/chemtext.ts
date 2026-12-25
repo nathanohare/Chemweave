@@ -8,7 +8,7 @@ import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-mark
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { formulaUnits } from '../chem/r-numbers';
-import { bracketCharge, chargeDigitEdits, chargeNote, sureCharges } from './charge-digits';
+import { bracketCharge, chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
@@ -217,6 +217,8 @@ function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set
     if (raised.size) raised.add(m.end);
     return raised;
   }
+  // (the 2 of a metal dimer before a dash, [Rh(cod)Cl]2- (R)-BINAP, is a count: as over an arrow, arrow-text.ts)
+  if (sign !== '+' && /\]\d{1,2}$/.test(m.text) && own(m.end) !== 'sup' && !m.text.endsWith(']1') && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) return new Set();
   return new Set(edits.map((e) => e.start + m.start));
 }
 

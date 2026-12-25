@@ -359,12 +359,13 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
     }
     return takesBonds(a, used + 1, doc);
   };
+  const toMetal = (bid: number, id: number) => { const b = doc.bonds.get(bid)!; return isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)); };
   // (a neutral ring S, Se or Te between two of these bonds gives the ring its lone pair, as thiophene's does, though it
-  // has room for a double bond and a hydrogen: it takes one only in a system with no other pattern)
+  // has room for a double bond and a hydrogen, and on a metal by a plain line too: it takes one only in a system with no other pattern)
   const chalcogen = (id: number) => {
     const a = doc.atoms.get(id)!;
     return (a.z === 16 || a.z === 34 || a.z === 52) && !a.charge && !a.radical && (!a.label || a.label === SYMBOLS[a.z])
-      && (doc.adj.get(id) ?? []).every((bid) => todo.has(bid) || outsideValence(doc.bonds.get(bid)!)) && (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).length === 2;
+      && (doc.adj.get(id) ?? []).every((bid) => todo.has(bid) || outsideValence(doc.bonds.get(bid)!) || toMetal(bid, id)) && (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).length === 2;
   };
   let resting = new Set<number>();
   const paired = new Map<number, number>();
