@@ -6,6 +6,24 @@ import { chemPieces, type Piece } from '../sheet/cell-text';
 
 type Look = Pick<Piece, 'pos' | 'italic'>;
 
+/** Whether an element makes its text a subscript or a superscript: its tag, or the style Chromium writes instead at the end of a paragraph. */
+export const raisedBy = (n: HTMLElement): 'sub' | 'sup' | null =>
+  n.tagName === 'SUB' || n.style.verticalAlign === 'sub' ? 'sub' : n.tagName === 'SUP' || n.style.verticalAlign === 'super' ? 'sup' : null;
+
+/** Whether an element puts its text in italics, by its tag or its style. */
+export const italicBy = (n: HTMLElement): boolean => n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic';
+
+/** Whether text is lowered or raised by the elements around it (the nearest one that does either). */
+export function raisedAt(text: Node): 'sub' | 'sup' | null {
+  for (let n = text.parentElement; n; n = n.parentElement) { const pos = raisedBy(n); if (pos) return pos; } // bounded: up to the top of the page
+  return null;
+}
+
+function italicAt(text: Node): boolean {
+  for (let n = text.parentElement; n; n = n.parentElement) if (italicBy(n)) return true; // bounded: up to the top of the page
+  return false;
+}
+
 /** The selected part of each text node in `range`, in order. */
 function selectedText(range: Range): { node: Text; from: number; to: number }[] {
   const root = range.commonAncestorContainer;
@@ -38,14 +56,13 @@ export function formulaStyleRange(range: Range): boolean {
     const mine = looks.slice(at, at + to - from);
     at += to - from;
     const doc = node.ownerDocument;
-    const inside = node.parentElement;
     // (text already lowered or raised stays as it is, and so does text already in italics)
-    if (inside?.closest('sub, sup') || mine.every((l) => l.pos === 'base' && !l.italic)) {
+    if (raisedAt(node) || mine.every((l) => l.pos === 'base' && !l.italic)) {
       start ??= () => range.setStart(node, from);
       end = () => range.setEnd(node, to);
       continue;
     }
-    const italicAlready = !!inside?.closest('i, em');
+    const italicAlready = italicAt(node);
     const out = doc.createDocumentFragment();
     if (from) out.append(node.data.slice(0, from));
     for (let i = 0; i < mine.length;) {

@@ -308,8 +308,10 @@ describe('what the outside review of this group found', () => {
   it('leaves a metal dimer, a salt with a metal in its cation and a phosphine in their brackets', () => {
     // ([Rh(cod)Cl]2− is two units and one minus, not a charge of two (bracketCharge))
     expect(labelGraph('[Rh(cod)Cl]2-', 0)).toBeNull();
-    // ([Cu(NH3)4]2SO4 in round brackets would be two coppers bonded to the sulfur)
-    expect(warnings('[Cu(NH3)4]2SO4', 0).join(' ')).toContain("can't be read as chemistry");
+    // ([Cu(NH3)4]2SO4 in round brackets would be two coppers bonded to the sulfur, a sulfur with eight bonds:
+    // it is left unread. Alone it is read as the formula of a compound, which says nothing of its own)
+    expect(labelGraph('[Cu(NH3)4]2SO4', 0)).toBeNull();
+    expect(warnings('[Cu(NH3)4]2SO4', 1).join(' ')).toContain("can't be read as chemistry");
     // (a phosphine's name read whole, as it is without the brackets: never platinum with butyls)
     expect(formula('[PtBu2Me]+')).toBe('C9H21Pt+');
     // (one symbol or one abbreviation in brackets is that element's ion or that group's)
@@ -366,5 +368,35 @@ describe('what the second outside review of this group found', () => {
     expect(labelGraph('AlCl3(CNtBu)', 0)?.atoms.length).toBe(10);
     expect(warnings('AlCl3(CNtBu)')).toEqual([]);
     expect(count('Ni(CNtBu)4')).toBe('Ni 0 18 tBuNCx4');
+  });
+});
+
+describe('what the third outside review of this group found', () => {
+  /** The metal, charge, electron count and ligands the Analysis panel counts for a label on its own. */
+  function count(text: string): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('counts a ligand written before a raised charge as one ligand, not as its count', () => {
+    // (pentaamminechlorocobalt(III), Co(III) d6 with six ligands: 18 electrons (Crabtree, The Organometallic
+    // Chemistry of the Transition Metals, 6th ed., ch. 2). On the line the 2 of Cl²⁺ would count chlorides)
+    expect(count('Co(NH3)5Cl\u00b2\u207a')).toBe('Co 2 18 NH3x5+Clx1');
+  });
+  it('counts no ligands for a complex of more than one metal, in brackets or not', () => {
+    // (the ligands fill more places than one metal takes, so the metal is counted on its own, as the plain spelling is)
+    for (const text of ['[(OAc)4(H2O)2Rh]2+', '(OAc)4(H2O)2Rh2+', '[(Cp)2(CO)4Fe]2+', 'Cp2(CO)4Fe\u00b2\u207a', '(Cp)2(CO)4Fe2+'])
+      expect(count(text), text).not.toMatch(/x\d/);
+    expect(count('Cp2(CO)4Fe\u00b2\u207a')).toBe(count('(Cp)2(CO)4Fe2+'));
+    // (and one metal's own ligands are still counted, in square brackets too)
+    expect(count('[Fe(CN)6]3-')).toBe('Fe -3 17 CNx6');
+    expect(count('[Cu(MeCN)4]BF4')).toBe('Cu 1 18 MeCNx4');
+  });
+  it('tells a pyridine written as a formula from a ring ligand that bridges two metals', () => {
+    // (hexakis(pyridine)ruthenium(II): d6 with six ligands, 18 electrons (Housecroft and Sharpe, chapter 22).
+    // Its C5H5 is no cyclopentadienyl, so the label is one metal's and its brackets are read as the reading knows)
+    expect(count('[Ru(NC5H5)6]2+')).toBe('Ru 2 18 NC5H5x6');
   });
 });

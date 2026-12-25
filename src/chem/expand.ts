@@ -8,7 +8,7 @@ import { labelCharge, oneCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, acidSite, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
@@ -158,6 +158,8 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
+  // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
+  if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
   if (oxideFromLater(doc, a)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
@@ -389,7 +391,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
       const dx = at.x - dn.x, dy = at.y - dn.y;
       if (Math.hypot(dx, dy) > 0.5) doc.moveAtoms(added, dx, dy);
     }
-    return ids;
+    return [...ids, ...middles.map(({ centre }) => centre.id)];
   };
   // drawn in full: its own clean drawing, turned whichever way has most room among the metal's
   // other ligands (drawing out each label on the usual drawing crowds a chelate's backbone)
@@ -417,14 +419,13 @@ function passCharge(doc: Doc, a: Atom, ids: readonly number[], head: number, met
 
 /**
  * The atoms of a drawn ligand that take a charge of two or more, one unit each, or null when there are too
- * few. A negative one goes where a hydrogen, or a bond to the metal in its place, can leave: the most
- * acidic O, S or Se first (acidSite), then N (salen's, BINOL's and oxalate's O, a porphyrin's N). A positive
+ * few. A negative one as negativeChargeSites says (salen's, BINOL's and oxalate's O, a porphyrin's N). A positive
  * one goes on the N, P, As, O or S bonded to the metal when each of those is a neutral donor, full without the
  * metal (bpy's two N, dppe's two P): anywhere else it would change the hydrogens, so it stays on one atom.
  */
 function chargeSites(doc: Doc, atoms: readonly Atom[], bonds: { a: number; b: number; order: number }[], q: number, metal?: number): Atom[] | null {
   const n = Math.abs(q), toMetal = (x: Atom) => (metal === undefined ? null : doc.bondBetween(metal, x.id));
-  const plain = atoms.flatMap((x, i) => (!x.charge && !x.label && !x.multi ? [i] : []));
+  const plain = new Set(atoms.flatMap((x, i) => (!x.charge && !x.label && !x.multi ? [i] : [])));
   // (by its bonds in the ligand alone: an imine's N or a ketone's O is full there)
   const open = (i: number): boolean => {
     const own = bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0);
@@ -436,16 +437,7 @@ function chargeSites(doc: Doc, atoms: readonly Atom[], bonds: { a: number; b: nu
     const neutral = on.every((i) => !atoms[i].charge && !atoms[i].multi && [7, 8, 15, 16, 33].includes(atoms[i].z) && (!!atoms[i].label || !open(i)));
     return neutral && on.length >= n ? on.slice(0, n).map((i) => atoms[i]) : null;
   }
-  const out: number[] = [], now = atoms.map((x) => ({ z: x.z, charge: x.charge }));
-  while (out.length < n) {
-    const left = plain.filter((i) => !out.includes(i) && open(i));
-    const acids = left.filter((i) => [8, 16, 34].includes(atoms[i].z));
-    const k = acidSite(now, bonds, acids.length ? acids : left.filter((i) => atoms[i].z === 7));
-    if (k < 0) return null;
-    now[k].charge = -1;
-    out.push(k);
-  }
-  return out.map((i) => atoms[i]);
+  return negativeChargeSites(atoms, bonds, n, (i) => plain.has(i))?.map((i) => atoms[i]) ?? null;
 }
 
 /** The look of the bond a π-ligand's label hung from its metal by, on the hapto bonds drawn in its place: one alone keeps its kind and direction too (a wedge). */
