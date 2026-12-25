@@ -135,7 +135,8 @@ type Marked = Pick<Reference, 'title' | 'journal' | 'publisher'>;
 const cslMarked = (item: Json): Marked => ({
   title: str(item.title),
   journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
-  publisher: str(item.publisher),
+  // (a thesis's university can be its authority)
+  publisher: untagged(str(item.publisher)) ? str(item.publisher) : (CSL_TYPES[str(item.type)] === 'thesis' ? str(item.authority) : ''),
 });
 
 /**
@@ -143,7 +144,8 @@ const cslMarked = (item: Json): Marked => ({
  * keeps them. Where the manager's have none, tags in a text were typed here, and are a change.
  */
 function withoutKeptTags(r: Reference, had: Marked): Reference {
-  const bare = (k: keyof Marked) => (untagged(had[k]) === had[k] ? r[k] : untagged(r[k]));
+  // (spaces at its ends or two together are no tags)
+  const bare = (k: keyof Marked) => (untagged(had[k]) === had[k].replace(/\s+/g, ' ').trim() ? r[k] : untagged(r[k]));
   return { ...r, title: bare('title'), journal: bare('journal'), publisher: bare('publisher') };
 }
 
@@ -160,7 +162,7 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
     title: untagged(had.title),
     journal: untagged(had.journal),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
-    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher) || (type === 'thesis' ? untagged(str(item.authority)) : ''),
+    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher),
     note: str(item.note),
   });
 }

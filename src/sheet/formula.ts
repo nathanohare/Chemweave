@@ -162,6 +162,12 @@ export function nameParts(v: string): { sheet?: string; name: string } {
 /** A formula with the sheets written before names changed (`to` gives the new name, null for a sheet that is gone, or undefined for one that stays). */
 export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
   if (!text.startsWith('=') || !text.includes('!')) return text;
+  // (a PivotTable's source can be a name with ? or \ in it, which no formula here can hold: the text is that name alone)
+  const odd = /^=\s*(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!((?=[^?\\]*[?\\])[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*)$/u.exec(text);
+  if (odd) {
+    const now = odd[1]?.startsWith('[') ? undefined : to(odd[1]?.replace(/''/g, "'") ?? odd[2]);
+    return now === undefined ? text : now === null ? '=#REF!' : `=${quoteSheet(now)}!${odd[3]}`;
+  }
   let toks: Token[];
   try { toks = tokenize(text.slice(1)); } catch { return text; }
   let changed = false;

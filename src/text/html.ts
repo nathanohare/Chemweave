@@ -432,7 +432,7 @@ const notShown = (el: Element, word: boolean): boolean => {
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
   // (Word says so itself: an e-mail made for Outlook has Word's namespace too, for its buttons, and one sent on from Outlook has Word's name with "(filtered medium)")
-  const word = [...dom.querySelectorAll('meta[name]')].some((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!) && /^\s*(?:Word\.Document|Microsoft Word)\b(?!.*\(filtered medium\))/i.test(m.getAttribute('content') ?? ''));
+  const word = [...dom.querySelectorAll('meta[name]')].some((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!) && /^\s*(?:Word\.Document|Microsoft Word)\b(?![\s\S]*\(filtered\s+medium\))/i.test(m.getAttribute('content') ?? ''));
   for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el, word)) el.remove();
 }
 

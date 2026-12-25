@@ -1138,8 +1138,8 @@ class DocReader {
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
     if (sign === null) { field.seen += this.codeChar(c, ch, field); return; }
     // (which has no character of its own to show here: it is left out, with a backslash before it)
-    if (/[\ue000-\uf8ff]/.test(sign)) {
-      if (field.sw === 'slash') { field.sw = 'text'; field.seen = field.seen.slice(0, -1); }
+    if (!sign || /[\ue000-\uf8ff]/.test(sign)) {
+      if (field.sw === 'slash' || field.sw === 'escaped') { field.sw = field.sw === 'slash' ? 'text' : 'quotes'; field.seen = field.seen.slice(0, -1); }
       return;
     }
     if (field.sw === 'slash') {
@@ -1153,8 +1153,8 @@ class DocReader {
     else if (field.sw === 'escaped') field.sw = 'quotes';
     else if (sign === '"' && field.sw === 'quotes') field.sw = 'switch';
     else if (sign === '"' && field.sw === 'switch') field.sw = 'quotes';
-    // (a backslash in what a switch holds is text, not the start of another)
-    else if (sign === '\\' && field.sw === 'text') field.seen += sign;
+    // (a backslash, comma or bracket in what a switch holds is text, not the start of another, nor what parts or ends it)
+    else if (field.sw === 'text' && /[\\(),;]/.test(sign)) field.seen += '\\';
     else if (sign === '\\' && field.sw === 'quotes') field.sw = 'escaped';
     field.seen += sign;
   }
