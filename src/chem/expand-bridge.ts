@@ -105,6 +105,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
     // (a plain bold or hashed bond read for the atom past it, which the atom drawn out here would now take: started at that one)
     else if (said.get(b.id)!.of !== id && now.a1 === ids[k] && stereoAnchor(doc, now) === ids[k]) doc.updateBond(now.id, { a1: now.a2, a2: now.a1, beginAttach: now.endAttach, endAttach: now.beginAttach });
   }
+  // (the label's and/or mark goes to the atom its wedge is at, the first where both ends have one: the atom left where the label was may be the other)
+  const [firstBond, secondBond] = here === 0 ? [kept, bond] : [bond, kept], marked = ids[!wedged(firstBond) && wedged(secondBond) ? link.at! : 0];
+  if (a.enhStereo && marked !== id) { const enhStereo = structuredClone(a.enhStereo); doc.updateAtom(id, { enhStereo: undefined }); doc.updateAtom(marked, { enhStereo }); }
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);

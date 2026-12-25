@@ -57,6 +57,7 @@ export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; g
   } else if (drawn === 1) {
     // (a flat C, or one with a charge or an odd electron, has no sides; nor has an N or B with three bonds, NMeEt, or a double one, NO2; nor an O or halogen)
     const flat = groups.some((n) => n.order !== 1);
+    if (flat && [14, 32, 50, 82].includes(head.z)) return false;
     if (head.z === 6 && (flat || head.charge || own.radical)) return false;
     if (head.z < 14 && head.z !== 6 && (flat || !((head.z === 7 && (head.charge > 0 || own.gives)) || (head.z === 5 && head.charge < 0)))) return false;
   }
@@ -79,10 +80,11 @@ export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; g
   };
   let kind = settle(numbered(g.atoms.map((a, k) => (k === at ? 'label' : `${form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`))));
   if (g.atoms.some((a) => a.chiral || a.dbl?.length)) {
-    // (then by the stereo a contracted group keeps, an (R) and an (S) sec-butyl or an E and a Z alkene: told by the numbers of what is round it. Twice,
-    // for a center that only others' stereo makes one)
+    // (then by the stereo a contracted group keeps, an (R) and an (S) sec-butyl or an E and a Z alkene: told by the numbers of what is round it. Again
+    // while that tells more apart, for a center that only others' stereo makes one)
     const bySid = new Map(g.atoms.flatMap((a, k) => (a.sid === undefined ? [] : [[a.sid, k] as const])));
-    for (let n = 0; n < 2; n++) {
+    for (let n = 0, count = -1; n < MOST_ROUNDS && settled && new Set(kind).size !== count; n++) {
+      count = new Set(kind).size;
       const was = kind, rank = (r: StereoRef): number => (typeof r === 'number' ? was[bySid.get(r) ?? 0] : r === 'H' ? -1 : -2);
       kind = settle(numbered(g.atoms.map((a, k) => {
         let word = String(was[k]);
@@ -120,13 +122,17 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   // (nor does one drawn to a later atom of the label, the O of CMe(OH); a contracted group's too, where it is the label as written)
   const text = !a.group || ((g) => !!g && readAsWritten(labelGraph(label, own, near.length), g))(atomLabelGraph(a, own));
   const bonds = text ? all.filter((b) => !joinsLater(doc, id, label, own, b)) : all;
+  // (a lone pair given to its boron or metal is a side the drawing shows too: H3N→BMeEt, H3N→AlMeEt)
+  const taken = near.filter((b) => b.display === 'dative' && b.a2 === id && !b.endAttach).length;
   const out = wedges.filter((b) => bonds.includes(b)).map((b) => b.id);
   if (!out.length || bonds.length > 2) return [];
   const ext = valenceOfBonds(bonds.map((b) => b.order)), read = given ?? atomLabelGraph(a, ext);
   if (!read) return [];
-  const g = a.charge ? withLabelCharge(read, label, a.charge, ext) : read;
-  const radical = !!a.radical && labelMarksGoTo(a.z, g.atoms[0].z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, bonds.length, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && !b.beginAttach) }) ? out : [];
+  const g = a.charge ? withLabelCharge(read, label, a.charge, ext) : read, z = g.atoms[0].z;
+  const drawn = bonds.length + (z === 5 || isMetal(z) ? taken : 0);
+  if (drawn > 2) return [];
+  const radical = !!a.radical && labelMarksGoTo(a.z, z, a.group ? null : label, 'radical');
+  return hasTwoSides(g, drawn, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && !b.beginAttach) }) ? out : [];
 }
 
 /** What Check Structure says of such a wedge. */

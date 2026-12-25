@@ -160,6 +160,42 @@ describe('a label with two groups on its atom, between two bonds', () => {
       expect([...x.doc.atoms.values()].some((a) => a.enhStereo), `${label} ${first}`).toBe(stays);
     }
   });
+  it('an and/or mark goes with its own atom whichever side of the drawing moves when the label is drawn out', () => {
+    for (const long of [false, true]) for (const [label, at] of [['CHMeCMe(OH)', 'first'], ['CHMeCH2', 'first'], ['CH2CHMe', 'second']] as const) {
+      const doc = new Doc(), L = doc.style.bondLength;
+      const { id, near } = doc.edit('Draw', () => {
+        const x = doc.addAtom(0, 0, 6, { label }).id, l = doc.addAtom(-L, 0, 9).id;
+        const r = doc.addAtom(L, 0, 17).id;
+        doc.addBond(x, l, 1, at === 'first' ? 'wedge' : 'solid'); doc.addBond(x, r, 1, at === 'second' || label.includes('OH') ? 'wedge' : 'solid');
+        const near = at === 'first' ? l : r;
+        // (a chain on one end or the other, so that the other end is the side that moves)
+        let from = long ? l : r;
+        for (let k = 1; k < 5; k++) { const next = doc.addAtom((long ? -1 : 1) * L * (k + 1), 0, 8).id; doc.addBond(from, next); from = next; }
+        doc.updateAtom(x, { enhStereo: { type: 'or', group: 1 } });
+        return { id: x, near };
+      });
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      const marked = [...doc.atoms.values()].filter((a) => a.enhStereo);
+      expect(marked.length, `${label} ${long}`).toBe(1);
+      expect(doc.bondBetween(marked[0].id, near)?.display, `${label} ${long}`).toMatch(/wedge|hash/);
+    }
+  });
+  it('a lone pair given to its boron or metal is one of its four groups', () => {
+    const wedges = (label: string, given: number, sigma = 1): number => {
+      const doc = new Doc(), L = doc.style.bondLength;
+      const id = doc.edit('Draw', () => {
+        const x = doc.addAtom(0, 0, 6, { label }).id;
+        doc.addBond(x, doc.addAtom(-L, 0, 9).id, 1, 'wedge');
+        if (sigma === 2) doc.addBond(x, doc.addAtom(L, 0, 17).id);
+        for (let k = 0; k < given; k++) doc.addBond(doc.addAtom((k - 0.5) * L, L, 7).id, x, 1, 'dative');
+        return x;
+      });
+      return Number(flagged({ doc, id }));
+    };
+    expect([wedges('BMeEt', 1), wedges('AlMeEt', 1), wedges('PdMeCl', 1)]).toEqual([1, 1, 1]);
+    // (three bonds are flat; two alike are no stereocenter; five round a metal are drawn in space)
+    expect([wedges('BMeEt', 0), wedges('BMe2', 1), wedges('PdMeCl', 1, 2), wedges('PdMeCl', 2)]).toEqual([0, 0, 0, 0]);
+  });
   it('an acid\'s two oxygens, alike in the anion, make no R or S', () => {
     for (const label of ['P(O)(O)', 'PO2', 'P(O)(OH)', 'SO2'] as const) {
       const x = label === 'SO2' ? one(label, { charge: -1 }) : chain(label);
