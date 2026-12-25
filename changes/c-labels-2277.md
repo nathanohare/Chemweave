@@ -4,4 +4,4 @@ Fixed: Canvas: PhI(O2CMe)2, B(O2CMe)3, Bu3SnO2CMe and NH4O2CMe are acetates, as 
 Fixed: Canvas: DO2CPh, DOOCPh and TO2CPh are benzoic acid with a D or T, and HO2C-Ph is benzoic acid.
 Fixed: Canvas: An acid, ester, amide or aldehyde written from its O or N, such as HO2CMe or H2NOCMe, gives a metal the pair of its C=O oxygen, not a bond to carbon.
 Fixed: Canvas: The tooltip of OHCH says CH2O.
-Fixed: Formulas: As a formula is typed, the charge of a complex with carboxylates written AcO, CH3CO2, CH3COO, CF3CO2 or HCO2, sulfonates written TsO, or TFA is raised, and a neutral acid such as (HOAc)2 no longer counts as an acetate.
+Fixed: Canvas: As a formula is typed, the charge of a complex with carboxylates written AcO, CH3CO2, CH3COO, CF3CO2 or HCO2, sulfonates written TsO, or TFA is raised, and a neutral acid such as (HOAc)2 no longer counts as an acetate.
