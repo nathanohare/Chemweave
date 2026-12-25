@@ -81,10 +81,13 @@ export class SheetCharts {
     if (c) this.change(fn(c), label);
   }
 
-  /** Whether the chart a window was opened for is still the one selected, and as it was then (`anyState`: or changed since); says so when not. */
-  private still(c: Chart | null, on: Sheet | null, label: string, anyState = false): boolean {
+  /**
+   * Whether the chart a window was opened for is still the one selected, with what the window shows of it
+   * (`of`) as it was then; says so when not. (By what it holds: refreshing a PivotTable makes its charts again.)
+   */
+  private still(c: Chart | null, on: Sheet | null, label: string, of: (c: Chart) => unknown = () => null): boolean {
     const now = this.chart, same = !!c && now?.id === c.id && this.view.sheet === on;
-    if (same && (anyState || now === c)) return true;
+    if (same && JSON.stringify(of(now!)) === JSON.stringify(of(c))) return true;
     this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : 'the chart is no longer selected'}.`, 6000);
     return false;
   }
@@ -254,7 +257,7 @@ export class SheetCharts {
       { name: `m${i}`, label: `${seriesLabel(c, i)}: minus (blank: same)`, value: s.errors?.kind === 'cells' ? s.errors.minus ?? '' : '' },
     ]);
     const got = await ask('Error Bars from Cells', fields, { ok: 'Apply', note: 'One amount per point, such as a column of standard deviations from repeat runs. Type a range like D2:D9.' });
-    if (!got || !this.still(c, on, 'Error Bars')) return;
+    if (!got || !this.still(c, on, 'Error Bars', (x) => x.series.map((s) => [s.name, s.errors]))) return;
     this.patch((x) => ({
       ...x,
       series: x.series.map((s, i) => {
@@ -292,7 +295,7 @@ export class SheetCharts {
       { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
-    if (!got || !this.still(c, on, 'Chart Titles')) return;
+    if (!got || !this.still(c, on, 'Chart Titles', (x) => [x.kind, x.title, x.x, x.y, x.y2])) return;
     this.patch((x) => clean({
       ...x, ...titleWithLook(retitle(x, got.title), { bold: got.titleBold === 'true', italic: got.titleItalic === 'true' }, markupRuns), x: clean({ ...x.x, ...retitle(x.x, got.x) }), y: clean({ ...x.y, ...retitle(x.y, got.y) }),
       ...(got.y2 !== undefined ? { y2: clean({ ...x.y2, ...retitle(x.y2 ?? {}, got.y2) }) } : {}),
@@ -315,7 +318,7 @@ export class SheetCharts {
     const numeric = isXY(c.kind);
     const second = c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i));
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got || !this.still(c, on, 'Axes')) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
@@ -333,7 +336,7 @@ export class SheetCharts {
       { name: 'x', label: isXY(c.kind) ? 'X values' : 'Category labels', value: last?.x ?? '', placeholder: 'A2:A10' },
       ...(c.kind === 'bubble' ? [{ name: 'size', label: 'Bubble sizes', value: '', placeholder: 'D2:D10' }] : []),
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
-    if (!got || !got.y.trim() || !this.still(c, on, 'Add Series')) return;
+    if (!got || !got.y.trim() || !this.still(c, on, 'Add Series', (x) => x.kind)) return;
     const y = this.asRef(got.y)!;
     const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), ...this.seriesName(got.name) });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add Series');
@@ -359,8 +362,7 @@ export class SheetCharts {
   }
 
   /** The chart as shapes in points, and a bitmap of it. */
-  private pictureOf(c: Chart, dpi = 300): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
-    const data = this.dataOf(c);
+  private pictureOf(c: Chart, dpi = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
     return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96) };
   }
 
@@ -381,6 +383,8 @@ export class SheetCharts {
   async savePicture(): Promise<void> {
     const c = this.chart;
     if (!c) return;
+    // (its numbers as they are now: another workbook may be showing once both windows are answered)
+    const numbers = this.dataOf(c);
     const got = await ask('Save Chart as Picture', [
       { name: 'format', label: 'Format', value: 'png', options: [
         { value: 'png', label: 'PNG (Word, journals, web)' },
@@ -393,7 +397,7 @@ export class SheetCharts {
     const type = svg ? SVG : PICTURE;
     const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
-      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
+      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
       const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
       await writeFile(where.ref, where.name, data, type);
       this.host.flash(`Saved ${where.name}.`);
@@ -420,7 +424,7 @@ export class SheetCharts {
       note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
-    if (!ref || this.view.wb !== wb || this.view.sheet !== sheet) return;
+    if (!ref || !this.still(c, sheet, 'Fitted Line in Cells', (x) => [x.series[i]?.x, x.series[i]?.y])) return;
     const plain = (t: string | undefined) => (t ?? '').replace(/^=/, '');
     const yref = plain(s.y), xs = plain(s.x);
     if (!xs) return;
@@ -498,12 +502,13 @@ export class SheetCharts {
   }
 
   /** Alt Text… for the chart picked on the sheet. */
-  async altText(): Promise<void> {
+  async altText(): Promise<boolean> {
     const c = this.chart, on = this.view.sheet;
-    if (!c) return;
+    if (!c) return false;
     const got = await askAltText(plainTitle(c.title) ? `"${plainTitle(c.title)}"` : 'chart', c.alt);
-    if (got === null || !this.still(c, on, 'Alt Text', true)) return;
+    if (got === null || !this.still(c, on, 'Alt Text')) return false;
     this.change({ ...this.chart!, alt: got || undefined }, 'Alt Text');
+    return true;
   }
 
   contextMenu(x: number, y: number): void {

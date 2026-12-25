@@ -144,7 +144,7 @@ export class SheetPivots {
 
   private change(label: string, fn: (pt: PivotTable) => PivotTable, of = this.fieldsOf): void {
     // (a window opened for a PivotTable asks about that one; the Fields window may be on another sheet's by now)
-    const away = of === this.fieldsOf ? this.fieldsWin?.guard?.() : undefined;
+    const away = of?.id === this.fieldsOf?.id && of?.sheet === this.fieldsOf?.sheet ? this.fieldsWin?.guard?.() : undefined;
     // (the window is made again from the PivotTable the next time its workbook shows)
     if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
     const c = this.current(of);

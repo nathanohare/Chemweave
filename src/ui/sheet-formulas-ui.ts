@@ -7,7 +7,7 @@ import { popupMenu } from './sheet-view';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { SheetView } from './sheet-view';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
 import type { Value } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { isBlock, type Arg } from '../sheet/args';
@@ -24,6 +24,9 @@ export interface FormulasUiHost {
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
+
+/** Why names aren't changed when another workbook came up under their window. */
+const NOT_SHOWING = 'Another workbook is showing now, so the names were not changed.';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -431,10 +434,10 @@ export class SheetFormulas {
     return true;
   }
 
-  /** Change the names in one undoable step (renames carried into every formula). */
-  private saveNames(label: string, next: DefinedName[], renames: { from: string; to: string; was: DefinedName }[] = []): void {
+  /** Change a workbook's names in one undoable step (renames carried into every formula); false when another workbook came up under the window. */
+  private saveNames(wb: Workbook, label: string, next: DefinedName[], renames: { from: string; to: string; was: DefinedName }[] = []): boolean {
     const v = this.view;
-    const wb = v.wb!;
+    if (v.wb !== wb) return false;
     const before = wb.names.slice();
     wb.edit(label, () => {
       wb.setNames(next);
@@ -453,6 +456,7 @@ export class SheetFormulas {
       }
     }, v.place());
     v.refresh();
+    return true;
   }
 
   /** New Name / Edit Name: name, scope, comment and what it refers to. Resolves with the saved name, or null. */
@@ -514,7 +518,7 @@ export class SheetFormulas {
         const next: DefinedName = { name: nm, formula: f, ...(sheet ? { sheet } : {}), ...(comment.value.trim() ? { comment: comment.value.trim() } : {}), ...(was?.hidden ? { hidden: true } : {}) };
         const list = was ? wb.names.map((n) => (n === was ? next : n)) : [...wb.names, next];
         const renames = was && was.name !== nm ? [{ from: was.name, to: nm, was }] : [];
-        this.saveNames(was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames);
+        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(NOT_SHOWING);
         finish(true);
       });
       document.body.append(d);
@@ -618,7 +622,7 @@ export class SheetFormulas {
     del.addEventListener('click', () => {
       if (!picked) return;
       const gone = picked;
-      this.saveNames(`Delete name ${gone.name}`, wb.names.filter((n) => n !== gone));
+      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(NOT_SHOWING, 6000); return; }
       this.host.flash(`${gone.name} deleted: formulas using it show #NAME? (Undo brings it back).`);
       picked = null;
       render();
@@ -714,13 +718,12 @@ export class SheetFormulas {
         const list = taken.map((n) => n.name).join(', ');
         // (the names of the workbook they were asked for, still showing)
         const yes = await ask('Replace Names?', [], { ok: 'Replace', note: `${list} already ${taken.length === 1 ? 'names' : 'name'} cells in this workbook. Replace ${taken.length === 1 ? 'it' : 'them'}? Formulas that use ${taken.length === 1 ? 'it' : 'them'} will then read the new cells. Cancel keeps the names you have and makes only the others.` });
-        if (v.wb !== wb || !wb.sheets.includes(s)) { this.host.flash('Create Names was not done: its sheet was deleted or closed, or another workbook is showing now.', 6000); return; }
         if (yes) replaced = taken;
         else for (const n of taken) { made.splice(made.indexOf(n), 1); skipped.push(n.name); }
       }
       if (!made.length) { this.host.flash(`Nothing named: ${skipped.join(', ')} ${skipped.length === 1 ? 'is' : 'are'} already in use.`, 5000); return; }
       const kept = wb.names.filter((n) => !replaced.some((m) => clash(n, m)));
-      this.saveNames('Create names from selection', [...kept, ...made]);
+      if (!wb.sheets.includes(s) || !this.saveNames(wb, 'Create names from selection', [...kept, ...made])) { this.host.flash('Create Names was not done: its sheet was deleted or closed, or another workbook is showing now.', 6000); return; }
       this.host.flash(`Named ${made.map((n) => n.name).join(', ')}.${replaced.length ? ` Replaced: ${replaced.map((n) => n.name).join(', ')}.` : ''}${skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''}`, 5000);
     });
     document.body.append(d);
