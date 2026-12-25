@@ -127,7 +127,7 @@ import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, orig
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, smallHead, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
-import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
+import { chargesBack, chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
@@ -7343,12 +7343,13 @@ export class Editor {
   /**
    * Give the selected highlights a look (a saved one): its style, and its colour when it has
    * one. With a colour, atoms and bonds that aren't highlighted yet are highlighted too.
+   * `on`: what was selected when a window asked for the look, in place of what is selected now.
    */
-  highlightLook(colour: string | undefined, style: HighlightStyle | undefined): boolean {
+  highlightLook(colour: string | undefined, style: HighlightStyle | undefined, on: { atoms: Iterable<number>; bonds: Iterable<number> } = this.sel): boolean {
     const doc = this.doc;
     const lit = (x: { highlight?: string }) => !!colour || !!x.highlight;
-    const atoms = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
-    const bonds = [...this.sel.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
+    const atoms = [...on.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
+    const bonds = [...on.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
     if (!atoms.length && !bonds.length) return false;
     const hl = style && tidyStyle(style);
     doc.edit('Highlight Style', () => {
@@ -9176,8 +9177,11 @@ export class Editor {
     if (!missing.length && !gone.length) return drawn.length ? 'Every lone pair here has an arrow starting from it, so none were hidden.' : picked ? 'These atoms have no lone pairs to draw.' : WHY.pairs;
     let added = 0;
     doc.edit('Show/Hide Lone Pairs', () => {
+      const bare = gone.map((s) => pairOwner(doc, s)!);
       for (const s of gone) doc.removeShape(s.id);
       const m = this.measure();
+      // (and the charges that made way for the pairs go back in their labels)
+      chargesBack(doc, m, bare);
       for (const id of missing) added += drawPairs(doc, m, id, pairsMissing(doc, id)).length;
       if (missing.length) chargesByAtoms(doc, m, missing);
     });

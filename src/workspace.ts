@@ -4,6 +4,7 @@
 // tool works the same everywhere; the other tabs wait in documents of their own (Doc.swap).
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
+import { flippedContents } from './document/shown-figure';
 import { startsAsCdxml } from './io/cdxml-sniff';
 import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
@@ -1990,7 +1991,7 @@ export class Workspace {
     }
     if (tab.document) {
       const t = tab.document.t;
-      return stereoReadyFor(Object.values(t.objects).flatMap((o) => (o?.kind === 'drawing' ? [o.contents] : [])), t.drawingStyle);
+      return stereoReadyFor(Object.values(t.objects).flatMap((o) => (o?.kind === 'drawing' ? [flippedContents(o, t.drawingStyle) ?? o.contents] : [])), t.drawingStyle);
     }
     return stereoReady([this.docOf(tab)]);
   }

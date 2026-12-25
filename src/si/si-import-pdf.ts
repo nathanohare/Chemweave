@@ -157,7 +157,9 @@ function margins(spans: Span[]): [number, number] {
 const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 /** A label's ID: without its stereo prefix ("(±)-3", "(S)-2a", "rac-5": not part of the ID). */
 const STEREO_START = new RegExp('^' + STEREO);
-const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '');
+// (the same as STEREO_AFTER in si-import.ts, at the end: a test keeps the two in step)
+const STEREO_END = /(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))?$/;
+const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
 
 function textInside(spans: Span[], box: Box, skip = ''): number {
   const [x0, y0, x1, y1] = box;

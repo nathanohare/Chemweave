@@ -55,8 +55,11 @@ export class SiFrontPage {
     return this.pending;
   }
 
+  /** Done when every save of this page so far has been written (what is still being typed in a box is left there). */
+  settled(): Promise<void> { return this.pending; }
+
   /** What is typed in a box that still has the keys is saved; done when every save of this page has been written. */
-  settled(): Promise<void> {
+  commit(): Promise<void> {
     for (const f of this.flushers) f();
     return this.pending;
   }

@@ -429,7 +429,7 @@ describe('#600: HRMS auto-fill from a report undoes in one step', () => {
     });
     now = match(136.0900);
     await (inner.act as (fn: () => Promise<unknown>, r: boolean, o: SiCompound, t: undefined, l: string, fold: string) => Promise<void>)
-      .call(mode, async () => { if (await (inner.syncFound as (x: SiCompound) => Promise<boolean>).call(mode, cur(c.id))) await p.saveCompound(cur(c.id)); }, false, cur(c.id), undefined, 'Edit', cur(c.id).folder);
+      .call(mode, async () => { if (await (inner.syncFound as (x: SiCompound, of: SiProject) => Promise<boolean>).call(mode, cur(c.id), p)) await p.saveCompound(cur(c.id)); }, false, cur(c.id), undefined, 'Edit', cur(c.id).folder);
     await mode.undo();
     expect((valuesOf(cur(c.id)).hrms as Json).found).toBe('136.0757');
     expect((valuesOf(cur(d.id)).name as Json).text).toBe('Other');
