@@ -251,7 +251,7 @@ const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|N
  * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
  * other ligands, PdSO3(PPh3)2, in brackets.
  */
-function organicAnions(label: string): string {
+function organicAnions(label: string, ext: number): string {
   const start = BEFORE_ANION.exec(label)?.[0].length;
   if (!start) return label;
   /** Where an organic group from `at` ends, with its brackets; -1 for none. */
@@ -269,12 +269,17 @@ function organicAnions(label: string): string {
     const end = organic(start + 3);
     if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
   }
+  // (an alkyl sulfate or carbonate, CuSO4Me or CuCO3Et, and a substituted sulfamate, PdSO3NMe2: one X each too)
+  if (/^(?:SO4|CO3)/.test(label.slice(start)) && ends(organic(start + 3))) return as(label.startsWith('SO4', start) ? 'OMs' : 'OAc', organic(start + 3));
+  const amide = /^SO3N(?:H(?:Me|Et|Ph)|(?:Me|Et|Ph)2)(?=$|[([])/.exec(label.slice(start));
+  if (amide) return as('OMs', start + amide[0].length);
+  // (an alkoxide of a dioxovanadium(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
+  if (!ext && label.startsWith('VO3') && organic(3) === label.length) return `VO2(O${label.slice(3)})`;
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
   if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
   if (ends(aryl)) return as('OPh', aryl);
-  // (an alkoxide of a dioxovanadium(V), VO3Me, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
-  return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)').replace(/^VO3(?=(?:Me|Et|[in]?Pr|[nt]?Bu)$)/, 'VO2O');
+  return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
 }
 
 /**
@@ -400,7 +405,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const first = groupsFirst(label);
   if (first) label = first[1] + first[0];
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
-  label = countedInBrackets(organicAnions(label), ext, q);
+  label = countedInBrackets(organicAnions(label, ext), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -606,8 +611,8 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
   HSO4: 1, SO4H: 1, HSO3: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
-  // (sulfamate and methyl sulfate, H2NSO3⁻ and MeOSO3⁻, one X)
-  SO3NH2: 1, SO3H: 1, SO4Me: 1, CO3Me: 1,
+  // (sulfamate, H2NSO3⁻, one X)
+  SO3NH2: 1, SO3H: 1,
   // (a nitrite bonded by its O, nitrito: one X (Red Book, IR-9.2.3.3), not an oxide beside a nitrosyl)
   ONO: 1,
 });

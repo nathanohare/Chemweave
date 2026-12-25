@@ -741,13 +741,13 @@ export function tokenize(label: string): Token[] {
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
-    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?(?:(?:Cl|Br|I|F)\d?)?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
-      // (a halide may be before the metal, ClFe(TPP))
+    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?(?:\(O2\)|(?:Cl|Br|I|F)\d?)?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
+      // (a halide or a peroxide may be before the metal, ClFe(TPP), (O2)Ti(TPP))
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
       tok = { kind: 'nick', text: alone, count: 1, charge: '' };
       i += alone.length;
-    } else if (/^(?:TPP|OEP)(?![a-z])/.test(rest) && isMetal(elementNumber(out[out.length - 1]?.text ?? '') ?? 0)) {
-      // (the porphyrin on its metal without brackets, ZnTPP as Zn(TPP), not a tritium and two phosphorus)
+    } else if (/^(?:TPP|OEP)(?![a-z]|[TM]?S(?![a-z]))/.test(rest) && out.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0))) {
+      // (the porphyrin on its metal without brackets, ZnTPP as Zn(TPP) and VOTPP as VO(TPP), not a tritium and two phosphorus; but not in TPPTS, TPPMS or TPPS)
       tok = { kind: 'nick', text: rest.slice(0, 3), count: 1, charge: '' };
       i += 3;
     } else if (whole.length === 1 && whole[0].kind === 'nick') {
@@ -2464,7 +2464,8 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       i++;
       continue;
     }
-    const acid = hydroxide ? null : acidAnion(run) ?? (starts(i) && !isLinker(before) ? acidAnionBack(run) : null), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
+    const opens = starts(i) || ligandNick(before);
+    const acid = hydroxide ? null : acidAnion(run) ?? (opens && !isLinker(before) ? acidAnionBack(run) : null), sulfonate = acid || !(opens || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
     // (two of them without brackets, PdPPh3OAc2 or PdOAc2, or one with the complex's charge, PdOAc-: each an acetate, no oxo with two acetyls)
     if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && (/^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) || (next.tok.text === 'Ph' && next.tok.count <= 1)) && (next.tok.count > 1 || next.tok.charge) && next.tok.count < 5) {
@@ -2643,7 +2644,10 @@ function acidAnion(items: Item[]): Item[] | null {
 function groupsBack(items: Item[]): Item[] { // bounded: a group's own items are fewer than the label's
   const back = (it: Item, i: number): boolean => {
     if (!i || isBond(it) || !('group' in it) || it.rev || it.hang || it.charge) return false;
-    const first = it.group[0], on = sulfurNick(first) || ['F', 'Cl', 'Br', 'I'].some((x) => plainItem(first, x, 1)) ? 1 : organyl(it.group, 0);
+    const first = it.group[0];
+    // (a phenylene has a bond at each end: O(C6H4CO)OMe is joined by the ring)
+    if (!isBond(first) && isPhenylene(first)) return false;
+    const on = sulfurNick(first) || ['F', 'Cl', 'Br', 'I'].some((x) => plainItem(first, x, 1)) ? 1 : organyl(it.group, 0);
     return on > 0 && /^(?:(?:CH2)+O?|CO)$/.test(it.group.slice(on).map((x) => (plainItem(x) ? itemText(x) : '?')).join(''));
   };
   // (and in the brackets of a ligand, Pd(P(PhCH2)3)2)
@@ -3017,7 +3021,7 @@ class LabelBuilder {
 
   /** Would an O or S written on a metal in the label with no hydrogen be given one (TiO3, AlO2)? */
   fillsOnMetal(): boolean {
-    return this.g.atoms.some((a, i) => (a.z === 8 || a.z === 16) && !a.dummy && !a.charge && a.hCount === undefined && !this.body.has(i) && !this.heads.has(i) && this.open(i) > 0
+    return this.g.atoms.some((a, i) => (a.z === 8 || a.z === 16) && !a.dummy && !a.charge && a.hCount === undefined && !this.body.has(i) && !this.heads.has(i) && (i > 0 || this.ext > 0) && this.used(i) < 2
       && this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)));
   }
 

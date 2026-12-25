@@ -74,7 +74,8 @@ describe('An oxygen on a metal that is given a hydrogen', () => {
     for (const text of ['TiO3', 'NiO3', 'TiS3', 'ZnO']) expect(read(text, 0, true).warnings.join(' '), text).toContain(doubt);
   });
   it('but not where none is', () => {
-    for (const text of ['TiO2', 'CrO3', 'OsO4', 'ZnO', 'CuO', 'Al2O3', 'Fe2O3', 'PdOMe', 'Pd(OH)2', 'PdOH', 'TiS3', 'AlO2-']) expect(read(text, 0, false).warnings, text).toEqual([]);
+    for (const text of ['TiO2', 'CrO3', 'OsO4', 'ZnO', 'CuO', 'Al2O3', 'Fe2O3', 'PdOMe', 'Pd(OH)2', 'PdOH', 'TiS3', 'AlO2-', 'ZnS', 'MoS2', 'PdSPh', 'Pd(SPh)2', 'AuCl(SMe2)', 'CuSCN', 'Fe(S2CNEt2)3', 'OSnBu3', 'H2CrO4']) expect(read(text, 0, false).warnings, text).toEqual([]);
+    for (const text of ['PdSPh', 'SAuPPh3', 'OSnBu3']) expect(read(text, 0, true).warnings, text).toEqual([]);
   });
 });
 
@@ -92,17 +93,22 @@ describe('Groups in brackets written from their far end', () => {
   it('and ones written from the atom out are as they were', () => {
     same('N(CH2CF3)3', 'N(CC(F)(F)F)(CC(F)(F)F)CC(F)(F)F');
     same('N(CH2CH2Cl)2', 'CN(CCCl)CCCl', true);
+    // (a phenylene has a bond at each end)
+    same('O(C6H4CO)OMe', 'COc1ccc(C(=O)OC)cc1', true);
+    same('CONH(C6H4CH2)NH2', 'CC(=O)Nc1ccc(CN)cc1', true);
     same('N(COPh)2', 'CN(C(=O)c1ccccc1)C(=O)c1ccccc1', true);
   });
 });
 
 describe('A porphyrin on a metal without brackets', () => {
   it('is the porphyrin, not tritium and phosphorus', () => {
-    for (const [a, b] of [['ZnTPP', 'Zn(TPP)'], ['CuTPP', 'Cu(TPP)'], ['FeTPPCl', 'Fe(TPP)Cl'], ['ZnOEP', 'Zn(OEP)']]) {
+    for (const [a, b] of [['ZnTPP', 'Zn(TPP)'], ['CuTPP', 'Cu(TPP)'], ['FeTPPCl', 'Fe(TPP)Cl'], ['ZnOEP', 'Zn(OEP)'], ['VOTPP', 'VO(TPP)'], ['FeClTPP', 'FeCl(TPP)'], ['(O2)Ti(TPP)', 'Ti(O2)(TPP)']]) {
       expect(read(a, 0, false), a).toEqual(read(b, 0, false));
       expect(formula(a), a).toBe(formula(b));
     }
-    // (tetraphenylporphyrin is C44H30N4 and octaethylporphyrin C36H46N4; each gives up two H)
+    // (a sulfonated one, or the phosphine TPPTS, is not)
+    for (const text of ['ZnTPPS', 'NiTPPTS']) expect(formula(text), text).toBeNull();
+    // (no source needed, summed from the names: porphyrin, C20H14N4, with four phenyls in place of H is C44H30N4, with eight ethyls C36H46N4; each gives up two H)
     expect(formula('ZnTPP')).toBe('C44H28N4Zn');
     expect(formula('ZnOEP')).toBe('C36H44N4Zn');
   });
@@ -112,7 +118,8 @@ describe('Electron Count', () => {
   it('reads an alkoxide of vanadium(V), a sulfamate and an alkyl sulfate as what they are', () => {
     expect(state('VO3Me')).toEqual([[5, []]]);
     expect(state('PdSO3NH2')).toEqual([[1, []]]);
-    expect(state('CuSO4Me')).toEqual([[1, []]]);
+    for (const text of ['CuSO4Me', 'CuSO4Et', 'CuCO3Ph', 'PdSO3NMe2', 'PdSO4tBu']) expect(state(text), text).toEqual([[1, []]]);
+    for (const text of ['VO3CH3', 'VO3Ph']) expect(state(text), text).toEqual([[5, []]]);
     // (methyltrioxorhenium has its methyl on the metal)
     expect(state('ReO3Me')).toEqual([[7, []]]);
   });
