@@ -79,9 +79,9 @@ describe('a small molecule in brackets on a metal', () => {
   });
 
   it('comes back from a saved molfile', () => {
-    // (a saved file keeps the pairs given to the metal as bonds)
+    // (a saved file keeps the pairs given to the metal as bonds, a main-group halide's with their charges)
     // no source needed: two methanols, two acetones and two methyl isocyanides on the metal
-    for (const [label, smiles] of [['PdCl2(MeOH)2', 'C[OH]->[Pd]([Cl])([Cl])<-[OH]C'], ['SnCl4(Me2CO)2', 'CC(C)=[O]->[Sn]([Cl])([Cl])([Cl])([Cl])<-[O]=C(C)C'], ['PdCl2(CNMe)2', 'C[N+]#[C-]->[Pd]([Cl])([Cl])<-[C-]#[N+]C']]) {
+    for (const [label, smiles] of [['PdCl2(MeOH)2', 'C[OH]->[Pd]([Cl])([Cl])<-[OH]C'], ['SnCl4(Me2CO)2', 'CC(C)=[O+][Sn-2](Cl)(Cl)(Cl)(Cl)[O+]=C(C)C'], ['PdCl2(CNMe)2', 'C[N+]#[C-]->[Pd]([Cl])([Cl])<-[C-]#[N+]C']]) {
       const { doc, id } = drawn(label);
       const file = molfileToSave(doc, [id]).molblock;
       expect(canonical(file), label).toBe(canonical(smiles));
