@@ -105,7 +105,7 @@ async function allOrNone<T extends SiCompound | SiScheme>(p: SiProject, make: (o
   try { await make(out); } catch (e) {
     let left = 0;
     for (const x of out.reverse()) await (x.kind === 'scheme' ? p.deleteScheme(x.id) : p.deleteCompound(x.id)).catch(() => { left++; });
-    if (left && e instanceof Error) e.message += left === 1 ? ' An unfinished copy is still in the section: delete it.' : ` ${left} copies, finished or not, are still in the section: delete them.`;
+    if (left && e instanceof Error) e.message += left === 1 ? ' A copy, finished or not, is still in the section: delete it.' : ` ${left} copies, finished or not, are still in the section: delete them.`;
     throw e;
   }
   return out;

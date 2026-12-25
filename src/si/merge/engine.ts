@@ -129,6 +129,13 @@ export function replaces(a: Ver, b: Ver): boolean {
   }
   return false;
 }
+/** The versions of one register that stood for whoever made the entry `e`: of those that they had seen and that `isIn` keeps, what is left when all that was taken back or replaced is left out. */
+export function stoodFor(versions: readonly Ver[], e: Entry, isIn: (v: Ver) => boolean): Ver[] {
+  const l = versions.filter((v) => (!v.entry || v.entry === e || hasSeen(e, v.entry)) && isIn(v)), back = new Set<Ver>();
+  for (let i = l.length - 1; i >= 0; i--) if (l[i].undo && !back.has(l[i])) back.add(l[i].undo!);
+  const left = l.filter((v) => !v.undo && !back.has(v));
+  return left.filter((v) => !left.some((x) => x !== v && replaces(x, v)));
+}
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */

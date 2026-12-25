@@ -68,19 +68,20 @@ for (let seed = FROM; seed < FROM + RUNS / 2; seed++) it(`comments, answers and 
   const next = random(seed * 104729), t = await two(), { a, b } = t, pick = <T,>(l: readonly T[]): T => l[Math.floor(next() * l.length)];
   const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id);
   const sync = async (): Promise<void> => { const l = pick([[a, b], [b, a]]); for (let i = 0; i < 3; i++) for (const p of l) { expect((await p.live.save()).problems).toEqual([]); settle(t.cloud); } };
-  const names = { n: 0 };
+  /** (one that somebody reopened while the other set it apart is kept as both: rejecting a later change to one of them brings that text back) */
+  const both = new Set<string>(), names = { n: 0 }, note = (): void => { for (const p of [a, b]) for (const x of twice(p)) both.add(x); };
   for (let round = 0; round < 4; round++) {
     const seen = seenAll(a.live.session.state);
     for (const p of pick([[a, b], [b, a]])) for (let k = 1 + Math.floor(next() * 2); k > 0; k--) await change(p, next, pick, names);
-    await sync();
+    await sync(); note();
     for (const q of pick([[a], [b], [a, b]])) {
-      const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0), before = said(q);
+      const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0);
       if (cards.length) await q.live.review(pick(cards).reject);
-      expect(twice(q).filter((x) => before.filter((y) => y === x).length < 2)).toEqual([]);
+      expect(twice(q).filter((x) => !both.has(x))).toEqual([]);
     }
     await sync();
     // (every question can be decided, and then both have the same)
-    for (let l = open(), k = 0; l.length; l = open(), k++) { expect(k).toBeLessThan(20); expect(await pick([a, b]).live.review([{ decide: pick(l), choice: pick(['accept', 'reject'] as const) }])).toMatchObject({ isIn: true }); await sync(); }
+    for (let l = open(), k = 0; l.length; l = open(), k++) { expect(k).toBeLessThan(20); expect(await pick([a, b]).live.review([{ decide: pick(l), choice: pick(['accept', 'reject'] as const) }])).toMatchObject({ isIn: true }); await sync(); note(); }
     expect(said(a).sort()).toEqual(said(b).sort());
   }
 }, 30_000);

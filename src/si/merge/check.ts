@@ -15,7 +15,7 @@ import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { IDS_KEY } from '../ids';
 import { parsePyJson } from '../pyjson';
-import { differences, fieldsOf, fileOfPut, flagIn, hasSeen, rename, saidByPut, type Conflict, type Entry, type State, type Ver } from './engine';
+import { differences, fieldsOf, fileOfPut, flagIn, hasSeen, rename, saidByPut, stoodFor, type Conflict, type Entry, type State, type Ver } from './engine';
 import { atKey, dec, fileKeyOf, filesOf, itemsOf, ownerOf, type Blobs, type Items } from './items';
 import { commentedOn, flagOf, HOLDERS, inTrash, isObj, kindAt, placeOf, type Reg } from './registers';
 
@@ -190,8 +190,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
     for (let id = left.pop(); id !== undefined; id = left.pop()) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      const l = s.versions(`${id}@in`), back = takenBack(l);
-      for (const x of l) if (x.value) { if (x.entry && !back.has(x) && inTrash(placeOf(x.value)) && hasSeen(e, x.entry) && at.get(x.entry)! < at.get(e)!) return true; left.push(placeOf(x.value).up); }
+      // (where they last saw it: something put back since the Trash is in use again)
+      for (const x of stoodFor(s.versions(`${id}@in`), e, (v) => !v.entry || at.get(v.entry)! < at.get(e)!)) if (x.value) { if (inTrash(placeOf(x.value))) return true; left.push(placeOf(x.value).up); }
     }
     return false;
   };

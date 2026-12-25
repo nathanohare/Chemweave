@@ -39,6 +39,6 @@ for (const isScheme of [false, true]) it(`no copy stays when one can't be writte
 }, 60_000);
 it('when the copy can’t go to the Trash either, the message says that it is still there', async () => {
   const t = await start(false), was = t.s.items.length; t.folder.after = 3; t.folder.forGood = true;
-  await expect(t.copy(1)).rejects.toThrow(/No space.*An unfinished copy is still in the section: delete it\./);
+  await expect(t.copy(1)).rejects.toThrow(/No space.*A copy, finished or not, is still in the section: delete it\./);
   expect(t.s.items.length).toBe(was + 1);
 });

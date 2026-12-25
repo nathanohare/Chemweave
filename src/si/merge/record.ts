@@ -3,7 +3,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, stoodFor, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
@@ -645,7 +645,7 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
 /** Whether two of those are one comment, whatever it says: written by the same person at the same time. */
-function isOneComment(a: string, b: string): boolean { const [x, y] = [a, b].map((t) => JSON.parse(t) as unknown); return Array.isArray(x) && Array.isArray(y) && x[1] === y[1] && x[2] === y[2]; }
+function isOneComment(a: string, b: string): boolean { const [x, y] = [a, b].map((t) => JSON.parse(t) as unknown); return Array.isArray(x) && Array.isArray(y) && x[1] === y[1] && x[2] === y[2] && (x[0] === y[0] || !Number.isNaN(Date.parse(String(x[2])))); }
 /** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
 function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
 /** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there, or that it moved back from there. */
@@ -653,13 +653,8 @@ function movedFrom(s: State, e: Entry, main: string): string[] {
   const saidOn = (t: string): string[] => s.versions(`${t}@resolved`).flatMap((x) => (x.value !== null ? [saidIn(x.value, true) ?? ''] : [])), said = new Set(saidOn(main));
   // (only what went out of the field's thread with that save, or into it: another one deleted in the same save is no part of it)
   const ord = s.entries.indexOf(e);
-  /** What a register was for whoever made that save, just before or just after it: of what they had seen, what stands when all that was taken back is left out. */
-  const at = (key: string, until: number): string | null => {
-    const l = s.versions(key).filter((v) => v.ord < until && (!v.entry || hasSeen(e, v.entry))), back = new Set<Ver>();
-    for (let i = l.length - 1; i >= 0; i--) if (l[i].undo && !back.has(l[i])) back.add(l[i].undo!);
-    const left = l.filter((v) => !v.undo && !back.has(v));
-    return left.filter((v) => !left.some((x) => x !== v && replaces(x, v))).at(-1)?.value ?? null;
-  };
+  /** What a register was for whoever made that save, just before it or just after it. */
+  const at = (key: string, until: number): string | null => stoodFor(s.versions(key), e, (v) => v.ord < until).at(-1)?.value ?? null;
   const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
   // (or that was open there until that save, which resolved it and wrote the new one)
   const opened = saidIn(at(flagOf(main), ord), false);
