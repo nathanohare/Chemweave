@@ -44,7 +44,7 @@ export function tableWithStructures(rows: PastedRows, to: DocStyle, o: {
   const found: { r: number; c: number; d: CopiedDrawing; bond: number }[] = [];
   const plain = rows.map((row, r) => row.map((cell, c) => {
     if (!cell.drawing) return cell;
-    const { drawing, ...rest } = cell;
+    const { drawing, paras: _, ...rest } = cell;
     const d = fitted(drawing, to, o.bond);
     // (a scheme with arrows keeps its text where it is, round the arrows)
     const text = d.arrows.size ? [] : captionLines(d);

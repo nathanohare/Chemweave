@@ -635,7 +635,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
-      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,15}[.)]/.test(marker) ? 'number' : 'bullet';
+      p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\]$)/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
@@ -643,6 +643,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
+      // (letters in square brackets that are no Roman number, [lvx]: a mark, not a number)
+      if (!got && marker?.startsWith('[')) p.list = 'bullet';
       if (got) {
         // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
         let of = wordLists.get(key);
@@ -886,10 +888,10 @@ const sameLook = (a: SchemeLevel, b: SchemeLevel): boolean => a.fmt === b.fmt &&
  * usual 1. a. i. has at that level; else a letter, but for those of two letters or more. `look` is null for a number with more after it (1.1.), which is counted by its first number only.
  */
 function wordNumber(marker: string, level: number, was: SchemeLevel | undefined): { n: number; look: SchemeLevel | null } | null {
-  const m = /^(\(?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)])(.*)$/s.exec(marker);
-  if (!m) return null;
+  const m = /^([([]?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)\]])(.*)$/s.exec(marker);
+  if (!m || (m[1] === '[') !== (m[3] === ']')) return null;
   const [, open, s, close, rest] = m;
-  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
+  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open === '(' && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
   if (/^\d/.test(s)) return { n: Number(s), look: look('decimal') };
   const low = s.toLowerCase(), upper = s !== low;
   const kinds: { n: number; fmt: NumFormat }[] = [];

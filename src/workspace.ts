@@ -39,8 +39,8 @@ import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready, savesInBrowser,
 } from './io/files';
 import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
@@ -2094,13 +2094,14 @@ export class Workspace {
     // (a CSV or SD file that would leave something out is offered as a workbook first, as its copy in a workspace is)
     const lost = tab.book && VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
     let workbook = lost !== '', asked = false;
-    // (a browser with no Save window downloads the name offered: the question about keeping the
-    // format comes first there, and is not asked again as the file is written)
-    if (workbook && !asWorkbook && this.hooks.valuesFile && savesAsDownload()) {
+    // (in a browser the question about keeping the format comes first, and is not asked again as the file is
+    // written: one with no Save window downloads the name offered, and one with it empties the file chosen there
+    // at once, so Cancel after it would leave that file with nothing in it)
+    if (workbook && !asWorkbook && this.hooks.valuesFile && savesInBrowser()) {
       const answer = await this.hooks.valuesFile(tab.name, ext === 'csv' ? 'csv' : 'sd', lost);
       if (answer === 'cancel' || !this.tabs.includes(tab)) return this.tellUnsaved(said);
       workbook = answer === 'save-as';
-      asked = true;
+      asked = !workbook;
     }
     const first = (tab.wordInside ? DOCX : workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(suggest, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
@@ -2127,7 +2128,9 @@ export class Workspace {
       }
     }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked, false, end);
+    // (another format chosen in the Save window than the one asked about is asked about on its own)
+    const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2210,7 +2213,11 @@ export class Workspace {
         const lost = VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
         if (lost && !asked && this.hooks.valuesFile) {
           const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
-          if (answer === 'cancel') return false;
+          if (answer === 'cancel') {
+            // (the format was chosen in the browser's Save window, which had emptied the file by then)
+            if (ref.kind === 'handle' && ref !== tab.ref) this.hooks.flash(`${name} was not saved. It is empty now: the browser empties a file as it is chosen in its Save window.`, 9000);
+            return false;
+          }
           if (answer === 'save-as') { this.workbookChosen.add(tab); return 'save-as'; }
         }
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
