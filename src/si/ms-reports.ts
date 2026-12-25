@@ -943,6 +943,16 @@ function cellNames(cell: string): [number, number, string][] {
 /** The words of a calculated and a measured mass, sorted. */
 const WORD_PAIRS: Record<string, true> = { 'calc,exp': true, 'calc,meas': true };
 
+/** Names of single spaces with the word after one m/z and before the other, "m/z found Calc. m/z", as the two columns they are. */
+function oneEach(names: [number, number, string][], text: string): [number, number, string][] {
+  if (names.length !== 3) return names;
+  const at = names[0][2] === 'plain' ? 0 : names[1][2] === 'plain' ? 1 : -1, word = names[at + 1], other = names[at ? 0 : 2];
+  const hasMass = ([a, b]: [number, number, string]): boolean => /m\/z|mass|m\.z\./i.test(text.slice(a, b));
+  if (at < 0 || !word || hasMass(word) || !hasMass(other) || text.slice(names[at][1], word[0]) !== ' ' || !([word[2], other[2]].sort().join() in WORD_PAIRS)) return names;
+  const one: [number, number, string] = [names[at][0], word[1], word[2] === 'exp' ? 'meas' : word[2]];
+  return at ? [other, one] : [one, other];
+}
+
 /** The mass column names in a header line or a header cell (rawNames): each cell on its own where tabs or wide spaces set them apart, or where every m/z has its word after it. */
 function massNames(text: string): [number, number, string][] {
   // (every name has a letter: a row of numbers, most of a long report, is not looked through)
@@ -962,7 +972,7 @@ function massNames(text: string): [number, number, string][] {
     return out;
   }
   const two = text.matchAll(WORD_LAST).next().value;
-  if (!two) return rawNames(text);
+  if (!two) return oneEach(rawNames(text), text);
   const second = two.index + two[1].length, end = two.index + two[0].length;
   add(0, two.index, rawNames);
   add(two.index, second, cellNames);

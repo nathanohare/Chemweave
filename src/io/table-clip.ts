@@ -2,7 +2,7 @@
 // HTML table or as tab-separated text) become a table when pasted on a drawing or slide; and a
 // table copied from a drawing goes out the same two ways, so Excel and Word get its cells.
 
-import type { Contents, TableCell, TableData, TextRun } from '../model';
+import type { Contents, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fillOf, htmlToRich, leftOutNote, paleColor, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
@@ -16,7 +16,7 @@ import { safeColor } from '../render/css-string';
  * or down), which shows nothing of its own. `drawing`: the structure in a cell copied from a
  * spreadsheet here, whose text is its SMILES.
  */
-export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; covered?: true; drawing?: CopiedDrawing }
+export interface PastedCell { runs: TextRun[]; /** Its paragraphs, when it has a list in it. */ paras?: ParaStyle[]; span?: number; rowSpan?: number; covered?: true; drawing?: CopiedDrawing }
 
 /** A drawing and the style it is drawn in. */
 export interface CopiedDrawing { contents: Contents; style: DocStyle }
@@ -189,9 +189,10 @@ export function parseHtmlTable(html: string): PastedRows | null {
       const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
-      const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
+      const rich: { runs: TextRun[]; paras?: ParaStyle[] } = htmlToRich(cellHtml(td)) ?? { runs: [] };
       const runs = plainRuns(behind === 'dark' || filled(td, cols.slice(c, c + span)) ? readable(rich.runs) : rich.runs);
-      row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
+      const paras = rich.paras?.some((p) => p.list) ? rich.paras : undefined;
+      row.push({ runs, ...(paras ? { paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {
         for (let k = 0; k < span; k++) below.set(`${r + d},${c + k}`, true);

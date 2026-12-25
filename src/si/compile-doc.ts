@@ -753,7 +753,8 @@ class Compiler {
       if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
       return false;
     }
-    if (cut) this.noteCutShort(name, where);
+    // (the file to replace, not the cropped picture made of it)
+    if (cut) this.noteCutShort(rel.slice(rel.lastIndexOf('/') + 1), where);
     const of = /\.pdf$/i.test(name) ? this.pdfPageCount ?? pics.length : 1;
     const frame = figure && pics.length === 1 && of === 1 && pics[0] ? figureFrame(figure.place, pics[0].w, this.textW) : undefined;
     if (figure && figure.place.position !== 'inline' && !frame) this.notes.push(`${where}: ${name} has more than one page; printed in the line.`);

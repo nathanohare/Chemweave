@@ -74,7 +74,7 @@ import { CATEGORIES, type Category } from '../sheet/fn-help';
 import { askLink, followLink, linkMenuLines, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
-import type { ChartKind } from '../sheet/chart';
+import { plainTitle, type ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
@@ -1201,7 +1201,7 @@ export class SheetMode {
     const v = this.view;
     const chart = v.selectedChart;
     if (chart) {
-      const got = await askAltText(chart.title?.trim() ? `"${chart.title.trim()}"` : 'chart', chart.alt);
+      const got = await askAltText(plainTitle(chart.title) ? `"${plainTitle(chart.title)}"` : 'chart', chart.alt);
       const cur = v.sheet?.charts.find((c) => c.id === chart.id);
       if (got === null || !cur) return false;
       v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');

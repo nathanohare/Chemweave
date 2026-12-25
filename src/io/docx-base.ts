@@ -92,15 +92,34 @@ const W14_NUMBERS = new Map<string, [number, number]>([
 /** The same for the `val` of a change to a color (20.1.2.3): a share of it. */
 const W14_VALUES = new Map<string, [number, number]>([['alpha', SHARE], ['tint', SHARE], ['shade', SHARE], ['lum', PERCENT], ['lumMod', PERCENT], ['lumOff', PERCENT], ['sat', PERCENT], ['satMod', PERCENT], ['satOff', PERCENT], ['hueMod', [0, PERCENT[1]]]]);
 
-/** Whether a text effect of Word 2010's (a w14 element) holds a number or color it can't have (a length below none, one with a unit), which Word calls damaged. */
+/** The words the settings of Word 2010's text effects can be, by element and attribute, or by attribute alone where every element has the same ([MS-DOCX] 2.6.3 and 2.6.4, its simple types). */
+const W14_WORDS = new Map<string, ReadonlySet<string>>(([
+  ['ligatures val', 'none standard contextual historical discretional standardContextual standardHistorical contextualHistorical standardDiscretional contextualDiscretional historicalDiscretional standardContextualHistorical standardContextualDiscretional standardHistoricalDiscretional contextualHistoricalDiscretional all'],
+  ['numForm val', 'default lining oldStyle'], ['numSpacing val', 'default proportional tabular'],
+  ['cntxtAlts val', 'true false 0 1'], ['styleSet val', 'true false 0 1'], ['lin scaled', 'true false 0 1'],
+  ['props3d prstMaterial', 'legacyMatte legacyPlastic legacyMetal legacyWireframe matte plastic metal warmMatte translucentPowder powder dkEdge softEdge clear flat softmetal none'],
+  ['bevelT prst', 'relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'],
+  ['bevelB prst', 'relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'],
+  ['lightRig rig', 'legacyFlat1 legacyFlat2 legacyFlat3 legacyFlat4 legacyNormal1 legacyNormal2 legacyNormal3 legacyNormal4 legacyHarsh1 legacyHarsh2 legacyHarsh3 legacyHarsh4 threePt balanced soft harsh flood contrasting morning sunrise sunset chilly freezing flat twoPt glow brightRoom'],
+  ['lightRig dir', 'tl t tr l r bl b br'],
+  ['camera prst', 'legacyObliqueTopLeft legacyObliqueTop legacyObliqueTopRight legacyObliqueLeft legacyObliqueFront legacyObliqueRight legacyObliqueBottomLeft legacyObliqueBottom legacyObliqueBottomRight legacyPerspectiveTopLeft legacyPerspectiveTop legacyPerspectiveTopRight legacyPerspectiveLeft legacyPerspectiveFront legacyPerspectiveRight legacyPerspectiveBottomLeft legacyPerspectiveBottom legacyPerspectiveBottomRight orthographicFront isometricTopUp isometricTopDown isometricBottomUp isometricBottomDown isometricLeftUp isometricLeftDown isometricRightUp isometricRightDown isometricOffAxis1Left isometricOffAxis1Right isometricOffAxis1Top isometricOffAxis2Left isometricOffAxis2Right isometricOffAxis2Top isometricOffAxis3Left isometricOffAxis3Right isometricOffAxis3Bottom isometricOffAxis4Left isometricOffAxis4Right isometricOffAxis4Bottom obliqueTopLeft obliqueTop obliqueTopRight obliqueLeft obliqueRight obliqueBottomLeft obliqueBottom obliqueBottomRight perspectiveFront perspectiveLeft perspectiveRight perspectiveAbove perspectiveBelow perspectiveAboveLeftFacing perspectiveAboveRightFacing perspectiveContrastingLeftFacing perspectiveContrastingRightFacing perspectiveHeroicLeftFacing perspectiveHeroicRightFacing perspectiveHeroicExtremeLeftFacing perspectiveHeroicExtremeRightFacing perspectiveRelaxed perspectiveRelaxedModerately'],
+  ['textOutline cap', 'rnd sq flat'], ['textOutline cmpd', 'sng dbl thickThin thinThick tri'], ['textOutline algn', 'ctr in'],
+  ['prstDash val', 'solid dot sysDot dash sysDash lgDash dashDot sysDashDot lgDashDot lgDashDotDot sysDashDotDot'],
+  ['algn', 'none tl t tr l ctr r bl b br'], ['path', 'shape circle rect'],
+  ['schemeClr val', 'bg1 tx1 bg2 tx2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink dk1 lt1 dk2 lt2 phClr'],
+] as [string, string][]).map(([k, words]) => [k, new Set(words.split(' '))]));
+
+/** Whether a text effect of Word 2010's (a w14 element) holds a number, color or word it can't have (a length below none, one with a unit), which Word calls damaged. */
 export function badW14(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => {
     if (e.namespaceURI !== W14_NS || a.namespaceURI !== W14_NS) return false;
     if (a.localName === 'val' && e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(a.value);
+    const words = W14_WORDS.get(`${e.localName} ${a.localName}`) ?? W14_WORDS.get(a.localName);
+    if (words) return !words.has(a.value);
     const lim = a.localName === 'val' ? W14_VALUES.get(e.localName) : e.localName === 'fillToRect' ? PERCENT : W14_NUMBERS.get(a.localName);
-    // (a light's direction is a word, and an outline's width has a limit of its own)
-    if (!lim || (a.localName === 'dir' && e.localName === 'lightRig')) return false;
+    if (!lim) return false;
     const v = /^\s*[+-]?\d{1,15}\s*$/.test(a.value) ? Number(a.value) : NaN;
+    // (an outline's width has a limit of its own)
     return !(v >= lim[0] && v <= (e.localName === 'textOutline' ? 20116800 : lim[1]));
   }));
 }

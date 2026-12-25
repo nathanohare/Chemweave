@@ -39,6 +39,7 @@ import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-pa
 import { atomsBox } from '../src/editor/arrange';
 import { newArrowSizes } from '../src/style';
 import { chartTab, type ChartChoice } from '../src/ui/newman-chart-tab';
+import { polymersInOneUnit } from '../src/chem/polymer-smiles';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -631,7 +632,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Starting material', name: 'A', atoms: [1], molblock: METHANE, formula: 'CH4', smiles: '', tooDeep: true },
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
-  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
+  const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
     chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
@@ -650,7 +651,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
   it('an empty SMILES for another reason is not called too deeply nested', async () => {
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
-    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
+    await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
