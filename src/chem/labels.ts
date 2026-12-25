@@ -194,8 +194,8 @@ function isocyanideHolds(r: string): boolean {
   const g = labelGraph(r, 1);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return false;
-  // (its atom on the N an alkyl's, aryl's or silyl's: no double or triple bond of its own, the C≡N of CNCN)
-  if (g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order > 1 && b.order !== 1.5)) return false;
+  // (its atom on the N an alkyl's, aryl's or silyl's: no double or triple bond of its own, the C≡N of CNCN, but a vinyl's to a carbon)
+  if (g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order > 1 && b.order !== 1.5 && !(b.order === 2 && g.atoms[b.a + b.b].z === 6))) return false;
   // (R whole: its first atom, written as an element, full with the bond to the N, and no atom written
   // in it left short; an abbreviation's atoms, Me or Ph, take the hydrogens their SMILES gives them)
   const written = buildLabel(r, 1).written;
@@ -4538,6 +4538,12 @@ function joinedByLast(written: Item[] | null): Item[] | null {
     const lead = it.group[0], several = it.group.length > 2 && !isBond(lead) && 'tok' in lead && lead.tok.kind === 'nick' && lead.tok.count > 1;
     if (!several && terminal(it) || it.group.every((x) => 'tok' in x && ['F', 'Cl', 'Br', 'I'].includes(x.tok.text))) return it;
     // (a second bond to make, the CH2CH2 of (CH2CH2)2N, or a group read from its first atom: not one of these)
+    // (one with such a group in it, ((Me3Si)2N)2Mg)
+    const nested = 'group' in lead && !lead.hang && it.group.slice(1).every((x) => plainItem(x)) ? leadingGroupsFirst(joinedByLast(it.group)!) : null;
+    if (nested) {
+      const b = new LabelBuilder(1), g = (b.seq(nested), b.finish());
+      if (g && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny()) return { ...it, group: nested, hang: true };
+    }
     const whole = groupWritten(it.group.map(itemText).join(''))?.g, from = whole && readBackwards(it.group, 1);
     if (!from) return it;
     const b = new LabelBuilder(1);
@@ -4777,6 +4783,11 @@ const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null)
   B2cat2: 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1', 'B2(cat)2': 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1',
 });
 
+/** Hydrogen sulfite, hydrogen phosphonate and hydrogen sulfinate ions with no bond to a structure (IUPAC Red Book 2005, table IX). */
+const ACID_IONS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  'HSO3-': 'S(=O)(O)[O-]', 'H2PO3-': '[PH](=O)(O)[O-]', 'SO2H-': '[SH](=O)[O-]',
+});
+
 /** I3 and Br3 whose − is kept beside the label: the atoms of I3− and Br3−, the one the charge goes on first (atomLabelGraph). */
 const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.create(null) as Record<string, MiniGraph>, {
   I3: parseSmiles('I(I)I'), Br3: parseSmiles('Br.BrBr'),
@@ -4817,6 +4828,27 @@ function ringAnion(r: LabelRead): void {
 }
 
 /**
+ * An isocyano group at the end of a chain written from its first atom, CH2CH2NC, MeCH=CHNC or CH(CO2Me)NC: N⁺≡C⁻, not an N-methylamine whose
+ * hydrogens no one wrote. Not after a C=O (CONC, an amide's), nor an N with two groups (Me2NC). Changes `g`.
+ */
+function isocyanoEnd(label: string, g: MiniGraph, b: LabelBuilder, ext: number): void {
+  // (nor one whose hydrogen is written before it, MeHNC or CH3HNC)
+  if (!/[^N]NC$/.test(label) || /(?:[a-z)]|H\d*)HNC$/.test(label)) return;
+  const c = b.pos.get(label.length - 1), n = b.pos.get(label.length - 2), own = (k: number) => g.bonds.filter((x) => x.a === k || x.b === k);
+  if (!c || !n || c < 0 || n < 0) return;
+  const [ac, an] = [g.atoms[c], g.atoms[n]], end = own(c), on = own(n);
+  if (ac.z !== 6 || an.z !== 7 || ac.charge || an.charge || ac.hCount || an.hCount || end.length !== 1 || end[0].order !== 1 || on.length !== 2 || !on.includes(end[0])) return;
+  const to = on.find((x) => x !== end[0])!, r = to.a === n ? to.b : to.a;
+  if (to.order !== 1 || g.atoms[r].z !== 6 || own(r).some((x) => x.order === 2 && [8, 16].includes(g.atoms[x.a === r ? x.b : x.a].z))) return;
+  // (nor on a bare C, CNC or CCNC, a skeleton typed without its hydrogens)
+  const at = g.atoms[r];
+  if (!at.aromatic && at.hCount === undefined && implicitHydrogens(6, valenceOfBonds(own(r).map((x) => x.order), 6) + (r ? 0 : ext || 1), at.charge) > 0) return;
+  end[0].order = 3;
+  g.atoms[n] = { ...an, charge: 1, hCount: 0 };
+  g.atoms[c] = { ...ac, charge: -1, hCount: 0 };
+}
+
+/**
  * A − beside a sulfonic, selenonic or phosphonic acid group on its own (SO3H, SeO3H, PO3H2) or a sulfonyl (SO2Ph), whose center has one bond too
  * few: hydrogen sulfite O–S(=O)–OH, a sulfinate O–S(=O)–Ph and hydrogen phosphonate O–PH(=O)–OH (Red Book 2005, table IR-8.1), read from the O that
  * takes the −. Left as it is for any other group.
@@ -4826,7 +4858,7 @@ function sulfiteAnion(r: LabelRead): void {
   if (!g || !head || g.atoms.some((a) => a.charge || a.dummy) || head.hCount) return;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0), used = own.reduce((t, b) => t + b.order, 0), far = (b: MiniBond) => b.a + b.b;
   const acid = head.z === 15 && used === 4;
-  if (!(acid || ((head.z === 16 || head.z === 34) && used === 5))) return;
+  if (!(acid || ([16, 34, 52].includes(head.z) && used === 5))) return;
   const oxo = own.filter((b) => b.order === 2 && g.atoms[far(b)].z === 8);
   // (a phosphonic acid's OH loses its hydrogen, which goes on the P)
   const loses = acid ? own.find((b) => b.order === 1 && g.atoms[far(b)].z === 8 && !g.bonds.some((x) => x !== b && (x.a === far(b) || x.b === far(b)))) : oxo[0];
@@ -4834,7 +4866,8 @@ function sulfiteAnion(r: LabelRead): void {
   const o = far(loses), to = (k: number) => (k === 0 ? o : k === o ? 0 : k);
   const atoms = g.atoms.map((a, i) => (i === o ? { ...a, hCount: undefined } : i === 0 && acid ? { ...a, hCount: 1 } : a));
   r.g = { atoms: atoms.map((_, i) => atoms[to(i)]), bonds: g.bonds.map((b) => ({ ...b, a: to(b.a), b: to(b.b), order: b === loses ? 1 : b.order })) };
-  r.over = r.over.map((x) => ({ ...x, atom: to(x.atom) }));
+  // (the P of H2PO3, whose bonds are counted right now)
+  r.over = r.over.filter((x) => !acid || x.atom !== 0).map((x) => ({ ...x, atom: to(x.atom) }));
   if (r.pos) r.pos = new Map([...r.pos].map(([at, k]) => [at, to(k)]));
   if (r.written) r.written = new Set([...r.written].map(to));
   r.oxyanion = true;
@@ -5010,12 +5043,14 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
   const oxide = ext === 0 && !charge && !mass && !nick ? metalCompound(label) : undefined;
   if (oxide !== undefined) { r.g = oxide; return r; }
-  const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')];
+  const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')] ?? (ext || charge ? undefined : ACID_IONS[label.replace('−', '-')]);
   if (whole) {
     r.g = parseSmiles(whole);
     // (none of them has a bond to give: joined to a structure it is shown flagged, as before)
     if (ext > 0) r.over = [{ atom: 0, z: r.g.atoms[0].z, used: ext + valenceOfBonds(r.g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), r.g.atoms[0].z), max: maxValence(r.g.atoms[0].z) ?? 0, h: 0 }];
   }
+  // (H2PO3 and SO2H with their − beside them: from the O that takes it, as sulfiteAnion reads HSO3)
+  else if (!nick && !ext && !mass && charge === -1 && (label === 'H2PO3' || label === 'SO2H')) { r.g = parseSmiles(label === 'SO2H' ? 'O[SH]=O' : 'O[PH](=O)O'); r.oxyanion = true; }
   else if (!nick && ext === 0 && !mass && !endsOpen(label) && (acid = acylFirst(label))) { r.g = acid.g; r.pos = acid.pos; r.over = acylOver(acid.g, charge); if (!charge) alkaliIons(acid.g); r.salt = new Set(acid.g.atoms.flatMap((x, k) => (x.hCount === undefined ? [] : [k]))); }
   // (S4 2−, Hg2 2+ and the like typed on the line: the ion itself, not a chain that takes hydrogens)
   else if (!nick && !charge && (ion = typedChainIon(label, ext))) r.g = ion;
@@ -5089,6 +5124,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       if (!charge) own.g!.atoms[0].charge -= 1;
       return own;
     }
+    if (r.g && !charge && !nick && !mass) isocyanoEnd(label, r.g, b, ext);
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); r.doubt = doubtOf(label, b, r.g, ext); }
     if (r.g && ext === 2 && !nick) ringAnion(r);
     // (a phosphine's abbreviation on one bond, Ph3P or PPh3 on a carbon, is a phosphonium short of its +: four bonds, not a P that takes a hydrogen)
@@ -5923,7 +5959,13 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
   if (g.atoms.length < 2) return undefined;
   if (b.joinsOxygens() && !PEROXIDE.test(label) && (ext || !/SO5$/.test(label))) return 'oxygens';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
-  return ext > 0 && label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : undefined;
+  if (ext) return label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : undefined;
+  // (on its own, or giving a metal a pair, its first atom's bonds are still to make: the later ones, metals and their ligands aside)
+  const written = b.written(), bonds = (i: number) => g.bonds.filter((x) => x.a === i || x.b === i);
+  const filled = g.atoms.some((a, i) => i > 0 && written.has(i) && !a.dummy && !a.aromatic && a.hCount === undefined && !isMetal(a.z) && !bonds(i).some((x) => { const n = g.atoms[x.a === i ? x.b : x.a]; return n.dummy || isMetal(n.z); })
+    && implicitHydrogens(a.z, valenceOfBonds(bonds(i).map((x) => x.order), a.z), a.charge) > 0);
+  // (an element, Br2 or S8, is it)
+  return filled && g.atoms.some((a) => a.z !== g.atoms[0].z) ? 'hydrogens' : undefined;
 }
 
 /** Whether a label written out gives a metal its pair from an atom that has none: a carbon or silicon with all four of its bonds single or to an O (EtO2CCH=CH2, Me4Si), a nitro's N or a sulfone's S. */
@@ -5946,7 +5988,9 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   // (a group on its own, MeO2C or O2CPh, is saved as it reads with a bond)
   const joined = alone && r.doubt === 'oxygens' ? buildLabel(label, 1, charge) : null;
   if (joined?.g && !joined.over.length && !joined.doubt && !joined.g.atoms.some((x) => isMetal(x.z))) return undefined;
-  return r.g && !r.over.length ? r.doubt : undefined;
+  // (nor one read right with a bond, or a group with a bond at each end, CH2CO2)
+  if (!ext && r.doubt === 'hydrogens' && (buildLabel(label, 1, charge).doubt !== 'hydrogens' || linkRead(label))) return undefined;
+  return r.g && (!r.over.length || r.doubt === 'oxygens') ? r.doubt : undefined;
 }
 
 /**

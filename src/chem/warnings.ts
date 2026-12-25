@@ -303,7 +303,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const stated = a.group ? null : statedOver(a, bonds - (metal ? givenToIt(doc, a) : 0));
       const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
       // (a listed compound on its own, NH4Cl or HNO3, has too many bonds only when its text is read atom by atom)
-      const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
+      const lone = !bonds && !a.group && onContactsOnly(doc, a.id) && isLoneCompound(a);
+      const over = a.group || lone ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1)) ? 0 : toMetal)), ...(later?.over ?? []),
@@ -327,7 +328,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined);
+        const doubt = few || later?.taken || lone ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined);
         if (few) out.push(few);
         else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }

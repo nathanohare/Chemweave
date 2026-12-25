@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+//
+// Labels that were saved as another structure with no warning.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+const canonical = (smiles: string): string => RDKit.get_mol(smiles).get_smiles();
+/** A label alone, on a carbon (z 6) or on a metal: the structure it is saved as, and what it is flagged with. */
+function read(label: string, z = 0, charge = 0): { smiles: string; flags: string } {
+  const doc = new Doc();
+  doc.edit('x', () => { const a = doc.addAtom(0, 0, 6, { label, charge }).id; if (z) doc.addBond(a, doc.addAtom(20, 3, z).id, 1); });
+  const mol = RDKit.get_mol(toMolfile(doc, doc.atoms.keys(), '', {}).molblock);
+  return { smiles: mol ? mol.get_smiles() : 'refused', flags: [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a)).join() };
+}
+const expectRead = (label: string, smiles: string, z = 0, charge = 0) => expect([label, read(label, z, charge)]).toEqual([label, { smiles: canonical(smiles), flags: '' }]);
+
+// no source needed: each SMILES in this file is what the label's text writes out
+describe('labels saved as another structure', () => {
+  it('a group that ends in NC is an isocyanide', () => {
+    // no source needed: the label written out (R–N≡C, IUPAC 2013, P-66.5.1.3)
+    for (const [label, smiles] of [['CH2CH2NC', 'CCC[N+]#[C-]'], ['C6H4NC', 'Cc1ccc([N+]#[C-])cc1'], ['CH(CO2Me)NC', 'CC(C(=O)OC)[N+]#[C-]'], ['(CH2)6NC', 'CCCCCCC[N+]#[C-]'], ['CMe2NC', 'CC(C)(C)[N+]#[C-]'], ['OCH2CH2NC', 'COCC[N+]#[C-]']]) expectRead(label, smiles, 6);
+    // (an amine with two methyl groups, and an amide's N, are none)
+    for (const label of ['Me2NC', 'CONC', 'PhCONC']) expect([label, read(label, 6).smiles.includes('[C-]#[N+]'), read(label, 6).flags !== '']).toEqual([label, false, true]);
+  });
+  it('a vinyl isocyanide is read whole, and gives a metal its carbon', () => {
+    // no source needed: the label written out
+    for (const [label, smiles] of [['CH2=CHNC', 'C=C[N+]#[C-]'], ['CNCH=CH2', 'C=C[N+]#[C-]'], ['PhCH=CHNC', 'c1ccccc1C=C[N+]#[C-]'], ['CH2=CHCH2NC', 'C=CC[N+]#[C-]']]) {
+      expectRead(label, smiles);
+      expect(read(label, 46)).toEqual({ smiles: expect.stringMatching(/\[C-\]->\[Pd\]|\[Pd\]<-\[C-\]/), flags: '' });
+    }
+  });
+  it('a silylamide on a metal with its groups first', () => {
+    const N = 'N([Si](C)(C)C)[Si](C)(C)C', C = 'C([Si](C)(C)C)[Si](C)(C)C';
+    // no source needed: the label written out
+    for (const [label, smiles] of [['((Me3Si)2N)2Mg', `[Mg](${N})${N}`], ['Zn((Me3Si)2N)2', `[Zn](${N})${N}`], ['((Me3Si)2N)3P', `P(${N})(${N})${N}`], ['((Me3Si)2CH)2Sn', `[Sn](${C})${C}`], ['((iPr2N)2P)2O', 'O(P(N(C(C)C)C(C)C)N(C(C)C)C(C)C)P(N(C(C)C)C(C)C)N(C(C)C)C(C)C']]) expectRead(label, smiles);
+  });
+  it('acid anions have their charge on an oxygen', () => {
+    // hydrogensulfite, hydrogenphosphonate, hydridodioxidosulfate and hydrogentellurite: IUPAC Red Book 2005, tables IR-8.1 and IX
+    for (const [label, smiles] of [['HSO3', 'OS(=O)[O-]'], ['H2PO3', 'O[PH](=O)[O-]'], ['SO2H', 'O=[SH][O-]'], ['TeO3H', 'O[Te](=O)[O-]']]) {
+      expectRead(`${label}-`, smiles);
+      expectRead(label, smiles, 0, -1);
+    }
+    expect(read('HSO3-', 6).flags).not.toBe('');
+  });
+  it('hydrogens a label doesn\'t show are said with no bond to it, and on a metal, too', () => {
+    for (const label of ['(Me3Si)2NCO', 'MeOCONC', 'CH(ICl)Me', 'CH3CH2C(O)NC']) for (const z of [0, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
+    // (not where only the group's own bond is missing, or a whole molecule)
+    for (const label of ['CH2CH2CN', 'CHPh', 'NEt3', 'MeO2C', 'PPh2', 'EtOH', 'CMe2OH', 'C(O)Me', 'CH2CO2Me']) expect([label, read(label).flags]).toEqual([label, '']);
+  });
+  it('a salt written as NaO2Me is flagged on a bond', () => {
+    for (const label of ['NaO2Me', 'KO2Et', 'LiO2Me']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
+  });
+});
