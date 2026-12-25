@@ -98,17 +98,23 @@ const valueOf = (fv: FileValue): Value => (fv.error ? new CellError(String(fv.v)
 /** Whether the file's value is other than the error worked out here. */
 const differs = (v: Value, now: Value | undefined): boolean => isError(now) && !(isError(v) && v.code === now.code);
 
+/** The most blocks and cells gone through in one save, or one reading, to find the array formulas with nothing in their way. */
+const MAX_BLOCK_STEPS = 20_000_000;
+
 /**
  * The block a legacy array formula fills, while nothing is in its way there (a typed value, a
  * structure, another formula or array, another legacy array's block, a merged block, a table,
  * where Excel allows no array formula of more than one cell) and it ends on the sheet; else null.
  * `others` are the blocks of the sheet's other legacy array formulas that fill none here
- * (legacyBlocks); left out, they are found.
+ * (legacyBlocks). `steps`: how many more blocks and cells may be gone through; null once none are left.
  */
-export function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: readonly { key: number; R: Range }[] = legacyBlocks(s)): Range | null {
+function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: readonly { key: number; R: Range }[], steps: { left: number }): Range | null {
   const r0 = rowOf(key), c0 = colOf(key);
   if (r0 + size.rows > MAX_ROWS || c0 + size.cols > MAX_COLS) return null;
   const R: Range = { r1: r0, c1: c0, r2: r0 + size.rows - 1, c2: c0 + size.cols - 1 };
+  // (a damaged file can hold many thousands of blocks, each with something in the way of its last cell)
+  steps.left -= Math.min(size.rows * size.cols, s.cells.size + s.formulas.size + s.spillOwner.size) + (others.length + s.merges.length + s.tables.length) / 50;
+  if (steps.left < 0) return null;
   if (s.merges.some((m) => rangesOverlap(m, R))) return null;
   if (s.tables.some((t) => rangesOverlap(t.range, R))) return null;
   if (others.some((o) => o.key !== key && rangesOverlap(o.R, R))) return null;
@@ -149,13 +155,14 @@ function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
  */
 export function blockFinder(): (s: Sheet, k: number) => Range | null {
   const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
+  const steps = { left: MAX_BLOCK_STEPS };
   return (s, k) => {
     const c = s.cells.get(k), a = blockSize(s, k, c);
     if (!a || a.rows * a.cols === 1 || !c?.input?.startsWith('=') || s.spills.has(k)) return null;
     let on = bySheet.get(s);
     if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
     let R = on.got.get(k);
-    if (R === undefined) on.got.set(k, (R = freeBlock(s, k, a, on.others)));
+    if (R === undefined) on.got.set(k, (R = freeBlock(s, k, a, on.others, steps)));
     return R;
   };
 }
@@ -168,8 +175,13 @@ export function keptBlockCells(s: Sheet, k: number): number[] {
   return block.filter((b) => b.dr < size.rows && b.dc < size.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
 }
 
-/** The other cells of a legacy array formula's block whose values in the file differ from the errors worked out here. */
-function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, list: Map<number, FileValue>): Kept['block'] {
+/**
+ * The other cells of a legacy array formula's block whose values in the file differ from the errors worked out here.
+ * `steps`: how many more cells may be gone through; undefined once none are left.
+ */
+function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, list: Map<number, FileValue>, steps: { left: number }): Kept['block'] {
+  if (steps.left < 0) return undefined;
+  steps.left -= Math.min(size.rows * size.cols, list.size);
   const r0 = rowOf(k), c0 = colOf(k);
   const out: NonNullable<Kept['block']> = [];
   const take = (x: number, fv: FileValue) => {
@@ -187,6 +199,8 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
       if (fv) take(x, fv);
     }
   } else for (const [x, fv] of list) take(x, fv);
+  // (blocks over one another in a damaged file would each keep the same values: a kept one counts for more, for its memory)
+  steps.left -= 10 * out.length;
   return out.length ? out : undefined;
 }
 
@@ -499,6 +513,7 @@ class Reader {
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
   const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book), withBlocks: { sheet: Sheet; key: number; cells: number[] }[] = [];
+  const steps = { left: MAX_BLOCK_STEPS };
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -507,7 +522,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       if (!cell?.input?.startsWith('=') || !isError(now)) continue;
       const value = valueOf(fv);
       const size = blockSize(s, k, cell);
-      const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
+      const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list, steps) : undefined;
       if (!differs(value, now) && !block) continue;
       const reads = names.read(s, cell.input), sum = reads && reader.all(s, reads);
       const sig = reads && sum !== null ? (sum + reads.used) >>> 0 : null;
