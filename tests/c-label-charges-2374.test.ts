@@ -148,6 +148,9 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
     for (const [label, same] of [['O2C−', 'CO2−'], ['O2C-', 'CO2−'], ['O2C⁻', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−'], ['S2C−', 'CS2−']]) {
       expect(await atLeft(label), label).toEqual({ smiles: (await onMethyl(same)).smiles, warnings: [] });
     }
+    // (alone and with a long dash too, and beside a metal however the − is kept)
+    for (const [label, same] of [['O2C−', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−']]) expect((await alone(label)).smiles, label).toBe((await alone(same)).smiles);
+    expect((await atLeft('O2C–')).smiles).toBe('CC(=O)[O-]');
     expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
     // (a group past the carbon has its ester's oxygen first, as before)
     expect((await atLeft('O2CMe')).smiles).toBe('COC(C)=O');
@@ -156,13 +159,20 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
 
 describe('superoxide, peroxide and disulfide on a metal, their charge typed', () => {
   it('are those ions, not an oxide or a hydride', async () => {
-    const onIron = async (label: string) => {
-      const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label }); doc.addBond(a.id, doc.addAtom(14, 0, 6, { label: 'Fe' }).id); return a.id; });
-      return { formula: (await read(doc)).formula, warnings: atomWarnings(doc, doc.atoms.get(id)!) };
+    const onIron = async (label: string, charge = 0) => {
+      const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label, charge }); doc.addBond(a.id, doc.addAtom(14, 0, 6, { label: 'Fe' }).id); return a.id; });
+      const formula = (await read(doc)).formula;
+      // (and saved as a ChemDraw file, which keeps the charge beside the label)
+      if (label !== 'O2−') expect((await read(readCdxml(writeCdxml(doc)).doc)).formula, label).toBe(formula);
+      return { formula, warnings: atomWarnings(doc, doc.atoms.get(id)!) };
     };
     // superoxide O2−, peroxide O2 2−, ozonide O3−, disulfide S2 2−, S2−, Se2 2−: IUPAC Red Book 2005, table IX
     for (const [label, formula] of [['O2⁻', 'FeO2−'], ['[O2]−', 'FeO2−'], ['O2²⁻', 'FeO2 2−'], ['[O2]2−', 'FeO2 2−'], ['O3⁻', 'FeO3−'], ['O3−', 'FeO3−'], ['S2²⁻', 'FeS2 2−'], ['S2⁻', 'FeS2−'], ['Se2²⁻', 'FeSe2 2−']]) {
       expect(await onIron(label), label).toEqual({ formula, warnings: [] });
+    }
+    // (typed another way, with the charge beside them, and the groups of CO2− and SO2− with it there)
+    for (const [label, charge, formula] of [['O2^-', 0, 'FeO2−'], ['O₂²⁻', 0, 'FeO2 2−'], ['O3–', 0, 'FeO3−'], ['S2^2-', 0, 'FeS2 2−'], ['S2', -2, 'FeS2 2−'], ['O2', -2, 'FeO2 2−'], ['Se2', -2, 'FeSe2 2−'], ['CO2', -1, 'CFeO2−'], ['SO2', -1, 'FeO2S−'], ['O2S', -1, 'FeO2S−']] as const) {
+      expect(await onIron(label, charge), label).toEqual({ formula, warnings: [] });
     }
     // (O2− on the line is an oxide, there as everywhere)
     expect((await onIron('O2−')).formula).toBe('FeO 2−');

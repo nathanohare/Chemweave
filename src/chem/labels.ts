@@ -101,18 +101,20 @@ export const L_LIGAND_NAMES = L_LIGANDS;
  * the bond, counting `others`, the label's bonds to atoms that aren't metals (dppf's PPh2 on its
  * Cp ring: yes; SO2Me and P(O)Ph2, short of S(VI) and P(V): no).
  */
-export function labelDonates(label: string, others = 0, graph?: MiniGraph | null): boolean {
+export function labelDonates(label: string, others = 0, graph?: MiniGraph | null, /** The charge beside the label. */ beside = 0): boolean {
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
   // (not a CO with a bond to another atom: an acyl, M–C(=O)–R, its C sharing an electron with the
   // metal; outside review of PR #1232)
+  // (superoxide, peroxide, disulfide and the like, with their charge typed or beside them: the ion gives its pair)
+  const ion = graph || others ? null : raisedPairIon(label) ?? (beside < 0 ? raisedPairIon(`${label.trim()}${beside < -1 ? '⁰¹²³⁴⁵⁶⁷⁸⁹'[-beside] ?? '⁹' : ''}⁻`) : null);
+  if (ion && ion.charge < 0 && chargedDiatomic(ion.body, 0, ion.charge)) return true;
+  // (CO2, SO3 and the like with a − beside them, as a file has CO2−: a carboxylate's or a sulfonate's group, not the whole molecule)
+  if (!graph && beside === -1 && OXO_ANIONS.test(label.trim())) return false;
   if (!graph && L_LIGANDS.has(label) && !(others && isCarbonylLabel(label))) return true;
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   if (!graph && noPairWithBond(label, 1)) return false;
-  // (superoxide, peroxide, disulfide and the like with their charge typed raised: the ion gives its pair, as O2 with that charge beside it does)
-  const ion = graph || others ? null : raisedPairIon(label);
-  if (ion && ion.charge < 0 && chargedDiatomic(ion.body, 0, ion.charge)) return true;
   // (a salt written as one label, PhONa: by its anion's O or S, else, as NaOAc, it has none to give)
   const salt = graph ? null : saltAnionAt(label);
   if (salt !== null) return salt >= 0 && !others;
@@ -4490,6 +4492,14 @@ const isOxoItem = (it: Item | undefined): boolean => !!it && !isBond(it) && ('to
   ? it.tok.kind === 'el' && it.tok.text === 'O' && it.tok.count <= 2 && !it.tok.charge
   : it.count <= 2 && !it.charge && ((it.group.length === 1 && bareChalcogen(it.group[0])) || (it.order === 2 && it.count === 1)));
 
+/** O2C−, O3S−, O2S− and S2C− from their carbon or sulfur, the charge typed at the end on an oxygen or sulfur, as in CO2−; null for any other label. */
+function anionFromCentre(items: Item[]): Item[] | null {
+  const [o, centre] = items;
+  if (items.length !== 2 || !('tok' in o) || !('tok' in centre) || o.tok.charge || centre.tok.count > 1 || !/^[-−]$/.test(centre.tok.charge) || !OXO_ANIONS.test(`${o.tok.text}${o.tok.count}${centre.tok.text}`)) return null;
+  const { chargeAt, ...bare } = centre.tok;
+  return [{ tok: { ...bare, charge: '' } }, { tok: { ...o.tok, charge: centre.tok.charge, ...(chargeAt === undefined ? {} : { chargeAt }) } }];
+}
+
 /** reversedItems for a label with no bond written in it and no hydrogens first to swap (hydrogensFirst). */
 function readBackwards(items: Item[], ext: number): Item[] | null {
   // (a group in what is read backwards is joined by the end written next to the atom)
@@ -4598,11 +4608,7 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       const nitro = 'NO2';
       return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: nitro, count: 1, charge: '' } }];
     }
-    // (the charge typed at the end of O2C−, O3S−, O2S− or S2C− is one of its oxygens' or sulfurs', as in CO2− written from the C)
-    if (units.length === 2 && mid.length === 1 && 'tok' in centre && centre.tok.kind === 'el' && (centre.tok.text === 'C' || centre.tok.text === 'S') && centre.tok.count <= 1 && /^[-−]$/.test(centre.tok.charge)) {
-      const { chargeAt, ...bare } = centre.tok;
-      return [{ tok: { ...bare, charge: '' } }, { tok: { ...first.tok, charge: centre.tok.charge, ...(chargeAt === undefined ? {} : { chargeAt }) } }];
-    }
+    if (units.length === 2 && mid.length === 1) { const anion = anionFromCentre([first, centre]); if (anion) return anion; }
     return flip([...units].reverse().flat());
   }
   // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
@@ -5834,6 +5840,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (items && !mass && !charge) items = diazoItems(items, ext);
     // (a hydrogen phosphate's 2− on its own, written from its oxygens, as OPO3 is read)
     if (items && ext === 0 && charge === -2 && !mass && label === 'O3PO') items = [...items.slice(1).reverse(), items[0]];
+    // (O2C− and O3S− on their own, as CO2− and SO3− are)
+    if (items && ext === 0 && !mass) items = anionFromCentre(items) ?? items;
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
     const lead = items?.[0];
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
@@ -6170,6 +6178,8 @@ export function oxoMetalate(label: string, charge: number): MiniGraph | null | u
 const PAIR_IONS: Record<string, { charge: number; atoms: [number, number][]; order: number }> = {
   C2: { charge: -2, atoms: [[6, -1], [6, -1]], order: 3 }, Hg2: { charge: 2, atoms: [[80, 1], [80, 1]], order: 1 }, NO: { charge: 1, atoms: [[7, 0], [8, 1]], order: 3 },
 };
+/** The groups of the anions CO2−, SO3−, SO2− and CS2−, written from either end. */
+const OXO_ANIONS = /^(?:CO2|O2C|SO3|O3S|SO2|O2S|CS2|S2C)$/;
 const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 
 /**
@@ -6217,7 +6227,9 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
  * or [S2]2−: its text and that charge; null for any other label. Its digit counts atoms, where the 3 of Fe3⁺ is the charge's.
  */
 function raisedPairIon(label: string): { body: string; charge: number } | null {
-  const m = /^(?:([A-Z][a-z]?\d{1,2})|\[([A-Z][a-z]?\d{1,2})\])([²³⁴-⁹]?)([⁺⁻]{1,3})$/.exec(label) ?? /^()\[([A-Z][a-z]?\d{1,2})\]([2-9]?)([+\-−])$/.exec(label)
+  // (O2^2-, O2(-) and O3–, and a count lowered, O₂⁻)
+  label = chargeAsUsual(label.trim()).replace(/[₂-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
+  const m = /^(?:([A-Z][a-z]?\d{1,2})|\[([A-Z][a-z]?\d{1,2})\])([²³⁴-⁹]?)([⁺⁻]{1,3})$/.exec(label) ?? /^()\[([A-Z][a-z]?\d{1,2})\]([2-9]?)([+\-−–])$/.exec(label)
     // (O3− on the line is ozonide on a metal as it is alone; O2− is an oxide)
     ?? /^(O3)()()([-−])$/.exec(label);
   const body = m ? m[1] || m[2] : '';
