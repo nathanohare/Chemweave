@@ -775,6 +775,8 @@ export const parseMp = (text: string): Values => readMp(text).value;
 /** A temperature with its unit right after a remark on the one before it, ", 210–212 °C" or "; melts at 210 °C"; not a heating rate, ", 10 °C min⁻¹", or a literature value, ", 112 °C (lit.)". */
 const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?C?\s?(?:\/|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\)))/i;
 
+/** A bracket on how a temperature was measured, "(DSC)" or "(DSC, 10 °C/min)". */
+const MEASURED_BY = /^\s?\(\s?(?:DSC|DTA|TGA?|(?:open |sealed )?capillary|hot[- ]stage|Kofler)\b[^();]{0,40}\)/i;
 /** What says of a temperature that it is not the compound's own melting point. */
 const NOT_ITS_MELTING = /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i;
 /** The last clause of a text: what follows its last comma or semicolon outside brackets, or its last open bracket. */
@@ -805,11 +807,11 @@ function readMp(textIn: string): { value: Values; left: string } {
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
     const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
-    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by) ?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)));
+    lost = !water && (/[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H[2₂]O (?:at|above|by|from) (?:(?:ca\.?|about|approx\.?|~) ?)?$/.test(before) || (/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)));
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
-    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length).replace(/^\s?\((?!\s?(?:lit|ref))[^()°]{0,40}\)/i, '')));
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length).replace(MEASURED_BY, '')));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
     // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
@@ -818,7 +820,7 @@ function readMp(textIn: string): { value: Values; left: string } {
     if (!water && !denied && !lost && !passes && !other) break;
     // (with the rest of its bracket, "(248 °F)", and of a heating rate)
     // (not past the temperature the water of "(loses 2H2O at 120 °C)" is lost at)
-    const next = m.end + (water ? 0 : passes ? remark.length : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
+    const next = m.end + (water && (/los[ets]|dehydr|[(,;]\s?[-−–]\s?\d{0,2}(?:\.5)?\s?H?$/i.test(before) || /^[^(),;]{0,30}\blos[ts]/i.test(after)) ? 0 : passes ? remark.length : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length), more = water ? '' : /^\s?\([^()°]{0,40}\)/.exec(text.slice(next))?.[0] ?? '';
     // (with a bracket on it, "(DSC)" or "(ref. 5)")
     if (!water) { seen = next + more.length; if (!other) from = next; }
     m = search(pattern, text, next);
@@ -834,12 +836,12 @@ function readMp(textIn: string): { value: Values; left: string } {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
     // (nor how it was measured)
-    if (!value.solvent && !/^\s?(?:DSC|DTA|TGA?|capillary|hot[- ]stage|Kofler)\b/i.test(inside) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
+    if (!value.solvent && !MEASURED_BY.test(`(${inside})`) && !/\blit\b|°|\d\s?[-–—]\s?\d{2}|^\s?[<>≥≤]?\s?\d+(?:\.\d+)?\s?$/i.test(inside)) value.solvent = strip(inside);
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
   if (/^lit\b/i.test(tail)) left.push(strip(tail));
-  return { value, left: left.join(' ') };
+  return { value, left: left.join(passed ? '; ' : ' ') };
 }
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
@@ -1114,18 +1116,20 @@ const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:a
 /** Elements among those whose compounds are no salts of a cation of theirs. */
 const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|medium)$/i;
 /** A name that ends with a common counterion. */
-const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?[.,]?$/i;
+const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** Metals without a name in -ium, right before words that end with a counterion: "copper bis(phenanthroline) chloride", "zinc acetate dihydrate"; not a "tributyltin chloride". */
-const OTHER_METAL = /(?:^|[\s)\]-])(?:chromium|manganese|iron|cobalt|nickel|copper|zinc|molybdenum|silver|tungsten|platinum|gold|lead)(?:\s?\((?:0|[IV]{1,4})\))?\s/i;
+const OTHER_METAL = /(?:^|[\s)\]-])(?:chromium|manganese|iron|cobalt|nickel|copper|zinc|molybdenum|silver|tungsten|platinum|gold)(?:\s?\((?:0|[IV]{1,4})\))?\s/i;
+/** What says that such a name is no salt's: a group bonded to the metal ("phenyl zinc bromide") or to what looks like the anion ("copper complex with ethyl acetate"), or a metal that is no part of the compound ("copper mediated aryl fluoride", "gold standard"). */
+const NO_METAL_SALT = /\bcomplex(?:es)? of\b|\b(?:compound|optimi[sz]ation|standard|nano[a-z]{1,12}|free|mediated|cataly[a-z]{1,6}|promoted|surface)\b|yl(?:ic)? (?:zinc|copper|gold|silver|platinum|nickel|iron|cobalt)|(?:yl(?:ic)?|yne) \S{1,40}(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** The same with words between, after the metal's oxidation state: "ruthenium(II) tris(2,2′-bipyridine) acetate", not an "iridium(III) complex of an amide"; with none, or after "complex with", a common counterion at the end: "ruthenium tris(bipyridine) chloride". */
 const anionLater = (name: string): boolean => {
   // (the "allyl chloride" of "palladium(II) complex of allyl chloride" is a ligand)
-  if (!/\bcomplex of\b/i.test(name) && ENDS_COUNTERION.test(name.trim()) && [...name.matchAll(ELEMENT_IUM)].some((m) => !NO_CATION.test(m[0]) && /[\s(]/.test(name[m.index + m[0].length] ?? ''))) return true;
+  if (!/\bcomplex(?:es)? of\b/i.test(name) && ENDS_COUNTERION.test(name.trim()) && [...name.matchAll(ELEMENT_IUM)].some((m) => !NO_CATION.test(m[0]) && /[\s(]/.test(name[m.index + m[0].length] ?? ''))) return true;
   const after = /\((?:0|[IV]{1,4})\)([^;]{0,120})/.exec(name)?.[1] ?? '';
   return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?[.,]?$/i.test(w) && (!/(?:am|im)ide\)?[.,]?$/i.test(w) || /sul(?:f|ph)onyl\)imide|trifl[a-z]{0,8}imide|\(trifluoromethane\)sul(?:f|ph)onimide/i.test(w)));
 };
 /** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
-const namesSalt = (name: string): boolean => (OTHER_METAL.test(name) && !/\bcomplex of\b/i.test(name) && ENDS_COUNTERION.test(name.trim())) || search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
+const namesSalt = (name: string): boolean => (OTHER_METAL.test(name) && !NO_METAL_SALT.test(name) && ENDS_COUNTERION.test(name.trim())) || search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
 const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$/i;
 /** The sentences of an ee's text. */

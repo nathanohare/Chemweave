@@ -118,8 +118,8 @@ const NOT_MELTING = /\b(?:los(?:es?|t|ing|s of) (?:(?:about|all|its|of|the) ){0,
 const GLASS = /(?:^|[^-\w])Tg(?!\w)/;
 /** The same said right after a temperature: "(loses H2O)", "(−2H2O)", "(glass transition)", "(Tg)"; "(anhydrous)" only names the form that melts. */
 const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses [^;.(),]{0,20}(?:H[2₂]O|water)|dehydrat(?:es|ion)|glass[ -]transition)([^();,]{0,60})/i;
-/** And its symbol in brackets, "(Tg)", again not "(TG)". */
-const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=[),])([^();,]{0,60})/;
+/** And its symbol in brackets, "(Tg)" or "(Tg, DSC)", again not "(TG)". */
+const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
