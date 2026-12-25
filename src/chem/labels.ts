@@ -3946,7 +3946,9 @@ function thiolFirst(items: Item[], ext: number): Item[] | null {
  * PhCH(Me)CO, joined by that last S or C as PhCHMeS and PhCHMeCO are, not a chain through the groups. Null for any other label.
  */
 function carbinylFirst(items: Item[]): Item[] | null {
-  const n = organyl(items, 0), last = items[items.length - 1], c = items[items.length - 2];
+  const lead = organyl(items, 0), last = items[items.length - 1], c = items[items.length - 2];
+  // (or its O or S, PhOCH(Me)CO, MeSCH(Me)CO and HOCMe2CO)
+  const n = items.length > 3 && !items.some(isBond) && isHydroxide(items[1], items[0]) ? 2 : lead && (plainItem(items[lead], 'O', 1) || plainItem(items[lead], 'S', 1)) ? lead + 1 : lead;
   if (!n || !('tok' in items[0]) || items[0].tok.count > 1 || !plainItem(items[n], 'C', 1)) return null;
   const oxo = (plainItem(last, 'O', 1) && (plainItem(c, 'C', 1) || plainItem(c, 'S', 1))) || (plainItem(last, 'S', 1) && plainItem(c, 'C', 1));
   if (!oxo && !plainItem(last, 'S', 1) && !plainItem(last, 'Se', 1)) return null;
@@ -3969,7 +3971,7 @@ function carbinylFirst(items: Item[]): Item[] | null {
  */
 function sulfinateFirst(items: Item[]): Item[] | null {
   const n = items.length, s = items[n - 2], oxo = items[n - 1], o = items[n - 3];
-  if (n < 4 || !(plainItem(s, 'S', 1) || plainItem(s, 'Se', 1)) || !isOxoItem(oxo) || 'tok' in oxo || ('group' in oxo && oxo.count !== 1) || items.some(isBond)) return null;
+  if (n < 4 || !(plainItem(s, 'S', 1) || plainItem(s, 'Se', 1)) || !isOxoItem(oxo) || !('group' in oxo) || oxo.count !== 1 || !plainItem(oxo.group[0], 'O') || items.some(isBond)) return null;
   if (!plainItem(o, 'O', 1) && !(n > 4 && plainItem(o, 'O', 2) && plainItem(items[n - 4], 'C', 1))) return null;
   // (an ester's or acid's O2: joined by one of them, as MeCO2 is)
   const lead = items.slice(0, n - 2), acyl = plainItem(o, 'O', 2) ? carboxylateFirst(lead, 1, true) : acylBefore(lead);
@@ -5398,9 +5400,9 @@ function sulfiteAnion(r: LabelRead): void {
  */
 function oxideFirst(r: LabelRead): void {
   const g = r.g!, [x, y] = g.atoms;
-  if (!y || x.z !== 8 && x.z !== 16 || ![15, 16, 34, 33].includes(y.z) || (y.z === 16 && x.z === 16) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return;
+  if (!y || ![8, 16, 34].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0), on = g.bonds.filter((b) => b.a === 1 || b.b === 1);
-  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== (y.z === 15 || y.z === 33 ? 4 : 3)) return;
+  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return;
   g.bonds = g.bonds.map((b) => (b === own[0] ? { ...b, order: 2 } : b));
 }
 
@@ -5704,7 +5706,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   // (an ethynyl group with its triple bond left out, HCCPh, HCCSiMe3, HCCCH2OH or HCCPd(PPh3)2: a carbon with no hydrogens
   // of its own written, HC≡C–. Not a ketene's or a nitrile's, HCCO and HCCN, a halide, HCCF3, nor HCCH2 and HCC(O)Me)
-  if (ext <= 1 && !NICKNAMES[label] && /^HCC(?:$|(?=[A-Z])(?!H|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
+  if (ext <= 1 && !link && !NICKNAMES[label] && /^HCC(?:$|(?=[A-Z])(?!H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
     const own = readLabel(`HC≡C${label.slice(3)}`, ext, charge, mass, link);
     return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2).map(([at, k]) => [at > 2 ? at - 1 : at, k])) };
   }
@@ -5850,7 +5852,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     } else if (items && ext === 0 && (ds = deuteriumsFirst(items))) items = ds === 'unread' ? null : ds;
     // (a group with its bond still to make, PhCH=CH or EtO2CC≡C typed on its own or on a line that gives a metal a pair: from its end too)
     else if (items && ext === 0 && !charge && !mass && (chain = chainFirst(items, items, 1, 0))) items = chain;
-    else if (items && ext === 0 && !new LabelBuilder(0).metalOxyanion(items)) items = metalInside(items, 0) ?? (anionFirst = chargedOxyanion(items, charge)) ?? oxygensFirst(items, 0) ?? carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? (charge ? null : carbinylFirst(items) ?? sulfinateFirst(items)) ?? leadingGroupsFirst(items) ?? items;
+    else if (items && ext === 0 && !new LabelBuilder(0).metalOxyanion(items)) items = metalInside(items, 0) ?? (anionFirst = chargedOxyanion(items, charge)) ?? oxygensFirst(items, 0) ?? carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? (charge || items.length < 3 ? null : carbinylFirst(items) ?? sulfinateFirst(items)) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
@@ -6343,6 +6345,12 @@ export function labelGraph(label: string, ext = 1, bonds?: number): MiniGraph | 
   if (bonds === 1 && ext === 2 && label.trim() === 'N2' && !NICKNAMES.N2) return DIAZO;
   return buildLabel(label, ext).g;
 }
+
+/** Whether a label on its own is a molecule joined to nothing by an =O or =S written first: OPCl3, SPPh3, OSMe2. */
+export const oxoFirst = (label: string): boolean => {
+  const g = /^(?:O|Se?)(?:P|S|As|Sb)/.test(label) ? labelGraph(label, 0) : null, on = g?.bonds.filter((b) => b.a === 0 || b.b === 0);
+  return on?.length === 1 && on[0].order === 2;
+};
 
 /**
  * labelGraph for a label written with a mass number before it (¹³CH3CO given as CH3CO and 13):

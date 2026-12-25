@@ -876,8 +876,9 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   if (ate >= 0) return ate;
   // (a hydroxide complex, Zn(OH)4 2− or Sn(OH)6 2−: on its metal, as Al(OH)4 − has it, not on one of its oxygens)
   const near = (i: number, order?: number): number[] => bonds.flatMap((b) => ((b.a === i || b.b === i) && (order === undefined || b.order === order) ? [b.a === i ? b.b : b.a] : []));
-  const metal = isMetal(atoms[head].z), on = near(head), chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
-  if (metal && on.length > 2 && on.length === atoms.length - 1 && on.every((i) => atoms[i].z === 8 && !atoms[i].charge && hasH(i))) return head;
+  // (without the * that Expand Label hangs the label from)
+  const metal = isMetal(atoms[head].z), on = near(head).filter((i) => atoms[i].z), chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
+  if (metal && on.length > 2 && on.length === atoms.filter((x) => x.z).length - 1 && on.every((i) => atoms[i].z === 8 && !atoms[i].charge && hasH(i))) return head;
   // (a metal's alkylsulfonate or carboxylate, Cu(CH2)3SO3 −: on the acid's oxygen, not on the metal)
   if (metal && q === -1 && on.length === 1) {
     const acid = atoms.findIndex((x, i) => x.z === 8 && !x.charge && hasH(i) && near(i).some((k) => k !== head && !on.includes(k) && near(k, 2).some((o) => atoms[o].z === 8)));

@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { isMetal, isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
-import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, oxoFirst } from './labels';
 import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
@@ -176,12 +176,6 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
     return labelJoinAt(a.label, all, at, joinValence(b), true).k ?? 0;
   });
 }
-
-/** Whether a label on its own is a molecule joined to nothing by an =O or =S written first: OPCl3, SPPh3, OSMe2. */
-const oxoFirst = (label: string): boolean => {
-  const g = /^[OS](?:P|S|As)/.test(label) ? labelGraph(label, 0) : null, on = g?.bonds.filter((b) => b.a === 0 || b.b === 0);
-  return on?.length === 1 && on[0].order === 2;
-};
 
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
 const readWholeOnly = (label: string): boolean => oxoFirst(label) ||

@@ -40,8 +40,8 @@ const alone = (text: string, smiles: string, charge = 0) => expect(read(text, ch
 const formula = (text: string) => { const s = readSpecies(text); return s ? speciesFormula(s) : null; };
 const tip = (text: string, charge = 0) => { const { doc, atom } = label(text, charge, 0); return labelTip(text, labelTipBonds(doc, atom), undefined, undefined, charge)?.formula ?? null; };
 /** Expand Label, as the editor does it. */
-function expanded(text: string): string | null {
-  const d = label(text, 0, 0), mb = RDKit.get_mol(expandSmiles(d.doc, d.id, oneBondSmiles(d.doc, d.atom)!)).get_molblock();
+function expanded(text: string, charge = 0, bonds = 0): string | null {
+  const d = label(text, charge, bonds), mb = RDKit.get_mol(expandSmiles(d.doc, d.id, oneBondSmiles(d.doc, d.atom)!)).get_molblock();
   d.doc.edit('Expand Label', () => { expandWithMolblock(d.doc, d.id, mb); });
   return engine(d.doc);
 }
@@ -55,11 +55,21 @@ describe('A phosphine oxide or sulfoxide typed with its O or S first', () => {
     alone('SPPh3', 'S=P(c1ccccc1)(c1ccccc1)c1ccccc1');
     alone('OSMe2', 'O=S(C)C');
     alone('OSCl2', 'O=S(Cl)Cl');
+    alone('SePPh3', '[Se]=P(c1ccccc1)(c1ccccc1)c1ccccc1');
     alone('OAsPh3', 'O=[As](c1ccccc1)(c1ccccc1)c1ccccc1');
   });
   it('has the formula of its text in the tooltip and is drawn out so', () => {
     expect(['OPCl3', 'SP(OMe)3', 'OSMe2'].map((x) => tip(x))).toEqual(['Cl3OP', 'C3H9O3PS', 'C2H6OS']);
     expect(expanded('OPCl3')).toBe(canon('O=P(Cl)(Cl)Cl'));
+  });
+  it('keeps it on aluminum, whose bond it gives', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const al = doc.addAtom(0, 0, 13).id;
+      for (const [x, y] of [[-20, 0], [0, 20], [0, -20]]) doc.addBond(al, doc.addAtom(x, y, 17).id, 1);
+      doc.addBond(al, doc.addAtom(20, 0, 6, { label: 'OPMe3' }).id, 1);
+    });
+    expect(engine(doc)).toBe(canon('CP(C)(C)=[O+][Al-](Cl)(Cl)Cl'));
   });
   it('is still a group with a bond to make where the P has room for one', () => {
     joined('OPPh2', 'COP(c1ccccc1)c1ccccc1');
@@ -76,6 +86,9 @@ describe('An alkyne typed as HCC', () => {
     joined('HCCCH2', 'CCC#C');
     joined('HCCCH2O', 'COCC#C');
     joined('HCC', 'CC#C');
+  });
+  it('is still the CH=C of a chain between two atoms', () => {
+    expect([read('HCCPh', 0, 2), read('HCCSiMe3', 0, 2)]).toEqual([{ smiles: canon('CC=C(C)c1ccccc1'), warnings: [] }, { smiles: canon('CC=C(C)[Si](C)(C)C'), warnings: [] }]);
   });
   it('is not taken for a ketene or a fluoride', () => {
     for (const x of ['HCCO', 'HCCF3', 'HCCH2']) expect(read(x, 0, 0).smiles ?? '', x).not.toContain('C#C');
@@ -109,6 +122,12 @@ describe('A branched thiolate or acyl written from its far end', () => {
     joined('PhCH(Me)CS', 'CC(=S)C(C)c1ccccc1');
     joined('PhCH(OMe)Se', 'C[Se]C(OC)c1ccccc1');
   });
+  it('is joined so with an ether, a thioether or an OH on its carbon', () => {
+    joined('PhOCH(Me)CO', 'CC(=O)C(C)Oc1ccccc1');
+    joined('MeSCH(Me)CO', 'CC(=O)C(C)SC');
+    joined('HOCMe2CO', 'CC(=O)C(C)(C)O');
+    joined('MeOCH(Me)S', 'CSC(C)OC');
+  });
   it('has the formula of the group in the tooltip', () => {
     expect(['PhCH(Me)CO', 'PhCH(Me)S'].map((x) => tip(x))).toEqual(['C9H9O', 'C8H9S']);
   });
@@ -132,7 +151,7 @@ describe('A protonated base with a + beside it', () => {
     alone('DBUH', 'C1CCC2=[NH+]CCCN2CC1', 1);
     alone('DMAPH', 'CN(C)c1cc[nH+]cc1', 1);
     alone('PtBu3H', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', 1);
-    expect(['[DBUH]Cl', 'DBUHBF4', '[PtBu3H]BF4'].map(formula)).toEqual(['C9H17ClN2', 'C9H17BF4N2', 'C12H28BF4P']);
+    expect(['[DBUH]Cl', 'DBUHBF4', '[HDMAP]Cl', '[PtBu3H]BF4'].map(formula)).toEqual(['C9H17ClN2', 'C9H17BF4N2', 'C7H11ClN2', 'C12H28BF4P']);
   });
   it('is still platinum with no charge', () => {
     expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
@@ -152,6 +171,7 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     alone('CH2SO2H', 'C[S-](=O)=O', -1);
     alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
     joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);
+    expect([expanded('Cu(CH2)3SO3', -1, 1), expanded('Zn(OH)3', -1, 1)]).toEqual([read('Cu(CH2)3SO3', -1).smiles, read('Zn(OH)3', -1).smiles]);
   });
 });
 
