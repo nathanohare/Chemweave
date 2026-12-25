@@ -13,7 +13,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalAfterLigands, metalFormula } from './elements';
+import { GROUP_LIKE, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalAfterLigands, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -563,6 +563,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const geo = /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body);
   if (geo) {
     const own = readSpecies(raw.replace(body, body.slice(geo[0].length)), opts);
+    return own ? { ...own, body } : null;
+  }
+  // (square brackets where the reading knows round ones, [NH4]2SO4 or [(PPh3)2Pd]2+: as readLabel reads them)
+  const boxed = boxedLabel(body);
+  if (boxed && boxed !== body) {
+    const own = readSpecies(raw.replace(body, boxed), opts);
     return own ? { ...own, body } : null;
   }
   // (Ac3+ is actinium's ion: the acetyl cation has one charge)

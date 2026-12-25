@@ -670,7 +670,9 @@ export function tokenize(label: string): Token[] {
       // (and after a metal, ClAuPtBu3 or ClAuPtBuMe2, its phosphine: a P with its tert-butyls and the
       // groups a phosphine's name writes beside them, never platinum with a butyl)
       const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:[23](?:Me|Et|Ph|Cy|H)?|(?:Me|Et|Ph|Cy|H)[23]?)(?![a-z\d])/.test(rest);
-      const phosphineP = onMetal || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
+      const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(label.slice(0, signTail)) : null;
+      const phosphineP = onMetal || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -3637,7 +3639,13 @@ function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   // (F3C or F3CCH2 has one bond, though its F3 is written first)
   const f3 = before.length > 1 && 'tok' in before[0] && ['F', 'Cl', 'Br', 'I'].some((x) => el(before[0], x, 3)) && el(before[1], 'C');
   one.seq(f3 ? before.slice(2) : before);
-  const r = !named && !formyl && ((f3 && before.length === 2) || one.g.atoms.reduce((t, _, i) => t + one.open(i), 0) === (f3 ? 2 : 1)) ? acylBefore(before) : null;
+  const read = !named && !formyl ? acylBefore(before) : null;
+  // (halogens or an oxygen written first, F2CH, Cl2CH or Cl3CCH2O, make a chain of their own read as
+  // written: counted on the reading from the end that joins instead, where they are on their atom)
+  const from = new LabelBuilder(0);
+  if (read) from.seq(read);
+  const joins = !!read && !!from.finish() && from.g.atoms.reduce((t, _, i) => t + from.open(i), 0) === 1;
+  const r = read && ((f3 && before.length === 2) || one.g.atoms.reduce((t, _, i) => t + one.open(i), 0) === (f3 ? 2 : 1) || joins) ? read : null;
   if (!named && !formyl && !r) return null;
   // (one that reads whole as written, CH2OCO2SiMe3, is joined by its first atom; a nitro's N, NO2CH2CO2SiMe2, has no bond for that)
   const nitro = el(items[0], 'N') && el(items[1], 'O', 2);

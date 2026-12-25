@@ -7,3 +7,7 @@ Fixed: Analysis panel: a cyclopentadienyl in brackets of its own, as in (Cp)₂(
 Fixed: Analysis panel: a ligand that holds a metal of its own, as in (Ph₂PtBu)₂Pd²⁺ or (Me₂NiPr)₂Pd²⁺, is no longer read as one metal with that charge.
 Fixed: Canvas: a phosphine written after a metal keeps the groups its name writes beside its tert-butyls, such as ClAuPtBuMe₂, which was read as platinum.
 Fixed: Canvas: an acyl label on a double bond to a metal, such as PhCO, MeCO, Ac or Bz, is marked as having too many bonds, as COPh already was.
+Fixed: Canvas: a metal's hydrogen and halide written after its groups, as in Me₂SnHCl or Et₂AlHCl, are both on the metal. They were read as a chain through the hydrogen, which left the halide with two bonds.
+Fixed: Canvas: an ester or a carbonate written before the atom it is on, such as F₂CHCO₂SiMe₂ or Cl₃CCH₂OCO₂Pd, is joined by that atom, with its C=O on the carbon it belongs to.
+Fixed: Canvas: a phosphine with its acid written after it, such as PtBu₃HCl, is read as the phosphine and no longer as platinum.
+Fixed: Canvas: a sulfur, selenium or tellurium drawn with three bonds is marked as having one too many, as the label SMe₂ now is.

@@ -119,3 +119,85 @@ describe('an acyl label on a double bond to a metal', () => {
     expect(doubleOnMetal('PPh3')).toEqual([]);
   });
 });
+
+/** A label's graph as elements, hydrogen counts and bonds, so that two readings can be compared whatever order they were built in. */
+function shape(text: string): string | null {
+  const g = labelGraph(text, 1);
+  if (!g) return null;
+  const atoms = g.atoms.map((a, i) => `${i}:${a.z}${a.hCount ? 'h' + a.hCount : ''}${a.charge ? 'q' + a.charge : ''}`);
+  return `${atoms.join(' ')} | ${g.bonds.map((b) => `${Math.min(b.a, b.b)}-${Math.max(b.a, b.b)}:${b.order}`).sort().join(' ')}`;
+}
+
+describe('a metal\'s hydrogen and halide written after its groups', () => {
+  it('are both on the metal, as they are when it is written first', () => {
+    // (Me2SnHCl was read as a chain Me2Sn–H–Cl, which left the chlorine with two bonds)
+    expect(formula('Me2SnHCl')).toBe('C2H7ClSn');
+    expect(shape('Me2SnHCl')).toBe(shape('SnMe2HCl'));
+    expect(shape('Me2SiHCl')).toBe(shape('SiMe2HCl'));
+    expect(shape('Et2AlHCl')).toBe(shape('AlEt2HCl'));
+    expect(shape('Me2SnHCl')).not.toBeNull();
+    // (on a bond the tin has one bond more than its four, which is still said)
+    expect(warnings('Me2SnHCl', 1).join(' ')).toContain('has 5 bonds');
+  });
+});
+
+describe('an ester or a carbonate written before the atom it is on', () => {
+  it('is joined by that atom, with halogens or an oxygen written first', () => {
+    // (read as a chain, these put the C=O on the silicon or the palladium and left an O–O)
+    expect(formula('F2CHCO2SiMe2')).toBeNull();
+    expect(warnings('F2CHCO2SiMe2', 1)).toEqual([]);
+    expect(shape('F2CHCO2SiMe2')).toBe(shape('Me2Si(O2CCHF2)'));
+    expect(shape('F2CHCO2SiMe2')).not.toBeNull();
+    expect(formula('Cl3CCH2OCO2Pd')).toBe('C3H2Cl3O3Pd');
+    expect(warnings('Cl3CCH2OCO2Pd', 1)).toEqual([]);
+    expect(shape('Cl3CCH2OCO2Pd')).toBe(shape('Pd(OCO2CH2CCl3)'));
+    expect(shape('Cl3CCH2OCO2Pd')).not.toBeNull();
+    // (one written with a group of its own, MeCO2SiMe2, is read as it was)
+    expect(formula('MeCO2SiMe2')).toBeNull();
+    expect(warnings('MeCO2SiMe2', 1)).toEqual([]);
+  });
+});
+
+describe('a phosphine with its acid written after it', () => {
+  it('is the phosphine, not platinum', () => {
+    expect(formula('PtBu3HCl')).toBe('C12H28ClP');
+    expect(formula('PtBu3HBr')).toBe('C12H28BrP');
+    // (whole as it is, so it has no bond for a structure)
+    expect(warnings('PtBu3HCl', 1).join(' ')).toContain("can't be read as chemistry");
+  });
+});
+
+describe('an ammonium salt in square brackets', () => {
+  it('is read as the same salt in round ones, in a text box too', () => {
+    expect(formula('[NH4]2SO4')).toBe(formula('(NH4)2SO4'));
+    expect(formula('[NH4]2SO4')).toBe('H8N2O4S');
+    expect(warnings('[NH4]2SO4', 0)).toEqual(warnings('(NH4)2SO4', 0));
+  });
+});
+
+describe('a chalcogen drawn as an atom', () => {
+  /** An S, Se or Te with `bonds` single bonds to carbons, or the orders given. */
+  const drawn = (z: number, orders: number[], charge = 0): string[] => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => {
+      id = doc.addAtom(0, 0, z, charge ? { charge } : {}).id;
+      orders.forEach((o, i) => doc.addBond(doc.addAtom(30 * (i + 1), 30 * i, 6).id, id, o));
+    });
+    return atomWarnings(doc, doc.atoms.get(id)!);
+  };
+  it('is past its valence with three bonds, as the label SMe is', () => {
+    expect(drawn(16, [1, 1, 1]).join(' ')).toContain('S has 3 bonds (max 2)');
+    expect(drawn(34, [1, 1, 1]).join(' ')).toContain('Se has 3 bonds (max 2)');
+    // (a sulfonium's charge, a sulfoxide's and a sulfone's oxo, and its two and four bonds, are its own)
+    expect(drawn(16, [1, 1, 1], 1)).toEqual([]);
+    expect(drawn(16, [1, 1])).toEqual([]);
+    expect(drawn(16, [1, 1, 2])).toEqual([]);
+    expect(drawn(16, [1, 1, 2, 2])).toEqual([]);
+    expect(drawn(16, [1])).toEqual([]);
+  });
+  it('says the same of a dimethyl sulfide label on one bond', () => {
+    expect(warnings('SMe2', 1).join(' ')).toContain('S in “SMe2” has 3 bonds (max 2)');
+    expect(warnings('SMe2', 0)).toEqual([]);
+  });
+});

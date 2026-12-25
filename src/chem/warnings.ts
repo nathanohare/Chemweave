@@ -318,8 +318,12 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       }
     }
   } else {
-    const max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
+    let max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
     const rad = radicalElectrons(a);
+    // (a sulfur, selenium or tellurium drawn with an odd number of bonds past its own two, and no charge
+    // or radical, is one bond past a valence it has: three bonds are a sulfonium's, as the label SMe says
+    // when it is drawn between two atoms. Aromatic bonds, a thiophene's, are left to the ring)
+    if (max !== undefined && !a.charge && !rad && [16, 34, 52].includes(a.z) && !orders.includes(1.5) && bonds >= 3 && bonds % 2 === 1 && bonds < max) max = bonds - 1;
     // a carbonyl ligand's O (M–C≡O)
     const carbonyl = metalCarbonyl(doc, a) ? 1 : 0;
     if (max !== undefined && bonds + rad > max + toMetal + carbonyl) {

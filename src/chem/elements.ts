@@ -435,6 +435,12 @@ function spellMetal(label: string): string {
     return `${lead[3]}${own}${metalLigand(`(${ligand})`)}${lead[2]}${lead[4].slice(own.length)}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
+  // (groups before a metal, then its hydrogen and a halide, Me2SnHCl or Et2AlHCl: the metal first, as
+  // Me2SnCl already is read, so the halide is the metal's and not the hydrogen's)
+  const hydride = /^((?:(?:Me|Et|Ph|Bn|Cy|Mes|[int]-?(?:Pr|Bu)|Pr|Bu|Oct|Vi|All)\d?)+)([A-Z][a-z]?)(H\d?(?:F|Cl|Br|I)\d?)$/.exec(t);
+  const hz = hydride ? elementNumber(hydride[2]) ?? 0 : 0;
+  // (silicon and germanium too: Me2SiHCl is read the same way)
+  if (hydride && (isMetal(hz) || hz === 14 || hz === 32) && !GROUP_LIKE.has(hydride[2])) return metalFormula(`${hydride[2]}${hydride[1]}${hydride[3]}`);
   const moved = metalFirst(t);
   if (moved) return metalFormula(moved);
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
