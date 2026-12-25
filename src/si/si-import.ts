@@ -1206,6 +1206,33 @@ export function isData(text: string): boolean {
   return covered > 0.6 * body.length;
 }
 
+/** What a piece is compared by with the text as printed: "er (97 to 3)" and "er =97:3" are one, whatever the order. */
+const sameRatio = (t: string): string => [...t.toLowerCase().replace(/(\d),(?=\d)/g, '$1.').replace(/(\d\s*)(?:to|\/)(?=\s*\d)/g, '$1:').replace(/\b(?:of|is|was)\b|\b[sr]\s?[/:]\s?[sr]\b|[\s()[\]=,]/g, '')].sort().join('');
+/**
+ * The piece `own`, read at `at`, as it stands in the text as printed, `raw`. The two are as long as each other, but a ratio
+ * read as "97:3" stands a few characters from its "97 to 3": the shortest run of words and marks near it that says the same.
+ */
+function asPrinted(raw: string, at: number, own: string): string {
+  if (raw.startsWith(own, at)) return own;
+  const from = Math.max(0, at - 12), near = raw.slice(from, at + own.length + 12), want = sameRatio(own);
+  const starts = [...near.matchAll(/[^\s]/g)].map((m) => m.index).filter((k) => k <= 24 && (k === 0 || !/[\w.,]/.test(near[k - 1]) || !/\w/.test(near[k])));
+  let best = '';
+  // bounded: at most 24 starts, each over ends within 24 characters of the piece's length
+  // (a longer piece is a paragraph nothing was read of: its ends are at spaces)
+  if (own.length <= 400) for (const a of starts) for (let b = Math.max(a + 1, a + own.length - 12); b <= Math.min(near.length, a + own.length + 12); b++) {
+    if ((best && b - a >= best.length) || (/^(?:\d|\.\d)/.test(near.slice(b, b + 2)) && /\d/.test(near[b - 1])) || sameRatio(near.slice(a, b)) !== want) continue;
+    best = near.slice(a, b);
+    // (its brackets whole)
+    if (/^[^([]*[)\]]/.test(best) && /[([]/.test(near[a - 1] ?? '')) best = near[a - 1] + best;
+    if (/[([][^)\]]*$/.test(best) && /[)\]]/.test(near[b] ?? '')) best += near[b];
+  }
+  if (best) return best.trim();
+  let a = at, b = at + own.length;
+  while (a > 0 && raw[a - 1] !== ' ' && raw[a] !== ' ') a--;
+  while (b < raw.length && raw[b] !== ' ' && raw[b - 1] !== ' ') b++;
+  return raw.slice(a, b).trim();
+}
+
 /** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
@@ -1260,14 +1287,11 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   if (text !== raw) {
     let from = 0;
     into.unrecognised = into.unrecognised.map((t, k) => {
-      const own = t.replace(/\.$/, ''), at = k < kept ? -1 : text.indexOf(own, from);
+      const own = t.replace(/\.$/, ''), after = k < kept ? -1 : text.indexOf(own, from), at = k < kept || after >= 0 ? after : text.indexOf(own);
       if (at < 0) return t;
       from = at;
-      // (with what stands in the text as printed where the text read has only spaces: "97 to 3 er" is read as "   97:3 er")
-      let a = at, b = at + own.length;
-      while (text[a - 1] === ' ') a--;
-      while (text[b] === ' ') b++;
-      return raw.slice(a, b).trim() + t.slice(own.length);
+      const printed = asPrinted(raw, at, own);
+      return printed + (printed.endsWith('.') ? '' : t.slice(own.length));
     });
   }
 }

@@ -33,8 +33,9 @@ describe('boiling points', () => {
   it('a length after one is no pressure', () => {
     for (const t of ['100 °C, 5 micron filter', '100 °C (0.5 micron membrane)']) expect(bp(t), t).toEqual(both('100'));
     expect(bp('100 °C at 50 microns')).toEqual(both('-'));
-    for (const t of ['capillary 3 mm, 100 °C', 'column 10 mm, 100 °C']) expect(bp(t), t).toEqual(both('100'));
-    for (const t of ['10 mm: 100 °C', 'bp 10 mm, 100 °C']) expect(bp(t), t).toEqual(bp('100 °C at 10 mm Hg'));
+    for (const t of ['capillary 3 mm, 100 °C', 'column 10 mm, 100 °C', 'capillary 3 mm: 100 °C']) expect(bp(t), t).toEqual(both('100'));
+    for (const t of ['10 mm: 100 °C', 'bp 10 mm, 100 °C', 'b.p. (10 mm) 100 °C', 'boiling point 10 mm, 100 °C', 'pressure 10 mm, 100 °C', 'at 10 mm, 100 °C']) expect(bp(t), t).toEqual(bp('100 °C at 10 mm Hg'));
+    for (const t of ['100 °C (capillary 3 mm)', '100 °C, capillary 3 mm']) expect(bp(t).join(), t).not.toContain('est');
   });
   it('a pressure after "under", with the word pressure, or as a range with decimals', () => {
     const plain = bp('100 °C at 10 mm Hg');
@@ -85,8 +86,8 @@ describe('densities', () => {
     expect(readDensity(['Density (gas) (water = 1): 0.98'])).toBeNull();
     // (what else stands after "liquid" says what the number is)
     for (const t of ['Density (liquid, g/L): 1.25', 'Density (solid, bulk): 0.5', 'Density (liquid, 10% aq.): 1.07']) expect(readDensity([t]), t).toBeNull();
-    for (const t of ['Density (liquid, 20 °C): 1.07 (10% aq.)', '1.07 (10% aq.)', '1.07 g/mL (10 wt% in water)', '1.07 at 20 °C (5% w/v)']) expect([densityCell(t)?.value ?? null, readDensity([t])], t).toEqual([null, null]);
-    for (const t of ['1.07 (98% w/w)', '1.07 g/mL (99%)', '1.07 (100% in water)']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([1.07, 1.07]);
+    for (const t of ['Density (liquid, 20 °C): 1.07 (10% aq.)', '1.07 (10% aq.)', '1.07 g/mL (10 wt% in water)', '1.07 at 20 °C (5% w/v)', '1.07 (aqueous solution, 10%)', '1.07 (aq., 10%)', '1.07 [10% aq.]', '1.07 (10 per cent aq)', '1.07 (in water, 10%)', '1.07 (1 M solution)', '1.07 (1.5 M)', '1.07 (saturated aqueous)', '1.07 (aq.)', '1.07 for a 10% solution', '1.07 g/mL, 10% aq.']) expect([densityCell(t)?.value ?? null, readDensity([t])], t).toEqual([null, null]);
+    for (const t of ['1.07 (98% w/w)', '1.07 g/mL (99%)', '1.07 (100% in water)', '1.07 (water = 1)', '1.07 (99% purity)', '1.07, 100% solution']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([1.07, 1.07]);
     for (const t of ['Density (liquid, at 20 °C): 0.98', 'Density (liquid, 20/4 °C): 0.98', 'Density (liquid, 293 K): 0.98']) expect(readDensity([t]), t).toBe(0.98);
   });
 });
@@ -188,6 +189,10 @@ describe('Import SI: er, dr and ee', () => {
     expect(read('White solid (45 mg, 90%). 90 to 10 ER.').ee).toBe('90:10 er');
     // (listed as it is printed, "to" and all)
     for (const t of ['97 to 3 er before recrystallization', 'er 97 to 3 before recrystallization']) expect(read(`White solid (45 mg, 90%). 99% ee, ${t}.`).left.join(' '), t).toContain(t);
+    for (const t of ['er (97 to 3) before recrystallization', '(97 to 3) er before recrystallization', 'er (HPLC) 97 to 3 before recrystallization', 'er of 97 to 3 before recrystallization', '97 to 3 er (from 90 to 10 er alcohol)'])
+      expect(read(`White solid (45 mg, 90%). 99% ee, ${t}.`).left.join(' '), t).toContain(t);
+    expect(read('Yellow oil (45 mg, 90%, 97 to 3 er (from 90 to 10 er alcohol)).').left.join(' ')).toContain('97 to 3 er (from 90 to 10 er alcohol)');
+    expect(read('88 to 12 er, er (97:3, HPLC).').left.join(' ')).toContain('88 to 12 er, er (97:3, HPLC)');
     expect(read('White solid (45 mg, 90%, 10:1 dr (starting material recovered)).').dr).toBe('10:1');
   });
   it('"97 to 3 er", "DR." at a sentence’s end and "E.R. (S/R = 3:97)" are read', () => {

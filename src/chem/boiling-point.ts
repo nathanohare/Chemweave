@@ -65,8 +65,15 @@ export function pressureAtStart(text: string): { mmHg: number; length: number } 
   const gauge = /^ ?\(?(?:g\b|gauge|gage)/i.test(text.slice(m[0].length));
   return { mmHg: hi < lo || gauge ? NaN : lo * mmHgPer(m[3]), length: m[0].length };
 }
-/** Whether the bare "mm" found in a text before a temperature is a length, "capillary 3 mm, 100 °C": a pressure has a colon or "pressure" after it, or "bp" straight before it. */
-const isLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && !/:\s?$|pressure/i.test(text.slice(m.index)) && !/\bb\.?p\.? ?:? ?$/i.test(text.slice(0, m.index));
+/** Words that a length in mm is of, before or after it: "capillary 3 mm", "3 mm tube". */
+const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|i\.? ?d|o\.? ?d|long|wide|length|width)\b/i;
+/** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
+const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 16)));
+/**
+ * The same before a temperature, where a bare "mm" is a pressure only when something says so: a colon or "pressure" after it, or
+ * "bp", "boiling point", "pressure", "at" or "under" straight before it ("bp (10 mm) 100 °C", "pressure 3 mm, 100 °C").
+ */
+const isLength = (text: string, m: RegExpExecArray): boolean => ofLength(text, m) || (/^mm$/i.test(m[3]) && !/:\s?$|pressure/i.test(text.slice(m.index)) && !/(?:\bb\.? ?p\.?|\bboil(?:s|ing(?: point)?)|\bpressure(?: of)?|\bat|@|\bunder) ?[:=,]? ?\(? ?$/i.test(text.slice(0, m.index)));
 /**
  * The pressure in mmHg written right before a temperature, at the end of the text before it: "bp10 ", "at 10 mm Hg: ". After
  * another temperature (`later`) only with a colon, as "100 °C at 10 mm Hg, 250 °C" has the first one's there. Null when none.
@@ -163,7 +170,7 @@ function readings(text: string): Reading[] {
       const ahead = pressuresAhead(before), sub = BP_SUBSCRIPT.exec(before);
       // (of two between one temperature and the next, "118 °C at 10 mm Hg, 760 mm Hg: 245 °C", the first is the earlier one's)
       const lead = first || k === 0 || ahead.length > 1 ? ahead[ahead.length - 1] : undefined;
-      const after = first ? null : pressureIn(own), p = after ?? lead;
+      const found1 = first ? null : pressureIn(own), after = found1 && !ofLength(own, found1) ? found1 : null, p = after ?? lead;
       let mmHg: number | null = null, pressure = '';
       const raised = after || (k > 0 && !/: ?$/.test(before)) ? null : raisedBefore(before);
       if (raised !== null) {

@@ -140,6 +140,8 @@ describe('An NMR report', () => {
     for (const end of [', pH 7.4 (phosphate buffer)', ', pKa 4.8 (lit.)', ', pD 7.4 (buffer)']) expect(checked(`1H NMR (400 MHz, D2O) δ 3.60 (s, 3H), 2.10 (s, 3H)${end}`), end).toEqual([3.6, 2.1]);
     expect(inSi('1H NMR (400 MHz, CDCl3) δ oH 7.45, mH 7.20, pH 7.05')).toEqual([7.45, 7.2, 7.05]);
     expect(inSi('1H NMR (400 MHz, CDCl3) δ pH 7.05, mH 7.20, oH 7.45')).toEqual([7.05, 7.2, 7.45]);
+    // (alone, with its own peak)
+    expect(inSi('1H NMR (400 MHz, CDCl3) δ pH 7.20 (t, J = 7.4 Hz, 1H), 2.10 (s, 3H)')).toEqual([7.2, 2.1]);
     // (an acidity after them is still none)
     for (const end of [', pKa 4.8', ', pD 7.4', ', pH 7.4 (phosphate buffer)', ', pH of 7.4']) expect(inSi(`1H NMR (400 MHz, D2O) δ oH 7.45, mH 7.20${end}`), end).toEqual([7.45, 7.2]);
   });

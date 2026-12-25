@@ -448,6 +448,9 @@ const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
 /** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
+/** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03". */
+const LOOSE_SOLUTION = /^(?:[^;:]{0,40}?[^;:\d.])?(?!100(?:\.0+)? ?%)\d{1,3}(?:\.\d{1,3})? ?% ?(?:w\/[wv] ?|by weight ?)?(?:aq(?:ueous)?|solutions?|solns?)\b(?! ?[:=]| \w{1,12}:)/i;
+const IN_BRACKETS = /\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
 /**
@@ -457,7 +460,7 @@ const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|interme
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (IN_SOLUTION.test(after) || PART_OF_IT.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
+  if (IN_SOLUTION.test(after) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
     if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
@@ -466,18 +469,22 @@ export function anotherSubstance(after: string, name = ''): boolean {
 }
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
-const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
+const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v|in water)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
 /** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)". */
 const OF_STRENGTH = /\d ?[MN](?![\w/])/;
-const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal|molal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/i;
+const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal(?! (?:atm|press|cond|temp))|molal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/i;
+/** Only that it is one: "(aq.)", "[solution]", "(aqueous solution)". */
+const ONLY_SOLUTION = /^[([] ?(?:aq(?:ueous)?\.?|(?:aq(?:ueous|\.)? )?(?:solution|soln\.?)) ?[)\]]$/i;
+/** Whether what stands in brackets beside a value says that it is a solution's. */
+const ofSolution = (b: string): boolean => ONLY_SOLUTION.test(b) || OF_STRENGTH.test(b) || STRENGTH_WORDS.test(b) || (SOLUTION_WORDS.test(b) && [...b.matchAll(/(\d+(?:\.\d+)?) ?(?:wt\.? ?)?(?:%|per ?cent\b)/gi)].some((p) => Number(p[1]) < 100));
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
 export function solutionDensity(before: string): boolean {
   if (solutionNamed(before)) return true;
   const label = before.slice(-160);
-  for (const m of label.matchAll(/\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g)) {
-    if (!OF_STRENGTH.test(m[0]) && !STRENGTH_WORDS.test(m[0]) && (!SOLUTION_WORDS.test(m[0]) || ![...m[0].matchAll(/(\d+(?:\.\d+)?) ?(?:wt\.? ?)?(?:%|per ?cent\b)/gi)].some((p) => Number(p[1]) < 100))) continue;
+  for (const m of label.matchAll(IN_BRACKETS)) {
+    if (!ofSolution(m[0])) continue;
     // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
     const rest = label.slice(m.index + m[0].length);
     if (!rest.includes(';') && !hasNumber(rest.replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
