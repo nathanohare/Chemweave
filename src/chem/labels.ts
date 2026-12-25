@@ -3753,6 +3753,7 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     return before && (carbon(next, k + 1) || one(next) || (!!next && 'group' in next && !next.charge && !!items[k + 2] && carbon(next.group[0]))) ? [...items.slice(0, k), n1(), { bond: 2 }, n1(), ...more(items.slice(k + 1))] : items;
   };
   // (after an N2 that can only be the carbon's, in brackets, by a double bond, written first or on a carbon with no hydrogens, a silyl, phosphoryl, sulfonyl or halogen too: PhC(N2)SiMe3; not the thioamide of N2HCSNH2)
+  // duplicate-ok: the elements a diazo carbon is written before, not the NMR readers' heteroatoms
   const hetero = (it: Item | undefined) => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && ['Si', 'Ge', 'Sn', 'B', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'].includes(it.tok.text);
   const goesOn = (it: Item | undefined) => !it || el(it, 'C') || (!isBond(it) && ('group' in it || it.tok.kind !== 'el'));
   // (written first: N2CHCO2Et, N2=CHCO2Et, N2C(CO2Me)2)
