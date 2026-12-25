@@ -319,6 +319,11 @@ export class SiProject {
     if (!this.stickyWarnings.includes(warning)) this.stickyWarnings.push(warning);
     if (!this.warnings.includes(warning)) this.warnings.push(warning);
   }
+  /** Take such a warning off again: what it told of is over (another person's changes have arrived since). */
+  dropOpenWarning(warning: string): void {
+    this.stickyWarnings = this.stickyWarnings.filter((x) => x !== warning);
+    this.warnings = this.warnings.filter((x) => x !== warning);
+  }
   /** Chemweave's additions to the flags (flag-threads.ts): replies, resolved flags, flags on section headings. */
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
