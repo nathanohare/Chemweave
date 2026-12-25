@@ -314,7 +314,7 @@ describe('Spreadsheet windows', () => {
   });
   it('a formatting rule\'s formula naming no function, name or sheet there is keeps its window open, with what was typed', async () => {
     const wb = new Workbook();
-    const view = { wb, sheet: wb.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
+    const view = { wb, sheet: wb.sheet, place: () => undefined, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
     const fmt = new SheetFormatting({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(wb.sheet)), flash: () => {} });
     const done = fmt.ruleDialog({ kind: 'formula', formula: '=A1>0', look: { bold: true } });
     await wait();
@@ -335,7 +335,7 @@ describe('Spreadsheet windows', () => {
   });
   it('a rule from a file keeps a formula this program doesn\'t know when only its look is changed', async () => {
     const wb = new Workbook();
-    const view = { wb, sheet: wb.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0) }, areas: () => [R(0, 0)], draw() {}, refresh() {} };
+    const view = { wb, sheet: wb.sheet, place: () => undefined, sel: { active: { r: 0, c: 0 }, range: R(0, 0) }, areas: () => [R(0, 0)], draw() {}, refresh() {} };
     const fmt = new SheetFormatting({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(wb.sheet)), flash: () => {} });
     const cf = { id: 7, ranges: [R(0, 0)], rule: { kind: 'formula' as const, formula: '=NOSUCH(A1)', look: { bold: true } } };
     wb.edit('Rule', () => wb.sheet.setCondFormats([cf]));

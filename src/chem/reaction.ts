@@ -15,7 +15,8 @@ import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
-import { labelLetters } from './label-ink';
+import { labelLetters, placeInk, roundInk } from './label-ink';
+import { attachStarSize } from '../render/atom-marks';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
@@ -611,18 +612,21 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  * Placeholder text takes its sizes from `styles` when given (a slide being read, whose drawing has
  * no text styles yet), else from the drawing's own.
  */
-export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
+export function plainMeasure(doc: Doc, styles?: Doc['textStyles'], /** How wide text is (Arial's widths, whatever its font, if none is given). */ wide: (t: string, s: number, font: string, style: string) => number = (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))): Measure {
   const layoutOf = (a: Atom) => {
-    const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    const spec = a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0) ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
     if (!spec) return null;
     // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
     Object.assign(spec, labelLook(a));
     const k = a.s ?? 1;
     return layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
   };
+  // (a star point of attachment's asterisk, as the renderer has it)
+  const star = (a: Atom) => attachStarSize(doc.style.labelSize * (a.s ?? 1));
   return {
-    atomInk: (a: Atom) => labelLetters({ layout: layoutOf(a), allInk: [] }, a),
+    atomInk: (a: Atom) => (a.attach === 'Star' ? [placeInk(roundInk(star(a)), a)] : labelLetters({ layout: layoutOf(a), allInk: [] }, a)),
     atomBoxes(a: Atom): Rect[] {
+      if (a.attach === 'Star') { const h = star(a) + doc.style.marginWidth * (a.s ?? 1); return [{ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h }]; }
       const lay = layoutOf(a);
       if (!lay) return [];
       const m = doc.style.marginWidth * (a.s ?? 1);
@@ -630,7 +634,7 @@ export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
     },
     captionBox(c: Caption): Rect {
       const base = c.ph ? (styles !== undefined ? styles : doc.textStyles)?.[c.ph] : undefined;
-      const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
+      const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, wide).box;
       const r = { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
       return c.rot ? boxOf(turnedCorners(r, c, c.rot)) : r;
     },
