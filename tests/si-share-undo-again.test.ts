@@ -173,15 +173,15 @@ it('a new comment over a resolved one is rejected by its own card, and the older
 });
 
 it('rejecting a comment by its own card leaves what the same save did to the older one of that field', async () => {
-  for (const what of ['answered', 'opened', 'another resolved'] as const) {
+  for (const what of ['answered', 'opened', 'another resolved', 'deleted', 'both deleted'] as const) {
     const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
-    await flag('OLD'); await b.project.resolveFlag(at, true); await flag('NEW'); const it2 = what === 'another resolved' ? await b.project.addFlagNote({ compound: C, field: 'yield' }, 'SECOND', true) : old(b); await sync(t);
+    await flag('OLD'); await b.project.resolveFlag(at, true); if (what.endsWith('deleted')) await sync(t); await flag('NEW'); if (what === 'both deleted') await b.project.replyToFlag(at, 'on new'); const it2 = what === 'another resolved' ? await b.project.addFlagNote({ compound: C, field: 'yield' }, 'SECOND', true) : old(b); await sync(t);
     const was = seenAll(a.live.session.state);
-    await b.project.replyToFlag(at, 'on new'); if (what === 'answered') { await b.project.resolveFlag(it2, false); await b.project.replyToFlag(it2, 'on older'); await b.project.resolveFlag(it2, true); } else await b.project.resolveFlag(it2, what === 'another resolved');
+    if (what === 'both deleted') await b.project.deleteFlag(at); else await b.project.replyToFlag(at, 'on new'); if (what === 'answered') { await b.project.resolveFlag(it2, false); await b.project.replyToFlag(it2, 'on older'); await b.project.resolveFlag(it2, true); } else if (what.endsWith('deleted')) await b.project.deleteFlag(it2); else await b.project.resolveFlag(it2, what === 'another resolved');
     await sync(t);
-    const text = async (): Promise<string> => `${await a.folder.readText('chemweave-flags.json')}`, card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('on new'))!, before = JSON.parse(await text()).threads[it2] as unknown;
+    const text = async (): Promise<string> => `${await a.folder.readText('chemweave-flags.json')}`, card = updates(t, was).find((c) => (what === 'both deleted' ? !JSON.stringify(c.reject).includes('threads/n:') : JSON.stringify(c.parts).includes('on new')))!, before = JSON.parse(await text()).threads[it2] as unknown;
     expect([what, await a.live.review(card.reject)]).toMatchObject([what, { isIn: true, stuck: [] }]); await sync(t);
-    expect([(await text()).includes('on new'), JSON.parse(await text()).threads[it2]]).toEqual([false, before]);
+    expect([(await text()).includes('on new'), JSON.parse(await text()).threads[it2]]).toEqual([what === 'both deleted', before]);
   }
 });
 

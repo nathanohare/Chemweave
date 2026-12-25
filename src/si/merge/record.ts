@@ -649,10 +649,15 @@ function commentThread(k: string): string | null { return threadOn(k) ?? (k.star
 /** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there, or that it moved back from there. */
 function movedFrom(s: State, e: Entry, main: string): string[] {
   const saidOn = (t: string): string[] => s.versions(`${t}@resolved`).flatMap((x) => (x.value !== null ? [saidIn(x.value, true) ?? ''] : [])), said = new Set(saidOn(main));
+  // (only what went out of the field's thread with that save, or into it: another one deleted in the same save is no part of it)
+  // bounded: what was taken back, and what that was written over, is older each time
+  const ord = s.entries.indexOf(e), valueOf = (v: Ver | undefined): string | null => { let x = v; while (x?.undo) x = x.undo.undo ?? x.undo.over[0]; return x?.value ?? null; };
+  const at = (key: string, until: number): string | null => valueOf(s.versions(key).filter((v) => v.ord < until).reduce<Ver | undefined>((m, v) => (m && m.ord > v.ord ? m : v), undefined));
+  const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
   return !said.size ? [] : e.changes.flatMap(({ key }) => {
     if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
     const v = s.version(key, e.id)!, made = v.undo ?? v, done = s.version(`${key}@resolved`, e.id);
-    if (made.over.some((x) => x.value !== null)) return made.value === null && saidOn(key).some((x) => said.has(x)) ? [key] : [];
+    if (made.over.some((x) => x.value !== null)) return made.value === null && saidOn(key).some((x) => given.includes(x)) ? [key] : [];
     const own = (done?.undo ?? done)?.value;
     return made.value !== null && own && said.has(saidIn(own, true) ?? '') ? [key] : [];
   });
