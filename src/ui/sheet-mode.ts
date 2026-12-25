@@ -3068,7 +3068,7 @@ export class SheetMode {
     }
     const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
     const drawn = picture();
-    let shown = rich ?? esc(text).replace(/\n/g, '<br>');
+    let shown = (rich ?? esc(text).replace(/\n/g, '<br>')).replace(/\r(?:<br>)?/g, '<br>');
     if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it

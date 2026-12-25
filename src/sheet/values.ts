@@ -120,7 +120,7 @@ export function readTyped(input: string): Typed {
 export function isPercent(numFmt: string | undefined): boolean {
   if (!numFmt?.includes('%')) return false;
   const parts = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';').slice(0, 2);
-  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || !/[0#?]/.test(parts[1]));
+  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || !/[0#?]|general/i.test(parts[1]));
 }
 
 /** What a number in a cell formatted as a percentage is edited as, as in Excel's formula bar: 0.95 is 95%. Null for any other cell. */

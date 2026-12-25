@@ -11,7 +11,7 @@ import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
 import { cellHoldsContent } from '../sheet/cell-holds';
-import { isPercent } from '../sheet/values';
+import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
@@ -746,7 +746,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
-  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && isPercent(axis.numFmt)) ? undefined : axis.numFmt }) };
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && axis.numFmt && positivesShown(axis.numFmt).has('percent')) ? undefined : axis.numFmt }) };
 }
 
 /**

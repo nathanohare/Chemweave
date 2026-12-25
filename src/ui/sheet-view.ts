@@ -2110,7 +2110,7 @@ export class SheetView {
     const font = this.font(style, 1), align = style?.align ?? 'right', widthOf = (t: string) => this.textWidth(t, font);
     if (style?.rotate) return turnedNumber(n, turnedLine(text), style.numFmt, style.rotate, this.turnedCell(style, align, w, h, 1), widthOf);
     const room = w - 2 * textPad(style, align);
-    if (!style?.wrap) return numberFitting(n, text.replace(/\n/g, ' '), style?.numFmt, room, widthOf);
+    if (!style?.wrap) return numberFitting(n, turnedLine(text), style?.numFmt, room, widthOf);
     return wrapWords(numberWrapping(n, text, style.numFmt, room, widthOf), room, widthOf, true).join('\n');
   }
 
@@ -2716,7 +2716,9 @@ export class SheetView {
       ctx.restore();
       return c;
     }
-    text = text.replace(/\n/g, ' ');
+    // (each character's look stays with it where Windows's two for a line break become one)
+    if (looks && text.includes('\r\n')) looks = looks.filter((_, i) => text[i] !== '\r' || text[i + 1] !== '\n');
+    text = turnedLine(text);
     const widthOf = (t: string) => (looks && t.length === looks.length ? this.richWidth(t, style, looks) : style?.chem ? this.piecesWidth(t, style) : this.textWidth(t, font));
     let tw = widthOf(text);
     // a number too wide for its column: fewer decimals (General), else ### as in Excel
