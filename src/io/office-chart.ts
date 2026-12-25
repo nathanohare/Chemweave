@@ -289,8 +289,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
   for (const dim of [...newer.numDim, ...newer.strDim]) {
     const f = bareFormula(kids(dim, 'f')[0]?.textContent).trim();
     // (labels in several levels: each its own column or row of the reference, the innermost first)
-    const block = dim.localName === 'strDim' ? exLevels(dim) : null;
-    const text = dim.localName === 'strDim';
+    const text = dim.localName === 'strDim', block = text || dim.getAttribute('type') === 'cat' ? exLevels(dim) : null;
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');

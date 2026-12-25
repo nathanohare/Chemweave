@@ -735,6 +735,9 @@ export function withPalette(c: Chart, palette: string): Chart {
 /** Can a chart of this kind be stacked (columns, bars, areas and lines)? */
 export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area' || k === 'line';
 
+/** Does a number format show a share as percent (0%, 0.0%; not a percent sign typed as text, 0"%")? */
+const isPercent = (fmt: string | undefined): boolean => !!fmt && fmt.replace(/"[^"]*"|\\./g, '').includes('%');
+
 /**
  * A chart stacked or not, and to 100% or not (100% only when stacked). Turning 100% on or off
  * changes what the value axis counts (shares or the values): its minimum, maximum and unit are
@@ -745,7 +748,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
-  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && isPercent(axis.numFmt)) ? undefined : axis.numFmt }) };
 }
 
 /**
