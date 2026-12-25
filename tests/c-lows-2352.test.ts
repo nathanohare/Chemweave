@@ -47,7 +47,7 @@ describe('Import SI', () => {
   it('takes the [M−H]− of a neutral compound whose name has an element and ends in -amide or -ate', () => {
     const ion = (name: string, formula = 'C7H5O2') => imported(`HRMS (ESI, −) m/z calcd for ${formula} 121.0295, found 121.0290.`, name).values.hrms?.adduct;
     for (const name of ['selenium-containing amide', 'iridium(III) complex of an amide', 'deuterium-labeled benzoate', 'iridium complex of an amide']) expect(ion(name), name).toBe('[M−H]−');
-    for (const name of ['tris(bipyridine)ruthenium(II) benzoate', 'iridium(III) hexafluorophosphate', 'cadmium benzoate', 'ruthenium(II) trisbipyridine dichloride', 'ruthenium(II) tris(2,2′-bipyridine) acetate', 'cadmium 4,4′-biphenyldicarboxylate', 'triethylammonium benzoate']) expect(ion(name), name).toBe('[M]−');
+    for (const name of ['tris(bipyridine)ruthenium(II) benzoate', 'iridium(III) hexafluorophosphate', 'cadmium benzoate', 'ruthenium(II) trisbipyridine dichloride', 'ruthenium(II) tris(2,2′-bipyridine) acetate', 'cadmium 4,4′-biphenyldicarboxylate', 'triethylammonium benzoate', 'ruthenium(II) tris(2,2′-bipyridine) bis((trifluoromethyl)sulfonyl)imide', 'ruthenium(II) tris(2,2′-bipyridine) bistriflimide', 'iridium(III) tris(2,2′-bipyridine) triflimide']) expect(ion(name), name).toBe('[M]−');
   });
   it('takes the [M−H]− of an "iridium complex" with the charge printed too', () => {
     const ion = (name: string) => imported('HRMS (ESI) m/z calcd for C7H5O2− 121.0295, found 121.0290.', name).values.hrms?.adduct;
@@ -68,6 +68,13 @@ describe('Import SI', () => {
     for (const [t, v] of [['mp: white solid, 105 °C (Tg), 210–212 °C.', '210–212'], ['mp: 120 °C (loses H2O), 210 °C.', '210'], ['mp: loses 2 molecules of water at 120 °C, melts at 210–212 °C.', '210–212'], ['mp: loses 1/2 H2O at 120 °C, melts at 210 °C.', '210'],
       ['mp: 2H2O lost at 100 °C, melts at 200 °C.', '200'], ['mp: loses 2H2O at 80 °C, loses 2H2O at 120 °C, loses 2H2O at 150 °C, melts at 210 °C.', '210'], ['mp: no decomposition below 150 °C (302 °F), melts at 210 °C.', '210'],
       ['mp: loses H2O between 100 and 120 °C, melts at 205–207 °C.', '205–207'], ['mp: loses 0.5 equiv of H2O at 110 °C, melts at 205–207 °C.', '205–207'], ['mp: water loss at 110 °C, melts at 205 °C.', '205'], ['mp: loses water at 110–120 °C (1 h), 205–207 °C.', '205–207']]) expect(imported(t).values.mp?.value, t).toBe(v);
+    // (how much water before "lost", a heating rate, and words of another temperature in an earlier bracket)
+    for (const [t, v, left] of [['mp: 1/2 H2O lost at 120 °C, melts at 210 °C.', '210', '1/2 H2O lost at 120 °C'], ['mp: 2 equiv H2O lost at 120 °C, melts at 210 °C.', '210', '2 equiv H2O lost at 120 °C'], ['mp: 2 molecules of water lost at 120 °C, melts at 210 °C.', '210', '2 molecules of water lost at 120 °C'],
+      ['mp: loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210–212 °C.', '210–212', 'loses 2H2O at 120 °C (DSC, 10 °C/min)'], ['mp: loses 2H2O at 120 °C (248 °F), melts at 210 °C.', '210', 'loses 2H2O at 120 °C (248 °F)'], ['mp: 120 °C (248 °F) (loses H2O), 210 °C.', '210', '120 °C (248 °F) (loses H2O)']]) {
+      const c = imported(t);
+      expect([t, c.values.mp?.value, c.unrecognised]).toEqual([t, v, [left]]);
+    }
+    for (const t of ['mp: 110 °C (−H2O), 10 °C min⁻¹.', 'mp: 110 °C (loses H2O), 10 °C min-1.', 'mp: 110 °C (loses H2O), 112 °C (lit.).', 'mp: 110 °C (loses H2O), 112 °C (ref 12).']) expect(imported(t).values.mp?.value, t).toBe('110');
     // (alone, or beside a literature value, a temperature with water lost at it stays the melting point)
     for (const [t, v] of [['mp 150 °C (−H2O).', '150'], ['mp: white solid, 210 °C, loses H2O.', '210'], ['mp 120 °C (loses H2O), lit. 118 °C.', '120'], ['mp 135–137 °C (loses H2O) (reported 134–136 °C).', '135–137'], ['mp 100–102 °C (−H2O) (ref 12, 101–103 °C).', '100–102'], ['mp 80–82 °C (−H2O) [Ref. 12: 81–82 °C].', '80–82'],
       ['mp 120–122 °C (−H2O), DSC 10 °C/min.', '120–122'], ['mp 135 °C (−H2O), bp 210 °C.', '135'], ['mp 210 °C (glass transition not observed).', '210'], ['mp 85–87 H2O/MeOH.', '85–87'], ['mp 85 water.', '85'], ['mp 100–101 °C water.', '100–101'], ['mp 120–122 °C (EtOH/H2O).', '120–122'], ['mp >300 °C.', '>300'], ['mp-85 °C.', '85'], ['mp −20 °C.', '−20'], ['m.p. 99 °C, lit. 101 °C.', '99']]) expect(imported(t).values.mp?.value, t).toBe(v);
@@ -76,7 +83,7 @@ describe('Import SI', () => {
 
 describe('Manuscript Check', () => {
   it('takes no yield from "Purity 98% by GC" after an ee', () => {
-    for (const t of ['3a, 94% ee. Purity 98% by GC', '94% ee; purity: 98%', '94% ee; purity (HPLC) 98%', '94% ee. Purity by GC: 98%', '94% ee. Purity by 1H NMR: 98%', '3a, 94% ee, conversion of >98%']) {
+    for (const t of ['3a, 94% ee. Purity 98% by GC', '94% ee; purity: 98%', '94% ee; purity (HPLC) 98%', '94% ee. Purity by GC: 98%', '94% ee. Purity by 1H NMR: 98%', '94% ee. Purity by GC-MS: 98%', '94% ee. Purity by HPLC-UV: 98%', '94% ee. Conversion by 19F NMR: 98%', '94% ee. Purity by chiral HPLC: 98%', '94% ee; purity (LC-MS, 254 nm) 98%', '3a, 94% ee, conversion of >98%']) {
       expect(parseValues(t).yield, t).toBeUndefined();
       expect(parseValues(t).other_percent, t).toHaveLength(1);
     }
@@ -87,6 +94,9 @@ describe('Manuscript Check', () => {
 describe('melting points', () => {
   it('reads what the compound decomposes at after a temperature it loses water at', () => {
     for (const t of ['Loses H2O at 120 °C; decomposes at 650 °C', 'Loses water at 120 °C and decomposes at 650 °C', 'Glass transition 105 °C. Decomposes at 650 °C', 'Lost 2H2O at 120 °C; decomposes at 650 °C', '2H2O lost at 120 °C; decomposes at 650 °C', 'Dehydrated at 120 °C; decomposes at 650 °C']) expect([readMeltingPoint([t]), tempCell(t)?.value], t).toEqual([{ c: 650, how: 'decomposes' }, 650]);
+    // (what is said beside the water does not make it melt there)
+    for (const t of ['Loses half a molecule of water at 120 °C; decomposes at 650 °C', '120 °C (loses H2O and does not melt); decomposes at 650 °C', '120 °C (loses water with no color change); decomposes at 650 °C']) expect(readMeltingPoint([t]), t).toEqual({ c: 650, how: 'decomposes' });
+    expect([readMeltingPoint(['110 °C (dehydrates), bp 240 °C']), readMeltingPoint(['210 °C (glass transition not observed)'])?.c]).toEqual([null, 210]);
     // (a later temperature that says nothing of melting is still none)
     expect(readMeltingPoint(['Loses H2O at 120 °C; density 1.2 at 20 °C'])).toBeNull();
     expect(readMeltingPoint(['Loses H2O at 100 °C; to the oxide which melts at 2000 °C with decomposition'])).toBeNull();
@@ -97,6 +107,7 @@ describe('melting points', () => {
   });
   it('in brackets after a semicolon are not a glass transition in another unit', () => {
     expect(tempCell('Tg 105 °C; (962 °C)')?.value).toBe(962);
+    expect(tempCell('Tg 105 °C; (105-106 °C)')?.value).toBe('105–106');
     for (const t of ['Tg 105 °C (221 °F)', '105 °C (Tg); (221 °F)']) expect(tempCell(t)?.value, t).toBeNull();
   });
   it('from PubChem start with one it melts at, not where it loses its water', async () => {
@@ -107,6 +118,9 @@ describe('melting points', () => {
       return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
     }) as unknown as Fetch;
     expect((await pubchemCompound(1, fetchFn)).meltingPoint).toEqual(['962 °C', '960-964 °C', '1763 °F']);
+    texts[0] = 'Loses 2H2O at 393 K';
+    record.Record.Section[0].Information = texts.map((String) => ({ Value: { StringWithMarkup: [{ String }] } }));
+    expect((await pubchemCompound(1, fetchFn)).meltingPoint?.[0]).toBe('962 °C');
     texts.splice(0, 4, 'Loses 2H2O at 120 °C', 'mp 212-214', 'Decomposes at 300 °C');
     record.Record.Section[0].Information = texts.map((String) => ({ Value: { StringWithMarkup: [{ String }] } }));
     expect((await pubchemCard({ cid: 1 }, true, fetchFn))?.fields['Melting point']).toBe('mp 212-214');
@@ -117,6 +131,8 @@ describe('a complex typed as one label', () => {
   it('has its charge after a lowered count, the digit typed plainly and the sign raised', () => {
     for (const label of ['PtCl₄2⁻', 'PtCl₄2−', 'PtCl₄²⁻']) expect(read(label), label).toEqual(['Pt', 2, 8, 16, -2]);
     expect(count('PtCl₃⁻').charge).toBe(-1);
+    // (after a plain digit the sign, raised or not, is read as typed plainly: a charge that can't be told from the count is not guessed)
+    for (const [raised, plain] of [['Fe(CO)12⁻', 'Fe(CO)12−'], ['Fe(CO)4⁻', 'Fe(CO)4−'], ['(PPh3)2Pd2⁺', '(PPh3)2Pd2+'], ['Cp₂Fe2⁺', 'Cp2Fe2+']]) expect([raised, count(raised)?.charge, count(raised)?.electrons]).toEqual([raised, count(plain)?.charge, count(plain)?.electrons]);
   });
   it('is counted with lowered digits and the metal after its ligands', () => {
     expect(read('Cp₂Fe')).toEqual(['Fe', 2, 6, 18, 0]);

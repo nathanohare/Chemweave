@@ -276,6 +276,8 @@ function plainLabel(label: string): { text: string; charge?: number } {
   const lowered = (s: string) => s.replace(/[₀-₉]/g, digits);
   // (after a lowered count, a plain digit is the charge's: PtCl₄2− and PtCl₄2⁻)
   const end = /(?<count>[₀-₉])\d?[+\-−⁺⁻]{1,8}$/.exec(t) ?? /[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻]{1,8}$|[⁰¹²³⁴⁵⁶⁷⁸⁹][+\-−]$/.exec(t);
+  // (a raised sign after plain digits is that of plain text, Fe(CO)12⁻ and (PPh3)2Pd2⁺ as Fe(CO)12− and (PPh3)2Pd2+: which digit is the charge's is told there)
+  if (/\d[⁺⁻]$/.test(t) && !end?.groups?.count) return { text: digits(t) };
   const at = end ? end.index + (end.groups?.count ? 1 : 0) : t.length, body = lowered(t.slice(0, at)), typed = digits(t.slice(at));
   if (!typed || body.includes(']')) return { text: body.replace(/\][⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻]{1,8}/g, digits) + typed };
   const size = /^\d/.test(typed) ? Number(typed[0]) : typed.length;
@@ -642,7 +644,7 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
  * charge of one ((PPh3)2Pd2+, Hg22+, Fe(CO)12−): a label not read for its ligands that ends in a digit and
  * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket, [Fe(CN)5NO]2−, is clear.
  */
-const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−⁺⁻]\s*$/.test(a.label) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);

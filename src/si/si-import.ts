@@ -772,9 +772,13 @@ export function parseYield(textIn: string): [Values, string, boolean] {
 
 export const parseMp = (text: string): Values => readMp(text).value;
 
-/** A temperature with its unit right after a remark on the one before it, ", 210–212 °C" or "; melts at 210 °C". */
-const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?C?\s?\/)/i;
+/** A temperature with its unit right after a remark on the one before it, ", 210–212 °C" or "; melts at 210 °C"; not a heating rate, ", 10 °C min⁻¹", or a literature value, ", 112 °C (lit.)". */
+const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?C?\s?(?:\/|min|\((?:lit|ref)))/i;
 
+/** What says of a temperature that it is not the compound's own melting point. */
+const NOT_ITS_MELTING = /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i;
+/** The last clause of a text: what follows its last comma or semicolon outside brackets, or its last open bracket. */
+const clauseEnd = (text: string): string => text.replace(/\([^()]*\)/g, ' ').split(/[,;(]/).pop()!;
 /** A melting point, and what stands after it that isn't its solvent ("(lit. 99–101 °C)", ", lit. 99 °C"), which no box holds. */
 function readMp(textIn: string): { value: Values; left: string } {
   // (a hyphen or en dash touching the label, "mp-85 °C" or "mp–120–122 °C", is a separator, never a sign;
@@ -795,26 +799,29 @@ function readMp(textIn: string): { value: Values; left: string } {
   // 2H2O at 120 °C, melts at 210 °C", nor is the 2 of "2H2O": what was read past stays with the text no box holds)
   const start = /^\s?(?:m\.?\s?p\.?|melting\s+point)?[\s:=.,]*/i.exec(text)![0].length;
   const pattern = rx('(?:(?P<limit>[<>]=|[<>≤≥])\\s?)?(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?');
-  let m = search(pattern, text), from = start, denied = false, lost = false;
+  let m = search(pattern, text), from = start, seen = start, denied = false, lost = false;
   for (let k = 0; m && k < 40; k++) { // bounded: 40 numbers
     const before = text.slice(Math.max(from, m.index - 200), m.index), after = text.slice(m.end, m.end + 80), unit = m[0].includes('°');
     // (the numbers of "2H2O", "2 molecules of water" and "1/2 H2O")
-    const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?H[2₂]O (?:is |was )?lost/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
+    const water = !unit && ((/los|water|dehydr/i.test(before) && /^\s?(?:\/\s?\d\s?)?(?:H[2₂]O|mol(?:es?|ecules?)?\b|equiv|water)/i.test(after)) || /^\s?(?:\/\s?\d\s?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:H[2₂]O|water) (?:(?:is|was|are|were) )?(?:lost|loss)/i.test(after) || (/H$/.test(before) && after.startsWith('O')));
     denied = !water && ((/[a-z]{4}/i.test(before) && deniedAt(before)) || (denied && WITH_DENIED.test(before)));
     lost = !water && ((/[a-z]{2}/i.test(before) && meltsNot(before, '')) || (lost && WITH_DENIED.test(before)));
     // (said after a temperature, only where the melting point comes right after it, "105 °C (Tg), 210 °C", or it is the glass transition's
     // name alone: "mp 150 °C (−H2O)" and "150 °C (loses H2O), lit. 148 °C" stay melting points)
-    const remark = /^\s?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
-    const passes = !!remark && meltsNot('', after) && (/^\s?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length)));
+    const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
+    const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length)));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
-    const other = from > start && ((!unit && !/melt|\bm\.?\s?p\b/i.test(before)) || /^\s?\/\s?min/i.test(after) || /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i.test(before));
+    // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
+    const melting = /melt|\bm\.?\s?p\b/i.test(clauseEnd(before));
+    const other = from > start && ((!unit && !melting) || /^\s?(?:\/\s?min|min|\((?:lit|ref)(?![a-z]{3}))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before));
     if (!water && !denied && !lost && !passes && !other) break;
-    const next = m.end + (passes ? remark.length : 0);
-    if (!water && !other) from = next;
+    // (with the rest of its bracket, "(248 °F)", and of a heating rate)
+    const next = m.end + (passes ? remark.length : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length);
+    if (!water) { seen = next; if (!other) from = next; }
     m = search(pattern, text, next);
   }
   if (!m) return { value: {}, left: '' };
-  const passed = from > start ? strip(text.slice(start, from), ' ,;') : '';
+  const passed = from > start ? strip(text.slice(start, seen), ' ,;') : '';
   const minus = (sign: string | null | undefined) => (sign ? '−' : '');
   const value: Values = { value: (m.group('limit') ?? '').replace('>=', '≥').replace('<=', '≤') + minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
   // (the first brackets that hold no other temperature are the solvent: "(CH2Cl2/hexane)")
@@ -1103,7 +1110,7 @@ const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:a
 /** The same with words between, after the metal's oxidation state: "ruthenium(II) tris(2,2′-bipyridine) acetate", not an "iridium(III) complex of an amide". */
 const anionLater = (name: string): boolean => {
   const after = /\((?:0|[IV]{1,4})\)([^;]{0,120})/.exec(name)?.[1] ?? '';
-  return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?,?$/i.test(w) && (!/(?:am|im)ide\)?,?$/i.test(w) || /sul[fp]honyl\)imide/i.test(w)));
+  return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?,?$/i.test(w) && (!/(?:am|im)ide\)?,?$/i.test(w) || /sul(?:f|ph)onyl\)imide|trifl[a-z]{0,8}imide|\(trifluoromethane\)sul(?:f|ph)onimide/i.test(w)));
 };
 /** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
 const namesSalt = (name: string): boolean => search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
