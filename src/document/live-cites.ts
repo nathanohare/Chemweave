@@ -130,8 +130,26 @@ function cslAuthors(item: Json, suffixes = true): string[] {
   return authors;
 }
 
+/** A title, journal and publisher as their manager has them, tags and all. */
+type Marked = Pick<Reference, 'title' | 'journal' | 'publisher'>;
+const cslMarked = (item: Json): Marked => ({
+  title: str(item.title),
+  journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
+  publisher: str(item.publisher),
+});
+
+/**
+ * A reference's texts without their tags, where its manager's (`had`) have some: a file saved when they were not taken out
+ * keeps them. Where the manager's have none, tags in a text were typed here, and are a change.
+ */
+function withoutKeptTags(r: Reference, had: Marked): Reference {
+  const bare = (k: keyof Marked) => (untagged(had[k]) === had[k] ? r[k] : untagged(r[k]));
+  return { ...r, title: bare('title'), journal: bare('journal'), publisher: bare('publisher') };
+}
+
 /** A reference from CSL-JSON itemData (the journal's abbreviation when it has one). */
 export function refFromCsl(item: Json, id = newRefId()): Reference {
+  const had = cslMarked(item);
   const authors = cslAuthors(item);
   const issued = item.issued as Json | undefined;
   const parts = Array.isArray(issued?.['date-parts']) ? (issued!['date-parts'] as unknown[][])[0] : undefined;
@@ -139,10 +157,10 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   const type = CSL_TYPES[str(item.type)] ?? 'misc';
   return cleanRef({
     id, type, authors,
-    title: untagged(str(item.title)),
-    journal: untagged(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
+    title: untagged(had.title),
+    journal: untagged(had.journal),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
-    doi: str(item.DOI), url: str(item.URL), publisher: untagged(str(item.publisher) || (type === 'thesis' ? str(item.authority) : '')),
+    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher) || (type === 'thesis' ? untagged(str(item.authority)) : ''),
     note: str(item.note),
   });
 }
@@ -180,8 +198,9 @@ export function cslFromRef(r: Reference): Json {
   const was = stored ? refFromCsl(stored, r.id) : null;
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
   // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
-  const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), publisher: untagged(r.publisher) };
-  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
+  const now = stored ? withoutKeptTags(r, cslMarked(stored)) : r;
+  // (as it was read, or so once its tags are out: one whose own words have the look of a tag or an entity is not changed by reading it twice)
+  const changed = (k: keyof Reference) => (k !== 'publisher' || !r.publisher || r.publisher !== str(stored?.publisher)) && (!was || ![now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)
@@ -199,7 +218,13 @@ export function cslFromRef(r: Reference): Json {
   if (changed('pages')) set('page', r.pages.replace(/–/g, '-'));
   if (changed('doi')) set('DOI', r.doi);
   if (changed('url')) set('URL', r.url);
-  if (changed('publisher')) set('publisher', r.publisher);
+  // (a thesis whose university is only its authority has it as the publisher here: a new one takes its place, and one deleted doesn't come back)
+  const byAuthority = was?.type === 'thesis' && !!was.publisher && !untagged(str(stored?.publisher));
+  if (changed('publisher') || (byAuthority && changed('type'))) {
+    // (one kept with its tags, where only the type is new, is the university still)
+    set('publisher', changed('publisher') ? r.publisher : was!.publisher);
+    if (byAuthority || (r.type === 'thesis' && !r.publisher)) delete out.authority;
+  }
   if (changed('note')) set('note', r.note);
   return out;
 }
@@ -250,18 +275,26 @@ const endNoteAuthors = (rec: Element): string[] => Array.from(el(rec, 'contribut
 const isGroupInEndNote = (a: string): boolean => a.includes(',,') || /^[^,]+,$/.test(a);
 const authorOfEndNote = (a: string): string => (!isGroupInEndNote(a) ? a : groupAuthor(a.includes(',,') ? a.replace(',,', ',') : a.slice(0, -1)));
 
+const endNoteMarked = (rec: Element): Marked => {
+  const titles = el(rec, 'titles');
+  return {
+    title: text(el(titles, 'title')),
+    journal: text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title')),
+    publisher: text(el(rec, 'publisher')),
+  };
+};
+
 /** A reference from an EndNote record (the XML export format's <record>). */
 export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const type = EN_TYPES[(el(rec, 'ref-type')?.getAttribute('name') ?? '').toLowerCase()] ?? 'misc';
   const authors = endNoteAuthors(rec).map(authorOfEndNote);
-  const titles = el(rec, 'titles');
-  const journal = text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title'));
+  const had = endNoteMarked(rec);
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
   return cleanRef({
     id, type, authors,
-    title: untagged(text(el(titles, 'title'))), journal: untagged(journal),
+    title: untagged(had.title), journal: untagged(had.journal),
     year: text(el(rec, 'dates', 'year')), volume: text(el(rec, 'volume')), issue: text(el(rec, 'number')), pages: text(el(rec, 'pages')),
-    doi: text(el(rec, 'electronic-resource-num')), url, publisher: untagged(text(el(rec, 'publisher'))), note: '',
+    doi: text(el(rec, 'electronic-resource-num')), url, publisher: untagged(had.publisher), note: '',
   });
 }
 
@@ -334,8 +367,8 @@ export function endNoteRecord(r: Reference): string {
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
     // (one without its braces is a person's now: taken off here)
-    const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), publisher: untagged(r.publisher), authors: r.authors.map(authorOfEndNote) };
-    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
+    const now = { ...withoutKeptTags(r, endNoteMarked(rec)), authors: r.authors.map(authorOfEndNote) };
+    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || [now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
     if (same) return link.record;
   }
   const num = link?.id ?? '';
