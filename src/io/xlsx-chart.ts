@@ -316,8 +316,10 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
         if (lines) groups.push(`<c:lineChart>${v('grouping', 'standard')}${v('varyColors', false)}${lines}${v('marker', true)}${ids}</c:lineChart>`);
       }
       const second = c.series.some((s, i) => onSecondAxis(s, i));
-      plot = groups.join('') + axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') +
-        (second ? axisXml('cat', 103, 104, 'b', {}, true, false) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
+      // (with everything on the second axis there is no first one, and the categories shown are the second's)
+      const first = !second || c.series.some((s, i) => !onSecondAxis(s, i));
+      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') : '') +
+        (second ? (first ? axisXml('cat', 103, 104, 'b', {}, true, false) : axisXml('cat', 103, 104, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel)) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
       break;
     }
     case 'pie':
@@ -586,7 +588,9 @@ function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size
     const title = titleMarkup(runs);
     return title.trim() ? { title, ...(more ? { runs } : {}), ...(size ? { size } : {}) } : {};
   }
-  const plain = kid(t, 'tx', 'txData', 'v')?.textContent;
+  // (one linked to a cell: the words it had, kept in the file; those of several cells with a space between, as Excel shows them)
+  const linked = kid(t, 'tx', 'strRef', 'strCache');
+  const plain = kid(t, 'tx', 'txData', 'v')?.textContent ?? (linked ? kids(linked, 'pt').map((p) => kid(p, 'v')?.textContent ?? '').join(' ').trim() : undefined);
   return plain ? { title: plain.replace(/([\\_^])/g, '\\$1'), ...(size ? { size } : {}) } : {};
 }
 

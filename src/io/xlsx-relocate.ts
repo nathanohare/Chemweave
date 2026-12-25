@@ -1002,10 +1002,12 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   const of = wideReader(names);
   /** What each formula reads by whole columns and names, as saved and as it is now. */
   const wide = new Map<PutBack, { was: Block; is: Block }[]>();
-  for (const { s, ms, put } of sheets) for (const f of put) {
+  // (a sheet Excel gave another name goes by its name now throughout, as the formulas put back do)
+  const nameNow = new Map(sheets.map(({ s, ms }) => [ms.name.toLowerCase(), s.name.toLowerCase()]));
+  for (const { s, put } of sheets) for (const f of put) {
     const is = of(f.formula, s.name, f.r, f.c);
     if (!is.length) continue;
-    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on, r1, c1, r2, c2 })) : of(f.x.formula!, ms.name, f.x.r, f.x.c);
+    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 })) : of(f.x.formula!, s.name, f.x.r, f.x.c);
     if (saved.length === is.length) wide.set(f, is.map((b, i) => ({ was: saved[i], is: b })));
   }
   if (!gone.size && !wide.size) return 0;
@@ -1063,8 +1065,8 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
         if (row !== null && col !== null && spillHash(v ?? null) !== h) places.set(keyOf(r, c), empty(v) ? 'empty' : 'other');
       }
       for (const l of cols.values()) l.sort((a, b) => a.r - b.r);
-      heldBy.set(ms.name.toLowerCase(), cols);
-      moved.set(ms.name.toLowerCase(), places);
+      heldBy.set(on, cols);
+      moved.set(on, places);
       nowBy.set(on, cellsByCol(raw.keys(), (k) => raw.get(k) ?? null, [...blocks.values()].filter((b) => b.on === on)));
     }
     nowN = countOf(new Set(heldN.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
@@ -1364,7 +1366,8 @@ export function restoreSheet(
       const own = m.rowListed ? m.rowListed(x.r) : m.row(x.r);
       const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
       // (its blocks' relative ends as the cells around it say how it got there, once its own row is known and it isn't there)
-      const went = own !== undefined && own !== null && !placed ? wentOf(x, own, p) : undefined;
+      // (its own row taken out, while its value is in another: cut and pasted there or sorted there first, which can't be told)
+      const went = own === null ? 'unknown' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });

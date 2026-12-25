@@ -81,7 +81,7 @@ import type { CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
-import { keepFileValues, noteFileSpill, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
+import { keepFileValues, noteDynamic, noteFileSpill, wasDynamic, fileValues, keptBlockCells, blockFinder, type FileValue } from './xlsx-cached';
 import { readRichValues, writeRichParts, richMetadataXml, keepPointers, pointerOf, richValueKinds, pruneRichValues } from './xlsx-rich';
 import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEATURE_REL } from './xlsx-left-out';
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
@@ -203,7 +203,8 @@ export const MONEY_FORMATS: Record<number, string> = {
 
 // FIELDVALUE too: Excel has it, but for its own data types, and would find no compound here
 // (and the chemistry functions that need no structure: SIGMA)
-const CHEM_FUNCTION = new RegExp(`\\b(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'i');
+// (the whole of a function's name: ADDIN.MW is an add-in's own)
+const CHEM_FUNCTION = new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{Nd}_.])(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'iu');
 // Functions newer than Excel 2007 are written in the file with a prefix (_xlfn.), which Excel
 // needs to know them; reading a file takes the prefix off, so saving puts it back.
 const XLFN = new Set(['AGGREGATE', 'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM.INV', 'CEILING.MATH', 'CHISQ.DIST', 'CHISQ.DIST.RT',
@@ -1250,7 +1251,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // calls to defined names (LAMBDA ones) are dynamic array formulas in Excel
   const lambdaNames = new Set(book.names.map((n) => n.name.toUpperCase()));
   /** Whether a cell's formula goes to Excel as a dynamic array formula. */
-  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames);
+  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames) || wasDynamic(book, input);
   const nameCase = book.nameCase();
   const persons = new Persons(book.excel?.persons);
   // (threaded comments' ids, each used once in the workbook)
@@ -2439,6 +2440,8 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
     const want: string[] = [];
     for (const p of chemPieces(text)) for (let i = 0; i < p.text.length; i++) want.push(p.pos);
     if (want.length !== placed.length || want.some((w, i) => w !== placed[i])) chem = false;
+    // (that formatting lowers and raises them then: no looks of the cell's own, which would stay when it is turned off)
+    else for (const x of runs) if (x.look) x.look.pos = undefined;
   }
   return { text, chem, ...(runs.some((x) => x.look) ? { runs } : {}) };
 }
@@ -2734,7 +2737,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
         return shown.includes(',') ? v : shown;
       };
-      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
+      const text = t === 's' ? (v.trim() === '' ? '' : shared[Number(v)]?.text ?? '') : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -3218,7 +3221,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // a cell's format is all of it, a plain one too (no s is style 0), where its column's or the Normal style would otherwise show
           const style = xfs[Number(c.getAttribute('s') ?? 0)] ?? (s.colStyles.has(col) || s.rowStyles.has(r) || book.normalStyle ? {} : undefined);
           const t = c.getAttribute('t') ?? 'n';
-          const v = kid(c, 'v')?.textContent ?? null;
+          // (a value with nothing in it is none, but for text: not 0, nor the first of the shared texts)
+          const v0 = kid(c, 'v')?.textContent ?? null, v = v0 !== null && t !== 'str' && v0.trim() === '' ? null : v0;
           const f = kid(c, 'f');
           let input: string | undefined;
           let chem = false;
@@ -3241,7 +3245,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             fileRuns = item.runs;
           } else if (t === 'str') value = excelUnescape(v ?? '');
           else if (t === 'e') value = v ?? '';
-          else if (t === 'b') value = isOn(v);
+          else if (t === 'b') value = v === null ? null : isOn(v);
           else if (t === 'd' && v) value = isoSerial(v);
           else if (v !== null && v !== '') value = Number(v);
           raw.set(keyOf(r, col), value);
@@ -3297,6 +3301,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
                 if (c.hasAttribute('cm') && R.r1 === r && R.c1 === col) spillsOver = R;
               }
               // an array formula not marked as dynamic (cm, Excel 365's cell metadata) is a legacy one: it fills its block and no more
+              noteDynamic(book, input, isArray && c.hasAttribute('cm'));
               if (isArray && !c.hasAttribute('cm')) legacyArray = R && R.r1 === r && R.c1 === col ? { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 } : { rows: 1, cols: 1 };
               if (v !== null && value !== null) {
                 let list = formulaValues.get(s);
@@ -3488,7 +3493,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = { ...mine, range: afRange };
           else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       } else if (savedStructures.size) {
@@ -3591,7 +3596,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(tf, { range: x.range, conditions: x.conditions }, x.marked, !ms.filterMarked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         // (Excel's, with our substructure tests on the columns Excel still has them on)
-        if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
+        // (over the rows Excel's has now: some may have been added at its end, or taken off)
+        if (pick) filters.push({ s, f: ours && tf ? { ...tf, range: ours.range } : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
       if (tables.length) {
         s.setTables(tables);
@@ -4675,8 +4681,9 @@ function readFilterColumn(fc: Element): Condition | null {
     const one = (el: Element): { op: CompareOp; value: number | string; contains?: string } => {
       const op = OP_BACK[el.getAttribute('operator') ?? 'equal'] ?? '=';
       const raw = el.getAttribute('val') ?? '';
-      const m = /^\*(.*)\*$/.exec(raw);
-      const plain = m && op === '=' ? unescapeWildcards(m[1]) : null;
+      // (not one whose last * is escaped, *foo~*: text that ends with foo*)
+      const m = /^\*([\s\S]*)\*$/.exec(raw), marks = m ? /~*$/.exec(m[1])![0].length : 0;
+      const plain = m && op === '=' && marks % 2 === 0 ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
       // (only spaces are not the number 0)
       if (op === '<>' && raw === NOT_BLANK) return { op, value: '' };

@@ -44,6 +44,24 @@ const errorsRead = new WeakSet<Cell>();
  */
 const fileSpills = new WeakMap<Cell, { rows: number; cols: number }>();
 
+/**
+ * The formulas of the file read, by whether every cell with that formula was a dynamic array formula there (cm, the
+ * cell's metadata): what says so for one this program can't read (a table's reference, GROUPBY) or can't tell (a name).
+ */
+const dynamicRead = new WeakMap<Workbook, Map<string, boolean>>();
+
+/** Notes whether a formula read from a file was a dynamic array formula there. */
+export function noteDynamic(book: Workbook, input: string, dynamic: boolean): void {
+  let all = dynamicRead.get(book);
+  if (!all) dynamicRead.set(book, (all = new Map()));
+  if (dynamic || all.has(input)) all.set(input, dynamic && all.get(input) !== false);
+}
+
+/** Was this formula, as it is, a dynamic array formula in the file the workbook was read from? */
+export function wasDynamic(book: Workbook, input: string): boolean {
+  return dynamicRead.get(book)?.get(input) === true;
+}
+
 /** Notes the block a dynamic array formula's cell fills in the file read. */
 export function noteFileSpill(cell: Cell | undefined, R: Range): void {
   if (cell) fileSpills.set(cell, { rows: R.r2 - R.r1 + 1, cols: R.c2 - R.c1 + 1 });
