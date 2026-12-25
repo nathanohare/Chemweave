@@ -228,7 +228,7 @@ export class SiManuscriptPage {
   /** What is said of files of other kinds ('' when there are none). */
   private leftOutOf(files: { name: string }[]): string {
     const not = files.filter((f) => !MS_EXTS.includes(extOf(f.name).slice(1)));
-    return not.length ? `${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is' : 'are'} not a PDF, Word or ChemDraw file.` : '';
+    return not.length ? `${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is not a PDF, Word or ChemDraw file' : 'are not PDF, Word or ChemDraw files'}.` : '';
   }
 
   /** `note`: what is to be said with it, of the files that could not be added. */

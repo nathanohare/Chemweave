@@ -65,7 +65,9 @@ export class SiXrayPage {
   private drawn: { spec: CrystalSpec; w: number; h: number } | null = null;
 
   constructor(private host: SiXrayHost) {
-    this.el.addEventListener('pointerdown', () => {
+    this.el.addEventListener('pointerdown', (e) => {
+      // (a right-click's menu can take the release of its button)
+      if (e.button) return;
       this.pressed = true;
       const up = (): void => { this.pressed = false; removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
       addEventListener('pointerup', up);
@@ -343,6 +345,8 @@ export class SiXrayPage {
     const check = (): void => {
       // (a click on Automatic caption leaves the box first: what it does comes before this)
       if (this.pressed) { const later = (): void => { removeEventListener('pointerup', later); removeEventListener('pointercancel', later); setTimeout(check, 0); }; addEventListener('pointerup', later); addEventListener('pointercancel', later); return; }
+      // (nor while the change is still being saved: it may be refused, and the box keeps its typing then)
+      if (this.waiting.some((c) => Object.hasOwn(c, key))) return;
       if (box.el.isConnected && !box.text.trim() && !str(this.data[key]).trim() && !box.el.contains(document.activeElement)) show();
     };
     box.el.addEventListener('focusout', () => setTimeout(check, 0));

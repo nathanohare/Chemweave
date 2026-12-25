@@ -901,7 +901,7 @@ const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
 const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
 
 /** What in a selection is no plain text: a mention, a citation, a structure, a figure's or table's tag. */
-const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, div:not([data-figure], .si-object-line))';
+const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, div:not(.si-object, .si-object-line, [data-figure], [data-table], [data-image]))';
 /**
  * The paragraphs of text taken from a box, the last first (so that changing one leaves the places of those
  * still to come): its lines, and what stands beside them in none (a box's first line can).
@@ -928,6 +928,58 @@ function textIn(at: Range | HTMLElement): Text[] {
 function lineAt(n: Node, top?: HTMLElement): Node | null {
   for (let x: Node | null = n; x && x !== top && !(x instanceof HTMLElement && x.classList.contains('si-rich')); x = x.parentNode) if (x.nodeName === 'DIV') return x;
   return null;
+}
+
+/**
+ * The first character of the paragraphs in `r`, with the spaces after it, left where it is: taken out of the changed
+ * copy of them, and out of `r`. A paragraph that is no more than that is left out whole, and the next one's is then
+ * the first. False when that character is itself lowered or raised by the change.
+ */
+function leaveFirst(r: Range, copy: HTMLElement): boolean {
+  const was = textIn(r).map((n) => ({ n, from: n === r.startContainer ? r.startOffset : 0 }));
+  let gone = 0;
+  // (where the text not taken out begins, in the box)
+  const place = (): [Text, number] | null => {
+    let k = gone;
+    for (const { n, from } of was) { if (k < n.length - from) return [n, from + k]; k -= n.length - from; }
+    return null;
+  };
+  for (;;) { // bounded: each turn takes a paragraph out of the copy, or ends
+    const words = textIn(copy), at = place();
+    if (!words.length || !at) return true;
+    const line = lineAt(words[0], copy), other = words.findIndex((n) => lineAt(n, copy) !== line);
+    // (the last one alone: put back in its own paragraph, nothing need stay)
+    if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
+    if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
+    let size = [...words[0].data][0].length, end: [Text, number] = at;
+    for (const n of words.slice(0, other)) {
+      while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
+      const from = place();
+      if (from) end = [from[0], from[1] + size];
+      gone += size;
+      n.deleteData(0, size);
+      if (n.length) break;
+      // (what is then empty goes, or the browser would put a blank paragraph in for it)
+      let x: Node = n;
+      while (x.parentNode && x.parentNode !== copy && x.parentNode !== line && x.parentNode.childNodes.length === 1) x = x.parentNode; // bounded: up to the paragraph
+      const next = x.nextSibling;
+      x.parentNode?.removeChild(x);
+      size = 0;
+      if (next?.nodeName === 'BR') break;
+    }
+    const left = textIn(copy)[0], to = place();
+    if (!left || !to) return true;
+    if (lineAt(left, copy) === line) {
+      // (a line break right after it is put back with the rest)
+      const begins = (line ?? copy).firstChild?.nodeName === 'BR' ? end : to;
+      r.setStart(begins[0], begins[1]);
+      return true;
+    }
+    let top: Node = left;
+    while (top.parentNode && top.parentNode !== copy) top = top.parentNode; // bounded: up to the copy
+    while (top.previousSibling) top.previousSibling.remove(); // bounded: each turn takes one away
+    r.setStart(to[0], to[1]);
+  }
 }
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
@@ -2286,7 +2338,7 @@ export class SiMode {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
     const r = sel.getRangeAt(0);
-    if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions and citations as they are.`); return null; }
+    if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions, citations and the tags of figures and tables as they are.`); return null; }
     // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
     // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
     const worded = textIn(r).filter((n) => n.data.slice(n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.length).trim());
@@ -2307,25 +2359,20 @@ export class SiMode {
    * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
    */
   private putBack(r: Range, copy: HTMLElement): boolean {
-    const sel = getSelection()!;
-    if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text) {
-      const first = textIn(copy)[0], n = r.startContainer;
-      if (first.parentElement?.closest('sub, sup') && !n.parentElement?.closest('sub, sup')) return false;
-      // (with the spaces after it, which the browser drops from the start of what is put in)
-      const rest = first.data, letter = [...rest][0].length;
-      let size = letter;
-      while (size < rest.length && !rest[size].trim()) size++; // bounded: size grows to the end of the text
-      first.deleteData(0, size);
-      r.setStart(n, r.startOffset + size);
-    }
+    const sel = getSelection()!, round: string[] = [];
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) round.push(n.nodeName.toLowerCase());
+    if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text && !leaveFirst(r, copy)) return false;
     sel.removeAllRanges();
     sel.addRange(r);
+    // (a space that ends a paragraph is kept as the browser keeps one typed there)
+    for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
     // (in the bold, italic and underline round it, which the browser leaves out)
-    let html = copy.innerHTML;
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
+    const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
     const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
     const put = (): boolean => document.execCommand('insertHTML', false, html);
     if (box) changeSelected(box, put); else put();
+    // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
+    box?.querySelectorAll<HTMLElement>('span[style]').forEach((x) => { x.style.fontSize = ''; });
     return true;
   }
   private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
@@ -2352,9 +2399,12 @@ export class SiMode {
     // (the paragraphs in one text, with a line break between them that is in no node)
     const at: ([Text, number] | null)[] = [];
     let text = '', line: Node | null = null;
+    const breaks = [...copy.querySelectorAll('br')];
     for (const n of textIn(copy)) {
       const mine = lineAt(n, copy);
-      if (text && mine !== line) { at.push(null); text += '\n'; }
+      let broken = false;
+      while (breaks.length && breaks[0].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) { breaks.shift(); broken = true; } // bounded: each turn takes one off
+      if (text && (broken || mine !== line)) { at.push(null); text += '\n'; }
       line = mine;
       for (let i = 0; i < n.data.length; i++) at.push([n, i]);
       text += n.data;

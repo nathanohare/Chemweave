@@ -103,6 +103,17 @@ describe('Formula Style and Raise Charge Digits', () => {
     inside(mode).formulaStyle();
     expect(ran).toEqual([['insertHTML', 'A H<sub>2</sub>O']]);
   });
+  it('leave no blank paragraph and keep the spaces where a first letter is formatted by itself', async () => {
+    // (no source needed: a formula's numbers are lowered)
+    const put = async (html: string): Promise<string> => { ran = []; inside(await lines(html)).formulaStyle(); return ran[0]?.[1]; };
+    expect(await put('<div><b>C</b>H2 and</div><div>CH2 x</div>')).toBe('<div>H<sub>2</sub> and</div><div>CH<sub>2</sub> x</div>');
+    // (the space after it stays in place with it)
+    expect(await put('<div><b>C</b> H2O and </div><div>CH2 x</div>')).toBe('<div>H<sub>2</sub>O and&nbsp;</div><div>CH<sub>2</sub> x</div>');
+    expect(getSelection()!.toString().startsWith('H2O and')).toBe(true);
+    // (a paragraph of one letter stays whole)
+    expect(await put('<div>C</div><div>H2O b</div><div>CH4</div>')).toBe('<div><sub>2</sub>O b</div><div>CH<sub>4</sub></div>');
+    expect(await put('<div>C</div><div>H2O b</div>')).toBe('H<sub>2</sub>O b');
+  });
 });
 
 describe('the SI page', () => {
@@ -265,6 +276,23 @@ describe('the X-ray page', () => {
       await vi.waitFor(() => expect(tickOf(), name).toBe(true));
       expect(b.el.isConnected, name).toBe(false);
     }
+  });
+
+  it('keeps the box of a caption that is emptied until that is saved', async () => {
+    const { page, s } = await xray({ caption: 'Mine' });
+    const b = page.boxes[0], host = inside(inside(page).host as unknown);
+    let refuse = (): void => {};
+    host.change = () => new Promise((_done, no) => { refuse = () => no(new Error('disk full')); });
+    b.el.textContent = '';
+    b.el.dispatchEvent(new Event('input', { bubbles: true }));
+    b.commit();
+    b.el.dispatchEvent(new Event('focusout', { bubbles: true }));
+    await tick(30);
+    expect(b.el.isConnected).toBe(true);
+    refuse();
+    await tick(30);
+    expect(b.el.isConnected).toBe(true);
+    expect(s.data.caption).toBe('Mine');
   });
 
   it('leaves Automatic caption to a click on it that takes the person out of an emptied caption', async () => {

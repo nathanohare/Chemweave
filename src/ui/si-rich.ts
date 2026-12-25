@@ -492,7 +492,9 @@ export class SiRichBox {
       const sel = getSelection();
       if (e.detail < 3 || !sel?.rangeCount || sel.isCollapsed) return;
       const r = sel.getRangeAt(0), n = r.endContainer;
-      const tag = (n instanceof Element ? n : n.parentElement)?.closest('.si-object-line');
+      let tag = (n instanceof Element ? n : n.parentElement)?.closest('.si-object-line');
+      // (or at the start of the line after the tag, which can't be typed in: ends there in Chrome)
+      if (!tag) { let at: Element | null = n instanceof Element ? n : n.parentElement; while (at && at.parentElement !== this.el) at = at.parentElement; if (at?.previousElementSibling?.matches('.si-object-line')) tag = at.previousElementSibling; } // bounded: up to the box
       const line = tag?.previousSibling;
       if (!tag || !line || r.endOffset || !this.el.contains(tag)) return;
       // (the first line of a box can stand in no paragraph of its own)
