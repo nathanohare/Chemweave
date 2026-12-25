@@ -1123,8 +1123,8 @@ const OTHER_METAL = /(?:^|[\s)\]-])(?:chromium|manganese|iron|cobalt|nickel|copp
 const NO_METAL_SALT = /\bcomplex(?:es)? of\b|\b(?:compound|optimi[sz]ation|standard|nano[a-z]{1,12}|free|mediated|cataly[a-z]{1,6}|promoted|surface)\b|yl(?:ic)? (?:zinc|copper|gold|silver|platinum|nickel|iron|cobalt)|(?:yl(?:ic)?|yne) \S{1,40}(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** The same with words between, after the metal's oxidation state: "ruthenium(II) tris(2,2′-bipyridine) acetate", not an "iridium(III) complex of an amide"; with none, or after "complex with", a common counterion at the end: "ruthenium tris(bipyridine) chloride". */
 const anionLater = (name: string): boolean => {
-  // (the "allyl chloride" of "palladium(II) complex of allyl chloride" is a ligand)
-  if (!/\bcomplex(?:es)? of\b/i.test(name) && ENDS_COUNTERION.test(name.trim()) && [...name.matchAll(ELEMENT_IUM)].some((m) => !NO_CATION.test(m[0]) && /[\s(]/.test(name[m.index + m[0].length] ?? ''))) return true;
+  // (the "allyl chloride" of "palladium(II) complex of allyl chloride" is a ligand, and an "aryl fluoride" made with palladium has none of it)
+  if (!NO_METAL_SALT.test(name) && ENDS_COUNTERION.test(name.trim()) && [...name.matchAll(ELEMENT_IUM)].some((m) => !NO_CATION.test(m[0]) && /[\s(]/.test(name[m.index + m[0].length] ?? ''))) return true;
   const after = /\((?:0|[IV]{1,4})\)([^;]{0,120})/.exec(name)?.[1] ?? '';
   return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?[.,]?$/i.test(w) && (!/(?:am|im)ide\)?[.,]?$/i.test(w) || /sul(?:f|ph)onyl\)imide|trifl[a-z]{0,8}imide|\(trifluoromethane\)sul(?:f|ph)onimide/i.test(w)));
 };
