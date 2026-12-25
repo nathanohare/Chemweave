@@ -60,9 +60,6 @@ export const ionLabel = (text: string): boolean => {
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
 export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
 
-/** The repeat groups without the brackets that only mark a state (isStateLabel). */
-export const withoutStates = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !isStateLabel(g.text));
-
 /** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
 export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
 

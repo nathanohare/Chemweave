@@ -14,6 +14,7 @@ import { pdfSpectra } from '../src/si/si-import-spectra';
 import type { PdfPages } from '../src/si/si-import-pdf';
 import type { Span } from '../src/si/ms-parse';
 import { saltMolfile } from '../src/library/structures';
+import { structures } from '../src/cli/ops';
 import { drawnOutMolfile } from '../src/chem/molfile';
 import { drawingMolfileToKeep, writeSdfFile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
@@ -172,6 +173,23 @@ describe('a bracket that only marks a transition state', () => {
       expect(writeSdfFile(doc).text, mark).not.toContain('SRU');
     }
   });
+
+  it('is no repeat unit in the Analysis panel or the command line either, with a charge beside it', async () => {
+    // butane, CH3CH2CH2CH3, with its middle two carbons in brackets marked as a radical cation: 4 carbons
+    // and 10 hydrogens, not an ethylene unit repeated (no source needed: the atoms are the ones drawn)
+    for (const mark of ['\u2022+', '\u20212\u2212', '\u2021+']) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const at = [0, 14, 28, 42].map((x) => doc.addAtom(100 + x, 100).id);
+        for (let i = 1; i < 4; i++) doc.addBond(at[i - 1], at[i], 1);
+        const [l, r] = bracketsAround({ x1: 108, y1: 90, x2: 134, y2: 110 }, 'square');
+        doc.addShape(l); doc.addShape({ ...r, repeat: mark });
+      });
+      const [one] = await structures(doc);
+      expect(one.formula, mark).toBe('C4H10');
+      expect(one.error, mark).toBeUndefined();
+    }
+  }, 30000);
 
   it('strips the same stereo after an ID in a PDF as elsewhere', () => {
     // (si-import-pdf.ts writes it out as a regular expression of its own: the two must say the same)
