@@ -179,14 +179,18 @@ describe('other labels read as what they name', () => {
     // (the iodide, and an iodide in brackets beside other ligands)
     for (const text of ['CuI', 'PdI2', 'Pd(I)(Ph)', 'Pd(I)2', 'Pd(I)Ph']) expect(warned(label(text)), text).toBe('');
     // (with a count of the metal, on ligands written before it, with neutral ligands only, or on an alkali metal)
-    for (const text of ['Cu(I)2O', 'Ag(I)2O', 'Cu(I)2S', 'Hg(I)2Cl2', 'Tl(I)2O', 'Fe(I)2O3', 'LPd(I)', 'L2Pd(I)Cl', '(PPh3)2Pd(I)Cl', '(Ph3P)2Pd(I)', 'Ni(I)(MeCN)4', 'Ni(I)(PPh3)3', 'Mn(I)(CO)5Br', 'Pd(I)(OAc)', 'Na(I)', 'K(I)']) expect(warned(label(text)), text).not.toBe('');
-    for (const text of ['Pd(I)2(PPh3)2', 'Cu(I)2-', 'Pd(I)(Ph)(PPh3)2', '(PPh3)2Pd(I)Ph', 'Pd(I)(PPh3)2Ph', '(PPh3)2PdI', 'IPd(PPh3)2', 'Fe(I)(Cp)(CO)2', 'Pt(I)Me3']) expect(warned(label(text)), text).toBe('');
+    for (const text of ['Cu(I)2O', 'Ag(I)2O', 'Cu(I)2S', 'Hg(I)2Cl2', 'Tl(I)2O', 'Fe(I)2O3', 'LPd(I)', 'L2Pd(I)Cl', '(PPh3)2Pd(I)Cl', '(Ph3P)2Pd(I)', 'Ni(I)(MeCN)4', 'Ni(I)(PPh3)3', 'Mn(I)(CO)5Br', 'Pd(I)(OAc)', 'Na(I)', 'K(I)',
+      'Cu(I)2(SO4)', 'Cu(I)2(OAc)2', 'Ag(I)2(NO3)2', 'Hg(I)2I2', 'Ni(I)(CH3CN)4', '(PhCN)2Pd(I)Cl', 'Pd(I)(PhCN)2', 'Ni(I)(P(Ph)3)3', 'Ni(I)(H2O)6']) expect(warned(label(text)), text).not.toBe('');
+    for (const text of ['Pd(I)2(PPh3)2', 'Cu(I)2-', 'Pd(I)(Ph)(PPh3)2', '(PPh3)2Pd(I)Ph', 'Pd(I)(PPh3)2Ph', '(PPh3)2PdI', 'IPd(PPh3)2', 'Fe(I)(Cp)(CO)2', 'Pt(I)Me3', 'Pt(I)2(NH3)2', 'PhPd(I)(PPh3)2', 'Ti(I)4', 'Pd(I)(C6H4OMe)(PPh3)2']) expect(warned(label(text)), text).toBe('');
     // (an aryl halide's palladium, on the ring's bond)
     expect(warned(label('Pd(I)(PPh3)2', 6))).toBe('');
   });
 });
 
 describe('an aldehyde written OHC', () => {
+  it('with two bonds to make is flagged, not a chain through its oxygen', () => {
+    for (const text of ['OHCCH', 'OHCC(Me)']) for (const z of [0, 6, 46]) expect(warned(label(text, z)), `${text} on ${z}`).not.toBe('');
+  });
   it('with a bond still to make is joined by its last atom', () => {
     // no source needed: the text's own atoms, the bond on the one written last
     for (const [text, group] of [['OHCCH2', 'CC=O'], ['OHCCH2CH2', 'CCC=O'], ['OHCCMe2', 'C(C)(C)C=O'], ['OHCCH2O', 'OCC=O'], ['OHCNH', 'NC=O']]) {

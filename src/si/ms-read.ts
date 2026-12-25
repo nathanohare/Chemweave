@@ -486,16 +486,40 @@ function tableNoteCells(tbl: Element): string[][] {
 /** The fields of a table that are a reaction's results. */
 const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
 
+/** A group over a table's columns whose results are not the product's own. */
+const EARLIER = /\b(?:crude|before|initial)\b/i;
+/** A cell that gives a result, or says there is none: "80%", "trace", "n.d.", "–". */
+const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?[dradi]\.?$|none?\b|not |complex mix|decomp|mess)|^\W*$/i;
+/** The row under a header that names the groups of its columns ("Isolated" and "NMR" under two Yields), with nothing for an entry or product; null when it is a row of results. */
+function groupsUnder(header: string[], row: string[] | undefined): string[] | null {
+  if (!row) return null;
+  // (a cell merged down repeats its title)
+  const own = header.map((t, k) => (row[k]?.trim() === t.trim() ? '' : row[k]?.trim() ?? ''));
+  const named = own.flatMap((c, k) => (c ? [k] : []));
+  const twice = (k: number): boolean => RESULTS.includes(P.headerField(header[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1;
+  // (another column can have a note of its own there: "(HPLC)" under ee)
+  const names = named.filter(twice);
+  return row.length <= header.length && new Set(names.map((k) => own[k])).size > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k])) ? own : null;
+}
+
+/** A header with the title of a cell across several columns over each of them, where the row under it names them: Yield over "Isolated" and "NMR". */
+function spannedTitles(header: string[], under: string[] | undefined): string[] {
+  const out = [...header];
+  for (let k = 1; k < out.length; k++) if (!out[k].trim() && under?.[k]?.trim() && RESULTS.includes(P.headerField(out[k - 1]))) out[k] = out[k - 1];
+  return groupsUnder(out, under) ? out : header;
+}
+
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
-    const header = rows[h];
+    const header = spannedTitles(rows[h], rows[h + 1]);
     const fields = header.map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
     // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
     const grouped = new Set<number>();
-    for (const aboveIn of rows.slice(0, h)) {
+    const under = groupsUnder(header, rows[h + 1]);
+    for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
       if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
       // (a row shorter than the columns has nothing over the last ones)
       const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
@@ -507,12 +531,14 @@ export function wordTable(rows: string[][]): P.Table | null {
       for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
       for (let k = 0; k < Math.min(above.length, titles.length); k++) {
         const extra = above[k].trim();
-        if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
+        // ("NMR yield" under Yield says all of it)
+        if (extra && aboveIn === under && RESULTS.includes(P.headerField(extra))) titles[k] = extra;
+        else if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
       }
     }
     const outRows: P.TableRow[] = [];
     // (each half of a table set in two halves side by side has rows of its own)
-    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + 1)) {
+    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + (under ? 2 : 1))) {
       if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
       for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
@@ -520,11 +546,17 @@ export function wordTable(rows: string[][]): P.Table | null {
       // (two groups' results that differ: which is the row's isn't known)
       for (const f of RESULTS) {
         let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
-        const last = own.filter((k) => !/\b(?:crude|before|initial)\b/i.test(titles[k]));
-        if (new Set(own.map((k) => row[k].trim())).size < 2) continue;
+        const last = own.filter((k) => !EARLIER.test(titles[k]));
+        // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
+        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS])\)/.exec(row[k])?.[1] ?? ''); };
+        if (new Set(own.map(said)).size < 2) {
+          // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known)
+          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; }
+          continue;
+        }
         // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
         if (last.length && last.length < own.length) own = last;
-        if (new Set(own.map((k) => row[k].trim())).size > 1) {
+        if (new Set(own.map(said)).size > 1) {
           // ("ee / er" over an er: the er is as unknown)
           if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
           delete fields[f];
@@ -534,6 +566,13 @@ export function wordTable(rows: string[][]): P.Table | null {
         if (one[f] !== undefined) fields[f] = one[f];
         if (f === 'ee' && one.er !== undefined) { fields.er = one.er; if (one.ee === undefined) delete fields.ee; }
         if ((f === 'er' || (f === 'ee' && one.er !== undefined)) && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
+      }
+      // (beside an ee or er of "After", none of "Before" is kept: the er 90:10 before it, the ee 97% after it)
+      if (cols.some((k) => EARLIER.test(titles[k]))) {
+        const now = P.rowFields(Object.fromEntries(Object.entries(cells).filter(([t]) => !EARLIER.test(t))));
+        // (one that is given: "—" or "n.d." after it says nothing)
+        const given = (v: unknown): boolean => /\d/.test(String(v ?? '')) || P.isRacemic(v);
+        if (given(now.ee) || given(now.er)) for (const f of ['ee', 'er']) if (now[f] === undefined) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
       }
       outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }

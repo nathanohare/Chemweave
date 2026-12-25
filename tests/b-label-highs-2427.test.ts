@@ -36,7 +36,11 @@ describe('labels saved as another structure', () => {
       // (each of the two by itself, however the cyano group is written; and one on the atom after it)
       ['CH(NC)CN', 'CC(C#N)[N+]#[C-]'], ['CH(NC)C#N', 'CC(C#N)[N+]#[C-]'], ['CH(CN)(NC)', 'CC(C#N)[N+]#[C-]'], ['CH(C#N)NC', 'CC(C#N)[N+]#[C-]'], ['(NC)CH(NC)', 'CC(C#N)[N+]#[C-]'], ['MeCH(NC)', 'CC(C)[N+]#[C-]'], ['CMe2(NC)', 'CC(C)(C)[N+]#[C-]'],
       ['CH2CH(NC)CO2Na', 'CCC([N+]#[C-])C(=O)O[Na]'], ['Me(NC)CH', 'CC(C)C#N'], ['Ph(NC)CH', 'CC(C#N)c1ccccc1'],
-      ['CHF(NC)', 'CC(F)[N+]#[C-]'], ['CF2(NC)', 'CC(F)(F)[N+]#[C-]'], ['CCl2(NC)', 'CC(Cl)(Cl)[N+]#[C-]'], ['CH2CF2(NC)', 'CCC(F)(F)[N+]#[C-]'], ['(CH2)2(NC)', 'CCC[N+]#[C-]'], ['CO(NC)', 'CC(=O)[N+]#[C-]']]) expectRead(label, smiles, 6);
+      ['CHF(NC)', 'CC(F)[N+]#[C-]'], ['CF2(NC)', 'CC(F)(F)[N+]#[C-]'], ['CCl2(NC)', 'CC(Cl)(Cl)[N+]#[C-]'], ['CH2CF2(NC)', 'CCC(F)(F)[N+]#[C-]'], ['(CH2)2(NC)', 'CCC[N+]#[C-]'], ['Ac(NC)CH', 'CC(C#N)C(C)=O'],
+      ['H3C(NC)CH', 'CC(C)C#N'], ['F3C(NC)CH', 'CC(C#N)C(F)(F)F']]) expectRead(label, smiles, 6);
+    for (const [label, smiles] of [['CF3(NC)', 'FC(F)(F)[N+]#[C-]'], ['(CH2=CH)(NC)', 'C=C[N+]#[C-]'], ['C2H5(NC)', 'CC[N+]#[C-]'], ['CMe3(NC)', 'CC(C)(C)[N+]#[C-]'], ['CPh3(NC)', '[C-]#[N+]C(c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
+    // (not read where the text doesn't tell which of the two it is)
+    for (const label of ['Ts(NC)', 'Ac(NC)', 'Bpin(NC)', 'MeC(=O)(NC)', 'C(=NMe)(NC)', 'CO(NC)', 'O(NC)', '(CH2O)(NC)', '(CO2)(NC)', '(CH2NH)(NC)', '(CH2S)(NC)']) for (const z of [0, 6]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
     for (const [label, smiles] of [['Ph(NC)', 'c1ccccc1[N+]#[C-]'], ['CNC(CH2C#N)(NC)NC', 'C(CC#N)([N+]#[C-])([N+]#[C-])[N+]#[C-]'], ['Pd(NC)2', 'N#C[Pd]C#N']]) expectRead(label, smiles);
     // (nor saved as a nitrile where the C before the NC is short of a bond)
     for (const label of ['CH2=CNC', 'PhCH=CNC']) expect([label, read(label, 6).smiles.includes('C#N'), read(label, 6).flags !== '']).toEqual([label, false, true]);
@@ -60,7 +64,10 @@ describe('labels saved as another structure', () => {
     const N = 'N([Si](C)(C)C)[Si](C)(C)C', C = 'C([Si](C)(C)C)[Si](C)(C)C';
     // no source needed: the label written out
     for (const [label, smiles] of [['((Me3Si)2N)2Mg', `[Mg](${N})${N}`], ['Zn((Me3Si)2N)2', `[Zn](${N})${N}`], ['((Me3Si)2N)3P', `P(${N})(${N})${N}`], ['((Me3Si)2CH)2Sn', `[Sn](${C})${C}`], ['((Me3Si)2N)Li', `[Li]${N}`], ['((iPr2N)2P)2O', 'O(P(N(C(C)C)C(C)C)N(C(C)C)C(C)C)P(N(C(C)C)C(C)C)N(C(C)C)C(C)C']]) expectRead(label, smiles);
-    // (a nitrile in brackets is no amide)
+    // no source needed: magnesium and zinc silanolates and a calcium phosphate, written out
+    for (const [label, smiles] of [['((Me3Si)O)2Mg', '[Mg](O[Si](C)(C)C)O[Si](C)(C)C'], ['((Me3Si)O)2Zn', '[Zn](O[Si](C)(C)C)O[Si](C)(C)C'], ['((EtO)2PO2)2Ca', '[Ca](OP(=O)(OCC)OCC)OP(=O)(OCC)OCC'], ['(iPr2N)Li', '[Li]N(C(C)C)C(C)C'], ['(PhMeN)Li', '[Li]N(C)c1ccccc1'], ['(iPr2N)MgCl', 'CC(C)N(C(C)C)[Mg]Cl'], ['(H2N)Li', '[Li]N'], ['(MeCO2)MgCl', 'CC(=O)O[Mg]Cl'], ['(ONO2)K', 'O=[N+]([O-])[O-].[K+]'], ['((Me3Si)O)Li', 'C[Si](C)(C)[O-].[Li+]'], ['(SCN)K', 'N#C[S-].[K+]']]) expectRead(label, smiles);
+    // (a nitrile in brackets, or an N with one group, is no amide)
+    for (const label of ['(PhN)Li', '(MeN)Li']) expect([label, read(label).flags]).not.toEqual([label, '']);
     expect(read('(CH3CH2CN)Li').flags).not.toBe('');
     expect(read('(CN)Li').smiles).toBe(canonical('[Li]C#N'));
   });
@@ -79,6 +86,8 @@ describe('labels saved as another structure', () => {
     }
     expectRead('NaSO2H', '[Na+].O=[SH][O-]');
     expectRead('O2SH-', 'O=[SH][O-]');
+    // (on a metal by its O)
+    expect(read('H2PO3-', 46).smiles).toBe(canonical('O[PH](=O)[O-]->[Pd]'));
     expect(read('HSO3-', 6).flags).not.toBe('');
   });
   it('hydrogens a label doesn\'t show are said with no bond to it, and on a metal, too', () => {
@@ -86,6 +95,17 @@ describe('labels saved as another structure', () => {
     // (not where only the group's own bond is missing, or a whole molecule)
     for (const label of ['CH2CH2CN', 'CHPh', 'NEt3', 'MeO2C', 'PPh2', 'EtOH', 'CMe2OH', 'C(O)Me', 'CH2CO2Me', 'CH2CO2', 'Br2', 'NC-', 'DCC']) expect([label, read(label).flags]).toEqual([label, '']);
     expect(read('OC', 46).flags).toBe('');
+  });
+  it('phosphates, phosphinates and dithiophosphates in brackets are joined to a metal by an oxygen or sulfur', () => {
+    // no source needed: the salts of diethyl phosphate, diphenylphosphinic acid, phosphoric and phosphonic acid and of O,O-diethyl dithiophosphate, written out
+    for (const [label, smiles] of [['((Me2N)2PO2)2Ca', '[Ca](OP(=O)(N(C)C)N(C)C)OP(=O)(N(C)C)N(C)C'], ['((EtO)2PO2)Na', 'CCOP(=O)([O-])OCC.[Na+]'], ['(Ph2PO2)2Ca', '[Ca](OP(=O)(c1ccccc1)c1ccccc1)OP(=O)(c1ccccc1)c1ccccc1'],
+      ['Zn(O2PMe2)2', 'CP(C)(=O)O[Zn]OP(C)(C)=O'], ['((MeO)(EtO)PO2)2Ca', 'CCOP(=O)(OC)O[Ca]OP(=O)(OC)OCC'], ['(H2PO3)2Ca', 'O[PH](=O)O[Ca]O[PH](=O)O'],
+      ['(H2PO4)2Ca', 'OP(O)(=O)O[Ca]OP(O)(O)=O'], ['((EtO)2PO2)MgBr', 'CCOP(=O)(OCC)O[Mg]Br'], ...['((EtO)2PS2)2Zn', 'Zn((EtO)2PS2)2', 'Zn(S2P(OEt)2)2'].map((x) => [x, 'CCOP(=S)(OCC)S[Zn]SP(=S)(OCC)OCC'])]) expectRead(label, smiles);
+  });
+  it('phosphine oxides with their groups first are joined by the phosphorus', () => {
+    // no source needed: dppm dioxide, its imide, tetramethyl methylenebisphosphonate and pyrophosphoryl chloride, written out
+    for (const [label, smiles] of [['(Ph2PO)2CH2', 'O=P(CP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1'], ['(Ph2PO)2NH', 'O=P(NP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1'],
+      ['((MeO)2PO)2CH2', 'COP(=O)(OC)CP(=O)(OC)OC'], ['(Cl2PO)2O', 'ClP(Cl)(=O)OP(Cl)(Cl)=O'], ['(Ph2PS)2NH', 'S=P(NP(=S)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
   });
   it('a salt written as NaO2Me is flagged on a bond', () => {
     for (const label of ['NaO2Me', 'KO2Et', 'LiO2Me']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);

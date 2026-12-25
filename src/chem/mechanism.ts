@@ -497,7 +497,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   const usual = bend ?? 1;
   const sides = side !== undefined ? [side] : [usual, -usual];
   const skip = endAtoms(doc, from, to);
-  const lw = o.lineWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
+  const lw = o.lineWidth ?? doc.style.arrowWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
   const starts = toDraw.length ? toDraw : arrowStarts(doc, m, from, c1, tail, lean, facing);
   // (from one of the atom's own bonds onto it: there is little room between them)
   const target = to.kind === 'atom' ? to.id : -1, by = from.kind === 'bond' ? from.id : -1, close = by >= 0 && !!p0?.includes(target);
@@ -1506,7 +1506,7 @@ export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, ...(r.lineWidth ? { lineWidth: r.lineWidth } : {}), ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
 }
 
 /**
