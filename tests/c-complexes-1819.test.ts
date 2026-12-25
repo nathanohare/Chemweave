@@ -232,7 +232,7 @@ describe('halides before a metal with a raised charge or one set apart', () => {
     await formulas(list);
     // (each acetate by one oxygen, no O–O bond, and each isocyanide a C≡N of its own)
     for (const [text, z] of list) expect((await read(lone(text, z))).smiles, text).toMatch(/^O=C\(\[O\]\[Pd|^CC\(=O\)\[O\]\[Pd|^\[C-\]#\[N\+\]/);
-    expect(metalFormula('Cl2Pd(O2CMe)2²⁻')).toBe('Cl2Pd(OAc)2−−');
+    expect(metalFormula('Cl2Pd(O2CMe)2²⁻')).toBe('PdCl2(OAc)2−−');
   });
 });
 
@@ -294,7 +294,7 @@ describe('typed salts of chlorometallates and isocyanides with a dash', () => {
 
   it('are read before a ligand in small letters, and with a charge typed as two raised signs', () => {
     // no source needed: the same ligands with the name the reader knows, and two minuses are 2−
-    expect(['ClPd(i-PrNC)py', 'ClPd(CNMe)py', 'ClPd(OC)py'].map(metalFormula)).toEqual(['ClPd(iPrNC)py', 'ClPd(MeNC)py', 'ClPd(CO)py']);
-    expect(['Cl2Pd(O2CCF3)2⁻⁻', 'Cl2Pd(O2CCF3)2¹⁻'].map(metalFormula)).toEqual(['Cl2Pd(TFA)2−−', 'Cl2Pd(TFA)2−']);
+    expect(['ClPd(i-PrNC)py', 'ClPd(CNMe)py', 'ClPd(OC)py'].map(metalFormula)).toEqual(['PdCl(iPrNC)py', 'PdCl(MeNC)py', 'PdCl(CO)py']);
+    expect(['Cl2Pd(O2CCF3)2⁻⁻', 'Cl2Pd(O2CCF3)2¹⁻'].map(metalFormula)).toEqual(['PdCl2(TFA)2−−', 'PdCl2(TFA)2−']);
   });
 });

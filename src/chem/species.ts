@@ -18,7 +18,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -380,6 +380,7 @@ function readFormula(body: string, written: number, complex = false): Species | 
   // (a free ligand with its two acid hydrogens written, H2salen, and an isocyanide, tBuNC: whole molecules)
   if (!written && NICKNAMES[body] && L_LIGAND_NAMES.has(body) && (/^H2/.test(body) || isocyanideLabel(body))) return { body, written: 0, charge: 0, graph: parseSmiles(NICKNAMES[body]), kind: 'formula' };
   if (!NICKNAMES[body]) body = metalFormula(body);
+  if (written && !NICKNAMES[body] && leadingMetal(body) !== null) body = countedInBrackets(body, 0, written);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;
@@ -1143,8 +1144,9 @@ function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion;
+  // (its ligands counted without brackets too, AlOH2 with 2+)
   // (a metal's complex with no name listed is read from its text, with its ligands' bonds; one whose text without the charge has no reading, [Fe(CN)6] 3− or Fe(CN)₆ 4−, as typed with it)
-  const complex = !!ion && ion.body.includes('(') && leadingMetal(ion.body) !== null;
+  const complex = !!ion && leadingMetal(ion.body) !== null && countedInBrackets(ion.body, 0, q).includes('(');
   // (nor one in square brackets, [Co(NH3)6] 3+, whose bonds from its neutral ligands are in the ion's own)
   if (complex && !ion.name && !/^\[[^[\]]*\]$/.test(label.trim()) && labelGraph(label.trim(), 0)) return null;
   // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)

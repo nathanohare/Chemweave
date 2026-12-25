@@ -1,8 +1,9 @@
 // A label drawn between two atoms, a bond at each end of it: N2 and O2 (the azo, azine, diazenido or peroxo group
 // it is), and a chain or other group written out, (CH2)2, CH2CH2 or CONH.
-import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { lowestValence, valenceOfBonds } from './elements';
 import { atomLabelGraph, diatomicOrder, labelBonds, labelDir, labelJoinAt, labelLook, labelSpec, layoutLabel, linkRead, NICKNAMES, type MiniGraph } from './labels';
+import { stereoAnchor } from './stereo';
 
 /**
  * How an N2 or O2 label between two atoms is joined: its two atoms, and the bond that meets the second of
@@ -32,7 +33,7 @@ export function diatomicBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond)
   const diazo = diazoalkane(doc, a);
   if (diazo) return second && !second(doc.bonds.get(diazo.second)!) ? null : diazo;
   if (!a?.label || a.group || a.charge || a.radical || !diatomicOrder(a.label)) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   if (bonds.length !== 2 || bonds.some(outsideValence) || bonds[0].order !== bonds[1].order) return null;
   const order = bridgeOrder(a.label, bonds[0].order);
   const metals = bonds.map((b) => otherIsMetal(doc, b, a.id));
@@ -55,7 +56,8 @@ export const DIAZOALKANE: MiniGraph = { atoms: [{ z: 7, charge: -1, aromatic: fa
  */
 function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   if (!a?.label || a.group || a.charge || a.radical || a.label.trim() !== 'N2' || NICKNAMES.N2) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  // (an ionic bond to the metal is one of the two)
+  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen' && (b.display !== 'ionic' || otherIsMetal(doc, b, a.id)));
   if (bonds.length !== 2) return null;
   const metal = bonds.find((b) => b.order === 1 && otherIsMetal(doc, b, a.id) && (!outsideValence(b) || b.display === 'dative' || b.display === 'ionic'));
   const carbon = bonds.find((b) => b.order === 2 && !outsideValence(b) && !otherIsMetal(doc, b, a.id));
@@ -78,13 +80,41 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
   if (!a.label || a.group) return false;
   const text = a.label.trim(), typed = /^(?:N2|O2)2?[+−-]$/.test(text);
   if (!typed && !(a.charge && diatomicOrder(text)) || NICKNAMES[text]) return false;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   // (a dative bond to a metal is one of the two: drawn plain, the bond says no more of where the charge is)
   return bonds.length === 2 && !bonds.some((b) => outsideValence(b) && !(b.display === 'dative' && otherIsMetal(doc, b, a.id)));
 }
 
 /** How a label between two atoms is joined by a bond at each end: its atoms, the bond that meets a later one of them, and which. The other bond meets the first. `gives`: as DiatomicBridge's. */
-export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number }
+export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number; /** Its one wedge, or plain bold or hashed bond, is at the later of the two atoms. */ later?: boolean }
+
+/** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
+export function groupText(g: MiniGraph, from: number, to: number, order: number): string {
+  const seen = new Set([from, to]), out: string[] = [`${order}`];
+  let layer = [to];
+  for (let n = 0; n < 50 && layer.length; n++) {
+    out.push(layer.map((k) => `${g.atoms[k].z}.${g.atoms[k].iso ?? 0}.${g.atoms[k].charge}.${g.atoms[k].hCount ?? ''}`).sort().join());
+    const next = g.bonds.filter((b) => layer.includes(b.a) !== layer.includes(b.b)).map((b) => ({ to: layer.includes(b.a) ? b.b : b.a, order: b.order })).filter((x) => !seen.has(x.to));
+    out.push(next.map((x) => x.order).sort().join(''));
+    layer = [...new Set(next.map((x) => x.to))];
+    for (const k of layer) seen.add(k);
+  }
+  return out.join('|');
+}
+
+/**
+ * The later atom of a label between two bonds, the CH(OH) of CH2CH(OH), where only that one can be a stereocentre (not the CMe2, CF2 or SO2
+ * before it, with two groups alike), or where both can and the label's one wedge is from it: the label's R or S, and its stereo group, are that atom's.
+ */
+export function laterCentre({ graph, at, later }: LabelBridge): number | undefined {
+  const on = (k: number) => graph.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ order: b.order, k: b.a === k ? b.b : b.a, to: graph.atoms[b.a === k ? b.b : b.a] })).filter((x) => x.to.z !== 1 || !!x.to.iso);
+  const first = on(0), told = (k: number) => { const said = on(k).map((x) => groupText(graph, k, x.k, x.order)); return new Set(said).size === said.length; };
+  if (!at || on(at).length !== 2 || !told(at)) return undefined;
+  return later || first.length < 2 || (graph.atoms[0].z === 6 && first.some((x) => x.order !== 1)) || !told(0) ? at : undefined;
+}
+
+/** Whether an atom's R or S is that of a later atom of its label. */
+export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link = labelBridge(doc, doc.atoms.get(id)); return !!link && laterCentre(link) !== undefined; };
 
 /** The atom of the label the bond meets, by the character it is drawn to (0: none said, or one past its end). */
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
@@ -97,15 +127,25 @@ function shownTurned(doc: Doc, a: Atom): boolean {
   return shown.replace(/\W/g, '') !== a.label!.replace(/\W/g, '');
 }
 
+/** An atom's bonds but the hydrogen and ionic bonds, which join no atom of its group: a ring's CH2CH(OH) with a hydrogen bond to its OH still has a bond at each end. */
+const ownBonds = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
+
+/** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
+function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
+  // (a plain one can describe the atom at its other end instead)
+  const said = (x: Bond) => (isWedge(x.display) ? x.a1 === a.id : (x.display === 'bold' || x.display === 'hash' || x.display === 'dash') && stereoAnchor(doc, x) === a.id);
+  return said(b) && !said(other);
+}
+
 /**
  * A label with two bonds that stands for a group with a free valence at each end (linkRead): (CH2)2, CH2CH2, CONH,
  * OCH2. The bond on the left meets the left end of its text (from one above and one below, the upper), as it reads on the
  * page (CONH shown turned round, HNOC, by its shown ends); where the bonds say which character each meets, that decides. Null for any other label, joined as before by its
  * first atom, and where a bond is drawn to a later atom that can be told (labelJoinAt).
  */
-function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
+function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
   if (!a.label || a.group || a.charge || a.radical || isMetalAtom(a)) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
@@ -127,22 +167,24 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   const link = read ?? other;
   if (!link) return null;
   const [left, right] = read ? [l, r] : [r, l];
-  return link.left ? { graph: link.graph, second: left.id, at: link.left } : { graph: link.graph, second: right.id, at: link.right };
+  const [near, far] = link.left ? [right, left] : [left, right];
+  return { graph: link.graph, second: far.id, at: link.left || link.right, ...(wedges && onlyWedge(doc, a, far, near) ? { later: true } : {}) };
 }
 
 /**
  * How a label between two atoms has a bond at each end: N2 and O2 (diatomicBridge) and any group such as CH2CH2 or CONH.
  * Every reader of a drawing asks this. `second`: the bond wanted on the later atom, where the label starts a group.
+ * `wedges`: false leaves out `later`, for stereoAnchor, which that is worked out with.
  */
-export function labelBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean): LabelBridge | null {
+export function labelBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean, wedges = true): LabelBridge | null {
   const two = diatomicBridge(doc, a, second);
   if (two) return { ...two, at: 1 };
-  if (!a || (doc.adj.get(a.id) ?? []).length !== 2 || !a.label || diatomicOrder(a.label)) return null;
-  const link = linkBridge(doc, a);
+  if (!a || !a.label || ownBonds(doc, a).length !== 2 || diatomicOrder(a.label)) return null;
+  const link = linkBridge(doc, a, wedges);
   if (!link || !second || second(doc.bonds.get(link.second)!)) return link;
-  const other = (doc.adj.get(a.id) ?? []).find((id) => id !== link.second)!;
+  const other = ownBonds(doc, a).find((b) => b.id !== link.second)!.id;
   if (!second(doc.bonds.get(other)!)) return link;
   // (the group told from its other end)
   const swap = (k: number) => (k === 0 ? link.at : k === link.at ? 0 : k);
-  return { graph: { atoms: link.graph.atoms.map((_, k) => link.graph.atoms[swap(k)]), bonds: link.graph.bonds.map((b) => ({ ...b, a: swap(b.a), b: swap(b.b) })) }, second: other, at: link.at };
+  return { graph: { atoms: link.graph.atoms.map((_, k) => link.graph.atoms[swap(k)]), bonds: link.graph.bonds.map((b) => ({ ...b, a: swap(b.a), b: swap(b.b) })) }, second: other, at: link.at, ...(wedges && onlyWedge(doc, a, doc.bonds.get(other)!, doc.bonds.get(link.second)!) ? { later: true } : {}) };
 }

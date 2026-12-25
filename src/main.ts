@@ -317,6 +317,7 @@ import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
+import { showsLaterCentre } from './chem/diatomic-bridge';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
@@ -3559,7 +3560,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     .catch(() => { stereoDone = true; });
   const atomRs = (molIdx: number): 'R' | 'S' | undefined => {
     const id = ex.map[molIdx];
-    const raw = stereoMap.get(molIdx) ?? (srcDoc === doc && id !== undefined && id >= 0 ? live.atom(id) ?? undefined : undefined);
+    const raw = stereoMap.get(molIdx) ?? (srcDoc === doc && id !== undefined && id >= 0 && !showsLaterCentre(doc, id) ? live.atom(id) ?? undefined : undefined);
     return raw === 'R' || raw === 'S' ? raw : undefined;
   };
   const scans = new KeptRuns<ChartScan>();
@@ -3718,7 +3719,9 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
 function linkRs(d: NewmanData): [string | null | undefined, string | null | undefined] | undefined {
   if (!d.look.rs) return undefined;
   if (d.link) {
-    return [live.atom(d.link.front) ?? d.centres?.[0]?.rs, live.atom(d.link.back) ?? d.centres?.[1]?.rs];
+    // (not one that is another atom's of the same label, the CH(OH) of CH2CH(OH))
+    const shown = (id: number) => (showsLaterCentre(doc, id) ? undefined : live.atom(id));
+    return [shown(d.link.front) ?? d.centres?.[0]?.rs, shown(d.link.back) ?? d.centres?.[1]?.rs];
   }
   return d.centres ? [d.centres[0]?.rs ?? null, d.centres[1]?.rs ?? null] : undefined;
 }

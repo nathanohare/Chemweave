@@ -3,7 +3,7 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { isMetalLabel } from './elements';
+import { isMetal, isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
@@ -222,5 +222,11 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (!bonds.length && a.label && !a.group && isAcylFirst(a.label.trim())) return [];
   // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
   if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
+  // (nor a metal's label whose ligands are counted by its state, PdOMe2: the whole Pd(OMe)2, not a group with an ether on it)
+  if (!bonds.length && a.label && !a.group && /[OS].*[2-9]/.test(a.label)) {
+    // (with the charge beside it, FeOH2 with a +)
+    const whole = atomLabelGraph(a, 0);
+    if (whole?.atoms.some((m) => !m.dummy && isMetal(m.z)) && whole.atoms.length !== atomLabelGraph(a, 1)?.atoms.length) return [];
+  }
   return [1];
 }
