@@ -370,3 +370,34 @@ describe('what the second outside review of this group found', () => {
     expect(count('Ni(CNtBu)4')).toBe('Ni 0 18 tBuNCx4');
   });
 });
+
+describe('what the third outside review of this group found', () => {
+  /** The metal, charge, electron count and ligands the Analysis panel counts for a label on its own. */
+  function count(text: string): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('counts a ligand written before a raised charge as one ligand, not as its count', () => {
+    // (pentaamminechlorocobalt(III), Co(III) d6 with six ligands: 18 electrons (Crabtree, The Organometallic
+    // Chemistry of the Transition Metals, 6th ed., ch. 2). On the line the 2 of Cl²⁺ would count chlorides)
+    expect(count('Co(NH3)5Cl\u00b2\u207a')).toBe('Co 2 18 NH3x5+Clx1');
+  });
+  it('counts no ligands for a complex of more than one metal, in brackets or not', () => {
+    // (the ligands fill more places than one metal takes, so the metal is counted on its own, as the plain spelling is)
+    for (const text of ['[(OAc)4(H2O)2Rh]2+', '(OAc)4(H2O)2Rh2+', '[(Cp)2(CO)4Fe]2+', 'Cp2(CO)4Fe\u00b2\u207a', '(Cp)2(CO)4Fe2+'])
+      expect(count(text), text).not.toMatch(/x\d/);
+    expect(count('Cp2(CO)4Fe\u00b2\u207a')).toBe(count('(Cp)2(CO)4Fe2+'));
+    // (and one metal's own ligands are still counted, in square brackets too)
+    expect(count('[Fe(CN)6]3-')).toBe('Fe -3 17 CNx6');
+    expect(count('[Cu(MeCN)4]BF4')).toBe('Cu 1 18 MeCNx4');
+  });
+  it('counts no ligands for a dimer written with its count after the brackets', () => {
+    // ([Rh(cod)Cl]2− is two units and one minus: two rhodiums, which the count can't read)
+    expect(count('[Rh(cod)Cl]2-')).not.toMatch(/x\d/);
+    // (the unit itself is still counted: Rh(I) d8 with a diene and a chloride)
+    expect(count('Rh(cod)Cl')).toBe('Rh 0 14 codx1+Clx1');
+  });
+});

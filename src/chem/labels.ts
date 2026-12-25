@@ -5205,6 +5205,10 @@ export function chargeOnTheLine(label: string): string {
   // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
   // writers and the formula read as it is typed: written on the line its digit would count groups)
   if (end && NICKNAMES[label.slice(0, end.index).trim()]) return label;
+  // (a ligand's own symbol before the digits, the Cl of Co(NH3)5Cl²⁺: on the line the digit would count chlorides.
+  // A metal's symbol takes no count there, (CO)4Fe²⁻, so its charge is written on the line as the readers take it)
+  const ligand = end && end[1] ? /([A-Z][a-z]?)\s*$/.exec(label.slice(0, end.index)) : null;
+  if (ligand && elementNumber(ligand[1]) !== undefined && !isMetal(elementNumber(ligand[1])!)) return label;
   if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' || end[2] === '+' ? '+' : '-') + end[3];
   // (an en dash after the digit of a charge, (CO)4Fe2–: a minus. One after a group, Me– or MeO–, is a bond's line or a
   // hyphen the writing turned into a dash, and is left as it is)
