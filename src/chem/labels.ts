@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -3296,7 +3296,9 @@ class LabelBuilder {
       if (a.charge !== -1 || a.dummy || !HALIDES.has(a.z)) return;
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
-      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to) || !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
+      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to)) return;
+      // (a metal's one halide, FeCl−: no halogen bonded to a metal has the charge itself. A metal of groups 1 and 2 makes salts)
+      if (isMetal(c.z) ? (tablePosition(c.z)?.col ?? 3) < 3 : !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
       if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;

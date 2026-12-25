@@ -10,6 +10,7 @@ import { labelBridge } from '../src/chem/diatomic-bridge';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { metalFormula } from '../src/chem/elements';
+import { withLabelCharge } from '../src/chem/label-own-marks';
 import { labelGraph, unreadIon } from '../src/chem/labels';
 import { readSpecies, splitCharge } from '../src/chem/species';
 import { readCdxml } from '../src/io/cdxml';
@@ -221,5 +222,61 @@ describe('Electron Count of halides before a metal with isocyanides', () => {
     expect(count('Cl2Pd(MeNC)2', 46)).toEqual([[2, 2, 2, 16]]);
     expect(count('ClFe(CNtBu)4', 26)).toEqual([[1, 4, 1, 17]]);
     expect(count('Cl2Pd(O2CCF3)2⁻', 46)).toEqual(count('Cl2Pd(O2CCF3)2-', 46));
+  });
+});
+
+describe('halides before a metal with a raised charge or one set apart', () => {
+  it('are one metal with its ligands and that charge', async () => {
+    // no source needed: the formulas typed, with the charge
+    const list = [['Cl2Pd(O2CCF3)2²⁻', 46, 'C4Cl2F6O4Pd 2−'], ['Cl2Pd(O2CMe)2 2-', 46, 'C4H6Cl2O4Pd 2−'], ['Cl2Pd(O2CMe)2⁻²', 46, 'C4H6Cl2O4Pd 2−'], ['Cl2Pd(i-PrNC)2²⁺', 46, 'C8H14Cl2N2Pd 2+']] as const;
+    await formulas(list);
+    // (each acetate by one oxygen, no O–O bond, and each isocyanide a C≡N of its own)
+    for (const [text, z] of list) expect((await read(lone(text, z))).smiles, text).toMatch(/^O=C\(\[O\]\[Pd|^CC\(=O\)\[O\]\[Pd|^\[C-\]#\[N\+\]/);
+    expect(metalFormula('Cl2Pd(O2CMe)2²⁻')).toBe('Cl2Pd(OAc)2−−');
+  });
+});
+
+describe('a ligand with a charge of 2− beside its name', () => {
+  it('has one on each donor in a ChemDraw file and on hover', async () => {
+    // no source needed: salen, oxalate and catecholate each have two acidic oxygens
+    for (const label of ['salen', 'ox', 'cat']) {
+      const d = lone(label, 8, { charge: -2 }), got = await read(d);
+      expect(got.smiles.match(/\[O-\]/g), label).toHaveLength(2);
+      expect(await read(cdxml(d)), label).toEqual(got);
+      const g = withLabelCharge(labelGraph(label)!, label, -2, 0);
+      expect(g.atoms.filter((a) => a.charge).map((a) => [a.z, a.charge]), label).toEqual([[8, -1], [8, -1]]);
+    }
+  });
+});
+
+describe('an ion of a metalloid with only its sign raised, and a metal with one halide and a minus', () => {
+  it('has the charge where it belongs', async () => {
+    // no source needed: the charges typed; a halogen bonded to a metal has none itself
+    await formulas([['Sb3⁺', 51, 'Sb 3+'], ['Ge4⁺', 32, 'Ge 4+'], ['P5⁺', 15, 'P 5+'], ['S6⁺', 16, 'S 6+'], ['FeCl⁻', 26, 'ClFe−'], ['CuI-', 29, 'CuI−']]);
+    expect(labelGraph('FeCl-')!.atoms.map((a) => [a.z, a.charge])).toEqual([[26, -1], [17, 0]]);
+    expect(labelCharge('Sb3⁺')).toBe(3);
+  });
+});
+
+describe('Electron Count of ammonia, ethylene, a hydride or two halides on a metal written after its groups', () => {
+  it('counts them as with the metal first', () => {
+    // cisplatin Pt(II) 16 e−, Zeise's anion Pt(II) 16 e−, HRh(CO)(PPh3)3 Rh(I) 18 e− (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., chapter 13)
+    const count = (t: string, z: number) => countElectrons(lone(t, z), 1).map((c) => [c.oxidation, c.electrons]);
+    expect(count('Cl2Pt(NH3)2', 78)).toEqual([[2, 16]]);
+    expect(count('Cl3Pt(C2H4)⁻', 78)).toEqual([[2, 16]]);
+    expect(count('HRh(CO)(PPh3)3', 45)).toEqual([[1, 18]]);
+    expect(count('ClBrPd(PPh3)2', 46)).toEqual([[2, 16]]);
+  });
+});
+
+describe('typed salts of chlorometallates and isocyanides with a dash', () => {
+  it('are read in a text box', () => {
+    // no source needed: two cations of 1+ leave the iron complex 2−; C3H7–NC and C4H9–NC
+    const charge = (t: string) => readSpecies(t)?.graph.atoms.find((a) => a.z === 26)?.charge;
+    expect(['K2[FeCl4]', '[NEt4]2[FeCl4]', 'K[FeCl4]'].map(charge)).toEqual([-2, -2, -1]);
+    expect(['i-PrNC', 'n-BuNC'].map((t) => readSpecies(t)?.graph.atoms.length)).toEqual([5, 6]);
+    expect(splitCharge('Hg₂2⁺')).toEqual({ body: 'Hg2', charge: 2 });
+    expect(bracketCharge('[Mn(CO)5]3-', 10)).toBe(1);
+    expect(bracketCharge('[Pd(OMe)2Cl2]2-', 14)).toBe(1);
   });
 });

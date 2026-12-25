@@ -68,7 +68,8 @@ function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   const own = g ? (g.atoms[0].hCount ?? 0) + g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), 0) : 0;
   // (and the groups drawn on it: no Fe–N2=O–C)
   const drawn = valenceOfBonds((doc.adj.get(c.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.id !== carbon.id && !outsideValence(b)).map((b) => b.order));
-  if (z !== 6 && own + drawn > 8 - z) return null;
+  // (nor does one with a charge: no Fe–N2=O⁻)
+  if (z !== 6 && (own + drawn > 8 - z || c.charge || g?.atoms[0].charge)) return null;
   return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, gives: metal.id };
 }
 

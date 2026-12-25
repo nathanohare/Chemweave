@@ -423,6 +423,12 @@ function spellMetal(label: string): string {
     const together = t.replace(/\s{1,3}(?=\d[+\-−]$)/, '');
     if (metalAfterLigands(together)) t = together;
   }
+  // (any other charge that is no count, Cl2Pd(O2CCF3)2²⁻, (PPh3)2Pd⁺² or Cl2Pd(O2CMe)2 2−: the formula without it, its signs written out after it)
+  const apart = /^(.*[A-Za-z\d)])(?:([²³⁴])([⁺⁻])|([⁺⁻])([²³⁴])|\s{1,3}([1-4]?)([+\-−⁺⁻]))$/.exec(t);
+  if (apart) {
+    const read = spellMetal(apart[1]), sign = apart[3] ?? apart[4] ?? apart[7], n = apart[2] ?? apart[5] ?? (apart[6] || '1');
+    if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat('²³⁴'.includes(n) ? '²³⁴'.indexOf(n) + 2 : Number(n))}`;
+  }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);

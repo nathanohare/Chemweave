@@ -7,7 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
-import { chargeDigitAt, plainSigns, severalAtoms } from './typed-charge';
+import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -73,9 +73,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   const written = raw.trim().replace(/[−–]/g, '-');
   const plain = (s: string) => s.replace(/[₀-₉]/g, (c) => SUB[c]);
   // H₃+, O₂−, Hg₂2+: digits set as subscripts count atoms, so only what follows them is the charge
-  const counted = /[₀-₉](\d*[+-]+)$/.exec(written);
+  const counted = /[₀-₉](\d*[+-]+|\d[⁺⁻])$/.exec(written);
   if (counted) {
-    const q = chargeOf(counted[1]);
+    const q = chargeOf(counted[1].replace(/[⁺⁻]/, (c) => SUP[c]));
     if (!Number.isNaN(q)) return { body: unbracket(plain(written.slice(0, -counted[1].length))), charge: q };
   }
   let t = plain(written);
@@ -90,8 +90,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
     if (/\s\d.$/.test(t) || /\]\d[+-]$/.test(level) || (!SPECIES_BY_NAME.has(t.slice(0, -1)) && chargeDigitAt(level) !== undefined)) t = level;
   }
   // (a metal alone, Fe3⁺ or Pr3⁺: its charge, as in Fe3+; no ion of two or three metal atoms has one charge)
-  const lone = /^([A-Z][a-z]?)([2-8])⁺$/.exec(t);
-  if (lone && !/[₀-₉]/.test(written) && isMetal(elementNumber(lone[1]) ?? 0)) return { body: lone[1], charge: Number(lone[2]) };
+  const lone = /[₀-₉]/.test(written) ? null : oneAtomsCharge(t);
+  if (lone) return { body: lone.el, charge: lone.charge };
   const before = trimEndChars(t, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻');
   if (before !== t) {
     const q = chargeOf([...t.slice(before.length)].map((c) => SUP[c]).join(''));
@@ -279,7 +279,7 @@ function readComplexSalt(body: string): Species | null {
   if (!m[3] && (m[4] ? CATION_ENTRIES.includes(m[2]) : lookUp(m[2], -1)?.kind === 'anion')) {
     const salt = readSalt(m[1].replace(/^\(([^()]+)\)/, '$1') + m[2] + m[4]);
     // (K2[MnO4], manganate beside the permanganate its name is found as: read on)
-    if (salt || !/^[A-Z][a-z]?\d?O\d$/.test(m[2])) return salt && { ...salt, body: as };
+    if (salt || (!/^[A-Z][a-z]?\d?O\d$/.test(m[2]) && !leadingMetal(m[2]))) return salt && { ...salt, body: as };
   }
   const n = Number(m[3] || 1);
   let beside: MiniGraph[] = [], q = 0;
@@ -375,6 +375,8 @@ function writtenH(body: string, freeL = false): number | null {
  */
 function readFormula(body: string, written: number, complex = false): Species | null {
   const original = body;
+  // (i-PrNC and n-BuNC as iPrNC and nBuNC)
+  if (/^(?:i-Pr|[nt]-Bu)NC$/.test(body)) body = body.replace('-', '');
   // (a free ligand with its two acid hydrogens written, H2salen, and an isocyanide, tBuNC: whole molecules)
   if (!written && NICKNAMES[body] && L_LIGAND_NAMES.has(body) && (/^H2/.test(body) || isocyanideLabel(body))) return { body, written: 0, charge: 0, graph: parseSmiles(NICKNAMES[body]), kind: 'formula' };
   if (!NICKNAMES[body]) body = metalFormula(body);

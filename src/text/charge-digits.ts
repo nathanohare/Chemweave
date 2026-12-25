@@ -121,8 +121,8 @@ export function dimerUnit(formula: string): boolean {
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
   if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
-  // (those beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
-  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
+  // (those and alkoxides beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
+  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) + groups.filter((g) => /^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) : 0;
   return charges + acids + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
 }
 
@@ -156,6 +156,8 @@ export function bracketCharge(text: string, sign: number): number {
   // (a 1 counts no units: [Mn(CO)5]1-)
   if (text.slice(at, sign) === '1') return 1;
   const formula = bracketBefore(text, at);
+  // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
+  if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
   return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
 }
 
