@@ -1022,6 +1022,65 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   });
 }
 
+/** A style after the one it is based on changed from `from` to `to`: each of `keys` it had as that one did follows it (`was` gives a setting as it counts: none is off, and no lines). */
+function inherited<S extends object>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
+  const out = { ...s };
+  for (const k of keys) if (was(from, k) !== was(to, k) && was(s, k) === was(from, k)) out[k] = to[k];
+  return out;
+}
+
+/** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
+function passedOn<S extends { id: string }>(all: Record<string, S>, first: S, old: S, baseOf: (s: S) => string | undefined, follow: (s: S, from: S, to: S) => S): S[] {
+  const on = new Map<string, S[]>();
+  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) on.set(b, [...(on.get(b) ?? []), s]); }
+  const out: S[] = [], met = new Set([first.id]);
+  // bounded: each style is taken once (`met`), however they are based on one another
+  const todo: [S, S][] = [[old, first]];
+  for (const [from, to] of todo) for (const s of on.get(from.id) ?? []) {
+    if (met.has(s.id)) continue;
+    met.add(s.id);
+    const next = follow(s, from, to);
+    if (JSON.stringify(next) === JSON.stringify(s)) continue;
+    out.push(next);
+    todo.push([s, next]);
+  }
+  return out;
+}
+
+const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'border', 'shade'] as const;
+
+/**
+ * Change a named style by hand, and with it the styles based on it: what they had as it did follows,
+ * as in Word (a setting of their own stays). A style that names no other is based on Normal, as it is
+ * saved; the standard ones each keep what they set.
+ */
+export function changeStyle(t: DocText, s: NamedStyle): DocText {
+  const old = t.styles[s.id];
+  let out = modifyStyle(t, s);
+  if (!old) return out;
+  const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
+    if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
+    if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
+    return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
+  };
+  const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
+  let has: Set<string> | undefined;
+  const used = (): Set<string> => {
+    if (has) return has;
+    // (notes with no style of their own have the footnotes' style)
+    const all = has = new Set(['FootnoteText']);
+    const add = (ps: ParaStyle[] | undefined) => { for (const p of ps ?? []) if (p?.style) all.add(p.style); };
+    add(t.paras);
+    mapInnerTexts(t, (x) => { add(x.paras); return x; });
+    return all;
+  };
+  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) {
+    // (one no text has: only the style itself)
+    out = used().has(x.id) ? modifyStyle(out, x) : { ...out, styles: { ...out.styles, [x.id]: x } };
+  }
+  return out;
+}
+
 /** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
 type InnerPlace = 'cell' | 'box' | 'note' | 'header';
 interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
@@ -1244,6 +1303,15 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
     return out as unknown as TextRun;
   }));
   return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
+}
+
+/** Change a character style by hand, and with it the ones based on it (changeStyle). */
+export function changeCharStyle(t: DocText, s: CharStyle): DocText {
+  const all = charStylesOf(t), old = all[s.id];
+  let out = modifyCharStyle(t, s);
+  if (!old) return out;
+  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, [...CHAR_KEYS, 'ukind'], (z, k) => z[k]))) out = modifyCharStyle(out, x);
+  return out;
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */

@@ -74,13 +74,14 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
  * section breaks left where they were: a section starts at the same paragraph place as before, as
  * Word keeps a section's start where it is (and as Sort does). Without this a break moved to the
  * first paragraph would be lost (the first section's settings are the document's).
+ * `alone`: the old places of paragraphs no line goes on from or into (ownParagraph).
  */
-export function sectionsInPlace(was: ParaStyle[], order: number[]): ParaStyle[] {
+export function sectionsInPlace(was: ParaStyle[], order: number[], alone: (p: number) => boolean = () => false): ParaStyle[] {
   const moved = reorderedParas(was, order);
   // (a section never starts inside a paragraph: a break that would come at one of its lines after a line
   // break goes before the paragraph, or after it where it is the first or another section starts there.
   // There are at least as many places as breaks, so none is lost)
-  const inside = (k: number) => order[k - 1] === order[k] - 1 && continuesLine(was[order[k] - 1], was[order[k]]);
+  const inside = (k: number) => order[k - 1] === order[k] - 1 && !alone(order[k]) && !alone(order[k] - 1) && continuesLine(was[order[k] - 1], was[order[k]]);
   const places: number[] = [];
   for (let k = 1; k < order.length; k++) if (!inside(k)) places.push(k);
   const breaks: number[] = [];

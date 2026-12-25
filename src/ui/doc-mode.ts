@@ -153,7 +153,7 @@ import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, wholeLines, fieldTexts, compoundStandIns, savedFieldTexts, flatRuns, objectOffsets, usedObjects, inlineMove,
   floatOf, withFloat, lookExtent, lookOf, boxHolding, cellHolding, inBoxOrNote, innerObjects, emptyContents, traceOf, type TraceLook,
-  WATERMARKS, applyCharStyle, charStylesOf, clearBoxPara, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, modifyCharStyle, newCharStyle, newParaStyle, withStyle,
+  WATERMARKS, applyCharStyle, charStylesOf, clearBoxPara, clearCharStyle, clearFormatting, defaultPageBorder, defaultWatermark, samePageBorder, pageRefusal, deleteStyle, changeCharStyle, newCharStyle, newParaStyle, withStyle,
   type CharStyle, type PageBorder, type Watermark,
   type BreakKind, type DocObject, type DocText, type HeaderFooter, type Embedded, type FigureFrame, type FigureLook, type Float, type LineNumbers, type NoteFormat, type NumberPlace, type PageNumFormat, type PageSetup, type WrapKind,
 } from '../document/document';
@@ -3977,11 +3977,18 @@ export class DocumentMode {
   /**
    * Outline showing a level no heading has: nothing of the text shows, so what was just typed or
    * pasted (at the empty line, into the last paragraph) would go unseen. Every level is shown then.
+   * So are all lines, with Show First Line Only on and the text typed past a paragraph's first line.
    */
   private showTyped(): void {
     const f = this.file;
     if (!f || f.box || f.view.kind !== 'outline') return;
-    const o = this.outline();
+    const o = this.outline(), at = f.ed.focus;
+    // (typed past the one line of its paragraph that shows, or on a new line of it after Shift+Enter: all lines are shown then)
+    if (o.firstLine && f.ed.composing === null && !hiddenParas(f.t, o).has(paraAt(f.ed.text, at)) && !f.layout().text.lines.some((l) => at >= l.start && at <= l.end)) {
+      f.view = { ...f.view, outline: { ...o, firstLine: false } };
+      this.host.flash('What you typed is past the first line, so all lines are shown now.');
+      return;
+    }
     if (!o.level || hiddenParas(f.t, o).size < paraCount(f.ed.text)) return;
     f.view = { ...f.view, outline: { ...o, level: 0, collapsed: [], firstLine: false } };
     this.host.flash(`No heading has the level shown, so every level is shown now${o.firstLine ? ', with all its lines' : ''}.`);
@@ -8235,7 +8242,7 @@ export class DocumentMode {
     if (s.allCaps) next.allCaps = true;
     if (s.strike) next.strike = true;
     if (got.colorOn === 'true') next.color = got.color;
-    this.styleChange(() => f.ed.update(modifyCharStyle(f.t, next), 'Change Style'));
+    this.styleChange(() => f.ed.update(changeCharStyle(f.t, next), 'Change Style'));
   }
 
   /** Styles pane > Delete (only styles made here). */

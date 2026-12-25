@@ -11,8 +11,9 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, lineGroups, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
-import { defaultStyles, floatOf, setParaStyles, styleOf, withFloat, type BreakKind, type DocText, type Float } from './document';
+import { defaultStyles, floatOf, ownParagraph, setParaStyles, styleOf, withFloat, type BreakKind, type DocText, type Float } from './document';
 import { sectionsInPlace } from './sections';
+import { pushAll } from '../io/min-max';
 
 export type DocViewKind = 'print' | 'read' | 'web' | 'outline' | 'draft';
 
@@ -72,28 +73,29 @@ function allParas(t: DocText): ParaStyle[] {
 /**
  * Each paragraph's first and last line (by paragraph). A line after a line break (Shift+Enter) is one
  * paragraph with the line above, as Word has it, so headings are leveled, folded, moved and marked whole.
+ * A table, contents or reference list in the text is one of its own.
  */
-function linesOf(paras: ParaStyle[]): { first: number[]; last: number[] } {
+function linesOf(t: DocText, paras = allParas(t)): { first: number[]; last: number[] } {
   const first: number[] = [], last: number[] = [];
-  for (const g of lineGroups(paras)) for (const p of g) { first[p] = g[0]; last[p] = g[g.length - 1]; }
+  for (const g of lineGroups(paras, ownParagraph(t))) for (const p of g) { first[p] = g[0]; last[p] = g[g.length - 1]; }
   return { first, last };
 }
 
 /** Each paragraph's outline level (0 for body text, and for a heading's lines after its first). */
 export function levelsOf(t: DocText): number[] {
   const paras = allParas(t);
-  const { first } = linesOf(paras);
+  const { first } = linesOf(t, paras);
   return paras.map((ps, p) => (first[p] === p ? outlineLevel(t, ps) : 0));
 }
 
 /** The first line of the paragraph `para` is in. */
 export function firstLineOf(t: DocText, para: number): number {
-  return linesOf(allParas(t)).first[para] ?? para;
+  return linesOf(t).first[para] ?? para;
 }
 
 /** The last line of the paragraph `para` is in: its own, or the last after a line break (Shift+Enter) in it. */
 export function lastLineOf(t: DocText, para: number): number {
-  return linesOf(allParas(t)).last[para] ?? para;
+  return linesOf(t).last[para] ?? para;
 }
 
 /** The paragraph after a heading's last paragraph (its text and the lower headings under it). */
@@ -108,7 +110,7 @@ export function subtreeEnd(levels: number[], p: number): number {
 /** Paragraphs Outline view leaves out: below the level shown, or under a folded heading. */
 export function hiddenParas(t: DocText, o: OutlineState): Set<number> {
   const levels = levelsOf(t);
-  const { first, last } = linesOf(allParas(t));
+  const { first, last } = linesOf(t);
   const out = new Set<number>();
   if (o.level > 0) levels.forEach((_, p) => { const L = levels[first[p]]; if (!L || L > o.level) out.add(p); });
   for (const p of o.collapsed) {
@@ -119,6 +121,17 @@ export function hiddenParas(t: DocText, o: OutlineState): Set<number> {
   return out;
 }
 
+/** Show First Line Only: the paragraphs of body text cut to their first line, and their lines after a line break (Shift+Enter), which are left out. */
+export function firstLinesOnly(t: DocText): { cut: Set<number>; left: number[] } {
+  const paras = allParas(t), cut = new Set<number>(), left: number[] = [];
+  for (const [p, ...more] of lineGroups(paras, ownParagraph(t))) {
+    if (outlineLevel(t, paras[p])) continue;
+    cut.add(p);
+    pushAll(left, more);
+  }
+  return { cut, left };
+}
+
 /** Whether a heading has anything under it (text or lower headings), so it can fold; `last` gives each paragraph's last line. */
 function hasContent(levels: number[], p: number, last: number[]): boolean {
   return !!levels[p] && subtreeEnd(levels, p) > last[p] + 1;
@@ -126,7 +139,7 @@ function hasContent(levels: number[], p: number, last: number[]): boolean {
 
 /** Whether the paragraph `p` is a heading that can fold. */
 export function canFold(t: DocText, p: number): boolean {
-  return hasContent(levelsOf(t), p, linesOf(allParas(t)).last);
+  return hasContent(levelsOf(t), p, linesOf(t).last);
 }
 
 /**
@@ -209,7 +222,7 @@ export function withHeadings(t: DocText): DocText {
 function block(t: DocText, o: OutlineState, first: number, last: number): [number, number] {
   const hidden = hiddenParas(t, o);
   const paras = allParas(t);
-  const lines = linesOf(paras);
+  const lines = linesOf(t, paras);
   let end = lines.last[last] + 1;
   while (end < paras.length && hidden.has(end)) end++;
   return [lines.first[first], end - 1];
@@ -225,7 +238,7 @@ export type OutlineOp = 'promote' | 'demote' | 'heading1' | 'body';
 export function changeLevel(t: DocText, o: OutlineState, first: number, last: number, op: OutlineOp): DocText {
   t = withHeadings(t);
   const levels = levelsOf(t);
-  const lines = linesOf(allParas(t));
+  const lines = linesOf(t);
   const hidden = hiddenParas(t, o);
   const [a, b] = block(t, o, first, last);
   // (what follows goes by each paragraph's first line; the others take its new level at the end)
@@ -305,7 +318,7 @@ export function moveParas(t: DocText, o: OutlineState, first: number, last: numb
   const where = new Map<number, number>();
   order.forEach((old, i) => where.set(old, i));
   // (section breaks stay at their places: one moved to the top would be lost)
-  const out = { ...t, runs, paras: sectionsInPlace(paras, order) };
+  const out = { ...t, runs, paras: sectionsInPlace(paras, order, ownParagraph(t)) };
   return { t: out, first: where.get(first)!, last: where.get(last)!, moved: (p) => where.get(p) ?? p };
 }
 
@@ -318,7 +331,7 @@ function range(a: number, b: number): number[] {
 /** Expand or Collapse: fold or unfold the headings in paragraphs `first` to `last` (one level at a time, as Word does). */
 export function foldHeadings(t: DocText, o: OutlineState, first: number, last: number, fold: boolean): OutlineState {
   const levels = levelsOf(t);
-  const lines = linesOf(allParas(t));
+  const lines = linesOf(t);
   const has = (p: number) => hasContent(levels, p, lines.last);
   const set = new Set(o.collapsed.filter((p) => p < levels.length && levels[p]));
   const heads: number[] = [];
@@ -382,7 +395,7 @@ export interface OutlineMark {
 
 export function outlineMarks(t: DocText, o: OutlineState): OutlineMark[] {
   const levels = levelsOf(t);
-  const lines = linesOf(allParas(t));
+  const lines = linesOf(t);
   const hidden = hiddenParas(t, o);
   const folded = new Set(o.collapsed);
   const out: OutlineMark[] = [];
