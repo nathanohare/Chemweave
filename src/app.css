@@ -1343,7 +1343,7 @@ button.hk-add.recording { color: var(--on-accent); background: var(--accent); bo
 /* right-click menu on text being typed */
 .text-menu { position: absolute; z-index: 9; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); font: var(--fs-sm) var(--ui-font); }
 .text-menu button { text-align: left; border: 0; background: transparent; padding: 4px 10px; border-radius: var(--r-control); font: inherit; color: inherit; }
-.text-menu button:hover:not(:disabled) { background: var(--accent-soft); }
+.text-menu button:is(:hover, .at):not(:disabled) { background: var(--accent-soft); }
 .text-menu button:disabled { color: var(--muted); }
 .text-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
 /* put at the point clicked (src/ui/text-menu.ts): over everything, and scrolling in a short window */

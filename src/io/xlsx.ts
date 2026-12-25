@@ -67,7 +67,7 @@ import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNot
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
-import { sourceRange } from '../sheet/pivot-sheet';
+import { sheetName, sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
@@ -1761,7 +1761,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // (its report no longer as its parts lay it out: laid out from its source it would be another
       // report, without the fields Excel made, and over cells that aren't its own)
       if (file?.made && reportCut(pt, file)) { if (opts.notes) opts.notes.push(pivotLostNote(pt)); continue; }
-      const parts = pivotParts(book, s, pt, pivotNo + 1);
+      const parts = pivotParts(book, s, pt, pivotNo + 1, (code) => styles.numberFormat(code));
       if (!parts) {
         if (!file?.made && asKept()) continue;
         if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
@@ -2544,6 +2544,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** What the ChemDraw objects made structures had to say when they were read, added up over the workbook. */
   let oleNotes: ObjectNotes | null = null;
   const notKept = new Set<string>();
+  // (the bands of rows its array formulas cover, all sheets together: MAX_ARRAY_BANDS)
+  let arrayBands = 0;
+  // (and the times a cell was held against one of them: MAX_ARRAY_LOOKS)
+  let arrayLooks = 0;
   /** What stays in the file on saving but isn't shown here. */
   const keptUnshown = new Set<string>();
   // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved back as they were
@@ -3110,14 +3114,12 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // blocks filled by array formulas: their other cells hold only what the array put there
       // (by the 16-row bands they cover, so a cell is checked against the blocks near it only)
       const arrays = new Map<number, { R: Range; r: number; c: number }[]>();
-      // (blocks of whole columns are in a great many bands: past the room for them, listed by the columns they are in instead)
-      let bandRoom = 4_000_000;
+      // (blocks of whole columns are in a great many bands: past MAX_ARRAY_BANDS, as in a damaged file, listed by the columns they are in instead)
       let tallRoom = 1_000_000;
       const tall = new Map<number, { R: Range; r: number; c: number }[]>();
-      const arraysAt = (r: number, c: number) => [arrays.get(Math.floor(r / 16)) ?? [], tall.get(c) ?? []].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
       const addArray = (a: { R: Range; r: number; c: number }) => {
         const bands = Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
-        if (bands > bandRoom) {
+        if (arrayBands + bands > MAX_ARRAY_BANDS) {
           const wide = Math.min(a.R.c2, MAX_COLS - 1) - a.R.c1 + 1;
           if (wide > tallRoom) { notKept.add('some array formulas'); return; }
           tallRoom -= wide;
@@ -3129,11 +3131,17 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           }
           return;
         }
-        bandRoom -= bands;
+        arrayBands += bands;
         for (let b = Math.floor(a.R.r1 / 16); b <= Math.floor(a.R.r2 / 16); b++) {
           const list = arrays.get(b);
           if (list) list.push(a); else arrays.set(b, [a]);
         }
+      };
+      // (a cell an array formula fills, other than the formula's own)
+      const inArray = (r: number, c: number): boolean => {
+        const near = arrays.get(Math.floor(r / 16)) ?? [], over = tall.get(c) ?? [];
+        if ((arrayLooks += near.length + over.length) > MAX_ARRAY_LOOKS) return false;
+        return [near, over].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
       };
       const dataTables: DataTable[] = [];
       const bigTables: { R: Range; values: Map<number, Value> }[] = [];
@@ -3277,7 +3285,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
                 list.set(keyOf(r, col), { v: cachedValue(), ...(t === 'e' ? { error: true } : {}) });
               } else unvalued++;
             }
-          } else if (arraysAt(r, col)) {
+          } else if (inArray(r, col)) {
             // spilled there: the formula fills it again (the file's value is kept for one this program can't work out)
             if (v !== null && value !== null) {
               let list = formulaValues.get(s);
@@ -3403,8 +3411,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       let movedRef: ((f: string) => string) | null = null;
       const sizeCol = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
       const sizeRow = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
-      // (a cell an array formula fills, other than the formula's own)
-      const inArray = arraysAt;
       // the structures' pictures by the cell each is over now (the top one), and the text cells in the format that hides a SMILES
       const over = new Map<number, OverCell>(), wasHidden = new Set<number>(), unsure = new Set<number>();
       if (dr && savedStructures.size) {
@@ -3599,7 +3605,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const td = besideAt(r.target, `${si} ${rid}`);
         const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id]) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
@@ -4037,6 +4043,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   // (once every sheet, table and name a PivotTable's source can be in is read)
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
+    // (a table written with its sheet is that table, whose name is the workbook's own)
+    const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
+    if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
     if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches);
   }
 
@@ -4138,6 +4147,10 @@ function shiftShared(text: string, dr: number, dc: number): string {
 
 /** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
 const MAX_STAND_IN_SERIES = 1000;
+/** The most bands of 16 rows, all together, in which the cells of a workbook's sheets are looked for in the blocks their array formulas fill. */
+const MAX_ARRAY_BANDS = 2_000_000;
+/** The most times, in a workbook, that a cell is held against the block of an array formula near it. */
+const MAX_ARRAY_LOOKS = 200_000_000;
 
 /** A stand-in chart's reference as Excel has it now: its sheet by the name it has now, its cells where Excel moved them. */
 const standInRef = (ms: ModelSheet, name: string, m: Mover) => (f: string): string => {
