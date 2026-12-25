@@ -230,6 +230,7 @@ export class SiXrayPage {
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
+      if (typed && this.typingIn(capBox)) return;
       this.emptySlot(capBox);
       if (!typed) { capBox.append(this.automaticCaption(autoText)); return; }
       const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
@@ -288,6 +289,7 @@ export class SiXrayPage {
     const showTableCaption = (): void => {
       const typed = str(this.data.table_caption).trim();
       tcapAuto.checked = !typed;
+      if (typed && this.typingIn(tcapBox)) return;
       this.emptySlot(tcapBox);
       if (!typed) { tcapBox.append(this.automaticCaption(() => tAutoText)); return; }
       const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
@@ -357,6 +359,9 @@ export class SiXrayPage {
   private async setCaption(key: 'caption' | 'table_caption', to: string | undefined): Promise<void> {
     if (to !== undefined || str(this.data[key]).trim()) await this.save({ [key]: to });
   }
+
+  /** Whether a caption's box is being typed in: a save that is done meanwhile must not put another in its place. */
+  private typingIn(slot: HTMLElement): boolean { return this.boxes.some((b) => slot.contains(b.el) && b.el.contains(document.activeElement)); }
 
   /** Empty a caption's place: the box that was there is gone for good. */
   private emptySlot(slot: HTMLElement): void {

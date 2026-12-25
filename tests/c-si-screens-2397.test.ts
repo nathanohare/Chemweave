@@ -185,6 +185,7 @@ describe('Go To in the Live Preview', () => {
     for (const [typed, more] of [['ESI-3', { number_prefix: 'ESI-', number_style: '1' }], ['Siv', { number_prefix: 'S', number_style: 'i' }], ['S12', { number_prefix: 'S', number_style: '1' }]] as const) expect(await said(typed, { ...more }), typed).toContain('Pages are counted in the Live Preview');
     // (an ID that is no page number)
     expect(await said('Siv', { number_prefix: 'S', number_style: '1' })).toContain('No compound has the ID');
+    expect(await said('mid', { number_prefix: 'S', number_style: 'i' })).toContain('No compound has the ID');
   });
 });
 
@@ -209,25 +210,28 @@ describe('a text box', () => {
 
   it('keeps one line break inside bold text that Formula Style changes', async () => {
     const { mode } = await onPage(firstCompound);
-    const b = box('C\nCH4');
-    b.el.innerHTML = '<div><b>C<br>H2</b></div><div>CH4</div>';
-    const r = document.createRange(), sel = getSelection()!;
-    r.setStart(b.el.querySelector('b')!.firstChild!, 0);
-    r.setEnd(b.el.lastElementChild!.firstChild!, 3);
-    sel.removeAllRanges();
-    sel.addRange(r);
-    Object.assign(inside(mode), { plainSelection: () => r });
-    let cut = 0;
-    document.execCommand = ((_c: string, _ui?: boolean, html = '') => {
-      const back = document.createElement('div');
-      back.innerHTML = html;
-      // (the line breaks taken out of the box, and those put back)
-      cut = sel.getRangeAt(0).cloneContents().querySelectorAll('br').length;
-      expect(back.querySelectorAll('br')).toHaveLength(1);
-      return true;
-    }) as never;
-    (inside(mode).formulaStyle as Fn).call(mode);
-    expect(cut).toBe(1);
+    for (const line of ['<b>C<br>H2</b>', 'C<b><br>H2</b>', '<b>C</b><i><br>H2</i>']) {
+      document.body.replaceChildren();
+      const b = box('C\nCH4');
+      b.el.innerHTML = `<div>${line}</div><div>CH4</div>`;
+      const r = document.createRange(), sel = getSelection()!;
+      r.setStart(document.createTreeWalker(b.el, NodeFilter.SHOW_TEXT).nextNode()!, 0);
+      r.setEnd(b.el.lastElementChild!.firstChild!, 3);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      Object.assign(inside(mode), { plainSelection: () => r });
+      let cut = 0;
+      document.execCommand = ((_c: string, _ui?: boolean, html = '') => {
+        const back = document.createElement('div');
+        back.innerHTML = html;
+        // (the line breaks taken out of the box, and those put back)
+        cut = sel.getRangeAt(0).cloneContents().querySelectorAll('br').length;
+        expect(back.querySelectorAll('br'), line).toHaveLength(1);
+        return true;
+      }) as never;
+      (inside(mode).formulaStyle as Fn).call(mode);
+      expect(cut, line).toBe(1);
+    }
   });
 });
 
@@ -388,6 +392,24 @@ describe('the X-ray page', () => {
       expect(saves, key).toHaveLength(1);
       expect(auto.checked, key).toBe(true);
     }
+  });
+
+  it('keeps what is typed in a caption\'s box while a save before it is done', async () => {
+    const { page, s } = await xray({ caption: 'Mine' });
+    const b = page.boxes[0], auto = [...page.el.querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!;
+    auto.click();
+    auto.click();
+    await vi.waitFor(() => expect(page.boxes[0]).not.toBe(b));
+    const now = page.boxes.at(-1)!;
+    const typing = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(now.el);
+    now.el.textContent = 'Typed now';
+    now.el.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick(40);
+    expect(now.el.isConnected).toBe(true);
+    now.commit();
+    await tick(20);
+    expect(s.data.caption).toBe('Typed now');
+    typing.mockRestore();
   });
 
   it('lets go of a caption\'s box when another takes its place', async () => {
