@@ -256,6 +256,19 @@ describe('an ion of a metalloid with only its sign raised, and a metal with one 
     expect(labelGraph('FeCl-')!.atoms.map((a) => [a.z, a.charge])).toEqual([[26, -1], [17, 0]]);
     expect(labelCharge('Sb3⁺')).toBe(3);
   });
+
+  it('keeps the minus on a halogen where the metal has no bond more than it needs', () => {
+    // no source needed: there is no AlCl3−, SnCl− or SnCl2− with only the halides typed; SnCl3−, PbCl3− and InCl4− have the charge on the metal
+    const at = (t: string) => labelGraph(t, 0)!.atoms.filter((a) => a.charge).map((a) => [a.z, a.charge]);
+    for (const t of ['AlCl3-', 'SnCl-', 'SnCl2-', 'InCl3-', 'BiCl3-']) expect(at(t), t).toEqual([[17, -1]]);
+    expect(['SnCl3-', 'PbCl3-', 'InCl4-', 'BiCl4-', 'ZnCl3-'].map((t) => at(t)[0])).toEqual([[50, -1], [82, -1], [49, -1], [83, -1], [30, -1]]);
+  });
+
+  it('is the metal ion with the sign first, Pr⁺³, not a propyl', () => {
+    // no source needed: praseodymium, actinium and neptunium with the charge typed
+    const one = (t: string) => labelGraph(t, 0)!.atoms.map((a) => [a.z, a.charge]);
+    expect(['Pr⁺³', 'Ac⁺³', 'Np⁺⁴'].map(one)).toEqual([[[59, 3]], [[89, 3]], [[93, 4]]]);
+  });
 });
 
 describe('Electron Count of ammonia, ethylene, a hydride or two halides on a metal written after its groups', () => {
@@ -277,5 +290,11 @@ describe('typed salts of chlorometallates and isocyanides with a dash', () => {
     expect(['i-PrNC', 'n-BuNC'].map((t) => readSpecies(t)?.graph.atoms.length)).toEqual([5, 6]);
     expect(splitCharge('Hg₂2⁺')).toEqual({ body: 'Hg2', charge: 2 });
     expect(bracketCharge('[Mn(CO)5]3-', 10)).toBe(1);
+  });
+
+  it('are read before a ligand in small letters, and with a charge typed as two raised signs', () => {
+    // no source needed: the same ligands with the name the reader knows, and two minuses are 2−
+    expect(['ClPd(i-PrNC)py', 'ClPd(CNMe)py', 'ClPd(OC)py'].map(metalFormula)).toEqual(['ClPd(iPrNC)py', 'ClPd(MeNC)py', 'ClPd(CO)py']);
+    expect(['Cl2Pd(O2CCF3)2⁻⁻', 'Cl2Pd(O2CCF3)2¹⁻'].map(metalFormula)).toEqual(['Cl2Pd(TFA)2−−', 'Cl2Pd(TFA)2−']);
   });
 });

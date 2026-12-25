@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
+import { chargeDigitAt, numberFirst, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
@@ -3297,8 +3297,10 @@ class LabelBuilder {
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
       if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to)) return;
-      // (a metal's one halide, FeCl−: no halogen bonded to a metal has the charge itself. A metal of groups 1 and 2 makes salts)
-      if (isMetal(c.z) ? (tablePosition(c.z)?.col ?? 3) < 3 : !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
+      // (a metal's one halide, FeCl−: no halogen bonded to a metal has the charge itself. A metal of groups 1 and 2 makes salts, and
+      // one of groups 13 to 15 has the charge only with a bond more than it needs, SnCl3− and PbCl3− but not SnCl−, SnCl2− or AlCl3−)
+      const col = isMetal(c.z) && !ATE.has(c.z) ? tablePosition(c.z)?.col ?? 3 : 0;
+      if (col ? col < 3 || (col > 12 && this.used(to) <= (col === 14 ? 2 : 3)) : !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
       if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;
@@ -4857,7 +4859,7 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with only the sign raised, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
-  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])⁺$/.exec(label.trim()) : null;
+  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])⁺$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
     r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴234'.indexOf(cation[2]) % 3 + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;

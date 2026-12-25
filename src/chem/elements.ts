@@ -424,10 +424,10 @@ function spellMetal(label: string): string {
     if (metalAfterLigands(together)) t = together;
   }
   // (any other charge that is no count, Cl2Pd(O2CCF3)2²⁻, (PPh3)2Pd⁺² or Cl2Pd(O2CMe)2 2−: the formula without it, its signs written out after it)
-  const apart = /^(.*[A-Za-z\d)])(?:([²³⁴])([⁺⁻])|([⁺⁻])([²³⁴])|\s{1,3}([1-4]?)([+\-−⁺⁻]))$/.exec(t);
+  const apart = /^(.*[A-Za-z\d)])(?:([¹²³⁴-⁸])([⁺⁻])|([⁺⁻])([¹²³⁴-⁸])|\s{1,3}([1-8]?)([+\-−⁺⁻])|(⁺{2,4}|⁻{2,4}))$/.exec(t);
   if (apart) {
-    const read = spellMetal(apart[1]), sign = apart[3] ?? apart[4] ?? apart[7], n = apart[2] ?? apart[5] ?? (apart[6] || '1');
-    if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat('²³⁴'.includes(n) ? '²³⁴'.indexOf(n) + 2 : Number(n))}`;
+    const read = spellMetal(apart[1]), sign = apart[3] ?? apart[4] ?? apart[7] ?? apart[8][0], n = apart[8] ? apart[8].length : Number((apart[2] ?? apart[5] ?? (apart[6] || '1')).normalize('NFKC'));
+    if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
   }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
@@ -466,7 +466,7 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) || /^(?:O2C|OOC|OCO)(?:Me|CH3|CF3)$|^(?:Me|CH3|CF3)(?:CO2|COO)$/.test(name) || ISOCYANIDE_N_LAST.test(g) || ISOCYANIDE_DASHED.test(g) ? metalLigand(g) : g));
+    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)/g, (g, name: string, at: number) => ((/^\d*(?:$|[A-Z(+\-−])/.test(t.slice(from + at + g.length)) || ligandOfItsOwn(t, from + at, from + at + g.length)) && (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) || /^(?:O2C|OOC|OCO)(?:Me|CH3|CF3)$|^(?:Me|CH3|CF3)(?:CO2|COO)$/.test(name) || ISOCYANIDE_N_LAST.test(g) || ISOCYANIDE_DASHED.test(g)) ? metalLigand(g) : g));
   }
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
