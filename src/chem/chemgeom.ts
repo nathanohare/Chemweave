@@ -2,7 +2,7 @@
 // bond, or on an atom), chains, and merging new atoms into existing ones that land on
 // the same spot. All positions are in points with y running down.
 
-import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
+import { Doc, Atom, Bond, BondDisplay, isMetalAtom, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { SYMBOLS, tablePosition } from './elements';
 import { keepChairs } from './ring-views';
@@ -417,8 +417,10 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
   const full = (id: number) => {
     const a = doc.atoms.get(id);
     if (!a) return false;
+    // (nor counts its bond to a metal, Pd–N, which its lone pair makes, as in kekuleDoubles and Doc.valenceSum)
+    const metal = isMetalAtom(a) || a.z === 6;
     let used = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
+    for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb) && (metal || !isMetalAtom(doc.atoms.get(bb.a1 === id ? bb.a2 : bb.a1)))) used += bb.order; }
     const k = ids.indexOf(id);
     for (const j of [k - 1 + n, k + 1]) if (!between(id, ids[j % n])) used++;
     return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1, doc);
@@ -515,7 +517,7 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
 
 /**
  * Add a bond from an atom to a point, joining an existing atom there if one is close.
- * Returns the new or joined atom. A bond already there takes the new order and look, unless
+ * Returns the new or joined atom. A bond already there takes the new order and look, a wedge or an arrow from this atom on, unless
  * `keep` (a chain drawn along it, which leaves a double bond double).
  */
 export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false, ok?: (atomId: number) => boolean): Atom {
@@ -526,7 +528,7 @@ export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDis
   const ex = doc.bondBetween(from.id, to.id);
   // (a dashed, bold or hashed second line is a double bond's: a bond made another order loses it,
   // so it doesn't come back when the bond is made double again)
-  if (ex) { if (!keep) { doc.updateBond(ex.id, { order, display, ...(ex.line2 && order !== 2 ? { line2: undefined } : {}), ...(ex.fileOrder ? { fileOrder: undefined } : {}) }); straightenAt(doc, ex.id); } }
+  if (ex) { if (!keep) { doc.updateBond(ex.id, { order, display, ...(ex.a1 !== from.id && (isWedge(display) || display === 'dative') ? { a1: from.id, a2: to.id } : {}), ...(ex.line2 && order !== 2 ? { line2: undefined } : {}), ...(ex.fileOrder ? { fileOrder: undefined } : {}) }); straightenAt(doc, ex.id); } }
   else doc.addBond(from.id, to.id, order, display, look.bond);
   return to;
 }
