@@ -23,7 +23,7 @@ const atoms = (text: string, side = 0): number | null => labelGraph(text, side, 
 
 describe('a ring written with fewer hydrogens than the groups beside it', () => {
   it('is left unread and flagged, rather than read as a chain of six carbons', () => {
-    for (const text of ['NaOC6H3Me2', 'NaOC6H3(Me)', 'NaOC6H2tBu3', 'NaOC6Cl3Me2', 'NaOC6Ph5']) {
+    for (const text of ['NaOC6H3Me2', 'NaOC6H3(Me)', 'NaOC6H2tBu3', 'NaOC6H3tBu2', 'NaOC6Cl3Me2', 'NaOC6Ph5']) {
       expect(atoms(text), text).toBeNull();
       expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
     }
@@ -38,12 +38,16 @@ describe('a ring written with fewer hydrogens than the groups beside it', () => 
     for (const text of ['NaOC6H5', 'NaOC6H4Me', 'NaOC6F5', 'NaOC6D5']) expect(warnings(text), text).toEqual([]);
     // (nor is a chain of six carbons, hexyl or cyclohexyl, taken for a ring short of places)
     expect([atoms('NaOC6H13'), atoms('C6H11', 1), atoms('C6H5', 1)]).toEqual([8, 6, 6]);
+    // (one kind of atom all round the ring, 12 and 11 atoms, and a ring whose groups are written before it)
+    expect([atoms('C6D6', 1), atoms('C6F6', 1), atoms('C6Cl6', 1), atoms('C6Cl5', 1), atoms('H5C6O', 1), atoms('F5C6CO2', 1)]).toEqual([12, 12, 12, 11, 7, 14]);
+    // (a metal's arene by its Ligand Library name, and metal formulas written out: 15, 15, 13 and 16 atoms)
+    expect([atoms('AlCl2(C6Me6)'), atoms('Ru(C6Me6)Cl2'), atoms('C6FeN6'), atoms('K3C6FeN6')]).toEqual([15, 15, 13, 16]);
   });
 });
 
 describe('a hydrocarbon ligand in brackets on a transition metal', () => {
   it('leaves Zeise\'s salt unread and flagged, rather than an ethyl on the platinum', () => {
-    for (const text of ['KPtCl3(C2H4)', 'NaPtCl3(C2H4)', 'KPtCl3(C2H2)']) {
+    for (const text of ['KPtCl3(C2H4)', 'KPtCl3C2H4', 'NaPtCl3(C2H4)', 'KPtCl3(C2H2)']) {
       expect(atoms(text), text).toBeNull();
       expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
     }
@@ -51,7 +55,7 @@ describe('a hydrocarbon ligand in brackets on a transition metal', () => {
   it('still reads a ligand joined by one atom, and the salt without it', () => {
     // (an ethyl, a carbonyl, a triphenylphosphine, the bare chloride salt and ferrocene: 7, 7, 24, 5 and 11 atoms)
     expect([atoms('KPtCl3(C2H5)'), atoms('KPtCl3(CO)'), atoms('KPtCl3(PPh3)'), atoms('KPtCl3'), atoms('Fe(C5H5)2')]).toEqual([7, 7, 24, 5, 11]);
-    // (and a label with no transition metal in it keeps an ethylene bridge, as sodium glycolate is written)
-    expect(atoms('NaO(C2H4)OH')).toBe(5);
+    // (a cyclopentyl, which has one atom to bond by, and ethylene as a bridge between two oxygens, not on the metal)
+    expect([atoms('Ti(C5H9)Cl3'), atoms('TiO(C2H4)OH'), atoms('NaO(C2H4)OH')]).toEqual([9, 5, 5]);
   });
 });
