@@ -2190,10 +2190,14 @@ class Writer {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(poster); } catch { return { poster }; }
     // (a damaged one: a plain gray in its place (`flat`, said once the video is written), so the video stays, and PowerPoint has no picture it can't open)
-    if (brokenBitmap(still.mime, still.bytes)) return { poster: dataUrl(placeholderPng(), 'image/png'), flat: true };
+    // (and one whose address holds no picture at all, data:text/plain: a plain gray in its place too, not a file
+    // PowerPoint would refuse)
+    if (brokenBitmap(still.mime, still.bytes) || !mediaExt(still)) return { poster: dataUrl(placeholderPng(), 'image/png'), flat: true };
     if (mediaExt(still) !== 'svg') return { poster };
-    const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { poster };
+    // (a box with no width or height of its own is drawn at one pixel, as a picture's is: a Summary Zoom whose
+    // part has none would otherwise keep its drawing, which PowerPoint can't show, and come apart)
+    const w = Math.max(box.x2 - box.x1, 1), h = Math.max(box.y2 - box.y1, 1);
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return { poster };
     const k = Math.min(300 / 72, POSTER_PX / Math.max(w, h));
     try {
       const png = await this.opts.svgToPng(new TextDecoder().decode(still.bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
@@ -2447,7 +2451,8 @@ class Writer {
     // (as it is written, so its print in the tags is of the file's own bytes)
     bytes = asPictureFile(mime, bytes);
     const ext = mediaExt({ mime, bytes, ext: came });
-    if (!ext) return null;
+    // (a data address that holds no picture PowerPoint can open, data:text/plain: said with the others it loses)
+    if (!ext) { this.pictureLost(); return null; }
     const fx = tidyFx(pic?.fx);
     // (and its link, as a shape's: a web page, a file, a slide or a show jump; worked out once the picture is known to be written, so one
     // that can't be leaves no relationship behind and its layout placeholder is still written, empty)

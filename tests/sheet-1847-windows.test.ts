@@ -151,7 +151,7 @@ describe('Conditional formatting: Use a Formula', () => {
   it('says that a formula can\'t be read, and makes no rule', async () => {
     const wb = new Workbook();
     const flashes: string[] = [];
-    const view = { wb, sheet: wb.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
+    const view = { wb, sheet: wb.sheet, place: () => undefined, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
     const fmt = new SheetFormatting({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(wb.sheet)), flash: (m) => { flashes.push(m); } });
     const start = { kind: 'formula' as const, formula: '=A1>0', look: { bold: true } };
     asked.answers = [{ formula: '=A1>(' }, { formula: '=A1>1' }];

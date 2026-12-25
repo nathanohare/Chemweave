@@ -10,10 +10,11 @@ import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
 import { figures } from '../document/doc-file';
 import { turnOf } from '../document/arrange';
+import { flippedAsDrawn } from '../document/shown-figure';
 import type { InkPreview } from './page-ink';
 import { isInkObject } from '../document/ink-objects';
 import { boxTextTop, drawInk, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
-import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
+import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocObject, type DocText } from '../document/document';
 import { plainSize } from '../document/hf-bodies';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
 import { rowSpanOf, spanOf } from '../table';
@@ -1146,8 +1147,10 @@ export class DocView {
     // ink being dragged, or rubbed out
     const ink = this.inkPreview;
     if (ink?.ids.has(o.id)) { if (ink.hide) return; o = { ...o, x: o.x + ink.dx, y: o.y + ink.dy }; }
-    // a picture turned or flipped (Arrange > Rotate) is drawn so about its middle
-    const turn = turnOf(t.objects[o.id]);
+    // a picture turned or flipped (Arrange > Rotate) is drawn so about its middle; a structure flipped
+    // one way is only turned, as its drawing is turned over with its labels the right way round (figure)
+    const obj = t.objects[o.id], own = turnOf(obj);
+    const turn = own && this.flippedOver(t, obj) ? (own.rot ? { rot: own.rot, flipH: false, flipV: false } : null) : own;
     if (!turn) { this.objectBody(ctx, t, o, lay); return; }
     ctx.save();
     turnAbout(ctx, o, turn);
@@ -1218,13 +1221,24 @@ export class DocView {
     }
   }
 
+  /** What a structure flipped one way draws: its drawing turned over, its labels the right way round (null for any other object). */
+  private flippedOver(t: DocText, obj: DocObject | undefined): ReturnType<typeof flippedAsDrawn> {
+    if (obj?.kind !== 'drawing' || emptyContents(obj.contents)) return null;
+    return flippedAsDrawn(obj, t.drawingStyle, () => {
+      const b = figures.record(obj.contents, t.drawingStyle).pic?.box;
+      return b ? { x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 } : null;
+    });
+  }
+
   private figure(ctx: CanvasRenderingContext2D, t: DocText, o: PlacedObject): void {
-    const obj = t.objects[o.id];
+    let obj = t.objects[o.id];
     if (!obj) return;
+    const over = this.flippedOver(t, obj), area = obj.kind === 'drawing' && !!obj.frame;
+    if (over && obj.kind === 'drawing') obj = { ...obj, ...over };
     if (obj.kind === 'drawing' && obj.frame) {
       // a figure: its area shaded when the pointer is over it, and an empty one outlined faintly (neither is printed)
       const fr = obj.frame, k = o.w / Math.max(1e-6, fr.w), px = 1 / this.zoom;
-      if (this.hover === o.id) { ctx.fillStyle = FIGURE_HOVER; ctx.fillRect(o.x, o.y, o.w, o.h); }
+      if (area && this.hover === o.id) { ctx.fillStyle = FIGURE_HOVER; ctx.fillRect(o.x, o.y, o.w, o.h); }
       if (emptyContents(obj.contents)) {
         ctx.save();
         ctx.strokeStyle = '#b4b9c2';
