@@ -45,7 +45,7 @@ import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype, xmlChars } from './xml';
-import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -1273,6 +1273,12 @@ function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { 
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
  */
 function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+  // (AlCl2OMe2 with a −, two methoxides, or none, an ether: the ligands its charge gives it, as it is read when the label is back; a charge typed in the label is in its text)
+  const q = /[OS][A-Za-z]{1,3}2/.test(label) && !labelCharge(label) ? ids.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) : 0, spelled = q ? countedInBrackets(label, ext, q) : label;
+  if (spelled !== label && spelled !== countedInBrackets(label, ext)) {
+    const read = labelGraph(spelled, ext);
+    return !!read && sameAsLabel(spelled, read, mol, ids, ext, head, near);
+  }
   if (sameAsWritten(label, g, mol, ids, ext, head, near)) return true;
   const ate = ateAsCoordination(mol, ids, near);
   return !!ate && sameAsWritten(label, g, ate.mol, ids, ext, head, ate.near);
