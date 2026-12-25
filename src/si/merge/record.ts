@@ -3,11 +3,13 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
+import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { markOf } from '../table-ids';
-import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, oneText, placeOf, regOf, THREADS, TREE, WHOLE, type Reg } from './registers';
 import { columnsOf, isEmptyCell, knownBy, placeAfter, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
@@ -34,6 +36,8 @@ export function holdersOf(view: View, key: string): Set<string> {
 }
 /** The versions nobody replaced, also the ones that count for nothing now. */
 const FLAGS_FILE = ':chemweave-flags.json';
+/** The project's comments file and what every one of them has. */
+const COMMENTS: ReadonlySet<string> = new Set(['@file', '#', '#/version', '#/threads', '#/notes'].map((x) => FLAGS_FILE + x));
 function loose(s: State, key: string): Ver[] {
   const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
@@ -497,16 +501,22 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
   const [row] = c.id.split('+'), isRow = c.id.includes('+') && c.id.endsWith('|deleted') && regOf(both[0]?.[0] ?? '')?.type.match(/^(row|col)$/);
   if (isRow && choice === 'reject' && s.conflicts.some((x) => x.state === 'open' && x.id !== c.id && x.id.startsWith(`${row}+`) && x.id.endsWith(c.id.slice(c.id.indexOf('|'))))) return { conflict: c.id, choice, ...(note ? { note } : {}), was, ...w.draft };
   const goes = deletion && c.id.endsWith('|deleted') && both.length > 0 && !(regOf(c.accept[0][0])!.type === 'row' || regOf(c.accept[0][0])!.type === 'col' ? valueOf(puts[0]) !== null : choice === 'reject');
+  // (an earlier decision about this one that was taken back, made over what waits for its own answer now)
+  const waiting = s.conflicts.flatMap((x) => (x.state === 'open' && x.id !== c.id ? x.accept.flatMap(([k, e]) => (e === null ? [] : s.version(k, e) ?? [])) : [])).filter((v) => !named.has(v));
+  const isOverOthers = (v: Ver): boolean => waiting.some((x) => x.key === v.key && replaces(v, x));
   if (c.id.endsWith('|deleted')) {
     const first = puts[0]?.[0], now = first ? all.shown(first) : undefined, there = !!first && isThere(regOf(first)!, now?.value ?? null);
     // (it is there already, wherever it was put since)
+    // (a file that someone else put there waits still, whichever of these it is)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => goes || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (state !== 'open' && decided(v)));
+        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
+        // (also what a decision about another of these was made over, which was taken back)
+        if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
         // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
-        const out = l.filter((v) => v.value === null);
+        const out = l.filter((v) => v.value === null && !all.isTakenBack(v));
         if (!goes && state === 'open' && regOf(key)!.type === 'file' && valueOf(p)?.startsWith('[') && out.length === 1 && out[0].entry) { w.changes.set(key, { key, after: null, over: [], undo: out[0].entry.id }); continue; }
         w.write(key, valueOf(p), { over: l.map(idOf), ...(entry === null ? {} : { origin: entry }) });
       }
@@ -535,11 +545,15 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  * Taking back what one save (or decision) did, or only some of it (`which`): each thing is again
  * what it was before, unless something was made of it since. Those stay, and are in `stuck`.
  */
-export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+export function undoing(s: State, who: string, e: Entry, only: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+  // (a new comment's card is taken back with what it moved: the older comment of the field comes back to it)
+  const moved = new Set(only === e.changes ? [] : [...new Set(only.flatMap((c) => commentThread(c.key) ?? []))].flatMap((t) => movedFrom(s, e, t))), which = moved.size ? e.changes.filter((c) => only.includes(c) || (c.key.startsWith(THREADS) && moved.has(commentThread(c.key)!))) : only;
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
-  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
+  // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
+  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
   const holders = all.filter((v) => !v.undo && (v.reg.type === 'in' || v.reg.type === 'file'));
-  const before = (v: Ver): Ver | undefined => v.over[0];
+  // (a folder that is put back once more is written over the first time, which was taken back: what was there before is what that was written over)
+  const before = (v: Ver): Ver | undefined => { let o: Ver | undefined = v.over[0]; if (v.reg.type === 'in') while (o && view.isTakenBack(o)) o = o.over[0]; return o; };
   const holds = new Map<string, Set<string>>();
   const holdersIn = (k: string): Set<string> => { let h = holds.get(k); if (!h) holds.set(k, (h = holdersOf(view, k))); return h; };
   /** What was changed in each holder since. */
@@ -559,11 +573,13 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
   const made = all.filter((v) => !v.undo && drops(v.reg, v.value, before(v)?.value ?? null));
   for (const v of made) {
-    if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
+    // (what was decided, beside what they put there themselves, which waits: that is what they have before them)
+    const isBeside = view.shown(v.key) !== v && !!e.decisions?.length && view.heads(v.key).includes(v);
+    if (view.shown(v.key) !== v && !isBeside) { stays.add(v); stuck.add(v.key); continue; }
     const since = sinceIn(v);
     if (since.length) { stays.add(v); for (const k of since) stuck.add(k); }
-    // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited)
-    else if (!before(v)?.group) goes.add(v);
+    // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited. So does a choice between two: both wait again)
+    else if (!isBeside && !before(v)?.group && !(e.decisions?.length && v.over.length > 1)) goes.add(v);
   }
   // (and what was brought back by taking back that it was deleted)
   for (const v of all) if (v.undo && drops(v.reg, view.shown(v.key)?.value ?? null, v.undo.value)) {
@@ -600,7 +616,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (reg.type === 'in' && before(v)?.value && !before(v)!.group) {
       const up = placeOf(before(v)!.value!).up;
       if (view.shown(key) !== v || (up && view.where(up) !== 'live' && !which.some((c) => c.key === `${up}@in`))) { stuck.add(key); continue; }
-      w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who).map(idOf), weak: true });
+      w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who || view.isTakenBack(x)).map(idOf), weak: true });
       continue;
     }
     // (written again as it was: what someone else makes of that place meanwhile is asked about)
@@ -608,17 +624,6 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (view.heads(key).includes(v)) w.changes.set(key, { key, after: null, over: [], undo: e.id });
     else if (reg.type === 'pos' ? !reg.file : view.val(key) !== (before(v)?.value ?? null)) stuck.add(key);
   }
-  // (a comment that can't go back to its field stays with its thread)
-  for (const k of [...w.changes.keys()]) { const v = s.version(k, e.id); if (v?.reg.type === 'resolved' && v.value && flagIn(v.value) && stuck.has(flagOf(v.reg.item))) { w.changes.delete(k); stuck.add(k); } }
-  // (and a deleted one comes back with its flag, or not at all)
-  for (const k of [...w.changes.keys()]) if (k.startsWith(':chemweave-flags.json#/threads/') && regOf(k)!.type === 'value' && s.version(k, e.id)?.value === null && stuck.has(flagOf(k))) { w.changes.delete(k); stuck.add(k); }
-  // (and one is not taken from its field for a thread that was deleted since)
-  for (const k of [...w.changes.keys()]) {
-    const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;
-    if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
-  }
-  // (a comment that was answered since stays, with the answers)
-  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v && (v.undo ? !v.undo.undo && v.undo.value === null : v.value !== null && v.over.every((o) => o.value === null)) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
   // (what that save moved from one cell to another stays where it is now when it can't go back to where it was: it would be in neither)
   const cells = all.filter((v) => v.reg.type === 'cell' && v.value !== before(v)?.value), backTo = (v: Ver): string | null => (v.undo ?? before(v))?.value ?? null;
   for (let more = cells.some((v) => stuck.has(v.key)); more;) {
@@ -628,8 +633,125 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
+  wholeComments(w, e, stuck);
   withThreads(w);
   return { ...w.draft, stuck: [...stuck].sort() };
+}
+
+/** The comment that a flag or a resolved thread has, as text (null: none). */
+function saidIn(value: string | null, isResolved: boolean): string | null {
+  if (value === null) return null;
+  const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
+  return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
+}
+/** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
+function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
+/** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there, or that it moved back from there. */
+function movedFrom(s: State, e: Entry, main: string): string[] {
+  const saidOn = (t: string): string[] => s.versions(`${t}@resolved`).flatMap((x) => (x.value !== null ? [saidIn(x.value, true) ?? ''] : [])), said = new Set(saidOn(main));
+  // (only what went out of the field's thread with that save, or into it: another one deleted in the same save is no part of it)
+  // bounded: what was taken back, and what that was written over, is older each time
+  const ord = s.entries.indexOf(e), valueOf = (v: Ver | undefined): string | null => { let x = v; while (x?.undo) x = x.undo.undo ?? x.undo.over[0]; return x?.value ?? null; };
+  const at = (key: string, until: number): string | null => valueOf(s.versions(key).filter((v) => v.ord < until).reduce<Ver | undefined>((m, v) => (m && m.ord > v.ord ? m : v), undefined));
+  const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
+  return !said.size ? [] : e.changes.flatMap(({ key }) => {
+    if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
+    const v = s.version(key, e.id)!, made = v.undo ?? v, done = s.version(`${key}@resolved`, e.id);
+    if (made.over.some((x) => x.value !== null)) return made.value === null && saidOn(key).some((x) => given.includes(x)) ? [key] : [];
+    const own = (done?.undo ?? done)?.value;
+    return made.value !== null && own && said.has(saidIn(own, true) ?? '') ? [key] : [];
+  });
+}
+/** How often each comment and answer is on a field (or on a section, by its thread), by who wrote it and when: resolved or not, in the field's thread or one of its own. */
+function saidOnField(view: View, threads: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>(), hasFile = view.form(FLAGS_FILE) !== null;
+  const add = (kind: string, x: unknown): void => { if (!isObj(x)) return; const id = JSON.stringify([kind, x.by, x.at]); out.set(id, (out.get(id) ?? 0) + 1); };
+  for (const t of threads) {
+    const flag = flagOf(t), { owner } = regOf(flag)!, on = owner ? view.where(owner) !== 'gone' : hasFile, text = on ? view.val(flag) : null;
+    if (text !== null) add('comment', jsonValue(text).v);
+    if (!hasFile || view.val(t) === null) continue;
+    const done = view.val(`${t}@resolved`);
+    if (done !== null) add('comment', (parsePyJson(done) as Record<string, unknown> | null)?.flag);
+    for (const k of view.s.file(FLAGS_FILE)?.parts.get(t)?.reply ?? []) { const r = view.val(k); if (r !== null) for (const x of [parsePyJson(r)].flat()) add('answer', x); }
+  }
+  return out;
+}
+/** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
+function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
+
+/**
+ * A comment is in its field or in its thread (resolved), never in both, and what was answered to
+ * it is never without it. Taking something back that would leave one so does nothing to that
+ * comment: what is about it is in `stuck`, all of it. And each comment and answer on a field comes
+ * or goes only as that save made it go or come: none is there twice after it, none is lost, and
+ * none is back that someone deleted since.
+ */
+function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
+  const { s, view } = w, fieldOf = (t: string): string => mainThread(t) ?? t;
+  /** What was on each field just before and just after that save, for this person: what waits is before them as it is now. */
+  let around: Map<string, Map<string, number>[]> | null = null;
+  const threads = new Map<string, Set<string>>();
+  const threadsOn = (field: string): string[] => {
+    if (!threads.size) for (const k of s.regs()) { const t = commentThread(k); if (t) { const f = fieldOf(t), l = threads.get(f); if (l) l.add(t); else threads.set(f, new Set([f, t])); } }
+    return [...(threads.get(field) ?? [field])];
+  };
+  // bounded: each round holds back a comment that is in the changes, or ends
+  for (;;) {
+    const about = new Map<string, string[]>();
+    for (const k of w.changes.keys()) { const t = commentThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
+    if (!about.size) return;
+    const next = newState(s.start);
+    for (const x of s.entries) next.add(x);
+    next.add(entryAfter(s, view.who!, w.draft));
+    const after = next.view(view.who);
+    // (all threads are gone with their file)
+    const isThere = (x: View, t: string): boolean => x.form(FLAGS_FILE) !== null && x.val(t) !== null, resolvedIn = (x: View, t: string): string | null => (isThere(x, t) ? saidIn(x.val(`${t}@resolved`), true) : null);
+    const isBad = (t: string): boolean => {
+      const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => resolvedIn(x, t));
+      if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
+      if (!isThere(after, t)) {
+        // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
+        if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;
+        return open[0] === null && done[0] === null && open[1] !== null && !w.changes.has(t) && s.versions(t).some((v) => v.value !== null && (!v.entry || v.entry === e || hasSeen(e, v.entry)));
+      }
+      const had = open[0] ?? done[0], has = open[1] ?? done[1], isMoved = (open[1] === null) !== (open[0] === null);
+      const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null);
+      if (!isThere(view, t)) return has === null && replies.length > 0;
+      return had !== null && (has === null || (isMoved && has !== had)) && replies.some((k) => view.val(k) !== null);
+    };
+    const isMiscounted = (field: string): boolean => {
+      if (!around) {
+        // (one pass over the history for both)
+        const t = newState(s.start), fields = [...new Set([...about.keys()].map(fieldOf))], count = (): Map<string, number>[] => { const x = t.view(view.who); return fields.map((f) => saidOnField(x, threadsOn(f))); };
+        for (const x of s.entries.slice(0, s.entries.indexOf(e))) t.add(x);
+        const was = count(); t.add(e); const then = count();
+        around = new Map(fields.map((f, k) => [f, [was[k], then[k]]]));
+      }
+      const [was, then] = around.get(field)!, [now, next] = [view, after].map((x) => saidOnField(x, threadsOn(field))), n = (m: Map<string, number>, id: string): number => m.get(id) ?? 0;
+      return [...new Set([...now.keys(), ...next.keys()])].some((id) => {
+        const [before, made, has, gets] = [was, then, now, next].map((m) => n(m, id)), by = gets - has, back = before - made, most = Math.max(before, made);
+        // (two answers of one person in the same second count as one, and only one of them may be taken back; one that was there twice already may be put right)
+        return by !== 0 && (Math.sign(by) !== Math.sign(back) || Math.abs(by) > Math.abs(back) || gets > Math.max(most, has)) && !(most > 0 && has > most && gets === most);
+      });
+    };
+    const bad = [...about.keys()].filter(isBad), fields = new Set([...about.keys()].map(fieldOf).filter(isMiscounted));
+    if (!bad.length && !fields.size) return;
+    for (const t of bad) {
+      for (const [u, keys] of about) if (u === t || (mainThread(u) === t && s.version(`${u}@resolved`, e.id)?.value)) for (const k of keys) { w.changes.delete(k); stuck.add(k); }
+    }
+    for (const [u, keys] of about) if (fields.has(fieldOf(u))) for (const k of keys) { w.changes.delete(k); stuck.add(k); }
+    // (the file stays for what stays in it)
+    if (w.changes.delete(`${FLAGS_FILE}@file`)) stuck.add(`${FLAGS_FILE}@file`);
+    w.deletions = w.deletions.flatMap((d) => { const of = d.of.filter((k) => w.changes.has(k)); return of.length ? [{ ...d, of, with: d.with.filter((k) => w.changes.has(k)) }] : []; });
+  }
+}
+/** An entry with these changes, by someone who has seen all there is. */
+function entryAfter(s: State, who: string, draft: Draft): Entry {
+  const saw: Record<string, number> = Object.create(null) as Record<string, number>;
+  let n = 0;
+  for (const x of s.entries) { saw[x.who] = Math.max(saw[x.who] ?? 0, seqOf(x)); n = Math.max(n, x.n); }
+  const { [who]: own = 0, ...others } = saw;
+  return { id: `${who}.${own + 1}`, n: n + 1, who, by: '', at: '', saw: others, changes: draft.changes, ...(draft.deletions.length ? { deletions: draft.deletions } : {}) };
 }
 
 const hashesIn = (v: string | null): BlobValue => (v?.startsWith('[') ? (JSON.parse(v) as BlobValue) : []);
