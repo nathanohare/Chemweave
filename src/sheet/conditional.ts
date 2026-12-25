@@ -102,7 +102,8 @@ export function newCondFormat(ranges: Range[], rule: CfRule, stop?: boolean): Co
 
 /** Keep new ids clear of ones read from a file. */
 export function seenCondFormatId(id: number): void {
-  if (id >= nextId) nextId = id + 1;
+  // (a damaged file's 1e308 would leave every new rule with the same id)
+  if (id >= nextId && Number.isSafeInteger(id + 1)) nextId = id + 1;
 }
 
 /** A new id for a rule (one read from a file whose id another rule has). */
