@@ -326,6 +326,9 @@ function shownUpTo(n: number, to: number, shut: (i: number) => boolean): number 
   return i >= 0 ? i : shownFrom(n, to, shut);
 }
 
+/** A sheet and the cells selected on it: where a window was opened, or an undo step was. */
+export interface SheetPlace { sheet: Sheet; sel: Range }
+
 export class SheetView {
   wb: Workbook | null = null;
   zoom = 1;
@@ -542,7 +545,7 @@ export class SheetView {
   }
 
   /** Where the selection is, for the undo history. */
-  place(): { sheet: Sheet; sel: Range } | undefined {
+  place(): SheetPlace | undefined {
     return this.sheet ? { sheet: this.sheet, sel: { ...this.sel.range } } : undefined;
   }
 

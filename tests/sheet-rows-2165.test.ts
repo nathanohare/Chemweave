@@ -47,7 +47,7 @@ describe('Whole rows typed in a window', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('t', () => { s.setInput(2, 0, 'Run'); s.setInput(2, 1, 'mL'); s.setInput(3, 0, '1'); s.setInput(3, 1, '5'); });
     asked.answer = { range: '3:4', header: 'true' };
-    const view = { sheet: s, sel: { range: R(2, 0), active: { r: 2, c: 0 } }, areas: () => [R(2, 0)] };
+    const view = { sheet: s, place: () => undefined, sel: { range: R(2, 0), active: { r: 2, c: 0 } }, areas: () => [R(2, 0)] };
     await new SheetFormatting({ view, edit: (l: string, fn: (x: Sheet) => void) => wb.edit(l, () => fn(s)), flash: () => {} } as never).formatAsTable('TableStyleMedium2');
     expect(s.tables.map((t) => t.range)).toEqual([R(2, 0, 3, 1)]);
     expect(s.cells.size).toBe(4);

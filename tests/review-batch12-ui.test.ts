@@ -33,6 +33,7 @@ function setUp(sheets = ['Sheet1']) {
   const sel = { active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
   const flashes: string[] = [];
   const view = {
+    place: () => undefined,
     wb,
     get sheet() { return wb.sheet; },
     sel,
