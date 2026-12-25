@@ -8,3 +8,7 @@ Fixed: Import SI and Manuscript Check: a ratio that begins the sentence after �
 Fixed: References: an institution’s name in another language, such as Institut d’Example, is cited whole, no longer by its last word.
 Fixed: References: an institution’s name with d’ or l’, such as Institut d’Example, goes to EndNote as a group, no longer as a person.
 Fixed: Import SI: a bond of order 4.5 or higher from ChemDraw, which comes in as a single bond, is said once, no longer in two notes.
+Fixed: Import SI: a neutral metal complex printed with a proton, such as Ir(ppy)3H+, is read as its [M+H]+, no longer as M itself with one hydrogen too many.
+Fixed: Import SI: a person named after a diastereomeric ratio, such as (Dr. Lee), is no longer taken for how it was measured.
+Fixed: Manuscript Check: a bond of order 5 or 6 in a ChemDraw file is no longer called a quadruple bond in the note that it was read as a single one.
+Fixed: References: a group's name typed or imported with no braces, such as Example Chemical Society, goes to EndNote as a group, no longer as a person.

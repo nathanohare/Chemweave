@@ -461,6 +461,11 @@ function complexFormula(line: string): boolean {
     return !!head && complexAt(line.slice(index + head.end, index + head.end + 200));
   });
 }
+/**
+ * Whether the complex is printed with the proton it took up, Ir(ppy)3H+ or [Ir(ppy)3H]+: [M+H]+ of the neutral complex. (After a carbonyl,
+ * [Ru(bpy)2(CO)H]+, the H is a hydride of the ion itself.)
+ */
+const PROTONATED = /\)\d{0,2}H[\])}]{0,2}\s?(?:\+|⁺)(?!\d)/, HYDRIDE = /\(CO\)\d{0,2}H[\])}]{0,2}\s?(?:\+|⁺)/;
 /** Whether a text begins with such an ion (complexFormula). */
 function complexAt(text: string): boolean {
   let open = 0, end = 0;
@@ -942,7 +947,8 @@ function readDr(textIn: string): { value: Values; left: string } {
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
-  if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
+  // (a person, "(Dr. Lee)", is no way of measuring it)
+  if (inside && !/\d+\s*:\s*\d+/.test(inside) && !/^\s?(?:Dr|Prof|Mr|Mrs|Ms)\b\.?\s?\p{Lu}/u.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
   const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
@@ -1439,7 +1445,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
     let formula = printed;
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
-    const line = subToDigits(piece), ofSalt = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
+    const line = subToDigits(piece), ofSalt = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed) && !(PROTONATED.test(line) && !HYDRIDE.test(line)) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)

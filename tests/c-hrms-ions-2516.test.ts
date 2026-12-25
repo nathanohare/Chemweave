@@ -6,7 +6,7 @@ import * as I from '../src/si/si-import';
 import * as cites from '../src/document/live-cites';
 import { ELECTRON, ionMz, parseAdduct } from '../src/chem/hrms';
 import { assignStructures } from '../src/si/si-import-structures';
-import { cdxmlMolfile, loadCdxmlReader } from '../src/si/ms-read';
+import { cdxmlMolfile, loadCdxmlReader, readCdxml } from '../src/si/ms-read';
 import { surname } from '../src/document/references';
 import { parseValues } from '../src/si/ms-parse';
 import { cdxmlToCdx } from '../src/io/cdx';
@@ -116,4 +116,44 @@ it('a quintuple bond is said to come in as a single one once', async () => {
     return plan.warnings.filter((w) => /single/.test(w)).length;
   };
   expect([await said(5), await said(4), await said(2.5), await said(2)]).toEqual([1, 1, 1, 0]);
+});
+
+describe('a neutral complex printed with a proton', () => {
+  it('is [M+H]+', () => {
+    // (tris(2-phenylpyridinato)iridium(III), C33H24IrN3: 655.1599 from C 12, H 1.007825, N 14.003074 and Ir 192.962926 (NIST, Atomic Weights and
+    // Isotopic Compositions), and 1.0073 for a proton)
+    for (const ion of ['Ir(ppy)3H+', '[Ir(ppy)3H]+', '(Ir(ppy)3H)+']) expect(stored(`${ion} 656.1672`), ion).toMatchObject({ adduct: '[M+H]+', formula: 'C33H24IrN3' });
+    // (a hydride of a carbonyl complex, and a complex that is a cation itself, stay M)
+    expect(stored('[Ru(C10H8N2)2(CO)H]+ 443.0446')?.adduct).toBe('[M]+');
+    expect(stored('[Ir(ppy)3]+ 655.1594')?.adduct).toBe('[M]+');
+  });
+});
+
+describe('a person named after a dr', () => {
+  it('is not how it was measured', () => {
+    // (no source needed: the words are the line's own)
+    expect(I.parseDr('dr 90:10 (Dr. Lee)')).toEqual({ value: '90:10' });
+    expect(I.parseDr('dr 90:10 (1H NMR)')).toMatchObject({ value: '90:10', method: '1H NMR' });
+    expect(I.parseDr('dr 90:10 (DRIFTS)').method).toBe('DRIFTS');
+  });
+});
+
+describe('a bond of order 5 or 6 in Manuscript Check', () => {
+  it('is not told of as a quadruple one', async () => {
+    await loadCdxmlReader();
+    const drawn = (order: string) => `<CDXML><page id="1"><fragment id="2"><n id="3" p="100 100" Element="42" NumHydrogens="0"/><n id="4" p="114.4 100" Element="42" NumHydrogens="0"/><b id="5" B="3" E="4" Order="${order}"/></fragment></page></CDXML>`;
+    for (const [order, said] of [['4', 'quadruple bonds were read as single bonds'], ['6', 'bonds of order 4 or higher were read as single bonds']]) {
+      const src = await readCdxml('a.cdxml', new TextEncoder().encode(drawn(order)), async () => '[Mo][Mo]');
+      expect(src.notes.join(' '), order).toContain(said);
+    }
+  });
+});
+
+it('a group’s name typed with no braces goes to EndNote as a group', () => {
+  // (no source needed: made-up names)
+  const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
+  const typed = (a: string) => cites.endNoteRecord({ id: 'typed', type: ref.type, title: 'T', authors: [a], journal: '', year: '', volume: '', issue: '', pages: '', doi: '', url: '', publisher: '' } as never);
+  for (const name of ["Institut d'Example", 'Example Chemical Society']) expect(typed(name), name).toContain(`<author>${name},</author>`);
+  expect(typed('Jane Example')).toContain('<author>Jane Example</author>');
+  expect(typed('Example, Jane')).toContain('<author>Example, Jane</author>');
 });
