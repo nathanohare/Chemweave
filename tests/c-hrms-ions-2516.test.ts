@@ -57,6 +57,9 @@ describe('an HRMS formula', () => {
 describe('a mass number typed below the line in an adduct', () => {
   it('is raised by Import SI', () => {
     expect(stored('[M+₇Li]+ 100.0000')?.adduct).toBe('[M+⁷Li]+');
+    // (with a dash of the sentence after it, and of two molecules)
+    expect(I.adductIn('[M+⁷Li] –')).toBe('[M+⁷Li]+');
+    expect(stored('[2 M+₇Li]+ 100.0000')?.adduct).toBe('[2M+⁷Li]+');
     expect(stored('[M+2H₂O+H]+ 100.0000')?.adduct).toBe('[M+2H2O+H]+');
     expect(stored('[M+NH₄]+ 100.0000')?.adduct).toBe('[M+NH4]+');
   });
@@ -88,6 +91,12 @@ describe('a diastereomeric ratio', () => {
       expect(parseValues(`>20:1 D. R. ${next}`), next).toMatchObject({ dr: '>20:1' });
     }
     expect(parseValues('er 97:3 dr. 90:10')).toMatchObject({ dr: '90:10' });
+    // (a ratio that doesn't add up to 100, and "d. r." with its spaces)
+    for (const [ratio, label] of [['3:2', 'dr.'], ['83.3:16.6', 'dr.'], ['90:10', 'd. r.'], ['3:2', 'd. r.']]) {
+      const next = '5:1 mixture of rotamers.';
+      expect(parseValues(`${ratio} ${label} ${next}`), ratio + label).toMatchObject({ dr: ratio });
+      expect(JSON.stringify(dr(`97:3 er, ${ratio} ${label} ${next}`)), ratio + label).toContain(ratio);
+    }
   });
 });
 
@@ -123,6 +132,8 @@ describe('a neutral complex printed with a proton', () => {
     // (tris(2-phenylpyridinato)iridium(III), C33H24IrN3: 655.1599 from C 12, H 1.007825, N 14.003074 and Ir 192.962926 (NIST, Atomic Weights and
     // Isotopic Compositions), and 1.0073 for a proton)
     for (const ion of ['Ir(ppy)3H+', '[Ir(ppy)3H]+', '(Ir(ppy)3H)+']) expect(stored(`${ion} 656.1672`), ion).toMatchObject({ adduct: '[M+H]+', formula: 'C33H24IrN3' });
+    // (not a metallocene's hydride, zirconocene hydride C10H11Zr or rhenocene's C10H11Re, nor one a hydride by name)
+    for (const ion of ['[Zr(Cp)2H]+ 221.0', '[Re(Cp)2H]+ 317.0', '[Zr(acac)3H]+ 388.0']) expect(stored(ion)?.adduct, ion).toBe('[M]+');
     // (whatever the compound is called)
     const into = I.newCompound('1', 'fac-Tris(2-phenylpyridinato)iridium(III)');
     I.parseData('HRMS (ESI) m/z: calcd for Ir(ppy)3H+ 656.1672, found 656.1670.', into);

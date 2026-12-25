@@ -366,7 +366,8 @@ export function adductIn(raw: string): string {
     if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
-      try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
+      try { // (a mass number stays raised, [M+⁷Li] is not seven of them)
+      z = hrmsAdduct(body.slice(1, -1).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
       if (z > 0) return adductText(`${body}${z > 1 ? z : ''}+`);
     }
   }
@@ -461,15 +462,28 @@ function complexFormula(line: string): boolean {
     return !!head && complexAt(line.slice(index + head.end, index + head.end + 200));
   });
 }
+/** The usual oxidation states of the metals whose complexes with anions alone are neutral, Ir(ppy)3 and Pt(acac)2 (Greenwood and Earnshaw, Chemistry of the Elements). */
+const NEUTRAL_STATES: Record<string, number[] | undefined> = Object.assign(Object.create(null) as Record<string, number[]>, {
+  Al: [3], Ga: [3], In: [3], Sc: [3], Y: [3], La: [3], Ce: [3, 4], Pr: [3], Nd: [3], Sm: [3], Eu: [3], Gd: [3], Tb: [3], Dy: [3], Ho: [3], Er: [3], Tm: [3], Yb: [3], Lu: [3],
+  Ti: [4], Zr: [4], Hf: [4], V: [3], Cr: [3], Mn: [2, 3], Fe: [2, 3], Ru: [2, 3], Os: [2, 3], Co: [2, 3], Rh: [3], Ir: [3], Ni: [2], Pd: [2], Pt: [2, 4], Cu: [2], Au: [3], Zn: [2], Cd: [2], Hg: [2], Mg: [2], Be: [2],
+});
 /** A metal with ligands in brackets and a last H, as an ion of one plus: Ir(ppy)3H+, [Ir(ppy)3H]+. */
-const WITH_H = /(?:^|[^A-Za-z0-9)])[A-Z][a-z]?((?:\([A-Za-z*]{1,12}\)\d{0,2}){1,6})H[\])}]{0,2}\s?(?:\+|⁺)(?!\d)/;
+const WITH_H = /(?:^|[^A-Za-z0-9)])([A-Z][a-z]?)((?:\([A-Za-z*]{1,12}\)\d{0,2}){1,6})H[\])}]{0,2}\s?(?:\+|⁺)(?!\d)/;
 /**
- * Whether that H is a proton a neutral complex took up, [M+H]+: where every ligand is an anion (ppy, acac). With a neutral one, as in
+ * Whether that H is a proton a neutral complex took up, [M+H]+: where every ligand is an anion (ppy, acac) and the metal has a usual oxidation state with them. With a neutral one, as in
  * [Ru(bpy)2(CO)H]+, it is a hydride of the ion itself, and one with ligands not known is read as it is printed.
  */
 function protonated(line: string): boolean {
-  const names = WITH_H.exec(line)?.[1].match(/[A-Za-z*]+/g);
-  return !!names && names.every((x) => (ligandByAbbr(x)?.x ?? 0) > 0);
+  const [, metal, ligands] = WITH_H.exec(line) ?? [];
+  if (!metal || /\bhydrid[eo]/i.test(line)) return false;
+  let charge = 0;
+  for (const [, name, count] of ligands.matchAll(/\(([A-Za-z*]+)\)(\d*)/g)) {
+    const x = ligandByAbbr(name)?.x ?? 0;
+    // (a metallocene's H is on its metal, [Zr(Cp)2H]+)
+    if (!x || /^Cp/.test(name)) return false;
+    charge += x * Number(count || 1);
+  }
+  return !!NEUTRAL_STATES[metal]?.includes(charge);
 }
 /** Whether a text begins with such an ion (complexFormula). */
 function complexAt(text: string): boolean {
@@ -534,7 +548,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), search(ADDUCT, read)?.[0] ?? '');
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
@@ -1452,7 +1466,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
     const line = subToDigits(piece);
     // (nothing in the name, such as iridium, makes one printed with its proton a salt)
-    const ofSalt = protonated(line) ? /(?!)/ : (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
+    const ofSalt = protonated(line) && !/\bhydrid[eo]|\bsalt\b|(?:phosph|bor|trifl|nitr|perchlor)ate\b/i.test(into.name) ? /(?!)/ : (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
