@@ -267,7 +267,7 @@ import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
+import { askPngTurns, bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -414,7 +414,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
-import type { SharedFile as SharedFileT } from './ui/si-share';
+import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
@@ -3009,6 +3009,7 @@ async function insertZoom(summary: boolean): Promise<void> {
   const here = sameDrawing(summary ? 'The Summary Zoom' : 'The zoom');
   // (a zoom keeps the picture it is given: painted with its slide's R/S and E/Z labels)
   await drawnLabelsReady(ws.active, undefined, 1500);
+  await zoomsReady(d, 1500);
   if (here.left()) return;
   refreshZooms(d);
   const pick = await pickReuseSlides('', d, false, summary
@@ -9132,6 +9133,7 @@ const tabsWatch = new MutationObserver(() => fitSoon());
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
 void document.fonts?.ready.then(() => fitSoon());
+void askPngTurns();
 
 /** The file tabs sit in the menu bar beside the menus (to start with), or on a row of their own (View > Window and Colours). */
 let tabsInMenu = true;
@@ -11345,7 +11347,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
   // (briefly for the R/S and E/Z labels too, which the zooms' pictures are painted with)
-  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500)]).then(([s]) => {
+  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500).then(() => zoomsReady(d, 1500))]).then(([s]) => {
     refreshZooms(d);
     return notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts);
   }, (err: unknown) => {
@@ -11506,7 +11508,7 @@ async function batchConvert(): Promise<void> {
     { name: 'format', label: 'Convert to', value: batchChoices.format, options: BATCH_FORMATS },
     { name: 'dpi', label: 'Resolution (PNG)', value: batchChoices.dpi, type: 'number', unit: 'dpi' },
     ...(desktopApp ? [{ name: 'to', label: 'Save in', value: batchChoices.to, options: [{ value: 'folder', label: 'A folder (one file each)' }, { value: 'zip', label: 'One zip file' }] }] : []),
-  ], { ok: 'Convert…', note: 'Each record of an SD file and each line of a SMILES file becomes a file of its own. Molfiles and SMILES are drawn in this drawing\'s style.' });
+  ], { ok: 'Convert…', note: 'Each record of an SD file and each line of a SMILES file becomes a file of its own. Molfiles and SMILES are drawn in the style of the drawing you started it from.' });
   if (!v) return;
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
@@ -13342,7 +13344,7 @@ interface SiFileState {
   looking?: boolean;
   lookedAt?: number;
   /** What was told about others' changes that couldn't be put in (said once while it stays so). */
-  told?: Set<string>;
+  told?: SiSaidT[];
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -13566,14 +13568,17 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
 }
 
 /** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
-async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT): Promise<string[]> {
-  const { wordsOf } = await import('./ui/si-share');
-  const { came, lasting } = wordsOf(got, p.file ? baseName(p.file) : p.title), told = st.told ?? new Set<string>();
-  st.told = new Set(lasting);
-  const news = lasting.filter((x) => !told.has(x));
+async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
+  const { sharedWords } = await import('./ui/si-share');
+  // (what is on the page stays there until a look that could have said it again doesn't: see sharedWords)
+  const { came, shown, news, gone, lasting } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);
+  st.told = shown;
   for (const x of news) p.addOpenWarning(x);
+  for (const x of gone) p.dropOpenWarning(x);
   if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
+  if (news.length || gone.length) siMode?.warningsNow(p);
   siMode?.reviewNow(p);
+  // (what this save or look itself has to say: what is on the project's page as well may be older than it)
   return lasting;
 }
 
@@ -13615,7 +13620,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got);
+    const lasting = await tellSiShared(p, st, got, got.sawCopies);
     if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
@@ -14012,6 +14017,10 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
+  // (what was said about the file it was shared as is not about this one: it goes off the page with it)
+  for (const x of st.told ?? []) p.dropOpenWarning(x.text);
+  st.told = [];
+  siMode?.warningsNow(p);
   st.live = undefined;
   p.isShared = false;
   p.file = file;
@@ -17602,10 +17611,13 @@ function toggleHighlight(key: HighlightToggle, on: string, off: string): void {
 /** Every highlight look: the ready-made ones, then your own. */
 const allLooks = (): HighlightLookPreset[] => [...BUILT_IN_LOOKS, ...ownLooks];
 
+/** Whether any of these atoms and bonds is highlighted. */
+const anyHighlight = (on: { atoms: Iterable<number>; bonds: Iterable<number> }): boolean =>
+  [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
+
 /** Give the selection a look (the selected highlights keep their colour unless the look has its own). */
-function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel): void {
+function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel, any = anyHighlight(on)): void {
   // nothing highlighted in the selection yet: highlight it in the last colour used
-  const any = [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
   if (!editor.highlightLook(look.colour ?? (any ? undefined : highlightColour), look.style, on)) { flash('Select the atoms and bonds to give the style to.'); return; }
   highlightStyle = tidyStyle(look.style);
   if (look.colour) highlightColour = look.colour;
@@ -17615,13 +17627,13 @@ function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<num
 async function chooseHighlightLook(): Promise<void> {
   const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   // (what is selected now, not when it is answered)
-  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] };
+  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] }, any = anyHighlight(on);
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look && !here.left()) applyHighlightLook(look, on);
+  if (look && !here.left()) applyHighlightLook(look, on, any);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */
@@ -18257,7 +18269,7 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 async function drawingPreferences(): Promise<void> {
   const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
   // (the drawing showing and what is selected now: what is changed in a drawing is changed there only)
-  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : undefined;
+  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : editor.shownAtoms();
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [

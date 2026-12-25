@@ -240,7 +240,8 @@ describe('SI Project text', () => {
       history(box, 'historyUndo', was, '2');
       expect(at()).toEqual(['H2O was', 6, true]);
       history(box, 'historyRedo', fixed, '2');
-      expect(at()).toEqual(['2', 0, false]);
+      // (and Redo has it after the formula, as the Fix does)
+      expect(at()).toEqual(['O was', 1, true]);
     }
     // (the Undo of something else that ends in the same text leaves the caret where the browser puts it)
     box.innerHTML = `${was}<div>x</div>`;
