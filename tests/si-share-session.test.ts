@@ -395,6 +395,22 @@ describe('a shared SI project', () => {
     }
   });
 
+  it('reads a file a person named like the project, and that is no version of it, once a minute at most', async () => {
+    const { cloud, a } = await two();
+    // (a copy of another project, kept beside this one under a name of this one's kind)
+    a.pc.put('P-v2.chemsi', plain(fixture(), (p) => set(p, C2, '82'))); settle(cloud);
+    const was = a.pc.readCopy.bind(a.pc);
+    let reads = 0;
+    a.pc.readCopy = async (n: string) => { reads++; return was(n); };
+    await a.yield(C, '71').save();
+    await a.yield(C, '72').save();
+    expect(reads).toBe(1);
+    // (read again later, since the folder may put another file there under that name)
+    a.days += 1;
+    await a.yield(C, '73').save();
+    expect(reads).toBe(2);
+  });
+
   it('an older copy saved by a program that knows no history takes back nothing', async () => {
     const { cloud, a, b } = await two(), old = inFile(b.pc);
     pdf(a, 'new'); await a.yield(C, '71').save(); settle(cloud); await b.keep();

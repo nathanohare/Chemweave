@@ -13343,6 +13343,8 @@ interface SiFileState {
   lookedAt?: number;
   /** What was told about others' changes that couldn't be put in (said once while it stays so). */
   told?: Set<string>;
+  /** Which of those a copy beside the project said: looked at only when the project file is written. */
+  toldOfCopies?: Set<string>;
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -13477,7 +13479,8 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
   if (file) setSnapshotFolder(project, new DiskFolder(dirOfPath(file), siCall));
-  if (opts.shared) { st.live = opts.shared.live; project.isShared = true; }
+  // (what opening it changed, the Spectra section of an older project, is not this person's unsaved change)
+  if (opts.shared) { st.live = opts.shared.live; project.isShared = true; if (!opts.unsaved && opts.create === undefined) st.live.keepOpening(); }
   counter.onChange = () => {
     const t = siTabOf(project);
     if (t) ws.noteChange(t);
@@ -13566,12 +13569,17 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
 }
 
 /** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
-async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT): Promise<string[]> {
+async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
   const { wordsOf } = await import('./ui/si-share');
-  const { came, lasting } = wordsOf(got, p.file ? baseName(p.file) : p.title), told = st.told ?? new Set<string>();
+  const { came, lasting, ofCopies } = wordsOf(got, p.file ? baseName(p.file) : p.title);
+  const told = st.told ?? new Set<string>(), ofCopiesTold = st.toldOfCopies ?? new Set<string>();
   st.told = new Set(lasting);
+  st.toldOfCopies = new Set(ofCopies);
   const news = lasting.filter((x) => !told.has(x));
   for (const x of news) p.addOpenWarning(x);
+  // (one whose cause is over leaves the list again; what a copy beside the project said stays until the project
+  // file is written again, since the copies are looked at only then)
+  for (const x of told) if (!st.told.has(x) && (sawCopies || !ofCopiesTold.has(x))) p.dropOpenWarning(x);
   if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
   siMode?.reviewNow(p);
   return lasting;
@@ -13615,7 +13623,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got);
+    const lasting = await tellSiShared(p, st, got, true);
     if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);

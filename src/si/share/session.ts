@@ -33,6 +33,8 @@ import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, 
 export const KEEP_DAYS = 14;
 /** How often a save starts again because someone else's got in between. */
 const TRIES = 5;
+/** How long a file beside the project that is no second version of it is left unread (it may be written anew). */
+const COPY_AGAIN_MS = 60_000;
 
 /** The shared folder. Reading gives null for what is not there (yet), and throws for what can't be read now. */
 export interface Store {
@@ -605,21 +607,25 @@ export class Session {
       if (!/^(-| \()/.test(name)) continue;
       const whos = [this.who, ...this.state.entries.map((e) => e.who)], isKnown = isConflictCopy(name, whos);
       // (one that a person named: read once, for whether the computer it may be named by is in it)
-      if (!isKnown && this.notCopies.has(name)) continue;
+      const not = this.notCopies.get(name);
+      if (!isKnown && not !== undefined && this.now().getTime() < not) continue;
       const files = await this.store.readCopy(name).catch(() => null);
       if (!files) { if (isKnown) problems.push({ what: 'later', where: name }); continue; }
       let its: ReturnType<typeof openHistory>;
-      try { its = openHistory(lowered(files)); } catch { if (isKnown) problems.push({ what: 'damaged', where: name }); continue; }
+      // (one that can't be read, or that is of another project: not read again for a while, since every save
+      // would otherwise read every file a person named like the project, which is slow on a network folder)
+      try { its = openHistory(lowered(files)); } catch { if (isKnown) problems.push({ what: 'damaged', where: name }); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (another project, or one without a history: said, and left alone)
-      if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); continue; }
+      if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (the computer that made it may have changed nothing before that is known here: then it says so itself)
-      if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.add(name); continue; }
+      if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.set(name, Infinity); continue; }
       if (this.merge(its.history, its.blobs, name, problems)) names.push(name);
     } });
     return { got, names: got.problems.some((p) => p.where === '') ? [] : names };
   }
 
-  private notCopies = new Set<string>();
+  /** Copies read and of no use, by when they may be read again (Infinity: their own history says they never are). */
+  private notCopies = new Map<string, number>();
 
   private isDone(id: string): boolean { return this.now().getTime() - Date.parse(this.done.get(id) ?? '') > KEEP_DAYS * 86400e3; }
 

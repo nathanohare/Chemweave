@@ -55,10 +55,14 @@ export function saveSharedTo(live: LiveProject, path: string, call: Call): Promi
 }
 
 /** What there is to tell about what came from others, or couldn't. `lasting`: what stays so until someone does something about it. */
-export function wordsOf(got: Got, name: string): { came: string; lasting: string[] } {
+export function wordsOf(got: Got, name: string): { came: string; lasting: string[]; ofCopies: string[] } {
   const by = [...new Set(got.brought.map((e) => e.by || 'Someone'))], last = by.pop();
+  const said = got.problems.map((p) => ({ p, text: problemText(p, name) }));
   return {
     came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now, and listed in Review ▸ Reviewing Pane.` : '',
-    lasting: [...got.problems.flatMap((p) => problemText(p, name) ?? []), ...(got.missing.length ? [`The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`] : [])],
+    lasting: [...said.flatMap((x) => x.text ?? []), ...(got.missing.length ? [`The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`] : [])],
+    // (what a copy beside the project said: those are only looked at when the project file is written, so what
+    // they say stays on the page until it is written again, however often the folder is looked at meanwhile)
+    ofCopies: said.flatMap((x) => (x.p.where && x.text ? [x.text] : [])),
   };
 }
