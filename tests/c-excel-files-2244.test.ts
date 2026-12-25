@@ -39,6 +39,8 @@ describe('an old Excel file (.xls)', () => {
     expect(linksOf(HLINK(0, 0, 0x17, text('Shown'), web('https://example.org/a?b=1')), HLINK(1, 2, 0x8, text('Data!A1')))).toEqual([['x0', 'https://example.org/a?b=1'], ['x1', '#Data!A1'], ['x2', '#Data!A1']]);
     // (a file two folders up, one whose name isn't in the code page, and a place in another workbook)
     expect(linksOf(HLINK(0, 0, 0x1, inFile(2, 'data\\run.pdf')), HLINK(1, 1, 0x3, inFile(0, 'C:\\_.pdf', 'C:\\\u0394G.pdf')), HLINK(2, 2, 0x9, inFile(0, 'Book2.xls'), text('Sheet1!B2'))).map((x) => x[1])).toEqual(['..\\..\\data\\run.pdf', 'C:\\\u0394G.pdf', 'Book2.xls#Sheet1!B2']);
+    // (a % or # in a file's name is the name's own; one that says its folders up in its long form has them once)
+    expect(linksOf(HLINK(0, 0, 0x1, inFile(0, 'yield %41.pdf')), HLINK(1, 1, 0x1, inFile(1, 'x.pdf', '..\\\u0394.pdf')), HLINK(2, 2, 0x3, web('https://example.org/1')), HLINK(2, 2, 0x3, web('https://example.org/2'))).map((x) => x[1])).toEqual(['yield %41.pdf', '..\\\u0394.pdf', 'https://example.org/2']);
     // (a damaged one is none, and does the others no harm)
     expect(linksOf(HLINK(0, 0, 0x1, URL_ID, u32(0xffffffff)), HLINK(1, 1, 0x8, u32(0x7fffffff)), HLINK(2, 2, 0x3, web('https://example.org'))).map((x) => x[1])).toEqual([undefined, undefined, 'https://example.org']);
   });
@@ -54,21 +56,21 @@ describe('an old Excel file (.xls)', () => {
 describe('a PivotTable kept from an Excel file', () => {
   const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   /** Two columns, and a PivotTable with a calculated field, Double, as Excel writes it. */
-  const excelFile = (): Uint8Array => {
+  const excelFile = (b2 = '<c r="B2" t="str"><v>5</v></c>'): Uint8Array => {
     const pkg = new Package(), row = (r: number, cells: string[]) => `<row r="${r}">${cells.map((v, c) => `<c r="${'ABCDE'[c]}${r}" t="str"><v>${v}</v></c>`).join('')}</row>`;
     pkg.relate('', REL.officeDocument, 'xl/workbook.xml');
     pkg.relate('xl/workbook.xml', `${RNS}/worksheet`, 'worksheets/sheet1.xml');
     pkg.relate('xl/workbook.xml', `${RNS}/pivotCacheDefinition`, 'pivotCache/pivotCacheDefinition1.xml');
     pkg.add('xl/workbook.xml', `<workbook xmlns="${MAIN}" xmlns:r="${RNS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets><pivotCaches><pivotCache cacheId="7" r:id="rId2"/></pivotCaches></workbook>`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml');
-    pkg.add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${MAIN}"><sheetData>${row(1, ['Run', 'Yield'])}${row(2, ['a', '5'])}${row(3, ['b', '7'])}${row(6, ['Row Labels', 'Sum of Double'])}${row(7, ['a', '10'])}${row(8, ['b', '14'])}${row(9, ['Grand Total', '24'])}</sheetData></worksheet>`);
+    pkg.add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${MAIN}"><sheetData>${row(1, ['Run', 'Yield'])}${row(2, ['a', '']).replace('<c r="B2" t="str"><v></v></c>', b2)}${row(3, ['b', '7'])}${row(6, ['Row Labels', 'Sum of Double'])}${row(7, ['a', '10'])}${row(8, ['b', '14'])}${row(9, ['Grand Total', '24'])}</sheetData></worksheet>`);
     pkg.relate('xl/worksheets/sheet1.xml', `${RNS}/pivotTable`, '../pivotTables/pivotTable1.xml');
     pkg.relate('xl/pivotTables/pivotTable1.xml', `${RNS}/pivotCacheDefinition`, '../pivotCache/pivotCacheDefinition1.xml');
     pkg.add('xl/pivotCache/pivotCacheDefinition1.xml', `<pivotCacheDefinition xmlns="${MAIN}"><cacheSource type="worksheet"><worksheetSource ref="A1:B3" sheet="Data"/></cacheSource><cacheFields count="3"><cacheField name="Run"><sharedItems count="2"><s v="a"/><s v="b"/></sharedItems></cacheField><cacheField name="Yield"><sharedItems/></cacheField><cacheField name="Double" formula="Yield*2" databaseField="0"/></cacheFields></pivotCacheDefinition>`);
     pkg.add('xl/pivotTables/pivotTable1.xml', `<pivotTableDefinition xmlns="${MAIN}" name="P" cacheId="7" dataCaption="Values"><location ref="A6:B9" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisRow"><items count="3"><item x="0"/><item x="1"/><item t="default"/></items></pivotField><pivotField/><pivotField dataField="1"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><dataFields count="1"><dataField name="Sum of Double" fld="2"/></dataFields></pivotTableDefinition>`);
     return pkg.build();
   };
-  const refreshes = async (change: (wb: Workbook) => void) => {
-    const { book } = await readXlsx(excelFile());
+  const refreshes = async (change: (wb: Workbook) => void, file = excelFile()) => {
+    const { book } = await readXlsx(file);
     expect(book.sheet.pivots[0]?.file).toBeTruthy();
     change(book);
     const xml = part(await writeXlsx(book, pictures), 'xl/pivotCache/pivotCacheDefinition1.xml');
@@ -80,6 +82,10 @@ describe('a PivotTable kept from an Excel file', () => {
     expect(await refreshes(() => undefined)).toBe(false);
     // (typed and put back, and typed beside them)
     expect(await refreshes((wb) => { wb.edit('Type', () => wb.sheet.setInput(1, 1, '6')); wb.undo(); wb.edit('Type', () => wb.sheet.setInput(1, 3, '6')); })).toBe(false);
+    // (a formula there whose value a cell elsewhere changes, and one only moved with its records)
+    const formula = excelFile('<c r="B2"><f>D1*2</f><v>10</v></c>');
+    expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(0, 3, '9')), formula)).toBe(true);
+    expect(await refreshes((wb) => wb.edit('Insert', () => wb.sheet.insertRows(0, 1)), formula)).toBe(false);
   });
 });
 
@@ -95,6 +101,6 @@ describe('a damaged look of a rule in Chemweave\'s own part', () => {
     };
     expect(await rules('font', '<strike val="1"/>')).toEqual([1, false]);
     expect(await rules('border', '<border/>')).toEqual([1, false]);
-    for (const [key, xml] of [['border', '<fill/>'], ['font', '<x:script xmlns:x="http://www.w3.org/1999/xhtml">1</x:script>'], ['font', '<dxf/>'], ['other', '<other/>']]) expect(await rules(key, xml), xml).toEqual([0, true]);
+    for (const [key, xml] of [['border', '<fill/>'], ['font', '<x:script xmlns:x="http://www.w3.org/1999/xhtml">1</x:script>'], ['font', '<dxf/>'], ['other', '<other/>'], ['font', '<b/>text'], ['border', '<border/><border/>']]) expect(await rules(key, xml), xml).toEqual([0, true]);
   });
 });

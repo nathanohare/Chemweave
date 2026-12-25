@@ -1245,6 +1245,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const pivotCaches: string[] = [];
   /** Kept pivot caches written so far, with their numbers: PivotTables that shared one still do. */
   const keptCaches = new Map<KeptPivotCache, number>();
+  const sourcePrints = new Map<string, number>();
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
   let anyRich = false;
@@ -1776,7 +1777,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const file = filePivot(pt);
       const noteEnd = (name: string, end: number) => { (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[name] = end; };
       const asKept = () => {
-        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
+        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, sourcePrints, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
         if (!written) return false;
         pivotNo++;
         if (written.cache) pivotCaches.push(written.cache);
@@ -3699,6 +3700,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const ownPictures = new Map((ms?.cells ?? []).filter((x) => x.structure).map((x) => [cellName(x.r, x.c), x]));
         // (how many pictures have each name: a copy made in Excel has its first one's)
         const namedPictures = new Map<string, number>();
+        // (the cells whose structure has a picture Excel named itself)
+        const copiesOver = new Set<number>();
         for (const x of ownPictures.size ? Array.from(dr.getElementsByTagNameNS(XDR, 'pic')) : []) { const n = x.getElementsByTagNameNS(XDR, 'cNvPr')[0]?.getAttribute('name') ?? ''; namedPictures.set(n, (namedPictures.get(n) ?? 0) + 1); }
         const got = readObjects(dr, (rid) => {
           const t = drawRels.get(rid)?.target;
@@ -3708,11 +3711,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // "Structure ..." is read like any other)
           const m = el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           // (or a copy of one made in Excel, over the structure put back in its cell: one over any other cell is a picture like the rest)
-          // (Excel may name a copy anew, "Picture 17": over a cell with a structure put back, with the image saved for that structure, it is that one's)
+          // (Excel may name a copy anew, "Picture 17": within a cell with a structure put back and no picture of its own, with the image saved
+          // for that structure, it is that one's. A bigger one, or a second one there, is a picture of the person's)
           if (!m && el.localName === 'pic' && savedAs.size) {
+            const from = kid(el.parentElement!, 'from'), to = kid(el.parentElement!, 'to'), a = from && anchorPos(from), b = to && anchorPos(to);
+            if (a && b && (a.row !== b.row || a.col !== b.col) && !s.merges.some((R) => R.r1 === a.row && R.c1 === a.col && b.row <= R.r2 && b.col <= R.c2)) return false;
             const on = anchorPlace(el.parentElement!, colPx, rowPx, cells)?.from, blip = el.getElementsByTagNameNS(DML, 'blip')[0], image = blip && drawRels.get(rAttr(blip, 'embed') ?? '')?.target;
             const k = on && keyOf(on.row, on.col), wrote = k === undefined ? undefined : raw.get(k);
-            return k !== undefined && !unsure.has(k) && !!image && typeof wrote === 'string' && !!s.cell(on!.row, on!.col)?.structure && savedAs.has(`${pkg.hash(image)} ${wrote}`);
+            if (k === undefined || over.has(k) || copiesOver.has(k) || unsure.has(k) || !image || typeof wrote !== 'string' || !s.cell(on!.row, on!.col)?.structure || !savedAs.has(`${pkg.hash(image)} ${wrote}`)) return false;
+            copiesOver.add(k);
+            return true;
           }
           if (!m || !(ownPictures.has(m[1]) || savedStructures.size)) return false;
           const at = anchorPlace(el.parentElement!, colPx, rowPx, cells)?.from, own = ownPictures.get(m[1]);
@@ -4103,12 +4111,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (richValues) keepPointers(book, pointers);
 
   // (once every sheet, table and name a PivotTable's source can be in is read)
+  const prints = new Map<string, number>();
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
     // (a table written with its sheet is that table, whose name is the workbook's own)
     const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
     if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
-    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt));
+    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints));
   }
 
   // (only pictures, unless some are data types or the like)
@@ -4249,7 +4258,7 @@ const soundXml = (v: unknown, names: readonly string[]): boolean => {
   if (v === undefined) return true;
   if (typeof v !== 'string') return false;
   const doc = new DOMParser().parseFromString(`<x xmlns="${MAIN}">${v}</x>`, 'application/xml');
-  return !doc.getElementsByTagName('parsererror').length && !doc.getElementsByTagNameNS('*', 'script').length && Array.from(doc.documentElement.children).every((el) => el.namespaceURI === MAIN && names.includes(el.localName));
+  return !doc.getElementsByTagName('parsererror').length && !doc.getElementsByTagNameNS('*', 'script').length && !doc.documentElement.textContent!.trim() && (doc.documentElement.children.length === 1 || names === RULE_FONT) && Array.from(doc.documentElement.children).every((el) => el.namespaceURI === MAIN && names.includes(el.localName));
 };
 
 /** A data validation rule of our own part whose cells and kinds are ones there are. */

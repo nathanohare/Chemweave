@@ -412,7 +412,15 @@ describe('a copy whose picture Excel gave a name of its own', () => {
     edit(f, drawingFile(1), (t) => rename(t, 'Picture 17'));
     const got = await open(f);
     expect([got.at(1, 1, 0), got.at(1, 4, 0), got.objects]).toEqual(['R1 R2', 'R1 R2', [0]]);
-    // (over a cell with no structure, or with another image, it is a picture)
+    // (one of the same image that is bigger than the cell, or beside the structure's own picture, is a picture of the person's)
+    const big = await book([[ether(R1, R2)]]);
+    copy(big, [1, 'A2'], [1, 'A5']);
+    edit(big, drawingFile(1), (t) => { const x = rename(t, 'Scheme'), at = x.lastIndexOf('<xdr:to>'); return x.slice(0, at) + x.slice(at).replace('<xdr:row>4<', '<xdr:row>16<'); });
+    expect((await open(big)).objects).toEqual([1]);
+    const twice = await book([[ether(R1, R2)]]);
+    edit(twice, drawingFile(1), (t) => { const own = anchors(t)[0]; return t.replace(own, own + own.replace('name="Structure A2"', 'name="Picture 17"')); });
+    expect((await open(twice)).objects).toEqual([1]);
+    // (and so is one over a cell with no structure)
     const g = await book([[ether(R1, R2)]]);
     copy(g, [1, 'A2'], [1, 'A5']);
     edit(g, drawingFile(1), (t) => rename(t, 'Picture 17'));

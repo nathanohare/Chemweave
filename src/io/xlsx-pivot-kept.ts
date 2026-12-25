@@ -8,7 +8,7 @@ import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import type { Sheet, Workbook } from '../sheet/workbook';
+import type { Cell, Sheet, Workbook } from '../sheet/workbook';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
@@ -113,17 +113,26 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
   pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: reportSize(pt, L) } : {}), toJSON: asPrint };
 }
 
-/** A number for what is typed in the cells of a PivotTable's source, to tell whether they were changed since (null where it isn't a block of this workbook). */
-export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable): number | null {
+/**
+ * A number for what the cells of a PivotTable's source hold, to tell whether that changed since (null where it isn't a block of this
+ * workbook). `known`: those made in this reading or saving, by block, as many PivotTables may have one source.
+ */
+export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<string, number>): number | null {
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return null;
-  const { r1, c1, r2, c2 } = at.range, { cells } = at.sheet;
+  const { r1, c1, r2, c2 } = at.range, { cells } = at.sheet, block = `${rangeName(at.range)} ${at.sheet.name}`, had = known.get(block);
+  if (had !== undefined) return had;
   let sum = Math.imul(r2 - r1, 31) + (c2 - c1);
   // (its rows and columns counted from its corner, as moved whole it is the same; added up, whatever order the cells were typed in)
-  const put = (r: number, c: number, input: string | undefined) => { if (input) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${input}`).split(':')[1], 36)) | 0; };
-  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size) { for (const [k, cell] of cells) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k), cell.input); }
+  const put = (r: number, c: number, cell: Cell | undefined) => {
+    // (a formula by its value, which cells elsewhere can change; a structure by its drawing)
+    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input?.startsWith('=') ? String(at.sheet.value(r, c)) : cell?.input;
+    if (holds) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${holds}`).split(':')[1], 36)) | 0;
+  };
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size) { for (const [k, cell] of cells) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k), cell); }
   // budget: no more cells than the sheet has
-  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c, cells.get(keyOf(r, c))?.input);
+  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c, cells.get(keyOf(r, c)));
+  known.set(block, sum);
   return sum;
 }
 
@@ -166,7 +175,7 @@ function renumber(el: Element, attr: string, known: Record<string, string>, numb
 /** Write a kept PivotTable's parts: the workbook's entry for its cache when that is new, or null when the parts can't be written. */
 export function writeKeptPivot(
   pkg: Package, wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, sheetPath: string, no: number,
-  written: Map<KeptPivotCache, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
+  written: Map<KeptPivotCache, number>, prints: Map<string, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
 ): { cache?: string } | null {
   const parse = (text: string) => new DOMParser().parseFromString(text, 'application/xml');
   const table = parse(file.table), t = table.documentElement;
@@ -191,8 +200,8 @@ export function writeKeptPivot(
     followSource(wb, s, pt, file, kid(c, 'cacheSource', 'worksheetSource'));
     const path = `xl/pivotCache/pivotCacheDefinition${cacheNo}.xml`;
     for (const l of file.cache.links) pkg.relate(path, l.type, l.target, true, l.id);
-    // (records typed over here: Excel works its report out again when it opens the file)
-    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt);
+    // (records changed here: Excel calculates its report again when it opens the file)
+    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt, prints);
     if (now !== null && now !== was) c.setAttribute('refreshOnLoad', '1');
     c.removeAttributeNS(RNS, 'id');
     if (file.cache.records) {

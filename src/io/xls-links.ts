@@ -30,14 +30,18 @@ export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string)
       if (flags & 0x100) target = text();
       else {
         const id = Array.from(d.subarray(take(16), i), (b) => b.toString(16).padStart(2, '0')).join('');
-        if (id === URL_MONIKER) { const n = u32(d, take(4)), at = take(n); target = utf16(d, at, i); }
+        if (id === URL_MONIKER) { const n = u32(d, take(4)), at = take(n); target = utf16(d, at, i - (n % 2)); }
         else if (id === FILE_MONIKER) {
           const up = u16(d, take(2)), n = u32(d, take(4)), at = take(n), short = d.subarray(at, i), end = short.indexOf(0);
           take(24);
           const more = u32(d, take(4)), whole = more ? take(more) : 0;
           // (a file more folders up than a path can hold is from a damaged file)
           if (up > 255) return null;
-          target = '..\\'.repeat(up) + (more > 6 ? utf16(d, whole + 6, i) : ansi(end < 0 ? short : short.subarray(0, end)));
+          const name = more > 6 ? utf16(d, whole + 6, i) : ansi(end < 0 ? short : short.subarray(0, end));
+          // budget: 255 folders up at most (above); a full path, or one that says them itself, has none before it
+          target = (/^(?:\.\.|[a-z]:|\\\\)/i.test(name) ? '' : '..\\'.repeat(up)) + name;
+          // (a name on a disk, not an address: its % and # are its own)
+          target = target.replaceAll('%', '%25').replaceAll('#', '%23');
         } else return null;
       }
     }

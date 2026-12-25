@@ -714,7 +714,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const s = book.sheets[si];
       const recs = records(stream, sh.at, parts);
       const merges: Range[] = [];
-      const links: { R: Range; link: string }[] = [];
+      const links = new Map<string, { R: Range; d: Uint8Array }>();
       let filtering = false, active = false;
       const listed = new Set<number>();
       // (Excel's column records don't overlap: a damaged file's are read only so far)
@@ -854,8 +854,10 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           case R.HLINK: {
             const R8 = { r1: u16(d, 0), r2: u16(d, 2), c1: u16(d, 4), c2: u16(d, 6) };
             if (!biff8 || d.length < 32 || R8.r2 < R8.r1 || R8.c2 < R8.c1 || R8.c2 >= XLS_COLS) break;
-            const link = linkOfRecord(d, (bytes) => ansi.decode(bytes));
-            if (link) links.push({ R: R8, link });
+            // (the last one of the same cells: only that one is read)
+            const at = `${R8.r1},${R8.c1},${R8.r2},${R8.c2}`;
+            links.delete(at);
+            links.set(at, { R: R8, d });
             break;
           }
           case R.COLINFO: {
@@ -914,7 +916,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (merges.length) s.setMerges(merges);
       // (once every cell is in: a cell put in again would lose its link)
       let sheetLinks = Math.min(250_000, linksLeft);
-      for (const { R: b, link } of links) {
+      for (const { R: b, d } of links.values()) {
+        const link = linkOfRecord(d, (bytes) => ansi.decode(bytes));
+        if (!link) continue;
         const width = Math.min(b.c2 - b.c1 + 1, sheetLinks), rows = width > 0 ? Math.min(b.r2 - b.r1 + 1, Math.floor(sheetLinks / width)) : 0;
         if (rows <= b.r2 - b.r1 || width <= b.c2 - b.c1) linksCut = true;
         sheetLinks -= rows * width;
