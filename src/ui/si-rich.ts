@@ -147,7 +147,7 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
 
 /**
  * A text node's text as stored. The browser writes a non-breaking space for a space at the
- * start or end of a line and next to another space, so those are spaces again; one between two
+ * start or end of a line (before Shift+Enter too) and next to another space, so those are spaces again; one between two
  * words ("400\u00a0MHz", typed or pasted) is the writer's own and is kept.
  */
 function spaces(t: string, first: boolean, last: boolean): string {
@@ -215,7 +215,7 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   const walk = (node: Node, f: { bold?: boolean; italic?: boolean; underline?: boolean; valign?: VAlign }): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       // (U+FFFC stands for a picture or an equation in the Live Preview's text: never kept in a field, however it got there)
-      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node));
+      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node, true));
       if (t) begin().runs.push({ text: t, ...f });
       return;
     }
@@ -240,12 +240,13 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (st.verticalAlign === 'sub') g.valign = 'sub';
     for (const c of node.childNodes) walk(c, g);
   };
-  /** Whether anything shows after `node` in its paragraph (text or a link). */
-  const following = (node: Node): boolean => {
+  /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
+  const following = (node: Node, line = false): boolean => {
     for (let n: Node | null = node; n && n !== box; n = n.parentNode) {
       if (n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P') && n.parentNode === box) return false;
       for (let s = n.nextSibling; s; s = s.nextSibling) {
         if (s instanceof HTMLElement && (s.tagName === 'DIV' || s.tagName === 'P') && s.parentNode === box) return false;
+        if (line && s instanceof HTMLElement && s.tagName === 'BR') return false;
         if (s.nodeType === Node.TEXT_NODE ? !!s.textContent : s instanceof HTMLElement && (!!s.dataset.ref || !!s.textContent || !!s.querySelector('[data-ref]'))) return true;
       }
     }

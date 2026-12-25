@@ -84,7 +84,7 @@ export interface NamedStyle {
    * write back while that list is in the file. Its paragraphs are lists here as read; one that isn't
    * says so to Word (list 0).
    */
-  wnum?: { num: string; ilvl?: number };
+  wnum?: { num: string; ilvl?: number; /** Its indent and first line as read, where the list's level gives its paragraphs theirs (the style sets none with the numbering): not written while they are so. */ ind?: string };
 }
 
 /**
