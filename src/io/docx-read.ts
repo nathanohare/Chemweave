@@ -55,7 +55,7 @@ import {
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
-import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
+import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
@@ -70,7 +70,7 @@ import { soundChart, soundStyle, soundTable, storedContents } from './clip-check
 import { storedFromPicture } from '../document/own-clip';
 import { MAX_PLACE } from './far-places';
 import { retypedDiagram } from '../design/diagrams';
-import { allTexts, fmtText, parseRev, revText } from '../document/revisions';
+import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget, linkOnceSaved, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
@@ -3935,9 +3935,9 @@ class DocxReader {
     const markText = new Map<string, string>();
     // (then those in cells, text boxes and notes, and in headers and footers, as a REF field here looks for them)
     const held: { marks: string[]; runs: TextRun[] }[] = this.out.flatMap((p) => (p.ps.marks?.length ? [{ marks: p.ps.marks, runs: p.runs }] : []));
-    if (this.refs.length) for (const x of allTexts({ runs: [], paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined }).slice(1)) {
-      if (!x.paras?.some((p) => p?.marks?.length)) continue;
-      splitParagraphs(x.runs).forEach((runs, i) => { const marks = x.paras![i]?.marks; if (marks?.length) held.push({ marks, runs }); });
+    if (this.refs.length) {
+      const runs = this.out.flatMap((p, i): TextRun[] => (i ? [{ text: '\n' }, ...p.runs] : p.runs));
+      for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)

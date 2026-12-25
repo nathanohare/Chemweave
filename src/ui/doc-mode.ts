@@ -5916,7 +5916,7 @@ export class DocumentMode {
       case 'para-tabs': void this.tabsDialog(); return true;
       case 'view-ruler': this.setRuler(!this.ruler.shown); return true;
       case 'page-color-none': this.setPageLook({ pageColor: undefined }, 'Page Color'); break;
-      case 'page-borders': void this.pageBorders().then(() => this.goBack()); return true;
+      case 'page-borders': void this.pageBorders().finally(() => this.goBack()); return true;
       case 'line-single': line(1); break;
       case 'line-1-5': line(1.5); break;
       case 'line-double': line(2); break;
@@ -6013,7 +6013,7 @@ export class DocumentMode {
       case 'insert-form-drop': this.thenBack(this.indexes.insertFormField('drop')); break;
       case 'insert-footnote': this.insertNote(false); break;
       case 'insert-endnote': this.insertNote(true); break;
-      case 'note-options': void this.noteOptions().then(() => this.goBack()); break;
+      case 'note-options': void this.noteOptions().finally(() => this.goBack()); break;
       case 'insert-equation': this.thenBack(this.insertEquation()); break;
       case 'insert-link': this.thenBack(this.editLink()); break;
       case 'remove-link': if (!ed.linkHere()) { this.host.flash('Put the cursor in a link first.'); break; } ed.removeLink(); break;
@@ -6024,7 +6024,7 @@ export class DocumentMode {
       case 'select-similar': this.selectSimilar(); return true;
       case 'insert-field': this.thenBack(this.inserts.field()); return true;
       case 'doc-property': this.thenBack(this.inserts.property()); return true;
-      case 'doc-properties': void this.inserts.properties().then(() => this.goBack()); return true;
+      case 'doc-properties': void this.inserts.properties().finally(() => this.goBack()); return true;
       case 'blank-page': this.inserts.blankPage(); break;
       case 'remove-cover': this.inserts.removeCover(); break;
       case 'borders-shading': void this.paragraphs.bordersDialog(); return true;
@@ -6034,8 +6034,8 @@ export class DocumentMode {
       case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); this.goBack(true); break; } this.thenBack(this.editEquation(m)); break; }
-      case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
-      case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
+      case 'track-changes': void this.toggleTracking().finally(() => this.goBack()); break;
+      case 'review-name': void this.askReviewName().finally(() => this.goBack()); break;
       case 'design-default': this.thenBack(this.designDefault()); return true;
       case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
@@ -6055,7 +6055,7 @@ export class DocumentMode {
       case 'accept-change': case 'reject-change': this.decideChange(cmd === 'accept-change'); break;
       case 'accept-all': case 'reject-all': this.decideAll(cmd === 'accept-all'); break;
       case 'next-change': case 'prev-change': this.goToChange(cmd === 'next-change'); break;
-      case 'manage-references': void this.manageReferences().then(() => this.goBack()); break;
+      case 'manage-references': void this.manageReferences().finally(() => this.goBack()); break;
       case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); this.goBack(true); break; } this.editFigure(id, true); break; }
       case 'view-vertical': this.arrange(false, 1, false); break;
       case 'view-sideways': if (this.view.sideways) this.arrange(false, 1, false); else this.arrange(true, 1, true); break;

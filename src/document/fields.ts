@@ -8,7 +8,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject, HeaderFooter, PageNumFormat } from './document';
 import { innerMarks, MOST_WORDS, shownInText, type InnerPlace, type PageOf } from './inner-objects';
-import { formatNumber } from '../text/paragraphs';
+import { formatNumber, splitParagraphs } from '../text/paragraphs';
 import { isCutCell } from './revisions';
 
 /**
@@ -201,6 +201,29 @@ function hfMarks(t: FieldDoc, add: (name: string, para: number, text: string) =>
   };
   take(t.hf, 0);
   t.paras.forEach((p, i) => take(p?.section?.hf, i));
+}
+
+/** The paragraphs with bookmarks in table cells, text boxes, notes, headers and footers, each with its runs, in the order a reference looks for them (marksOf) after the text's own. */
+export function markedInside(t: FieldDoc): { mark: string; runs: TextRun[] }[] {
+  const out: { mark: string; runs: TextRun[] }[] = [], objects = t.objects ?? {}, split = new Map<TextRun[], TextRun[][]>();
+  const line = (runs: TextRun[], i: number): TextRun[] => { let l = split.get(runs); if (!l) split.set(runs, l = splitParagraphs(runs)); return l[i] ?? []; };
+  const inside = (runs: TextRun[]): { mark: string; runs: TextRun[]; cut: boolean }[] => innerMarks({ runs, objects }, t.gone).map(({ name, at }) => {
+    const o = objects[at.id], x = o?.kind === 'table' ? at.cell && o.table.rows[at.cell.r]?.[at.cell.c] : o?.kind === 'textbox' || o?.kind === 'note' ? o : undefined;
+    return { mark: name, runs: x ? line(x.runs, at.para) : [], cut: o?.kind === 'table' && isCutCell(x?.paras?.[at.para] ?? {}) };
+  });
+  const body = inside(t.runs);
+  out.push(...body.filter((m) => !m.cut));
+  const take = (hf: HeaderFooter | undefined) => {
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      b.paras?.forEach((p, i) => { for (const mark of p?.marks ?? []) out.push({ mark, runs: line(b.runs, i) }); });
+      out.push(...inside(b.runs));
+    }
+  };
+  take(t.hf);
+  for (const p of t.paras) take(p?.section?.hf);
+  out.push(...body.filter((m) => m.cut));
+  return out;
 }
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */

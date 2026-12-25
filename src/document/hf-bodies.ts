@@ -192,8 +192,8 @@ export function bodyFromZones(zones: [string, string, string], numberAt: number,
   return { runs: rt.normalizeRuns(runs.length ? runs : [{ ...look, text: '' }]), paras: [ps] };
 }
 
-/** Is there anything in a body (text, a picture, a table)? */
-export const bodyEmpty = (b: HfBody | undefined): boolean => !b || !b.runs.some((r) => r.obj !== undefined || r.text.trim());
+/** Is there nothing in a body: no text, picture or table, nor a bookmark (one that starts with _ is a program's own, which nothing shows)? */
+export const bodyEmpty = (b: HfBody | undefined): boolean => !b || !(b.runs.some((r) => r.obj !== undefined || r.text.trim()) || b.paras?.some((p) => p?.marks?.some((m) => !m.startsWith('_'))));
 
 /**
  * A body with a run (a picture) put in at the start of its first line's left, centre or right

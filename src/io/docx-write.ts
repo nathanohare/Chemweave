@@ -1005,11 +1005,14 @@ class DocxWriter {
   /**
    * The tracked change of each paragraph's end in a cell, text box, note or header (Enter typed or deleted while tracking), by paragraph. Lines
    * after a line break are in the paragraph before them, so all of its lines have its last one's (Word marks no change on the line break).
+   * A line with nothing but a table is that table, joined to nothing.
    */
   private endRevs(runs: TextRun[], paras: ParaStyle[]): (string | undefined)[] {
     const out: (string | undefined)[] = [];
     for (const r of runs) if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
-    if (out.some((x) => x)) for (let p = out.length - 1; p >= 0; p--) if (joins(paras[p], paras[p + 1])) out[p] = out[p + 1];
+    if (!out.some((x) => x)) return out;
+    const table = splitParagraphs(runs).map((line) => { const has = line.filter((r) => r.obj !== undefined || r.text); return has.length === 1 && has[0].obj !== undefined && this.t.objects[has[0].obj]?.kind === 'table'; });
+    for (let p = out.length - 1; p >= 0; p--) if (!table[p] && !table[p + 1] && joins(paras[p], paras[p + 1])) out[p] = out[p + 1];
     return out;
   }
 
