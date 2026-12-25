@@ -161,6 +161,26 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   it('the literature’s groups after the list are read by neither reader, whatever they are called', () => {
     for (const item of ['iPr-methyl (22.5)', 'tBu (28.9)', 'nBu (13.8)', 'Si(CH3)3 (-1.1)']) read(`${C}170.0, 14.1; lit. ${item}.`, [170, 14.1]);
   });
+  it('a bracket is read whole or not at all: counts, commas and slashes make up no shift', () => {
+    for (const [item, shifts] of [
+      ['CH3 (28.3, 12C)', [28.3]], ['CH3 (28.3, 2C)', [28.3]], ['C(CH3)3 (12C, 28.3)', [28.3]], ['ArC (140.2, 12C, 128.4)', [140.2, 128.4]], ['ArC (140.2 (12C), 128.4)', [140.2, 128.4]],
+    ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+    for (const [item, shifts] of [
+      ['Rotamers (80,1/79,5)', [80.1, 79.5]], ['ArC (140,2,128,4)', [140.2, 128.4]], ['OMe (55,3,3,80)', [55.3]], ['OMe (55,3/3,80)', [55.3]], ['SiMe3 (-1.1)', [-1.1]], ['ArC (140.2, 128.4)', [140.2, 128.4]], ['ArC (140,2, 12C, 128,4)', [140.2, 128.4]],
+    ] as [string, number[]][]) read(`${C}170,0, ${item}, 14,1.`, [170, ...shifts, 14.1]);
+    // (in a list with points "28,80" may be two whole shifts)
+    for (const item of ['Boc (28,80)', 'ArC (140,2,128,4)']) { const r = both(`${C}170.0, ${item}, 14.1.`); expect(r.si, item).toMatchObject({ shifts: [170, 14.1] }); expect(r.si.note, item).toContain('was not read'); }
+    for (const item of ['Boc (28.3, 80,1)', 'SiMe3 (3,80 and 8)', 'Si(iPr)3 (3.80; 3.80; 8)']) expect(both(`${C}170.0, ${item}, 14.1.`).si.note, item).toContain(`${item} was not read`);
+  });
+  it('a methyl’s carbon under 10 ppm, or named in words, is told from its proton', () => {
+    for (const [item, shift] of [['methyl (21.0, 2.35)', 21], ['methyl carbon (14.1, 0.90)', 14.1], ['CH3 (9.8, 1.25)', 9.8], ['CH3 (1.25, 9.8)', 9.8], ['O-Me (55.3, 3.80)', 55.3], ['methoxy (55.3, 3.80)', 55.3]] as [string, number][]) read(`${C}170.0, ${item}, 14.1.`, [170, shift, 14.1]);
+  });
+  it('a formula with a propyl or butyl in its brackets gives its shifts and not its count', () => {
+    for (const [item, shifts] of [['Si(iPr)3 (18.2, 12.5)', [18.2, 12.5]], ['P(iPr)2 (18.2)', [18.2]], ['Si(tBu)2 (25.9)', [25.9]], ['B(n-Bu)2 (25.0)', [25]], ['Sn(nBu)3 (25.0, 13.8, 9.1)', [25, 13.8, 9.1]], ['P(OEt)2 (62.1)', [62.1]]] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+  });
+  it('the literature’s shift after a long label stops nothing', () => {
+    for (const gap of ['', ' ', '   ']) expect(() => both(`${C}170.0, 14.1; lit. nBu-methyl''${gap}(${gap}-128.456), 21.0.`)).not.toThrow();
+  });
   it('spaces between the numbers of a bracket that never closes take no time', () => {
     const t = performance.now();
     for (const gap of [' ', '  ', '   ']) for (const sep of [',', ' and', '/', ' ppm,']) for (const n of ['7.40', '128', '7,4', '80, 2C']) for (const name of ['ArH', 'Rotamer 1', 'C(CH3)3']) {

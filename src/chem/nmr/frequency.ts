@@ -255,7 +255,9 @@ export function withoutLiteratureShifts(text: string): string {
     // ("reported δ" is the literature's only after a shift the report has given after a δ of its own, and after a comma or stop: not "referenced to 77.16
     // ppm and reported δ 170.5", nor another isomer's, "minor rotamer, reported δ 7.60")
     if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || ISOMER_BEFORE.test(before) || !/[δ𝛿][^]*\d/u.test(text.slice(at, start)))) continue;
-    const end = m.index + m[0].length, labeled = /^[a-z]?[A-Z]/.test(text.slice(end, end + 2)) ? /[([]\s{0,3}([-−]?\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 24)) : null, value = labeled ? Number(labeled[1].replace('−', '-')) : Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))![0].replace('−', '-'));
+    const end = m.index + m[0].length, labeled = /^[a-z]?[A-Z]/.test(text.slice(end, end + 2)) ? /[([]\s{0,3}([-−]?\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 48)) : null, typed = labeled?.[1] ?? /[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))?.[0];
+    if (typed === undefined) continue;
+    const value = Number(typed.replace('−', '-'));
     // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
     const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(points(text.slice(end, end + 110)));
     const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= low - near && Number(next[1]) <= high + near;
