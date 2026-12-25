@@ -49,6 +49,8 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         else if (name === 'IFERROR' || name === 'IFNA') v = value;
         else if (name === 'IFS') v = k % 2 === 0 || value;
         else v = takesOneValue(name, k);
+        // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
+        if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
         valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)));
       });

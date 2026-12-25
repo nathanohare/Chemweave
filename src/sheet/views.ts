@@ -4,7 +4,8 @@
 // back to in one step. Saved to Excel as its own sheet views and custom views.
 
 import type { Sheet, Workbook, Filter } from './workbook';
-import type { PageSetup } from './page-setup';
+import { SHEET_PAPERS, type PageSetup } from './page-setup';
+import { MAX_COLS, MAX_ROWS } from './refs';
 import { openShownGroups } from './outline';
 
 export type SheetLayoutView = 'normal' | 'pageLayout' | 'pageBreakPreview';
@@ -103,6 +104,32 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
     if (sv.active) active.set(s, sv.active);
   }
   return { sheet: wb.sheetNamed(v.activeSheet), active };
+}
+
+/** Is this a custom view as this program keeps one? One read from a file is put back with no other check. */
+export function soundView(v: unknown): v is CustomView {
+  type Obj = Record<string, unknown>;
+  const thing = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
+  const num = (lo: number, hi: number) => (x: unknown) => typeof x === 'number' && x >= lo && x <= hi;
+  const whole = (hi: number) => (x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < hi;
+  const row = whole(MAX_ROWS), col = whole(MAX_COLS);
+  const list = (ok: (x: unknown) => boolean) => (x: unknown) => Array.isArray(x) && x.every(ok);
+  const pair = (ok: (x: unknown) => boolean) => (x: unknown) => list(ok)(x) && (x as unknown[]).length === 2 && (x as number[])[0] <= (x as number[])[1];
+  const range = (x: unknown) => thing(x) && row(x.r1) && row(x.r2) && col(x.c1) && col(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number);
+  const words = (x: unknown) => thing(x) && Object.values(x).every((t) => t === undefined || typeof t === 'string');
+  const page: Partial<Record<keyof PageSetup, (x: unknown) => boolean>> = {
+    paper: (x) => typeof x === 'string' && Object.hasOwn(SHEET_PAPERS, x), orientation: (x) => x === 'portrait' || x === 'landscape',
+    margins: (x) => thing(x) && ['left', 'right', 'top', 'bottom', 'header', 'footer'].every((k) => num(0, 1000)(x[k])),
+    scale: num(10, 400), fit: (x) => thing(x) && num(0, 32767)(x.wide) && num(0, 32767)(x.tall), printArea: list(range),
+    titleRows: pair(row), titleCols: pair(col), rowBreaks: list(row), colBreaks: list(col),
+    header: words, footer: words, firstHeader: words, firstFooter: words, even: words, firstPage: (x) => Number.isInteger(x), order: (x) => x === 'down' || x === 'over',
+  };
+  const setup = (x: unknown) => thing(x) && (Object.keys(page) as (keyof PageSetup)[]).every((k) => x[k] === undefined || page[k]!(x[k]));
+  const no = (ok: (x: unknown) => boolean) => (x: unknown) => x === undefined || x === null || ok(x);
+  return thing(v) && typeof v.name === 'string' && typeof v.guid === 'string' && typeof v.activeSheet === 'string' && list((s) => thing(s)
+    && typeof s.sheet === 'string' && list(row)(s.hiddenRows) && list(col)(s.hiddenCols) && (s.filteredRows === undefined || list(row)(s.filteredRows))
+    && no((x) => thing(x) && (x.zoom === undefined || num(10, 400)(x.zoom)))(s.view) && no((x) => thing(x) && range(x.range) && thing(x.conditions))(s.filter)
+    && no(setup)(s.pageSetup) && (s.active === undefined || (Array.isArray(s.active) && s.active.length === 2 && row(s.active[0]) && col(s.active[1]))))(v.sheets);
 }
 
 /** Custom views after a sheet is renamed (they name their sheets). */

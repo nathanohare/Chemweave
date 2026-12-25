@@ -1636,18 +1636,35 @@ export class Sheet {
       for (const row of this.rowStyles.keys()) if (row >= R.r1 && row <= R.r2) { cut(ys, row, R.r1, R.r2); cut(ys, row + 1, R.r1, R.r2); }
     }
     const X = [...xs].sort((a, b) => a - b), Y = [...ys].sort((a, b) => a - b);
+    // (each formatting worked out once, not again for each of the thousands of parts that have it)
+    const known = new Map<CellStyle | undefined, { style: CellStyle; key: string; set: boolean }>();
+    const after = (under: CellStyle | undefined) => {
+      let got = known.get(under);
+      if (!got) { const style = next(under) ?? {}; known.set(under, (got = { style, key: JSON.stringify(style), set: hasStyle(style) })); }
+      return got;
+    };
+    // (the block on top of each part, by the blocks that start and end at each band of rows: looked up part by part, thousands of blocks took seconds)
+    const atX = new Map(X.map((x, i) => [x, i])), atY = new Map(Y.map((y, j) => [y, j]));
+    const spans = over.map(({ range: g }) => ({ i1: atX.get(Math.max(g.c1, R.c1))!, i2: atX.get(Math.min(g.c2, R.c2) + 1)!, j1: atY.get(Math.max(g.r1, R.r1))!, j2: atY.get(Math.min(g.r2, R.r2) + 1)! }));
+    const starts = new Map<number, number[]>();
+    spans.forEach((sp, k) => { const l = starts.get(sp.j1); if (l) l.push(k); else starts.set(sp.j1, [k]); });
+    let here: number[] = [];
     // each part's new formatting, a band of rows at a time, parts side by side with the same joined
     const bands: { r1: number; r2: number; parts: { c1: number; c2: number; style: CellStyle; key: string }[] }[] = [];
     for (let j = 0; j < Y.length - 1; j++) {
       const parts: { c1: number; c2: number; style: CellStyle; key: string }[] = [];
+      here = here.filter((k) => spans[k].j2 > j);
+      const more = starts.get(j);
+      if (more) here = [...here, ...more].sort((a, b) => a - b);
+      const tops = new Array<CellStyle | undefined>(X.length - 1);
+      for (const k of here) tops.fill(over[k].style, spans[k].i1, spans[k].i2);
       for (let i = 0; i < X.length - 1; i++) {
-        const had = this.rangeStyleAt(Y[j], X[i]);
+        const had = tops[i];
         if (!had && onlyKept) continue;
         const under = had ?? this.lineStyle(Y[j], X[i]) ?? this.wb.normalStyle;
-        const style = next(under) ?? {};
+        const { style, key, set } = after(under);
         // (nothing to keep where nothing was and nothing is set)
-        if (!had && !under && !hasStyle(style)) continue;
-        const key = JSON.stringify(style);
+        if (!had && !under && !set) continue;
         const last = parts[parts.length - 1];
         if (last && last.c2 === X[i] - 1 && last.key === key) last.c2 = X[i + 1] - 1;
         else parts.push({ c1: X[i], c2: X[i + 1] - 1, style, key });
@@ -1671,7 +1688,8 @@ export class Sheet {
     }
     // blocks wholly under the new ones are gone
     const list = [...this.rangeStyles.filter((x) => !within(x.range, R)), ...made.map(({ range, style }) => ({ range, style }))];
-    if (JSON.stringify(list) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(list);
+    const keys = new Map<CellStyle, string>(), text = (st: CellStyle) => { let k = keys.get(st); if (k === undefined) keys.set(st, (k = JSON.stringify(st))); return k; };
+    if (list.length !== this.rangeStyles.length || list.some((x, i) => !sameRange(x.range, this.rangeStyles[i].range) || text(x.style) !== text(this.rangeStyles[i].style))) this.setRangeStyles(list);
   }
 
   /** Take the kept formatting of empty cells off a block (what is outside it stays). */
@@ -3618,6 +3636,8 @@ const TOO_MANY_FILLED = () => ERR.spill('The array formula fills too many cells'
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
 /** How many links between formulas are followed at most to order the ones using INDIRECT and OFFSET (settleVolatile); past it they keep the order they had. */
 const MADE_LINKS = 4_000_000;
+/** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
+const OWN_RING = 100;
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -4920,6 +4940,26 @@ export class Workbook {
   }
 
   /**
+   * Of formulas that no longer change, the ones that stand on their own result: with another value put in each cell of a ring
+   * they do not come back to what they show. (One that only passes by itself, in the part of an IF not used or as ROW(INDIRECT("A1")), does.)
+   */
+  private ownReaders(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): number[] {
+    if (![...made.values()].some((refs) => refs.length)) return [];
+    const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
+    if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
+    const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
+    const put = (i: number, v: Value | undefined) => { const n = g.nodes[i]; if (v === undefined) n.s.values.delete(n.key); else n.s.values.set(n.key, v); this.forgetChangedIdentities(n, undefined); };
+    ring.forEach((i, k) => put(i, typeof was[k] === 'number' ? (was[k] as number) + 1 : 1));
+    let off = ring;
+    for (let pass = 0; pass < ring.length && off.length; pass++) {
+      for (const i of ring) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
+      off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
+    }
+    ring.forEach((i, k) => put(i, was[k]));
+    return off;
+  }
+
+  /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
    * worked out before those cells were. Work them out again, with the formulas that read them, each
    * after the cells it turned out to read, until nothing changes.
@@ -4948,6 +4988,7 @@ export class Workbook {
     // goes on changing uses its own result, and shows it)
     let ring = new Set<number>(), turns = 0;
     const circular = new Set<number>();
+    let tested = false;
     const keptRefs = this.madeRefs;
     // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
     for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
@@ -4980,7 +5021,14 @@ export class Workbook {
         continue;
       }
       // done when nothing changed, or when each was worked out after the cells it turned out to read
-      if (!changed || (ordered && !moved && !restless.length)) break;
+      if (!changed || (ordered && !moved && !restless.length)) {
+        // (a formula that reads its own result through INDIRECT and shows a value that agrees with itself, 0 say, never changes)
+        const own = tested ? [] : this.ownReaders(g, work, made);
+        tested = true;
+        if (!own.length) break;
+        for (const i of own) { const n = g.nodes[i]; circular.add(i); n.s.values.set(n.key, ERR.circ()); }
+        continue;
+      }
       if (pass >= VOLATILE_PASSES && (g.restless || (left -= work.length) < 0)) { g.restless = true; break; }
       // again, in the order the cells read say (only the INDIRECT and OFFSET formulas and their
       // readers now: a NOW elsewhere changes at every pass)

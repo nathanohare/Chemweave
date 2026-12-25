@@ -7,7 +7,7 @@
 // and a list as its items ("Pd(OAc)2,PdCl2") or a reference to cells holding them ("=$H$2:$H$9").
 
 import type { Sheet } from './workbook';
-import { Range, MAX_COLS, MAX_ROWS, colIndex, inRange, normRange, parseCellRef, rangeName } from './refs';
+import { Range, MAX_COLS, MAX_ROWS, colIndex, colOf, rowOf, inRange, normRange, parseCellRef, rangeName } from './refs';
 import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
@@ -556,15 +556,18 @@ export function invalidCells(sheet: Sheet, host: ValidationHost): { row: number;
   for (const v of sheet.validations) {
     if (v.kind === 'any') continue;
     for (const R of v.ranges) {
-      for (let r = R.r1; r <= Math.min(R.r2, sheet.lastRow); r++) {
-        for (let c = R.c1; c <= Math.min(R.c2, sheet.lastCol); c++) {
-          if (validationAt(sheet.validations, r, c) !== v) continue;
-          const val = sheet.value(r, c);
-          // empty cells aren't circled, even where blanks aren't allowed (as in Excel)
-          if (val === null || val === '') continue;
-          if (!passes(v, val, sheet.shownText(r, c), sheet, host, r, c, lists)) out.push({ row: r, col: c });
-        }
-      }
+      const check = (r: number, c: number) => {
+        const val = sheet.value(r, c);
+        // empty cells aren't circled, even where blanks aren't allowed (as in Excel)
+        if (val === null || val === '' || validationAt(sheet.validations, r, c) !== v) return;
+        if (!passes(v, val, sheet.shownText(r, c), sheet, host, r, c, lists)) out.push({ row: r, col: c });
+      };
+      const r2 = Math.min(R.r2, sheet.lastRow), c2 = Math.min(R.c2, sheet.lastCol);
+      // (a large block, whole columns of a sheet with one cell far out say: only the cells that hold something)
+      if ((r2 - R.r1 + 1) * (c2 - R.c1 + 1) > sheet.values.size) {
+        const held = [...sheet.values.keys()].filter((k) => { const r = rowOf(k), c = colOf(k); return r >= R.r1 && r <= r2 && c >= R.c1 && c <= c2; });
+        for (const k of held.sort((a, b) => a - b)) check(rowOf(k), colOf(k));
+      } else for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) check(r, c);
     }
   }
   return out;

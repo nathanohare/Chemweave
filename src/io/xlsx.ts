@@ -77,7 +77,7 @@ import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, pan
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
-import type { CustomView } from '../sheet/views';
+import { soundView, type CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
@@ -2087,12 +2087,13 @@ function limitShift(s: Sheet, date1904: boolean | undefined, by: 1 | -1): (at: R
   const as = (v: number) => v;
   if (!date1904) return () => as;
   return (at) => {
-    let code: string | undefined;
+    let code: string | undefined, times = false;
     // (the first 2000 places of them, no further down than the sheet is in use)
     let left = 2000;
     const look = (r: number, c: number): boolean => {
       const f = s.styleAt(r, c)?.numFmt;
-      if (holdsDate(f, 1e5)) { code ??= f; return true; }
+      // (dates and times of day side by side: a limit under one day is a time's, whichever comes first)
+      if (holdsDate(f, 1e5)) { code ??= f; times ||= !holdsDate(f, 0.5); return true; }
       const input = s.cell(r, c)?.input;
       return !input || (!input.startsWith('=') && !Number.isFinite(Number(input)));
     };
@@ -2100,7 +2101,8 @@ function limitShift(s: Sheet, date1904: boolean | undefined, by: 1 | -1): (at: R
       for (let r = R.r1; r <= Math.min(R.r2, Math.max(s.lastRow, R.r1)) && left > 0; r++) for (let c = R.c1; c <= R.c2 && left-- > 0; c++) if (!look(r, c)) return as;
     }
     if (!code) return as;
-    return by < 0 ? (v) => (holdsDate(code, v) ? v - DAYS_1900_TO_1904 : v) : (v) => (holdsDate(code, v + DAYS_1900_TO_1904) ? v + DAYS_1900_TO_1904 : v);
+    const isTime = (v: number) => times && v >= 0 && v < 1;
+    return by < 0 ? (v) => (!isTime(v) && holdsDate(code, v) ? v - DAYS_1900_TO_1904 : v) : (v) => (!isTime(v) && holdsDate(code, v + DAYS_1900_TO_1904) ? v + DAYS_1900_TO_1904 : v);
   };
 }
 
@@ -4272,6 +4274,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
+  if (model.customViews !== undefined) model.customViews = Array.isArray(model.customViews) && model.customViews.every(soundView) ? model.customViews : undefined;
   model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
   for (const ms of model.sheets) {
     ms.cells = (Array.isArray(ms.cells) ? ms.cells : []).filter((c) => c && Number.isInteger(c.r) && Number.isInteger(c.c) && c.r >= 0 && c.c >= 0);

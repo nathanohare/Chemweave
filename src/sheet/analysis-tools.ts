@@ -831,7 +831,7 @@ export function readComplex(v: Value): [number, number] | null {
   const num = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
   let m = new RegExp(`^(${num})$`).exec(s);
   if (m) return [Number(m[1]), 0];
-  m = new RegExp(`^(${num})?([+-](?:\\d+(?:\\.\\d*)?|\\.\\d+)?(?:[eE][+-]?\\d+)?|(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)?[ij]$`).exec(s);
+  m = new RegExp(`^(${num})?([+-](?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)?)?[ij]$`).exec(s);
   if (!m) return null;
   const re = m[1] && m[2] !== undefined ? Number(m[1]) : 0;
   let imText = m[2] ?? m[1] ?? '';

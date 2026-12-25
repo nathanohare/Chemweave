@@ -438,6 +438,14 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
       out.set(key, { col: next ? (c, start) => Math.min(cols.at(c, start), cols.end + room + 1) : cols.at, row: rows.at });
       if (spans.length) base = cols.end + room + 2;
     }
+    // (a sheet with nothing cached is empty: it gets columns of its own after the others, not their cells)
+    for (const [key, bs] of sheets) {
+      if (!base || !out.get(key) || bs.some((b) => used(b))) continue;
+      const [left, right] = reach(key, bs), from = base;
+      if (from + right - left >= MAX_COLS) { out.set(key, null); continue; }
+      out.set(key, { col: (c) => from + Math.min(Math.max(c, left), right) - left, row: (r) => r });
+      base = from + right - left + 2;
+    }
     return out;
   };
   const most = room?.values ?? MAX_BOX_SLOTS;
