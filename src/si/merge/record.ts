@@ -644,6 +644,8 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
+/** Whether two of those are one comment, whatever it says: written by the same person at the same time. */
+function isOneComment(a: string, b: string): boolean { const [x, y] = [a, b].map((t) => JSON.parse(t) as unknown); return Array.isArray(x) && Array.isArray(y) && x[1] === y[1] && x[2] === y[2]; }
 /** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
 function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
 /** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there, or that it moved back from there. */
@@ -703,7 +705,8 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
     const isThere = (x: View, t: string): boolean => x.form(FLAGS_FILE) !== null && x.val(t) !== null, resolvedIn = (x: View, t: string): string | null => (isThere(x, t) ? saidIn(x.val(`${t}@resolved`), true) : null);
     const isBad = (t: string): boolean => {
       const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => resolvedIn(x, t));
-      if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
+      // (a decision between changing a comment and resolving it, taken back: the question is there again, about that one comment)
+      if (open[1] !== null && done[1] !== null) return (open[0] === null || done[0] === null) && !(e.decisions?.some((d) => d.was.key === flag) && isOneComment(open[1], done[1]));
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;

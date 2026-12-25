@@ -13,6 +13,8 @@
 // Assistant's warnings clear too) and kept here with who resolved it; reopening puts it back.
 // Deleting a flag deletes its thread too.
 
+import { hashLong } from '../long-hash';
+
 export const FLAGS_FILE = 'chemweave-flags.json';
 const VERSION = 1;
 
@@ -99,6 +101,25 @@ export function flagFileJson(f: FlagFile): string {
 
 let counter = 0;
 export const newFlagId = (): string => `f-${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/**
+ * A resolved comment in the thread of a field that has another one open now (`open`; who wrote it
+ * and when say which it is): two people can comment on one field at once. It goes to a thread of
+ * its own, where a new flag on the field puts it too, with the answers from before the open one was
+ * written. Its ID comes from the comment, so that every copy that does this makes the same thread.
+ * Whether there was one.
+ */
+export function setOlderApart(f: FlagFile, compound: string, field: string, open: FlagRecord): boolean {
+  const main = compoundAnchor(compound, field), t = f.threads[main], old = t?.resolved, isOne = (a: FlagRecord, b: FlagRecord): boolean => a.by === b.by && a.at === b.at;
+  if (!t || !old || isOne(old.flag, open)) return false;
+  const since = Date.parse(open.at), isOlder = (r: FlagNote): boolean => Date.parse(r.at) < since, answers = t.replies.filter(isOlder), left = t.replies.filter((r) => !isOlder(r));
+  // (a copy that flagged the field again has put it in one already)
+  const there = Object.entries(f.threads).find(([a, x]) => { const at = parseAnchor(a); return at?.kind === 'note' && at.id === compound && at.field === field && !!x.resolved && isOne(x.resolved.flag, old.flag); });
+  if (there) for (const r of answers) { if (!there[1].replies.some((x) => x.text === r.text && x.by === r.by && x.at === r.at)) there[1].replies.push(r); }
+  else f.threads[noteAnchor(compound, field, `f-${hashLong(JSON.stringify([old.flag.by, old.flag.at, old.flag.comment])).replaceAll(':', '-')}`)] = { replies: answers, resolved: old };
+  if (left.length) f.threads[main] = { replies: left }; else delete f.threads[main];
+  return true;
+}
 
 /** The thread of a flag, made when missing. */
 export function threadOf(f: FlagFile, anchor: string): FlagThread {
