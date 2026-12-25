@@ -148,8 +148,14 @@ export function heldAtoms(doc: Doc, free = false): Set<number> {
   const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
   // (`free`: a shown curved arrow drawn with Alt is stuck to nothing, but a drawn hydrogen it starts or ends right on, or on whose bond, counts all the same)
   const reach = 0.25 * doc.style.bondLength;
+  // (as far off as the longest bond to a hydrogen, drawn longer than the others)
+  let far: number | undefined;
+  const longest = () => [...doc.bonds.values()].reduce((most, b) => {
+    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+    return p.z === 1 || q.z === 1 ? Math.max(most, dist(p, q)) : most;
+  }, 1.2 * doc.style.bondLength);
   const at = (p: Vec) => {
-    for (const x of doc.atomsNear(p, 1.2 * doc.style.bondLength)) {
+    for (const x of doc.atomsNear(p, far ??= longest())) {
       if (x.z !== 1) continue;
       const n = doc.neighbors(x.id)[0];
       if (dist(p, x) < reach || (n && distToSegment(p, n, x) < reach && dist(p, n) > reach)) held.add(x.id);

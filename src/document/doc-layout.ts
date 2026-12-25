@@ -1584,6 +1584,8 @@ export class DocLayouter {
       // this column already (from a paragraph above, in the column before), go round it
       const carry = () => {
         if (fr || !rects.some((r) => r.ahead || (r.y2 > cursor && r.x2 > colX[col] && r.x1 < colX[col] + textW))) return;
+        // (a table's rows go under it, not round it: below)
+        if (pl[i].block !== undefined) return;
         const next = [...parts.filter((q) => q.line < i), partAt(i, cursor, rects, colX[col])];
         const wl = wrapped(p, next).lines;
         // (no room above or below it for a line: under it)
@@ -1637,6 +1639,30 @@ export class DocLayouter {
           do nextColumn(); while (over());
           onPage = 0;
           if (rects.length) { carry(); ft = lineFeet(pl[i]); }
+        }
+        // a table's row that a figure on this page is in the way of goes under the figure (with the rows its
+        // merged cell spans), or on to the next column or page where there is no room for it there
+        if (tbk && !fr && !stay && rects.length) {
+          let row = 0;
+          while (row < i && pl[i - row - 1].block === pl[i].block) row++;
+          // (room its line has above it already, to clear a figure)
+          const gap = Math.max(0, hs[i] - (tbk.hs[row] ?? hs[i]));
+          // (of this table: a paragraph can hold two; and at the top of a column too, where the check above has nothing to do)
+          if (tbk.merges && kept?.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
+          const to = tbk.merges ? kept?.groups.get(row) : undefined, group = to === undefined ? [pl[i]] : pl.slice(i, i + to - row);
+          const all = group.flatMap(lineFeet), high = sum(hs.slice(i, i + group.length)) - gap;
+          const left = pl[i].x, right = left + (pl[i].width || textW);
+          const inWay = () => rects.filter((r) => r.wrap === 'square' || r.wrap === 'topBottom').sort((q, z) => q.y1 - z.y1);
+          // bounded: a column or two are tried, never more
+          for (let k = 0; k < cs.n + 1; k++) {
+            let y = cursor + gap;
+            for (const r of inWay()) if (r.x2 > colX[col] + left && r.x1 < colX[col] + right && r.y1 < y + high - 0.01 && r.y2 > y + 0.01) y = r.y2;
+            if (y === cursor + gap) break;
+            if (y + high <= textH - footArea(all) + 0.01) { cursor = y - gap; break; }
+            if (high > textH) break;
+            nextColumn();
+            onPage = 0;
+          }
         }
         // (its first line went to the next page after all, for its footnote: the paragraph is there, for
         // the contents, a bookmark's page and links)

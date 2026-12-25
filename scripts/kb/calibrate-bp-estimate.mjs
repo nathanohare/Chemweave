@@ -42,7 +42,9 @@ export function extract() {
     });
     const normal = all.find((x) => x.p === 760);
     if (!normal) continue;
-    if (/extrapolat|decompos/i.test(normal.rest)) { if (all.length > 1) dropped.push(`${r.name}: its 760 mmHg value is ${/extrapolat/i.test(normal.rest) ? 'extrapolated' : 'decomposing'}`); continue; }
+    // (as the app reads these texts, src/chem/source-values.ts: a date's "Dec", a count of decimal places and DEC, diethyl carbonate, say nothing)
+    const said = normal.rest.replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b|[-/]\d|\.? ?['’]\d\d\b|\.? ?(?:pl\b|places?\b))/gi, 'day').replace(/\b(?:in|with|of|from) DEC\b(?! ?\()|\bDEC(?= ?\(diethyl)/g, 'day');
+    if (/extrapolat|decomp|\bdec(?![a-z])/i.test(said)) { if (all.length > 1) dropped.push(`${r.name}: its 760 mmHg value is ${/extrapolat/i.test(said) ? 'extrapolated' : 'decomposing'}`); continue; }
     const pairs = [];
     for (const x of all.filter((y) => y.p >= 1 && y.p <= 300)) {
       const L = Math.log(760 / x.p);

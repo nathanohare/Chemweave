@@ -1,5 +1,5 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
-import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
 import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, valenceOfBonds } from './elements';
 
@@ -73,9 +73,10 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   const label = a.label;
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  // (a drawn dative bond to the metal, as a file gives such a line back, is one line as well)
-  const given = lines.length === 1 && lines[0].display === 'dative' && lines[0].a1 === id;
-  if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, id))) return out;
+  // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)
+  // (an oxide's arrow starts where oxideStart says: the N of an N-oxide, the S of a sulfoxide)
+  const given = lines.length === 1 && lines[0].display === 'dative' && lines[0].a1 === id && !isOxideBond(doc, lines[0]);
+  if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || (!otherIsMetal(doc, b, id) && !given))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   if (lines.length === 1) {
