@@ -4878,34 +4878,41 @@ function phosphoryl(items: Item[], on: Item | undefined): Item[] | null {
 function joinedByLast(written: Item[] | null): Item[] | null {
   const items = written && etherFirst(written);
   return items && items.map((it, i) => {
-    const next = items[i + 1];
-    if (!isBond(it) && 'group' in it && !it.hang && !it.rev && !it.order && !it.charge) {
-      const acid = phosphoryl(it.group, i ? items[0] : next);
-      if (acid) return { ...it, group: acid, hang: true };
-    }
-    // (one that starts the label with nothing after it to hang from, (Me3Si)2 or (Me2N)Ph, is a chain as it was)
-    if (!i && !(plainItem(next) && !isH(next))) return it;
-    if (isBond(it) || !('group' in it) || it.hang || it.rev || it.order || it.charge || it.group.length < 2 || it.group.some(isBond)) return it;
-    // (Me3SiO, whose Si taken as an oxo's leaves the chain one free place too)
-    const lead = it.group[0], several = it.group.length > 2 && !isBond(lead) && ('tok' in lead ? (lead.tok.kind === 'nick' || oneBond(elementNumber(lead.tok.text) ?? 0)) && !isH(lead) && lead.tok.count > 1 : lead.count > 1 && !lead.charge);
-    // (one with such a group in it, ((Me3Si)2N)2Mg)
-    // (three deep at most: each level is read again for the one it is in)
-    const nested = 'group' in lead && !lead.hang && (i > 0 || it.count > 1) && depthOf(it.group) < 3 && it.group.slice(1).every((x) => plainItem(x)) ? leadingGroupsFirst(joinedByLast(it.group)!) : null;
-    if (nested) {
-      const b = new LabelBuilder(1), g = (b.seq(nested), b.finish());
-      if (g && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny()) return { ...it, group: nested, hang: true };
-    }
-    if (!several && terminal(it) || it.group.every((x) => 'tok' in x && ['F', 'Cl', 'Br', 'I'].includes(x.tok.text))) return it;
-    // (a second bond to make, the CH2CH2 of (CH2CH2)2N, or a group read from its first atom: not one of these)
-    const whole = groupWritten(it.group.map(itemText).join(''))?.g, from = whole && readBackwards(it.group, 1);
-    if (!from) return it;
-    const b = new LabelBuilder(1);
-    b.seq(from);
-    const g = b.finish(), used = g ? 1 + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0) : 0;
-    // (nor one that would take a hydrogen no one wrote, the P of (Ph3P)2N+)
-    const full = g && sameAround(g, whole) && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && (g.atoms[0].hCount || !implicitHydrogens(g.atoms[0].z, used, 0));
-    return full ? { ...it, group: from, hang: true } : it;
+    const own = joinedGroup(items, it, i), next = items[1];
+    // (one that starts the label before a carbon or silicon goes on in it, (Ph2PO)CH3 or ((Me3Si)2CH)CH3: that atom isn't moved to the front)
+    return !i && own !== it && 'group' in own && own.count <= 1 && (plainItem(next, 'C') || plainItem(next, 'Si')) ? { ...own, hang: undefined } : own;
   });
+}
+
+/** An item of a label as joinedByLast writes it: the item itself where it is left as it is. */
+function joinedGroup(items: Item[], it: Item, i: number): Item {
+  const next = items[i + 1];
+  if (!isBond(it) && 'group' in it && !it.hang && !it.rev && !it.order && !it.charge) {
+    const acid = phosphoryl(it.group, i ? items[0] : next);
+    if (acid) return { ...it, group: acid, hang: true };
+  }
+  // (one that starts the label with nothing after it to hang from, (Me3Si)2 or (Me2N)Ph, is a chain as it was)
+  if (!i && !(plainItem(next) && !isH(next))) return it;
+  if (isBond(it) || !('group' in it) || it.hang || it.rev || it.order || it.charge || it.group.length < 2 || it.group.some(isBond)) return it;
+  // (Me3SiO, whose Si taken as an oxo's leaves the chain one free place too)
+  const lead = it.group[0], several = it.group.length > 2 && !isBond(lead) && ('tok' in lead ? (lead.tok.kind === 'nick' || oneBond(elementNumber(lead.tok.text) ?? 0)) && !isH(lead) && lead.tok.count > 1 : lead.count > 1 && !lead.charge);
+  // (one with such a group in it, ((Me3Si)2N)2Mg)
+  // (three deep at most: each level is read again for the one it is in)
+  const nested = 'group' in lead && !lead.hang && (i > 0 || it.count > 1) && depthOf(it.group) < 3 && it.group.slice(1).every((x) => plainItem(x)) ? leadingGroupsFirst(joinedByLast(it.group)!) : null;
+  if (nested) {
+    const b = new LabelBuilder(1), g = (b.seq(nested), b.finish());
+    if (g && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny()) return { ...it, group: nested, hang: true };
+  }
+  if (!several && terminal(it) || it.group.every((x) => 'tok' in x && ['F', 'Cl', 'Br', 'I'].includes(x.tok.text))) return it;
+  // (a second bond to make, the CH2CH2 of (CH2CH2)2N, or a group read from its first atom: not one of these)
+  const whole = groupWritten(it.group.map(itemText).join(''))?.g, from = whole && readBackwards(it.group, 1);
+  if (!from) return it;
+  const b = new LabelBuilder(1);
+  b.seq(from);
+  const g = b.finish(), used = g ? 1 + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0) : 0;
+  // (nor one that would take a hydrogen no one wrote, the P of (Ph3P)2N+)
+  const full = g && sameAround(g, whole) && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && (g.atoms[0].hCount || !implicitHydrogens(g.atoms[0].z, used, 0));
+  return full ? { ...it, group: from, hang: true } : it;
 }
 
 /**
@@ -5631,7 +5638,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (ext > 0 && !link && saltAnionAt(label) !== null) return r;
   // (only the amides, silanolates and phosphorus acids: a carboxylate, (MeCO2)MgCl, or a nitrate, (ONO2)K, reads right in its brackets)
   // (an alkali metal's salt with its anion in brackets, ((Me3Si)2N)Li or ((EtO)2PO2)Na, as it reads without them; a magnesium halide's, (iPr2N)MgCl, from its metal)
-  const salt1 = !ext && !charge && !NICKNAMES[label] ? /^\((.{1,60}(?:N|P|Si\)?O|(?:P|As)O2|PS2|[NOS]CS2))\)(?:(Li|Na|K|Rb|Cs)|(Mg|Zn|Cd|Hg)(Cl|Br|I))$/.exec(label) : null;
+  const salt1 = !ext && !charge && !NICKNAMES[label] ? /^\((.{1,60}(?:N|P|Si\)?O|(?:P|As)O2|PS2|POS|PSO|[NOS]CS2))\)(?:(Li|Na|K|Rb|Cs)|(Mg|Zn|Cd|Hg)(Cl|Br|I))$/.exec(label) : null;
   if (salt1 && !/[CNO]N$/.test(salt1[1]) && closes(salt1[1])) {
     // (an amide with its two groups, not an imide's N, (PhN)Li)
     const own = salt1[1].endsWith('N') ? groupWritten(salt1[1])?.g : null;

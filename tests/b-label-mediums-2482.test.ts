@@ -83,6 +83,12 @@ describe('labels saved as another structure', () => {
     expect(read('PhCH=C', 46, 2)).toEqual({ smiles: canonical('[Pd]=C=Cc1ccccc1'), flags: '' });
     expect(read('Me2C=C', 46, 2)).toEqual({ smiles: canonical('[Pd]=C=C(C)C'), flags: '' });
   });
+  it('a group in brackets at the start stays bonded to the carbon after it', () => {
+    // no source needed: methyldiphenylphosphine oxide, acetaldehyde dimethyl acetal and methoxytrimethylsilane, written out
+    for (const [label, smiles] of [['(Ph2PO)CH3', 'CP(=O)(c1ccccc1)c1ccccc1'], ['((MeO)2CH)CH3', 'COC(C)OC'], ['(Me3SiO)CH3', 'CO[Si](C)(C)C']]) expectRead(label, smiles);
+    // (and a thiophosphate before its sodium is its salt)
+    expectRead('((EtO)2POS)Na', 'CCOP(=O)([S-])OCC.[Na+]');
+  });
   it('two methoxy groups read as one chain are said', () => {
     for (const label of ['((MeO)2S)2O', '((MeO)2CO)2Mg']) expect([label, read(label).flags]).not.toEqual([label, '']);
     for (const label of ['MeOMe', 'CMe2O', 'P(OMe)3', '(MeO)2SO', 'Me2SO']) expect([label, read(label).flags]).toEqual([label, '']);
