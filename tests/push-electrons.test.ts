@@ -531,7 +531,7 @@ it('puts a circled charge where the + and − keys do', () => {
     // (put there by the keys: one moved by hand stays, c-lone-pairs-2202.test.ts)
     const c0 = chargeSpot(doc, plainMeasure(doc), n, 4.5);
     const s = doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: c0.x - 2.25, y1: c0.y - 2.25, x2: c0.x + 2.25, y2: c0.y + 2.25 });
-    doc.updateShape(s.id, { pin: symbolPin(doc, s) });
+    doc.updateShape(s.id, { pin: makePin(doc, 'atom', [n], c0)! });
     return { n, o1, o2 };
   });
   push(doc, atom(o1), bond(doc, n, o1));
