@@ -75,7 +75,7 @@ describe('more ligands counted or joined without brackets', () => {
   // no source needed: each is compared with the same formula with its brackets
   it.each([
     ['PdCN2dppe', 'Pd(CN)2(dppe)'], ['PtCN2cod', 'Pt(CN)2(cod)'], ['PdCN2PPh3', 'Pd(CN)2(PPh3)'], ['Cp2TiCN2', 'Cp2Ti(CN)2'], ['PtMe2CN2', 'PtMe2(CN)2'], ['K4FeCN6', 'K4Fe(CN)6'], ['KAuCN2', 'KAu(CN)2'], ['PdCNCl', 'Pd(CN)Cl'], ['PdPPh3CNCl', 'Pd(PPh3)(CN)Cl'], ['HgSCN2', 'Hg(SCN)2'],
-    ['MoO2OtBu2', 'MoO2(OtBu)2'], ['CrO2OtBu2', 'CrO2(OtBu)2'], ['TiOMe2OEt2', 'Ti(OMe)2(OEt)2'], ['TiOTMS4', 'Ti(OTMS)4'], ['Cp2MoSPh2', 'Cp2Mo(SPh)2'], ['CpNiSPh', 'CpNi(SPh)'], ['Rh2OAc4', 'Rh2(OAc)4'], ['AuPPh3SH', 'Au(PPh3)(SH)'],
+    ['MoO2OtBu2', 'MoO2(OtBu)2'], ['CrO2OtBu2', 'CrO2(OtBu)2'], ['TiOMe2OEt2', 'Ti(OMe)2(OEt)2'], ['TiOTMS4', 'Ti(OTMS)4'], ['Cp2MoSPh2', 'Cp2Mo(SPh)2'], ['CpNiSPh', 'CpNi(SPh)'], ['Rh2OAc4', 'Rh2(OAc)4'], ['AuPPh3SH', 'Au(PPh3)(SH)'], ['Rh2OAc4(H2O)2', 'Rh2(OAc)4(H2O)2'], ['VOCN2', 'VO(CN)2'], ['PdCl2(Ph2POCH2CH3)2', 'PdCl2(P(OEt)Ph2)2'],
   ])('%s is %s', (label, bracketed) => same(label, bracketed, [0]));
   // no source needed: as above; the halides of a metal's lower state take an ether or water (Greenwood and Earnshaw, chapters 10, 22 and 23)
   it.each([['SnCl2OH2', 'SnCl2(OH2)'], ['SnCl2OEt2', 'SnCl2(OEt2)'], ['VCl3OEt2', 'VCl3(OEt2)'], ['MoCl4OEt2', 'MoCl4(OEt2)'], ['UCl4OEt2', 'UCl4(OEt2)']])('%s is the adduct %s', (label, bracketed) => same(label, bracketed));

@@ -2290,9 +2290,9 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   if (items.length === 3 && OXYANION_BONDS[items.slice(1).map(itemText).join('')] && items.slice(1).every((x) => plainItem(x))) return ext && metal.count > 1 ? null : items;
   // (of more than one metal, Fe2(HSO4)6, only an anion in brackets)
   // (or carboxylates counted without them, Rh2OAc4)
-  if (metal.count > 1 && items.length === 3 && plainItem(items[1], 'O', 1) && 'tok' in items[2] && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(items[2].tok.text) && items[2].tok.count > 1) {
+  if (metal.count > 1 && items.length > 2 && plainItem(items[1], 'O', 1) && 'tok' in items[2] && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(items[2].tok.text) && items[2].tok.count > 1) {
     const { tok } = items[2];
-    return [m, { group: [items[1], { tok: { ...tok, count: 1, charge: '' } }], count: tok.count, charge: tok.charge }];
+    return [m, { group: [items[1], { tok: { ...tok, count: 1, charge: '' } }], count: tok.count, charge: tok.charge }, ...items.slice(3)];
   }
   if (metal.count > 1) return items.map((it) => { const own = !isBond(it) && 'group' in it && !it.rev && !it.hang ? acidAnion(it.group) ?? sulfonateAnion(it.group) : null; return own ? { ...it, group: own } as Item : it; });
   const out: Item[] = [m];
@@ -2439,8 +2439,8 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
   const it = items[i], on = items[i + 1];
   if (!on || !('tok' in on) || !(plainItem(it, 'O', 1) || plainItem(it, 'S', 1))) return null;
   const n = Math.max(1, on.tok.count), one = { tok: { ...on.tok, count: 1, charge: '' } }, oxygen = it.tok.text === 'O', { charge } = on.tok;
-  // (TiOTMS4 too, and one SH)
-  if (!(carbonNick(one) || (oxygen && nickOn(one, 14)) || (n === 1 && !oxygen && plainItem(one, 'H')) || (n > 1 && oxygen && plainItem(one, 'H'))) || n > 6) return null;
+  // (TiOTMS4 too, and SH)
+  if (!(carbonNick(one) || (oxygen && nickOn(one, 14)) || (!oxygen && plainItem(one, 'H')) || (n > 1 && oxygen && plainItem(one, 'H'))) || n > 6) return null;
   if (n === 1) return { group: [it, one], count: 1, charge };
   const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + (charge ? signedCharge(charge) : 0));
   // (OH2 on a platinum metal, silver or gold is water, as PdOH2 is counted)

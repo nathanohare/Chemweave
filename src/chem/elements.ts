@@ -299,6 +299,9 @@ function phosphine(name: string): string | null {
 /** Whether a name is a phosphine's: one P with three groups or hydrogens, in any order. */
 export const isPhosphine = (name: string): boolean => phosphine(name) !== null;
 
+/** A group on an O written out, for phosphorusLigand: the CH2CH3 of Ph2POCH2CH3. */
+const ON_OXYGEN = /(CH2CH3|C2H5|CH3|C6H5|SiMe3|TMS|TBS)/y;
+
 /**
  * A phosphine, phosphite, phosphonite or phosphinite's formula out of its brackets with its P first, whatever way round it is written:
  * MeOPPh2, Ph2POMe and (MeO)2PPh as P(OMe)Ph2 and P(OMe)2Ph, (o-Tol)3P as P(o-Tol)3. Null for anything but one P with three groups.
@@ -315,7 +318,8 @@ function phosphorusLigand(name: string): string | null {
     if (open && close < 0) return null;
     const first = (open || donor) && name[at + (open ? 1 : 0)] === 'O';
     ON_PHOSPHORUS.lastIndex = at + (open ? 1 : 0) + (first ? 1 : 0);
-    const m = ON_PHOSPHORUS.exec(name);
+    ON_OXYGEN.lastIndex = ON_PHOSPHORUS.lastIndex;
+    const long = first ? ON_OXYGEN.exec(name) : null, m = long ? [long[0], long[0], ''] : ON_PHOSPHORUS.exec(name);
     if (!m || m[1] === 'H' || (open && m[2])) return null;
     let end = at + (open ? 1 : 0) + (first ? 1 : 0) + m[0].length;
     const last = !first && (open || !donor) && name[end] === 'O' && !m[2];
@@ -487,6 +491,8 @@ export function metalFormula(label: string): string {
 }
 /** What may stand between a metal and a cyanide of its own: halides, alkyls, Cp, phosphines and groups in brackets, each whole. */
 const LIGANDS_BEFORE = /^(?:(?:Cl|Br|I|F)(?![a-z])\d?|\([^()]*(?:\([^()]*\)\d?[^()]*)*\)\d?|(?:Me|Et|Ph|Cp\*?)\d?|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)*$/;
+/** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
+const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
 export const CYANAMIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Pb']);
 /**
@@ -499,8 +505,9 @@ function pseudohalidesBracketed(label: string): string {
   if (!metal) return label;
   const from = metal.index + metal[0].length, rest = label.slice(from), hydroxides = /^OH([2-6])(\d?[-−])$/.exec(rest);
   if (hydroxides) return `${label.slice(0, from)}(OH)${hydroxides[1]}${hydroxides[2]}`;
-  const m = /(SCN|NCS|OCN|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/.exec(rest);
-  if (!m || !LIGANDS_BEFORE.test(rest.slice(0, m.index)) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
+  // (on a metal that has oxo cyanides, VOCN2 is VO(CN)2, not a cyanate)
+  const m = (OXO_METALS.has(metal[0]) ? /(SCN|NCS|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/ : /(SCN|NCS|OCN|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/).exec(rest);
+  if (!m || !LIGANDS_BEFORE.test(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
