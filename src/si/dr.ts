@@ -67,7 +67,7 @@ export function ratioAfterIsOwn(text: string, end: number): boolean {
   if (text[from - 1] === '.' && /^\s/.test(rest)) {
     const own = RATIO_BEFORE.exec(text.slice(Math.max(0, from - 48), from));
     // (as it is printed, 3:2 or 83.3:16.6; but "at 12:30 dr. 90:10" and "Compound 3: 10 dr. 5:1" have a time and a number before the label)
-    if (own && !(!own[2] && timeOrNumber(own) && !ratioOfNext(own[1], rest)) && !LABEL_LAST.test(own[1])) return false;
+    if (own && !(!own[2] && timeOrNumber(own) && !(/^\d+\s?:\d/.test(own[0].slice(own[1].length)) && ratioOfNext(own[1], rest))) && !LABEL_LAST.test(own[1])) return false;
   }
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);

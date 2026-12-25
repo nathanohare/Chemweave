@@ -510,9 +510,9 @@ const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
 /** Groups in brackets that say how they are bound or which isomer they are, with only their atoms: (η5-C5H5) → (C5H5), (t-Bu) → (Bu), (p-Tol) → (Tol). */
 const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}|tert|sec|[ntisopm])-(?=[A-Z](?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\([A-Za-z0-9]{0,20}\)){0,20}\)){0,30}\)){0,30}\))/g, '(');
 /** A group whose atoms aren't known: a word, (Unknown), one counted or charged, (Unk)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
-const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|(?!Calc|Found|Exact|Mass|Theor|Obs|Pos|Neg)[A-Z][a-z]{2,20}\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
+const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF|FT|Orbitrap)\))(?:\d{1,3}[A-Z][^()]*\)|(?!Calc|Found|Exact|Mass|Theor|Obs|Pos|Neg|Meas|Mono|Aver|Requ|Expect|Lit|Prot|Cation|Anion|Ion|Dimer|Parent|Orbi|Nano|Electro|Thermo|Bruker|Waters|Agilent|Maldi|Dart|Esi|Apci|Major|Minor)[A-Z][a-z]{2,20}\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
 /** The same with a hyphen in its name, C10H12(t-bu)+, which no group of a formula has once its prefix is off (plainGroups). */
-const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z])|(?:[HL]R|N?ESI|EI|N?CI|FAB|AP[CP]I|MALDI|DART|Q)-)[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
+const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z])|(?:[HL]R|N?ESI|EI|N?CI|FAB|FD|AP[CP]I|MALDI|DART|ASAP|Q|TOF|FT|LTQ|ES|MS|GC|(?:HP|UP)?LC|Turbo)-)[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
 
 /**
  * The text after "calcd" with the charge of an ion's formula written one way, C10H16N2²+ (with a radical's dot after the
@@ -964,7 +964,7 @@ const drIn = (text: string): ReturnType<typeof search> => search(DR_LABELLED, te
 export const parseDr = (text: string): Values => readDr(text).value;
 
 /** A person's title and name, "Dr. Lee", and one alone in brackets. */
-const PERSON = /^\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}/u, PERSON_IN_BRACKETS = /^\(\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}[^()]{0,40}\)[.,;]?$/u;
+const PERSON = /^\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}/u, PERSON_IN_BRACKETS = /^\(\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}[^()]{0,60}\)[.,;]?$/u;
 /** A dr with how it was measured, and what else the text says ("The minor isomer decomposes"), which no box holds. */
 function readDr(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -1136,13 +1136,13 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
 }
 
 /** The dr printed beside an ee or er, "94% ee, 5:1 dr (NMR)", as a value of its own: not one a sentence speaks of, "from the 5:1 dr mixture". */
-function drBeside(textIn: string): Values | null {
+function drBeside(textIn: string): { value: Values; left: string } | null {
   const text = ratioPoints(noLongDigits(oneSpace(textIn))), read = blanked(text, eeSpans(text));
-  for (const m of read.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
+  for (const m of read.matchAll(/(?:\((?:(?:Dr|Prof|Mrs?|Ms)\b[^()]{0,60}|[^(),;]{0,60})\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
     // (a person after it, "90:10 dr (Dr. Lee)", takes nothing from it)
-    if (value.value && (!left || PERSON_IN_BRACKETS.test(left))) return value;
+    if (value.value && (!left || PERSON_IN_BRACKETS.test(left))) return { value, left: left.includes(',') ? strip(left, ' .,;') : '' };
   }
   return null;
 }
@@ -1161,12 +1161,14 @@ const NAMED_ANION = /(?:ate|ide|ite)\b|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|C
 const namesSalt = (name: string): boolean => search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
 const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$/i;
+/** The end of a text inside a bracket that names a person, "(Dr. J" or "(HPLC, Dr. J", whose points end no sentence. */
+const IN_A_PERSON = /\([^()]{0,60}\b(?:Dr|Prof|Mrs?|Ms)\b[^()]{0,60}$/;
 /** The sentences of an ee's text. */
 function sentencesOf(piece: string): string[] {
   const out: string[] = [];
   for (const part of piece.split('. ')) {
     const last = out[out.length - 1];
-    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)) || /[(\s](?:Dr|Prof|Mrs?|Ms)$/.test(last.slice(-6)))) out[out.length - 1] = `${last}. ${part}`;
+    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)) || /[(\s](?:Dr|Prof|Mrs?|Ms)$/.test(last.slice(-6)) || IN_A_PERSON.test(last.slice(-120)))) out[out.length - 1] = `${last}. ${part}`;
     else out.push(part);
   }
   return out;
@@ -1565,7 +1567,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (what follows the ee in its piece, up to the next value: a dr, and sentences of their own)
     const value = eeOf(piece), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
     if (!eeItem(piece, value, into)) return false;
-    if (dr && !had) values.dr = dr;
+    if (dr && !had) values.dr = dr.value;
+    // (what else a person's bracket says, "(Dr. Lee, NMR)", is shown)
+    if (dr?.left && !had) into.unrecognised.push(dr.left);
     if (!eeDiffer(piece)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
     if (into.unrecognised[into.unrecognised.length - 1] !== piece) {
       const others = eeOthers(piece, value);

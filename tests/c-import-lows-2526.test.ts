@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as I from '../src/si/si-import';
 import * as cites from '../src/document/live-cites';
+import { parseValues } from '../src/si/ms-parse';
 import { delatex, surname } from '../src/document/references';
 
 const formula = (ion: string) => I.parseHrms(`HRMS (ESI) m/z: calcd for ${ion}`)[2];
@@ -15,10 +16,11 @@ const read = (line: string) => { const into = I.newCompound('1', 'Example'); I.p
 describe('The formula of an HRMS line', () => {
   it('is not read in part where a group is only a word', () => {
     for (const s of ['C10H12(Unknown)', '(C10H12(Unknown))', 'C10H12(Unknown)(μ-H)', 'C10H12(Unknown)C3H4NOSCl']) expect(formula(`${s} 200.1000`), s).toBe('');
-    expect(formula('C10H12NO2(Found 178.1) 178.0863')).toBe('C10H12NO2');
+    // (a word that says how it was measured is no group)
+    for (const s of ['Found 178.1', 'Orbitrap', 'Monoisotopic', 'Measured']) expect(formula(`C10H12NO2(${s}) 178.0863`), s).toBe('C10H12NO2');
   });
   it('is read before a method with a hyphen', () => {
-    for (const s of ['(ESI-TOF)+', '(HR-ESI)+', '(EI-MS)+']) expect(formula(`C10H12NO2${s} 178.0863`), s).toBe('C10H12NO2');
+    for (const s of ['(ESI-TOF)+', '(HR-ESI)+', '(EI-MS)+', '(LC-MS)+', '(TOF-MS)+', '(Orbitrap)+']) expect(formula(`C10H12NO2${s} 178.0863`), s).toBe('C10H12NO2');
     // (a group with a hyphen in its name still isn't counted)
     expect(formula('C10H12(t-bu)+ 178.0863')).toBe('');
   });
@@ -48,8 +50,10 @@ describe('A dr in Import SI', () => {
     for (const s of ['dr. >20:1', 'dr. > 20:1', 'dr. = >20:1']) expect(read(`97:3 er, ${s}.`).values, s).toMatchObject({ ee: { value: '97:3 er' }, dr: { value: '>20:1' } });
   });
   it('is read before a person in brackets, whose title is no method', () => {
-    const into = read('94% ee, 90:10 dr (Dr. Lee).');
-    expect([into.values, into.unrecognised]).toEqual([{ ee: { value: '94% ee' }, dr: { value: '90:10' } }, []]);
+    for (const [who, more] of [['Dr. Lee', []], ['Dr. J. Lee', []], ['Prof. J. A. Doe', []], ['Dr. Lee, 2 runs', ['(Dr. Lee, 2 runs)']]] as [string, string[]][]) {
+      const into = read(`94% ee, 90:10 dr (${who}).`);
+      expect([into.values, into.unrecognised], who).toEqual([{ ee: { value: '94% ee' }, dr: { value: '90:10' } }, more]);
+    }
   });
   it('is read after an er with its label first', () => {
     for (const er of ['er 97:3,', 'er 97:3 (HPLC)', 'e.r. = 97:3 and']) expect(read(`${er} 90:10 d. r. 5:1 mixture of rotamers.`).values, er).toMatchObject({ ee: { value: '97:3 er' }, dr: { value: '90:10' } });
@@ -57,6 +61,7 @@ describe('A dr in Import SI', () => {
   it('is the ratio before it, not that of the next sentence, also where it could be a time', () => {
     for (const r of ['1:20', '15:10']) for (const label of ['dr.', 'd. r.']) expect(read(`Isolated as a white solid (45 mg, 90%, ${r} ${label} 5:1 mixture of rotamers).`).values.dr, r + label).toEqual({ value: r });
     expect(read('Isolated as a white solid (45 mg, 90%, at 12:30 dr. 5:1).').values.dr).toEqual({ value: '5:1' });
+    expect(parseValues('Compound 3: 10 dr. 5:1 mixture of diastereomers')).toMatchObject({ dr: '5:1' });
   });
   it('that says "not determined" is no note of the yield', () => {
     for (const s of ['d. r. not determined', 'd.r. not determined', 'e.r. not determined']) {
@@ -73,7 +78,7 @@ it('Math written with ensuremath is read after two prices in a title', () => {
 
 it('An institution’s name in another language is a group’s, however its first word is written', () => {
   for (const name of ['École Example', 'Grupo Example', 'Banco Example', 'L’École Example', 'Équipe Example']) expect(surname(name), name).toBe(name);
-  expect(surname('Jane Grupo')).toBe('Grupo');
+  expect(['Jane Grupo', 'Banco MJ', 'Escola J.'].map(surname)).toEqual(['Grupo', 'Banco', 'Escola']);
   const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
   for (const name of ['École Example', 'L’École Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
 });
