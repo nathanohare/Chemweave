@@ -4338,8 +4338,8 @@ export class DocumentMode {
       over.push(at.id);
       // (a box with a shadow is drawn on white)
       if (isInkObject(o) || !((o.fill && o.fill !== 'none') || o.look?.shadow)) continue;
-      if (!o.geo || o.look?.shadow) return over;
-      // (a shape only inside its outline: the text shows beside a circle's edge)
+      if (!o.geo) return over;
+      // (a shape, with a shadow too, only inside its outline: the text shows beside a circle's edge)
       const q = this.flatOf(at.id, at)?.(p) ?? p;
       if (insideOutline(flatten(shapeOutline(o, at.w, at.h).body), { x: q.x - at.x, y: q.y - at.y })) return over;
     }

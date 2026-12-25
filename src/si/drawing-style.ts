@@ -45,6 +45,7 @@ export function siDrawingStyle(settings: Json): DocStyle {
   if (!isObj(raw)) return base;
   const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(raw)) {
+    if (k === '__proto__') continue;
     const had = (base as unknown as Record<string, unknown>)[k];
     const arrow = ARROW_SIZES.find((x) => x === k);
     if (arrow) { if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = withinRange(STYLE_ARROW_LIMITS[arrow], v); continue; }

@@ -80,6 +80,21 @@ describe('Paste from a menu', () => {
       expect((await clipboard.readWebMenu()).kind).toBe('drawing');
     }
   });
+  it('does not bring back the last drawing for an empty clipboard once the person has been in another window', async () => {
+    const failing = async () => { throw new DOMException('Not now.', 'SecurityError'); };
+    const empty: (() => void)[] = [() => { board(); }, () => { board({ 'text/plain': ' \n' }); }, () => vi.stubGlobal('navigator', { clipboard: { read: failing, readText: failing } }), () => vi.stubGlobal('navigator', { clipboard: { readText: async () => '' } })];
+    for (const [i, hold] of empty.entries()) {
+      await copied();
+      hold();
+      expect([i, (await clipboard.readWebMenu()).kind]).toEqual([i, 'drawing']);
+      window.dispatchEvent(new Event('blur'));
+      expect([i, (await clipboard.readWebMenu()).kind]).toEqual([i, 'nothing']);
+    }
+    // (leaving the window to answer the browser's question with Allow is no copy)
+    await copied();
+    vi.stubGlobal('navigator', { clipboard: { read: async () => { window.dispatchEvent(new Event('blur')); return []; } } });
+    for (let i = 0; i < 2; i++) expect((await clipboard.readWebMenu()).kind).toBe('drawing');
+  });
   it('does not ask for the clipboard when the last copy never reached it', async () => {
     await copied(true);
     const asked = board({ 'text/plain': 'older' });
@@ -101,6 +116,9 @@ describe('Paste from a menu', () => {
   });
   it('takes the next kind of picture when the first can not be read', async () => {
     board({ 'image/webp': new Error('DataError'), 'image/svg+xml': '<svg/>' });
+    expect(await clipboard.readWebMenu()).toMatchObject({ kind: 'picture', mime: 'image/svg+xml' });
+    // (or is there with nothing in it)
+    board({ 'image/webp': '', 'image/svg+xml': '<svg/>' });
     expect(await clipboard.readWebMenu()).toMatchObject({ kind: 'picture', mime: 'image/svg+xml' });
   });
 });
@@ -144,6 +162,8 @@ describe('The drawing style of an SI project', () => {
     // (and settings of Clean Up that are none)
     expect(style({ scheme: { stepDistance: -50, textAlign: 'sideways', fit: 'yes' } }).scheme).toBeUndefined();
     expect(style({ scheme: { textAlign: 'left' } }).scheme).toEqual({ textAlign: 'left' });
+    // (nor does a style bring settings in with a prototype)
+    expect((siDrawingStyle(JSON.parse('{"drawing_style":{"__proto__":{"idLook":"none"}}}')) as { idLook?: unknown }).idLook).toBeUndefined();
     expect(style({ chainAngle: 109, captionSizeRatio: 0.8, arrowTextSizeRatio: 1.2 })).toMatchObject({ chainAngle: 109, captionSizeRatio: 0.8, arrowTextSizeRatio: 1.2 });
   });
 });
@@ -216,6 +236,7 @@ describe('A compound number or link under a text box that floats over it', () =>
   it('is where the box has no fill, and beside the edge of a circle', async () => {
     expect(await at({})).toEqual([5, true]);
     expect(await at({ ...filled, geo: 'ellipse', dx: 3 })).toEqual([5, true]);
+    expect(await at({ ...filled, geo: 'ellipse', look: { shadow: 'soft' }, dx: 3 })).toEqual([5, true]);
   }, 60000);
   it('is not followed as a link by a click in Read Mode, or offered by a right-click', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);

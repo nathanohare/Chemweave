@@ -1303,7 +1303,12 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
 }
 
 /** Is this the table last copied here (so the copy with its title and column widths can be pasted)? */
-const ownTable = (text: string) => !!text.trim() && !!lastCopy && lastTableText !== null && text.replace(/\r\n/g, '\n').trim() === lastTableText.replace(/\r\n/g, '\n').trim();
+const ownTable = (text: string) => {
+  if (!lastCopy || lastTableText === null) return false;
+  const own = text.replace(/\r\n/g, '\n'), last = lastTableText.replace(/\r\n/g, '\n');
+  // (a table of empty cells is only the tabs and line ends between them)
+  return own.trim() ? own.trim() === last.trim() : /\t/.test(own) && own === last;
+};
 /**
  * Is this the SMILES put on the clipboard with the last drawing copied here (so the drawing itself
  * is pasted)? Our copy always puts its picture beside the text: the same SMILES copied as text from
@@ -1724,10 +1729,10 @@ export async function readMenuClipboard(): Promise<MenuClipboard> {
   const board = navigator.clipboard;
   // (as it is before the browser asks: a click on its question can take the person out of the window for a moment, which is no copy)
   const since = copiedSince;
-  const refusedNow = (err: unknown): boolean => { if (!notAllowed(err)) return false; copiedSince = since; return true; };
   if (typeof board?.read === 'function') {
     try {
       const items = await board.read();
+      copiedSince = since;
       const get = async (type: string) => {
         const item = items.find((it) => it.types.includes(type));
         return item ? (await item.getType(type)).text() : '';
@@ -1736,12 +1741,14 @@ export async function readMenuClipboard(): Promise<MenuClipboard> {
       const text = await get('text/plain').catch(() => null);
       return { text: text ?? '', html: () => get('text/html').catch(() => null), items, ...(text === null ? { unread: true } : {}) };
     } catch (err) {
+      copiedSince = since;
       // (the person said no: not asked again)
-      if (refusedNow(err)) return { text: '', html: async () => null, items: [], ...(since ? { unread: true } : {}) };
+      if (notAllowed(err)) return { text: '', html: async () => null, items: [], ...(since ? { unread: true } : {}) };
     }
   }
   let unread = false;
-  const text = (await board?.readText?.().catch((err: unknown) => { unread = refusedNow(err) && since; return ''; })) ?? '';
+  const text = (await board?.readText?.().catch(() => { unread = since; return ''; })) ?? '';
+  copiedSince = since;
   return { text, html: async () => null, items: [], ...(unread ? { unread } : {}) };
 }
 
@@ -1755,6 +1762,8 @@ export async function readMenuClipboard(): Promise<MenuClipboard> {
 export async function readWebClipboard(cells = false, seen?: { html?: string }, menu?: MenuClipboard): Promise<Pasted> {
   const refused = refusedCopy();
   if (refused) return refused;
+  // (as it is before the browser asks: see readMenuClipboard)
+  const since = copiedSince;
   const text = menu ? menu.text : await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
@@ -1762,6 +1771,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
   const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk() || !!seen;
   const items = menu ? menu.items : (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
+  copiedSince = since;
   // (where the browser won't show the page what else is there, the text is taken as ours as before;
   // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
   if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) {
@@ -1793,17 +1803,17 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
   for (const it of items) {
     for (const type of it.types.filter((t) => t.startsWith('image/'))) {
       const bytes = await it.getType(type).then((b) => b.arrayBuffer()).catch(() => null);
-      if (bytes) return picturePasted(new Uint8Array(bytes), type);
+      if (bytes?.byteLength) return picturePasted(new Uint8Array(bytes), type);
     }
   }
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  // (nor when the clipboard was seen to hold something else: HTML alone, say. Our own formats and a picture that can't be read are that
-  // drawing's while nothing else can have been copied)
+  // (nor when the clipboard was seen to hold something else: HTML alone, say. Our own formats and a picture that can't be read, or an
+  // empty clipboard, are that drawing's while nothing else can have been copied)
   const likeOurs = (t: string) => t === WEB_FORMAT || t === WEB_NATIVE_FORMAT || t.startsWith('image/');
-  const other = items.some((it) => it.types.some((t) => t !== 'text/plain' && (copiedSince || !likeOurs(t))));
-  return lastCopy && !menu?.unread && !other ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
+  const other = items.some((it) => it.types.some((t) => t !== 'text/plain' && !likeOurs(t)));
+  return lastCopy && !menu?.unread && !copiedSince && !other ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
 
 /** What Paste from a menu on a drawing takes in a browser, read in one go, so the person is asked about it once. */
