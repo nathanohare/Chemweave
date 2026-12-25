@@ -5454,8 +5454,12 @@ async function clashesOnSlides(src: Doc, found: Set<string>, over: () => boolean
 /** The labels of a drawing the live link adds that a different compound here has, for the note after it (nothing is asked: the one asking is another program). */
 async function linkedLabelsNote(before: Doc, src: Doc): Promise<string> {
   if (!chem.ready || !labelsWarned() || !src.captions.size) return '';
-  let found: string[] = [];
-  await withinSeconds(5, async () => { found = [...await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), (mols) => chem.analyze(mols))]; });
+  const used = new Set<string>();
+  await withinSeconds(5, async (over) => {
+    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), (mols) => chem.analyze(mols))) used.add(t);
+    if (pasteQuestions.allSlides) await clashesOnSlides(src, used, over);
+  });
+  const found = [...used];
   if (!found.length) return '';
   const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
   return found.length === 1 ? ` The label ${some} is already used here by a different compound.` : ` Labels already used here by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
@@ -9798,7 +9802,7 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   // shows another slide or tab if one is picked while the weights are worked out)
   for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got);
   if (out.length || said.unread) return withSmiles(out, said);
-  return said.stopped || (t.document ? 'No structure in this document has a compound number under it: double-click a structure to add one.'
+  return said.stopped || (t.document ? 'No structure in this document has a compound number under it: double-click a structure and type its number under it.'
     : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).');
 }
 
@@ -15488,7 +15492,7 @@ function smartLocked(id: number | null): boolean {
   return true;
 }
 
-/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
+/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: only those drawn since can be)? */
 function lockedCommand(name: string): boolean {
   // (with no structure on the page, none is locked: the command says what it needs instead)
   if (!doc.atoms.size) return false;
@@ -15502,7 +15506,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'smart-clean') return !editor.hasSelection();
   // (with one structure drawn, these take it without its being selected)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
-  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
+  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like'
+    || ((name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
@@ -23299,7 +23304,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
     reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)

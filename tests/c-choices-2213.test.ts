@@ -73,7 +73,45 @@ describe('Lock Structures', () => {
     const other = new Doc();
     bond(other, 300);
     doc.swap(other);
+    ed.requestScene();
+    // (drawn at once on the slide that came up, before the mouse is over it)
+    bond(doc, 400);
     expect(ed.hitTest({ x: 300, y: 0 })).toBeNull();
+    expect(ed.hitTest({ x: 400, y: 0 })?.kind).toBe('atom');
+    // (and back on the first slide, what was drawn there is still free)
+    doc.swap(other);
+    expect(ed.hitTest({ x: 0, y: 0 })?.kind).toBe('atom');
+  });
+  it('holds a structure brought back by Undo or Redo', () => {
+    const doc = new Doc(), [a, b] = bond(doc, 0), ed = editor(doc);
+    doc.edit('delete', () => { doc.removeAtom(a); doc.removeAtom(b); });
+    ed.structuresLocked = true;
+    doc.undo();
+    expect(doc.atoms.size).toBe(2);
+    expect(ed.hitTest({ x: 0, y: 0 })).toBeNull();
+  });
+  it('never lets a new structure be dropped onto a held one and join it', () => {
+    const doc = new Doc(), old = bond(doc, 0), ed = editor(doc), at = (ed as unknown as { joinTarget(id: number, p: { x: number; y: number }): { id: number } | null });
+    const loose = bond(doc, 100);
+    expect(at.joinTarget(loose[0], { x: 14.4, y: 0 })?.id).toBe(old[1]);
+    ed.structuresLocked = true;
+    const drawn = bond(doc, 200), more = bond(doc, 300);
+    expect(at.joinTarget(drawn[0], { x: 14.4, y: 0 })).toBeNull();
+    expect(at.joinTarget(drawn[0], { x: 300, y: 0 })?.id).toBe(more[0]);
+  });
+  it('holds a ring that a metal drawn since is bound to, with the metal', () => {
+    const doc = new Doc(), old = bond(doc, 0), ed = editor(doc);
+    ed.structuresLocked = true;
+    doc.edit('metal', () => { const c = doc.addAtom(7.2, 0, 6, { multi: old }), m = doc.addAtom(7.2, 40, 26); doc.addBond(c.id, m.id); });
+    expect(ed.hitTest({ x: 7.2, y: 40 })).toBeNull();
+  });
+  it('picks only the new ones with Tab', () => {
+    const doc = new Doc(), ed = (bond(doc, 0), editor(doc));
+    ed.structuresLocked = true;
+    expect(ed.selectNextStructure(1)).toBe(false);
+    const drawn = bond(doc, 200);
+    expect(ed.selectNextStructure(1)).toBe(true);
+    expect([...ed.sel.atoms].sort()).toEqual([...drawn].sort());
   });
 });
 
@@ -105,10 +143,12 @@ describe('A pasted compound label', () => {
     expect(parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, pasteLabelsAllSlides: 'x' }))!.pasteLabelsAllSlides).toBe(false);
   });
   it('added through the live link is said to be used already', async () => {
-    const note = (warned = true) => fromMain<(before: Doc, src: Doc) => Promise<string>>('linkedLabelsNote', { chem: { ready: true }, labelsWarned: () => warned, plainMeasure, pastedLabelClashes: clashes, withinSeconds: (_s: number, work: (o: () => boolean) => Promise<void>) => work(() => false) });
+    const note = (warned = true) => fromMain<(before: Doc, src: Doc) => Promise<string>>('linkedLabelsNote', { chem: { ready: true }, labelsWarned: () => warned, plainMeasure, pasteQuestions, clashesOnSlides: (_s: Doc, found: Set<string>) => { found.add('9'); return Promise.resolve(); }, pastedLabelClashes: clashes, withinSeconds: (_s: number, work: (o: () => boolean) => Promise<void>) => work(() => false) });
     expect(await note()(labeled('1'), labeled('1'))).toBe(' The label “1” is already used here by a different compound.');
     expect(await note()(labeled('1'), labeled('2'))).toBe('');
     expect(await note(false)(labeled('1'), labeled('1'))).toBe('');
+    pasteQuestions.allSlides = true;
+    expect(await note()(labeled('1'), labeled('1'))).toBe(' Labels already used here by different compounds: “1”, “9”.');
   });
 });
 
@@ -116,7 +156,7 @@ describe('A check by the AI Assistant', () => {
   const says = (n: number) => parseAnswer('Here.\n```json\n' + JSON.stringify({ actions: [{ type: 'check', findings: Array.from({ length: n }, (_, i) => ({ text: `Finding ${i + 1}`, level: 'note' })) }] }) + '\n```').prose;
   it('says how many findings are left out past the 30th', () => {
     expect(says(30)).toBe('Here.');
-    expect(says(31)).toBe('Here.\n\nOnly the first 30 findings of a check are shown; one more was left out. Ask about a part of the drawing to see the rest.');
+    expect(says(31)).toBe('Here.\n\nOnly the first 30 findings of a check are shown; one more was left out. Ask for the rest in another question.');
     expect(says(42)).toContain('12 more were left out');
   });
 });
@@ -124,6 +164,6 @@ describe('A check by the AI Assistant', () => {
 describe('Add Numbered to Library in a document with no compound numbers', () => {
   it('names no menu a document lacks', async () => {
     const run = fromMain<() => Promise<unknown>>('numberedForLibrary', { chem: { ready: true }, ws: { mainOf: (t: unknown) => t }, focusTab: () => ({ document: { t: { objects: {} } } }), usedObjects: () => [], structuresFor: () => [], partsOf: () => [], withSmiles: () => [], shownFigure: () => null, engineDownText: () => '' });
-    expect(await run()).toBe('No structure in this document has a compound number under it: double-click a structure to add one.');
+    expect(await run()).toBe('No structure in this document has a compound number under it: double-click a structure and type its number under it.');
   });
 });

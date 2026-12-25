@@ -1032,6 +1032,8 @@ export class Editor {
   // ------------------------------------------------------------------ painting
 
   requestScene(ts = performance.now()): void {
+    // (a slide that has just come up under Lock Structures: what is on it now is what is held)
+    if (this.lockOn) this.lockMark();
     this.needScene = true;
     this.needOverlay = true;
     this.queue(ts);
@@ -1972,9 +1974,12 @@ export class Editor {
     // Alt+click on a locked structure (Slides) edits it this once: the lock lifts for this press
     // and comes back when the button is let go
     if (this.structuresLocked && e.altKey && e.button === 0) {
-      this.relockAfter = true;
-      const h = this.hitTestNow(this.docPoint(e));
-      if (h?.kind !== 'atom' && h?.kind !== 'bond') this.relockAfter = false;
+      const structure = () => { const h = this.hitTestNow(this.docPoint(e)); return h?.kind === 'atom' || h?.kind === 'bond'; };
+      // (one drawn since is not held: Alt is only what it is elsewhere, and the others stay locked)
+      if (!structure()) {
+        this.relockAfter = true;
+        if (!structure()) this.relockAfter = false;
+      }
     }
     // a press on the handles or border of the text box being typed in (Slides, Design): typing
     // ends and the box stays selected, for the press to resize or move it, as in PowerPoint
@@ -3863,7 +3868,7 @@ export class Editor {
     // (nor an atom of a hidden or locked figure: not shown, or not to be changed)
     const held = figureHeld(doc);
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.lockHolds(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
@@ -4225,13 +4230,13 @@ export class Editor {
   private hydrogenGhosts(p: Vec, alt: boolean, d?: Drag): { atom: number; ways: Vec[]; hot: Vec | null; any?: boolean } | null {
     const doc = this.doc, was = this.hydrogenAtom;
     this.hydrogenAtom = null;
-    if (alt || !this.curvedTool() || this.liveRoute() || this.keyHot || this.structuresLocked) return null;
+    if (alt || !this.curvedTool() || this.liveRoute() || this.keyHot || (this.structuresLocked && !this.drawnSinceLock().size)) return null;
     const m = this.measure(), h = this.hitTest(p), over = restsOn(doc, h);
     const b = d?.hit?.kind === 'bond' ? doc.bonds.get(d.hit.id) : null, src = !d ? [] : b ? [b.a1, b.a2] : [restsOn(doc, d.hit)];
     const k = this.tool.kind === 'arrow' && halfHead(this.tool.style) ? 1 : 2;
     // (an arrow from blank paper or a cation has no electrons to take one)
     if (d && !d.ghost && !d.fromH && (startAt(doc, tailEnd(doc, this.pushSpot(d.start), d.start), k)?.kind ?? 'point') === 'point') return null;
-    const shown = (id: number) => !src.includes(id) && atomPickable(doc, id) && undrawnCount(doc, id) > 0 && (this.rested === id || (d ? givesProton(doc, id) : onlyBondsToGive(doc, id)));
+    const shown = (id: number) => !src.includes(id) && this.pickableAtom(id) && undrawnCount(doc, id) > 0 && (this.rested === id || (d ? givesProton(doc, id) : onlyBondsToGive(doc, id)));
     const close = d && !h ? doc.atomsNear(p, 1.35 * doc.style.bondLength).sort((x, y) => dist(x, p) - dist(y, p)).map((a) => a.id) : [];
     // (the last one offered keeps its hydrogens while the pointer is by them, unless it is at another's)
     let offered: { atom: number; ways: Vec[]; hot: null } | null = null;
@@ -4320,11 +4325,11 @@ export class Editor {
   private pairGhosts(p: Vec, alt: boolean): { atom: number; ways: Vec[]; hot: Vec | null; dot: boolean } | null {
     const doc = this.doc, t = this.tool, smart = t.kind === 'symbol' && isPairKind(t.symbol);
     const curved = this.curvedTool() && !this.liveRoute();
-    if ((!smart && !curved) || this.keyHot || this.structuresLocked) { this.ghostAtom = null; return null; }
+    if ((!smart && !curved) || this.keyHot || (this.structuresLocked && !this.drawnSinceLock().size)) { this.ghostAtom = null; return null; }
     const m = this.measure(), L = doc.style.bondLength, one = t.kind === 'arrow' && halfHead(t.style);
     const offer = (id: number) => {
       const a = doc.atoms.get(id);
-      if (!a || a.multi || a.attach || !atomPickable(doc, id)) return null;
+      if (!a || a.multi || a.attach || !this.pickableAtom(id)) return null;
       const radical = one && unpairedOn(doc, id) > 0;
       if (radical) return alt && !pairsOn(doc, id).some((s) => s.symbol === 'Electron') ? { a, dot: true, n: 0 } : null;
       const n = pairsMissing(doc, id);
@@ -8084,7 +8089,7 @@ export class Editor {
     // (all structures are taken at first, so a number under a held one folds into it and stays with it below)
     const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? { atoms: new Set([...doc.atoms.keys()].filter((id) => !this.lockHolds(id))), bonds: new Set([...doc.bonds.values()].filter((b) => !this.lockHolds(b.a1)).map((b) => b.id)), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinTied(doc, joinGroups(doc, units(doc, sel, m)));
     // numbers under the chosen structures come along, picked or not
@@ -8313,12 +8318,11 @@ export class Editor {
 
   /**
    * The structures a command works on with nothing selected: the shown ones (live/visible.ts shownFragments)
-   * without a hidden or locked figure's, and none at all through Lock Structures: they stay as they are.
+   * without a hidden or locked figure's, and through Lock Structures only those drawn since: the others stay as they are.
    */
   wholeDrawingFragments(): Set<number>[] {
-    if (this.structuresLocked) return [];
     const held = figureHeld(this.doc).locked.atoms;
-    return shownFragments(this.doc).filter((f) => !held.size || ![...f].some((id) => held.has(id)));
+    return shownFragments(this.doc).filter((f) => ![...f].some((id) => held.has(id) || this.lockHolds(id)));
   }
 
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
@@ -9814,13 +9818,12 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    // (no structure can be picked through Lock Structures)
-    if (this.structuresLocked) return false;
+    // (no structure can be picked through Lock Structures but those drawn since)
     // (not a hidden or locked figure's structures, which a click passes through: figureHeld; nor a structure of a
     // ChemDraw object hidden in the Selection Pane: it can't be picked, so Delete or a move after Tab never reaches
     // what isn't shown)
     const held = figureHeld(this.doc).locked.atoms;
-    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id) || this.lockHolds(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;
@@ -11610,41 +11613,40 @@ export class Editor {
   /** Structures ignore clicks and box selection, so text near them is easy to work on (Slides). */
   get structuresLocked(): boolean { return this.lockOn && !this.relockAfter; }
   set structuresLocked(on: boolean) {
-    if (on !== this.lockOn) this.lockedAtoms = null;
+    if (on !== this.lockOn) { this.lockMarks = new WeakMap(); this.sinceLock = null; }
     this.lockOn = on;
     this.lastHit = null;
-    if (on) this.drawnSinceLock();
+    if (on) this.lockMark();
   }
-  /** The atoms there were as the structures were locked, or as this slide came up under the lock: those are what it holds. */
-  private lockedAtoms: { of: Doc['atoms']; atoms: Set<number> } | null = null;
-  private sinceLock: { doc: Doc; stamp: string; atoms: Set<number> } | null = null;
   /**
-   * The atoms of the structures drawn since Lock Structures was turned on, on the slide showing: the lock doesn't hold
-   * them, so a bond just drawn can be gone on from (locked again, or on another slide, they are held as the rest are).
-   * A structure with any atom that was there before is held whole.
+   * For each slide shown since the structures were locked, the number its next atom had then: atoms numbered from there
+   * on were drawn since, and the lock doesn't hold them, on this slide or on coming back to it. One brought back by Undo
+   * or Redo has its old number, so it is held again.
+   */
+  private lockMarks = new WeakMap<Doc['atoms'], number>();
+  private lockMark(): number {
+    const { atoms, idMark } = this.doc;
+    let mark = this.lockMarks.get(atoms);
+    if (mark === undefined) this.lockMarks.set(atoms, (mark = idMark));
+    return mark;
+  }
+  private sinceLock: { of: Doc['atoms']; stamp: string; atoms: Set<number> } | null = null;
+  /**
+   * The atoms of the structures drawn since Lock Structures was turned on: the lock doesn't hold them, so a bond just drawn
+   * can be gone on from (locked again, they are held as the rest are). A structure with any atom that was there before, a
+   * ring a new metal is bound to included, is held whole.
    */
   private drawnSinceLock(): ReadonlySet<number> {
-    const doc = this.doc, was = this.lockedAtoms;
-    // (another slide shown has its own atoms put in the drawing: Doc.swap)
-    if (!was || was.of !== doc.atoms) {
-      this.lockedAtoms = { of: doc.atoms, atoms: new Set(doc.atoms.keys()) };
-      this.sinceLock = null;
-    }
-    if (this.sinceLock?.doc === doc && this.sinceLock.stamp === doc.stamp) return this.sinceLock.atoms;
-    const held = this.lockedAtoms!.atoms, atoms = new Set<number>(), seen = new Set<number>();
+    const doc = this.doc, mark = this.lockMark(), was = this.sinceLock;
+    if (was && was.of === doc.atoms && was.stamp === doc.stamp) return was.atoms;
+    const atoms = new Set<number>(), seen = new Set<number>();
     for (const id of doc.atoms.keys()) {
-      if (held.has(id) || seen.has(id)) continue;
-      const part = [id];
-      let free = true;
-      seen.add(id);
-      for (const at of part) for (const bid of doc.adj.get(at) ?? []) {
-        const b = doc.bonds.get(bid)!, to = b.a1 === at ? b.a2 : b.a1;
-        if (held.has(to)) free = false;
-        else if (!seen.has(to)) { seen.add(to); part.push(to); }
-      }
-      if (free) for (const at of part) atoms.add(at);
+      if (id < mark || seen.has(id)) continue;
+      const part = doc.fragmentOf(id);
+      for (const at of part) seen.add(at);
+      if (![...part].some((at) => at < mark)) for (const at of part) atoms.add(at);
     }
-    this.sinceLock = { doc, stamp: doc.stamp, atoms };
+    this.sinceLock = { of: doc.atoms, stamp: doc.stamp, atoms };
     return atoms;
   }
   /** Lock Structures as set (structuresLocked, less an Alt+click press it is lifted for). */

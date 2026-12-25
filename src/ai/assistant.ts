@@ -206,14 +206,16 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];
       let empty = 0;
-      for (const f of r.findings.slice(0, MOST_FINDINGS)) {
+      let over = 0;
+      for (const f of r.findings) {
         const o = (f && typeof f === 'object' ? f : {}) as Record<string, unknown>;
         if (typeof o.text !== 'string' || !o.text.trim()) { empty++; continue; }
+        if (findings.length >= MOST_FINDINGS) { over++; continue; }
         const level = o.level === 'ok' || o.level === 'warn' ? o.level : 'note';
         const step = typeof o.step === 'number' && Number.isInteger(o.step) && o.step > 0 ? o.step : undefined;
         findings.push({ level, text: cutAt(o.text.trim(), 600), ...(step ? { step } : {}) });
       }
-      if (findings.length) { actions.push({ type: 'check', findings }); blank += empty; past += Math.max(0, r.findings.length - MOST_FINDINGS); }
+      if (findings.length) { actions.push({ type: 'check', findings }); blank += empty; past += over; }
       else if (empty) odd++;
     } else if (r.type === 'text' && typeof r.text === 'string' && r.text.trim()) {
       actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
@@ -223,7 +225,7 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
   pushAll(left, structuresLeftOut(structures));
   if (odd) left.push(odd === 1 ? 'One other proposed change was left out: it was not complete.' : `${odd} other proposed changes were left out: they were not complete.`);
   if (blank) left.push(blank === 1 ? 'One finding of the check was left out: it has no text.' : `${blank} findings of the check were left out: they have no text.`);
-  if (past) left.push(`Only the first ${MOST_FINDINGS} findings of a check are shown; ${past === 1 ? 'one more was' : `${past} more were`} left out. Ask about a part of the drawing to see the rest.`);
+  if (past) left.push(`Only the first ${MOST_FINDINGS} findings of a check are shown; ${past === 1 ? 'one more was' : `${past} more were`} left out. Ask for the rest in another question.`);
   const more = list.length - MOST_ACTIONS;
   if (more > 0) left.push(`Only the first ${MOST_ACTIONS} proposed changes are shown; ${more === 1 ? 'one more was' : `${more} more were`} left out. Ask for the rest in another question.`);
   return actions;
