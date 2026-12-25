@@ -51,7 +51,7 @@ describe('A boiling point', () => {
     expect(boils('100 °C at 10 mm Hg; does not decompose, melt or sublime')).toBeGreaterThan(200);
   });
   it('at a gauge pressure is not given, with a comma or "pressure" before "gauge" too', () => {
-    for (const s of ['10 mm Hg, gauge: 120 °C', '100 °C at 10 mm Hg pressure gauge', '100 °C at 10 mm Hg, gauge', '100 °C at 10 mm Hg (pressure gauge)']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
+    for (const s of ['10 mm Hg, gauge: 120 °C', '100 °C at 10 mm Hg pressure gauge', '100 °C at 10 mm Hg, gauge', '100 °C at 10 mm Hg (pressure gauge)', '10 mm Hg (gauge pressure): 100 °C', '10 mm Hg (pressure gauge): 100 °C', '10 mm Hg, pressure gauge: 100 °C', '100 °C at 10 mm Hg, g', '10 mm Hg, g: 120 °C', '100 °C at 10 mm Hg pressure (g)', '100 °C at 10 mm Hg (pressure) gauge']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
   });
   it('with a length in mm beside it is read', () => {
     for (const s of ['100 °C, 5 mm plate', '100 °C, 3 mm capillary', '100 °C (3 mm tube)', '100 °C (capillary 3 mm)', '100 °C (i.d. 3 mm)']) expect([s, boils(s), cell(s)]).toEqual([s, 100, 100]);
@@ -59,7 +59,7 @@ describe('A boiling point', () => {
     for (const s of ['100 °C at 5 mm with decomposition', '100 °C/0.1 mm Kugelrohr', '100 °C, 10 mm vac.', '100 °C, 15 mm water aspirator', '100 °C (short path 0.1 mm)', 'bp 100 °C (Vigreux column 10 mm)']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
   });
   it('with its pressure after a comma, or a range of them, is estimated in the Physical Constants table as in the Analysis panel', () => {
-    for (const s of ['100 °C, 5 mm pressure', '100 °C, 10 mm pressure', '100 °C, 10 mm Hg']) {
+    for (const s of ['100 °C, 5 mm pressure', '100 °C, 10 mm pressure', '100 °C, 10 mm Hg', 'bp 100 °C, 10 mm Hg (212 °F)', 'bp 100 °C, 10 mm Hg, 212 °F', '100 °C (212 °F), 10 mm Hg']) {
       expect(cell(s)).toBeGreaterThan(200);
       expect(cell(s)).toBe(Math.round(boils(s)!));
     }
@@ -67,12 +67,15 @@ describe('A boiling point', () => {
     expect(cell('100 °C, 10 mm Hg: 120 °C')).not.toBe(cell('100 °C, 10 mm Hg'));
     // (nor a vapor pressure's)
     for (const v of ['bp 78 °C, 44 mm Hg (vapor pressure)', 'bp 78 °C, 44 mm Hg vapor pressure']) expect([v, boils(v), cell(v)]).toEqual([v, 78, null]);
+    expect(cell('100 °C (212 °F), 44 mm Hg (vapor pressure)')).toBeNull();
+    expect(cell('100 °C (212 °F), 10 mm Hg: 120 °C')).toBe(Math.round(boils('10 mm Hg: 120 °C')!));
     // (a range of pressures is taken at its middle)
     for (const s of ['bp10-15.5 mm Hg 100 °C', '100 °C at 10-15.5 mm Hg']) expect([s, cell(s)]).toEqual([s, Math.round(boils(s)!)]);
     // (a range of temperatures goes with it end by end)
     expect(String(cell('100-102 °C at 10-15 mm Hg')).split('–')[0]).toBe(String(Math.round(boils('100 °C at 10 mm Hg')!)));
   });
   it('of a range joined by a minus sign is read', () => {
+    expect(String(cell('−78− −75 °C'))).toBe('−78 to −75');
     expect(cell('12.5−14.5 °C')).toBe('12.5–14.5');
     // (nor is a minus that is the number's own, or a range joined by a hyphen)
     for (const [s, v] of [['bp 760 −33.3 °C', -33.3], ['bp760 −33.3 °C', -33.3], ['-12.5-10.5 °C', '−12.5 to 10.5']] as const) expect([s, cell(s)]).toEqual([s, v]);
@@ -108,7 +111,10 @@ describe('A density', () => {
     for (const at of ['20 °C/4 °C', '20/4', '20 degree C', '20/4 °C', '20 °C']) expect([at, readDensity([`Density (liquid, ${at}) 0.98`])]).toEqual([at, 0.98]);
   });
   it('against another gas, or with a pressure beside the temperature, is not the compound\'s', () => {
-    for (const s of ['(H2, 0 °C = 1, 1 atm): 2.5', '(NO2 = 1): 1.5', '(CO2 = 1): 1.5', '(Cl2 = 1): 1.5', '(He = 1): 7', '(H2 = 1, STP): 2.5']) expect([s, densityCell(s)?.value ?? null]).toEqual([s, null]);
+    for (const s of ['(H2, 0 °C = 1, 1 atm): 2.5', '(NO2 = 1): 1.5', '(CO2 = 1): 1.5', '(Cl2 = 1): 1.5', '(He = 1): 7', '(H2 = 1, STP): 2.5', '(CO2, 0 °C, 1 atm = 1): 1.5', '1.5 (NO2 = 1)']) expect([s, densityCell(s)?.value ?? null]).toEqual([s, null]);
+    // (nor in the Lab Calculator)
+    for (const s of ['Specific gravity (NO2 = 1): 1.5', 'Relative density (CO2 = 1): 1.5', 'Relative density (H2 = 1): 1.0; (liquid): 0.98', '1.5 (NO2 = 1)']) expect([s, readDensity([s])]).not.toEqual([s, s.includes('H2') ? 1 : 1.5]);
+    expect(readDensity(['Relative density (water = 1): 0.98'])).toBe(0.98);
     for (const [s, v] of [['(water = 1): 0.98', 0.98], ['Relative density of liquid ammonia (water = 1): 0.68', 0.68], ['ammonia (water = 1): 0.9', 0.9], ['Specific gravity (no unit, water = 1): 0.98', 0.98]] as const) expect([s, densityCell(s)?.value]).toEqual([s, v]);
   });
 });
@@ -132,6 +138,8 @@ describe('An NMR list', () => {
   it('in a bracket before the frequency is not a literature value or a reference', () => {
     for (const s of ['δ 25.6, lit.', 'ext. std. δ 0.0', 'calibrated to CDCl3, δ 77.16', 'CDCl3, δ 77.16', 'internal standard: δ 0.0', 'DSS, δ 0.0', 'δ 77.16, CDCl3', 'δ 0.0, internal standard']) expect([s, shifts(`13C NMR (${s}) (101 MHz, CDCl3)`)]).toEqual([s, []]);
     expect(shifts('13C NMR (CDCl3, δ 25.6) (101 MHz)')).toEqual([25.6]);
+    // (the solvent of that bracket is the report's)
+    expect(parsePeakReport('13C NMR (CDCl3, δ 77.16) (101 MHz): δ 170.5, 21.0').lists[0].solvent).toBe('CDCl3');
     // (nor is a measured list with its standard named one)
     for (const s of ['δ 25.6, 14.1, TMS', 'δ 25.6, 14.1 ppm, TMS']) expect([s, shifts(`13C NMR (${s}) (101 MHz, CDCl3)`)]).toEqual([s, [25.6, 14.1]]);
     expect(shifts('13C NMR (D2O, DSS, δ 25.6, 14.1) (101 MHz)')).toEqual([25.6, 14.1]);
@@ -145,6 +153,9 @@ describe('Import SI', () => {
   const read = (s: string) => { const c = newCompound('1'); parseData(s, c); return { ee: c.values.ee, dr: c.values.dr?.value, left: c.unrecognised }; };
   it('keeps no column or solvent of an earlier ee with the final one', () => {
     expect(read('ee 90% before recrystallization, 97% ee after.')).toEqual({ ee: { value: '97% ee' }, dr: undefined, left: ['ee 90% before recrystallization'] });
+    // (nor its conditions in a long bracket before or after "before recrystallization")
+    const how = '(HPLC: Chiralpak AD-H, hexane/i-PrOH = 90/10, 1.0 mL/min, 254 nm)';
+    for (const s of [`90% ee ${how} before recrystallization`, `90% ee before recrystallization ${how}`]) expect(read(`${s}, 99% ee after.`)).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: [s] });
     expect(read('94% ee in starting material, 99% ee product.')).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: ['94% ee in starting material'] });
   });
   it('reads the final dr beside an earlier one at the start of a paragraph', () => {
@@ -155,11 +166,20 @@ describe('Import SI', () => {
     expect(read('ee 90% before recrystallization, 97% after.').ee?.value).toBe('97% ee');
     expect(read('dr = 6:1 before recrystallization, 10:1 after.')).toEqual({ ee: undefined, dr: '10:1', left: ['dr = 6:1 before recrystallization'] });
     expect(read('90:10 er before recrystallization, 97:3 after.').ee?.value).toBe('97:3 er');
+    // (a last value with two labels before it is not the first one's)
+    expect(read('er = 90:10 before recrystallization, 6:1 dr before recrystallization, 10:1 after.').ee).toBeUndefined();
     // (not another number before "after")
     for (const s of ['ee 90% before recrystallization, yield 72% after.', 'ee 90% before recrystallization, purity 98% after.', 'ee = 90% before recrystallization, 72% after recovery']) expect([s, read(s).ee]).toEqual([s, undefined]);
     expect(read('dr = 6:1 before chromatography, ratio of E/Z 3:1 after.').dr).toBeUndefined();
   });
   it('reads the product\'s ee after an arrow from the starting material', () => {
+    // (the arrow typed as -> or => is no "more than")
+    for (const a of ['->', '-->', '=>', '→']) {
+      expect(read(`ee: starting material (95% ee) ${a} 99% ee.`).ee?.value).toBe('99% ee');
+      expect(read(`starting material (90:10 er) ${a} 99:1 er.`).ee?.value).toBe('99:1 er');
+      expect(read(`dr: starting material (5:1 dr) ${a} 10:1 dr.`).dr).toBe('10:1');
+    }
+    for (const s of ['ee =>99%.', 'ee = >99%.', '>99% ee.']) expect([s, read(s).ee?.value]).toEqual([s, '>99% ee']);
     for (const a of ['->', '→']) expect(read(`ee: starting material (95% ee) ${a} product (99% ee).`)).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: ['starting material (95% ee)'] });
   });
   it('lists an earlier er once, and not the ee that was read', () => {
@@ -187,6 +207,10 @@ describe('A table of results', () => {
   });
   it('tells a Yield merged down from the NMR yield beside it', () => {
     expect(rows([['Entry', 'Yield', 'Yield'], ['Entry', 'Yield', 'NMR'], ['1', '80', '70']])).toEqual([{ entry: '1', yield: '80', yield_nmr: '70' }]);
+    // (beside a crude yield on either side it is the product's own, and beside another run neither is)
+    expect(rows([['Entry', 'Yield', 'Yield'], ['Entry', 'Yield', 'Crude'], ['1', '80', '70']])).toEqual([{ entry: '1', yield: '80' }]);
+    expect(rows([['Entry', 'Yield', 'Yield'], ['Entry', 'Crude', 'Yield'], ['1', '70', '80']])).toEqual([{ entry: '1', yield: '80' }]);
+    expect(rows([['Entry', 'Yield', 'Yield'], ['Entry', 'Yield', 'Run 2'], ['1', '80', '70']])).toEqual([{ entry: '1' }]);
   });
   it('gives no ee where two groups have opposite signs of rotation', () => {
     expect(rows([['', 'Ligand L1', 'Ligand L2'], ['Entry', 'ee', 'ee'], ['1', '94% (+)', '94% (−)']])).toEqual([{ entry: '1' }]);

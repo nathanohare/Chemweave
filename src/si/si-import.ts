@@ -916,6 +916,13 @@ export function parseEa(textIn: string): Values {
   return 'calcd' in value || 'found' in value ? value : {};
 }
 
+/**
+ * A text as an ee, er or dr is read from it: a ratio's comma as its point, no long runs of digits, and a typed arrow, "->", "-->" or "=>", as →,
+ * whose ">" is no "more than" ("starting material (95% ee) -> 99% ee"); not the one of "ee =>99%". As many characters.
+ */
+const selectivityText = (text: string): string => ratioPoints(noLongDigits(text))
+  .replace(/[-–—=]{1,3}>/g, (m, at: number, all: string) => (m === '=>' && /(?:^|[^A-Za-z])(?:[ed][er]|[ed]\.\s?r\.)\s?$/i.test(all.slice(Math.max(0, at - 7), at)) ? m : `${' '.repeat(m.length - 1)}→`));
+
 /** A dr with its label before it, all its parts ("dr 90:5:5"). */
 const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPattern('\\d+(?:\\.\\d+)?')})`, '', ownAfter, false);
 
@@ -929,7 +936,7 @@ export const parseDr = (text: string): Values => readDr(text).value;
 /** A dr with how it was measured, and what else the text says ("The minor isomer decomposes"), which no box holds. */
 function readDr(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
-  const text = ratioPoints(noLongDigits(oneSpace(textIn)));
+  const text = selectivityText(oneSpace(textIn));
   const m = drIn(text);
   if (!m) return { value: {}, left: '' };
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
@@ -969,7 +976,7 @@ const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\
 
 /** Whether a text gives more than one ee or er that differ, "97:3 er (major), 80:20 er (minor)": there is one box. (An ee beside the er it comes from is one.) */
 export function eeDiffer(textIn: string): boolean {
-  const text = ratioPoints(noLongDigits(oneSpace(textIn))), ers: number[] = [], ees: number[] = [];
+  const text = selectivityText(oneSpace(textIn)), ers: number[] = [], ees: number[] = [];
   const ratio = (v: string): void => { const [a, b] = v.replace(/[<≤>≥\s]/g, '').split(':').map(Number); if (a + b > 0) ers.push((Math.abs(a - b) / (a + b)) * 100); };
   for (const m of finditer(RATIO_ER, text)) ratio(m.group('v')!);
   for (const m of finditer(rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)', '', ownAfter, false), text)) ratio(m.group('v')!);
@@ -981,7 +988,7 @@ export function eeDiffer(textIn: string): boolean {
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = ratioPoints(noLongDigits(oneSpace(textIn)));
+  const text = selectivityText(oneSpace(textIn));
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
@@ -1045,7 +1052,7 @@ const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|
 /** The same in a sentence, up to a comma, an arrow or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|(?![-=]{1,2}>)[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
-const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\([^()]{1,40}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.]){0,80}\)?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s?(?:[),;.]|$)))/gi;
+const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,120}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\([^()]{1,120}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.]){0,80}(?:\)|\((?![^()]{0,120}\d\s?%\s?ee|[^()]{0,120}[ed]\.?\s?r\b)(?=[^()]{0,120}(?:HPLC|SFC|GC|[Cc]hiral|OD-?H|mL\/min))[^()]{1,120}\))?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s?(?:[),;.]|$)))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -1072,7 +1079,7 @@ function withoutAnother(text: string): { text: string; parts: string[] } {
 function unreadSelectivity(textIn: string, values: Values, inYield: boolean): string[] {
   // (what `selectivity` lists itself is left out: of another compound, and two ratios with one label)
   const listed = inYield ? unclearRatios(textIn) : '', listedAt = listed ? textIn.indexOf(listed) : -1;
-  const text = ratioPoints(noLongDigits(withoutAnother(textIn).text)), dr = drSpans(text, String(values.dr?.value ?? ''));
+  const text = selectivityText(withoutAnother(textIn).text), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
   // (split at commas and semicolons, but not in a number, "5,5:1", or in brackets that hold none, "20:1 dr (isolated)", and at the ends of sentences)
@@ -1097,7 +1104,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
 
 /** The dr printed beside an ee or er, "94% ee, 5:1 dr (NMR)", as a value of its own: not one a sentence speaks of, "from the 5:1 dr mixture". */
 function drBeside(textIn: string): Values | null {
-  const text = ratioPoints(noLongDigits(oneSpace(textIn))), read = blanked(text, eeSpans(text));
+  const text = selectivityText(oneSpace(textIn)), read = blanked(text, eeSpans(text));
   for (const m of read.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
@@ -1154,9 +1161,9 @@ const afterEe = (piece: string): { purity: string[]; rest: string }[] => sentenc
   const parts = t.split('; ');
   return { purity: parts.filter(isPurity), rest: parts.filter((p) => !isPurity(p)).join('; ') };
 });
-/** The er, ee or dr "after", with its label, where only the one before has it: "er = 90:10 before recrystallization, 97:3 after", "ee 90% before, 97% after". */
+/** The er, ee or dr "after", with its label, where only the one before has it, the nearest of several: "er = 90:10 before recrystallization, 97:3 after", "ee 90% before, 97% after". */
 function laterRatio({ text, parts }: { text: string; parts: string[] }): string | null {
-  const label = parts.map((p) => /(?:^|[^A-Za-z.])([ed]r|ee|[ed]\.\s?r\.)(?![A-Za-z])/i.exec(p)?.[1]).find(Boolean);
+  const label = parts.map((p) => /(?:^|[^A-Za-z.])([ed]r|ee|[ed]\.\s?r\.)(?![A-Za-z])/i.exec(p)?.[1]).filter(Boolean).at(-1);
   const m = label ? /(?:^|[,;(]|\b(?:and|but|then|to))\s*([<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?|\s?%))\s(?:after|thereafter)(?![A-Za-z]|\srecovery)/.exec(text) : null;
   return m && /^ee/i.test(label!) === m[1].endsWith('%') ? `${label} ${m[1].trim()}` : null;
 }
@@ -1237,7 +1244,7 @@ export function citations(textIn: string): [string, string[]] {
 
 /** [kind, start, end] of every value in a data paragraph, in order. */
 export function itemSpans(textIn: string): [string, number, number][] {
-  const text = ratioPoints(noLongDigits(textIn));
+  const text = selectivityText(textIn);
   const starts: [number, string][] = [];
   for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([m.index, kind]);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));

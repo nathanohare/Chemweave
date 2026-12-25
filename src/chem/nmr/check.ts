@@ -301,7 +301,8 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
   // a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header names
   // the solvent, and plain acetone and methanol-d say so in a note; with no bracketed header, a solvent
   // on its own before the first δ)
-  const named = reportSolvent(plainChars(text));
+  // (the one of a reference in a bracket before it too, "(CDCl3, δ 77.16) (101 MHz)")
+  const named = reportSolvent(plainChars(text)) ?? (head && !head.late ? reportSolvent(plainChars(withoutDelays(given))) : null);
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
     // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a

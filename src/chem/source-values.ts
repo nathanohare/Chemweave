@@ -381,6 +381,9 @@ const BOTH_STATES = /\bliquid ?(?:\/|or|and) ?(?:gas|vapou?r)\b|\b(?:gas|vapou?r
 /** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):", "Density, air = 1:"; not "density in air" or "(air-dried)". */
 const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
+/** What says that a density is against a gas, up to its number: "(NO2 = 1): ", "(H2, 0 °C = 1, 1 atm): "; not one of a gas against water, "liquid ammonia (water = 1): ". */
+export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide)(?:\s?\([a-z]{1,8}\))?(?:,? ?(?:at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|stp)){0,2}\s?=\s?1(?:\.0+)?(?:,? ?(?:at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|stp)){0,2}\s?\)?\s?:?\s?$/i;
+
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
  * before it ("Vapor density: 2.8", "Gas: 1.2"), or after it, straight away or past the temperature and
@@ -395,6 +398,8 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
   if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(besideValue(oneSpace(after.slice(0, 200)))));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
+  // (against another gas, before it or in the bracket after it: "(NO2 = 1): 1.5", "1.5 (NO2 = 1)")
+  if (AGAINST_GAS.test(oneSpace(before.slice(-100))) || AGAINST_GAS.test(/^\s?\([^()]{1,60}\)/.exec(oneSpace(after.slice(0, 80)))?.[0] ?? '')) return true;
   // (what counts stands close to the number: a long text is not gone through)
   const near = oneSpace(after.slice(0, 400)).replace(REMARK_TAGS, '');
   const own = near.slice(0, Math.min(gasAside(near), nextValue(near)));

@@ -58,7 +58,7 @@ const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESS
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
 const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?[:=,]? ?$/i;
 /** What says after a pressure that it was read off a gauge: "psi (gauge)", "10 mm Hg, gauge", "10 mm Hg pressure gauge". */
-export const GAUGE_AFTER = /^ ?(?:\(?g\b|,? ?\(?(?:pressure,? ?\(?)?(?:gauge|gage))/i;
+export const GAUGE_AFTER = /^ ?,? ?\(?(?:pressure\)?,? ?\(?)?(?:gauge|gage|g\b(?! ?\/))/i;
 /** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. Of a range its middle, or its first with a range of temperatures (`ranged`). */
 export function pressureAtStart(text: string, ranged = false): { mmHg: number; length: number } | null {
   const m = pressureIn(text.slice(0, 80));
@@ -92,7 +92,7 @@ export function pressureBefore(before: string, later: boolean, ranged = false): 
   if (/vapou?r/i.test(t)) return null;
   const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
   if (!m) return null;
-  if (!(later ? /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?: pressure(?:,? ?\(?(?:gauge|gage)\)?)?)? ?: ?$/i : /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?: pressure(?:,? ?\(?(?:gauge|gage)\)?)?)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
+  if (!(later ? /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?: ?$/i : /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
   if (/[\d×^*⁻] ?$|\d ?[.,+−-]$/.test(t.slice(0, m.index))) return NaN;
   // (".5 mm Hg" or "-10 mm Hg" is one that can't be read; "foo,10 mm Hg" and "b.p.10 mm Hg" are read)
   if (/[+−-]$|(?:^|[^A-Za-z])\.$/.test(t.slice(0, m.index))) return NaN;

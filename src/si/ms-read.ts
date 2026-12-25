@@ -523,13 +523,16 @@ export function wordTable(rows: string[][]): P.Table | null {
     // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
     const grouped = new Set<number>();
     const under = groupsUnder(header, rows[h + 1]);
+    // (a title merged down beside one with a group: in no group, but one of them)
+    const merged = new Set(under ? header.flatMap((t, k) => (t.trim() && rows[h + 1][k]?.trim() === t.trim() && header.filter((x) => x.trim() === t.trim()).length > 1 ? [k] : [])) : []);
+    for (const k of merged) grouped.add(k);
     for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
       if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
       // (a row shorter than the columns has nothing over the last ones)
       const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
       for (let k = 1; k < above.length; k++) {
         const own = header[k]?.trim();
-        if (above[k].trim() || !own || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
+        if (above[k].trim() || !own || (aboveIn === under && merged.has(k)) || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
         above[k] = above[k - 1];
       }
       for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
