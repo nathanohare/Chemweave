@@ -710,6 +710,9 @@ const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  */
 function chainGroupAt(text: string): { name: string; order: number } | null {
   // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
+  // (a carboxylate written from its O2, on the metal by one oxygen: O2CH, O2CC2H5)
+  const acid = /^O2C(?:H|C2H5|CH2CH3|C3H7|CH3|Me|Et|Ph|CF3)(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
+  if (acid) return { name: acid[0], order: 1 };
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];
   if (!HYDRIDE_HEADS.has(head)) return null;
@@ -1121,7 +1124,7 @@ function countedMetal(doc: Doc, id: number): boolean {
   // (nor a contracted group's: its name need not say what is on the metal)
   if (isMetalAtom(a)) return !(a?.label && (a.group || NICKNAMES[a.label]));
   const first = !!a?.label && !!groupsFirst(a.label.trim());
-  if (!a?.label || !(first || a.label.includes('[')) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
+  if (!a?.label || !(first || a.label.includes('[') || bracketedSalt(a.label.trim())) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);
   return !!parts && (parts.sealed || first) && isMetal(parts.z) && parts.ligands.length > 0;
 }

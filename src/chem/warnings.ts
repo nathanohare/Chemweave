@@ -380,18 +380,21 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
 /** Whether an uncharged N that already has its three bonds, a pyridine's or an amine's, is bonded to two metals or more, with one lone pair for them. */
 function pairToTwoMetals(doc: Doc, a: Atom): boolean {
   if (a.charge || a.multi || a.attach || a.radical) return false;
-  let metals = 0, own = 0;
+  let own = 0;
+  const metals = new Set<number>();
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
-    if (isMetalAtom(other)) { if (b.order === 1 && (b.display !== 'dative' || b.a1 === a.id)) metals++; } else if (!outsideValence(b)) own += b.order;
+    if (isMetalAtom(other)) { if (b.order === 1 && (b.display !== 'dative' || b.a1 === a.id)) metals.add(other!.id); } else if (!outsideValence(b)) own += b.order;
   }
-  if (metals < 2) return false;
-  if (!a.label) return a.z === 7 && own >= 3;
+  if (metals.size < 2) return false;
+  // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
+  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return false;
+  if (!a.label) return a.z === 7 && own === 3;
   const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
   // (nor C5H10NH, which between two metals is a chain, joined by its carbon)
-  if (!g || n?.z !== 7 || (atomLabelGraph(a, metals)?.atoms[0].z ?? 7) !== 7 || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return false;
-  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) >= 3;
+  if (!g || n?.z !== 7 || /^C[45]H(?:8|10)NH$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return false;
+  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3;
 }
 
 /**

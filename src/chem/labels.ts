@@ -3550,7 +3550,7 @@ class LabelBuilder {
     // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
     // (and one on a cyclopentadienyl, CpAl+ or CpSn: known with the metal in that low state)
     this.g.atoms.forEach((m, i) => {
-      if (!m.dummy && ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && (this.hasLigands() || this.onCp(i)) || m.z === 32 && this.onCp(i))) m.hCount ??= 0;
+      if (!m.dummy && ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && (this.hasLigands() || this.onCp(i)))) m.hCount ??= 0;
     });
     return this.g.atoms.length ? this.g : null;
   }
@@ -5432,9 +5432,11 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
   if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
+  // (a nitrate with no brackets after other ligands, Cu(PPh3)3NO3, on the metal by its oxygen as (NO3) is)
+  if (/\)\d?NO3$/.test(label) && !NICKNAMES[label] && leadingMetal(label) !== null) label = `${label.slice(0, -3)}(NO3)`;
   // (the water of H2OPtCH2, joined at its CH2, in brackets, not an oxide and two hydrides)
-  const aqua = ext > 0 && !NICKNAMES[label] ? /^(?:H2O([A-Z][a-z]?)((?:CH2){1,4})|((?:CH2){1,4})([A-Z][a-z]?)OH2)$/.exec(label) : null, aquaGroup = aqua ? groupNumber(elementNumber(aqua[1] ?? aqua[4]) ?? 0) ?? 0 : 0;
-  if (aqua && aquaGroup >= 3 && aquaGroup <= 12) label = `${aqua[2] ?? aqua[3]}${aqua[1] ?? aqua[4]}(OH2)`;
+  const aqua = !NICKNAMES[label] ? /^(?:H2O([A-Z][a-z]?)((?:CH2){1,8})|((?:CH2){1,8})([A-Z][a-z]?)(?:OH2|\(OH2\)))$/.exec(label) : null, aquaGroup = aqua ? groupNumber(elementNumber(aqua[1] ?? aqua[4]) ?? 0) ?? 0 : 0;
+  if (aqua && aquaGroup >= 3 && aquaGroup <= 12) label = ext > 0 ? `${aqua[2] ?? aqua[3]}${aqua[1] ?? aqua[4]}(OH2)` : `H2O${aqua[1] ?? aqua[4]}${aqua[2] ?? aqua[3]}`;
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;
@@ -5645,8 +5647,11 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
   const out: Item[] = [];
   const el = (it: Item | undefined): Token | null => (it && 'tok' in it && it.tok.kind === 'el' ? it.tok : null);
   for (let i = 0; i < items.length; i++) {
-    const it = items[i], prev = el(items[i - 1]), o = el(it), c = el(items[i + 1]), next = items[i + 2];
-    const start = i ? !!prev && isMetal(elementNumber(prev.text) ?? 0) : inside;
+    const it = items[i], o = el(it), c = el(items[i + 1]), next = items[i + 2];
+    // (on the metal itself, or after its ligands in brackets, Cp2ZrO2CH)
+    let k = out.length - 1;
+    while (k >= 0 && !isBond(out[k]) && 'group' in out[k]) k--; // bounded: down to the first
+    const prev = el(out[k]), start = i ? !!prev && isMetal(elementNumber(prev.text) ?? 0) : inside;
     if (start && o?.text === 'O' && o.count === 2 && !o.charge && !o.mass && c?.text === 'C' && c.count <= 1 && !c.charge && next && !isBond(next)
       // (a group with nothing after it: O2CPhMe2 is a peroxide's)
       && ('tok' in next ? next.tok.count <= 1 && next.tok.text !== 'H' && (next.tok.kind === 'el' || i + 3 === items.length) : next.count <= 1 && i + 3 === items.length)) {
@@ -5655,13 +5660,13 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
     } else if (start && o?.text === 'O' && o.count === 2 && !o.charge && !o.mass && c?.text === 'C' && c.count <= 1 && !c.charge && next && 'tok' in next && !next.tok.charge && !next.tok.mass) {
       // (a formate, O2CH, a propionate written out, O2CC2H5 or O2CCH2CH3, and one before a halide or a ligand in brackets, SnO2CMeCl)
       const rest = items.slice(i + 2), text = rest.map((x) => ('tok' in x ? `${x.tok.text}${x.tok.count > 1 ? x.tok.count : ''}` : '(')).join('');
-      const m = /^(?:H|(?:C2H5|CH2CH3|C3H7|CH3|Me|Et|Ph|CF3))(?=$|[(]|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
+      const m = /^(?:H|(?:C2H5|CH2CH3|C3H7|CH3|Me|Et|Ph|CF3))(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
       let n = 0;
       for (let len = 0; m && len < m[0].length; n++) { const x = rest[n]; len += 'tok' in x ? `${x.tok.text}${x.tok.count > 1 ? x.tok.count : ''}`.length : 1; } // bounded: the group's few letters
       if (!m) { out.push(it); continue; }
       const single: Token = { ...o, count: 1, explicit: false }, own = rest.slice(0, n);
       const acid: Item[] = [{ tok: single }, items[i + 1], ...(m[0] === 'H' ? own : [{ group: own, count: 1, charge: '' }]), { tok: single }];
-      if (rest.length === n) for (const x of acid) out.push(x); else out.push({ group: acid, count: 1, charge: '' });
+      out.push({ group: acid, count: 1, charge: '' });
       i += 1 + n;
     } else out.push(!isBond(it) && 'group' in it ? { ...it, group: carboxylatesInside(it.group, true) } : it);
   }
