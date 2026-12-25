@@ -2301,9 +2301,9 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
     }
     const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
-    // (two of them without brackets, PdPPh3OAc2 or PdOAc2: each an acetate, no oxo with two acetyls)
-    if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) && next.tok.count > 1 && next.tok.count < 5) {
-      out.push({ group: [it, { tok: { ...next.tok, count: 1, charge: '' } }], count: next.tok.count, charge: next.tok.charge });
+    // (two of them without brackets, PdPPh3OAc2 or PdOAc2, or one with the complex's charge, PdOAc-: each an acetate, no oxo with two acetyls)
+    if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && (/^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) || (next.tok.text === 'Ph' && next.tok.count <= 1)) && (next.tok.count > 1 || next.tok.charge) && next.tok.count < 5) {
+      out.push({ group: [it, { tok: { ...next.tok, count: 1, charge: '' } }], count: Math.max(1, next.tok.count), charge: next.tok.charge });
       i++;
       continue;
     }
@@ -3752,13 +3752,13 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     // (a run of CH2 in brackets with more after it too, (CH2)3CH3)
     return before && (carbon(next, k + 1) || one(next) || (!!next && 'group' in next && !next.charge && !!items[k + 2] && carbon(next.group[0]))) ? [...items.slice(0, k), n1(), { bond: 2 }, n1(), ...more(items.slice(k + 1))] : items;
   };
-  // (after an N2 that can only be the carbon's, in brackets, by a double bond, written first or on a carbon with no hydrogens, a silyl, phosphoryl, sulfonyl or halogen too: PhC(N2)SiMe3)
+  // (after an N2 that can only be the carbon's, in brackets, by a double bond, written first or on a carbon with no hydrogens, a silyl, phosphoryl, sulfonyl or halogen too: PhC(N2)SiMe3; not the thioamide of N2HCSNH2)
   const hetero = (it: Item | undefined) => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && ['Si', 'Ge', 'Sn', 'B', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'].includes(it.tok.text);
   const goesOn = (it: Item | undefined) => !it || el(it, 'C') || (!isBond(it) && ('group' in it || it.tok.kind !== 'el'));
   // (written first: N2CHCO2Et, N2=CHCO2Et, N2C(CO2Me)2)
   if (k === 0) {
     // (and from the other end, N2HC)
-    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || hetero(items[3])) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
+    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || (hetero(items[3]) && (!el(items[3], 'S') || el(items[4], 'O', 2)))) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
     if (!el(items[c], 'C') || h > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
@@ -3772,7 +3772,7 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     return out === items ? items : [{ tok: { kind: 'nick', text: 'CN', count: 1, charge: '' } }, ...out.slice(2)];
   }
   const lead = items.slice(0, Math.max(0, c)), counted = lead.length && lead.every((it) => terminal(it)) ? lead.reduce((t, it) => t + (isBond(it) ? 0 : 'tok' in it ? Math.max(1, it.tok.count) : it.count), 0) : c > 0 ? 1 : inside && k + 1 < items.length && !('group' in items[k]) ? ext : 0;
-  if (!el(items[c], 'C') || counted + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !(goesOn(items[k + 1]) || ((end !== k || 'group' in items[k] || (!hydrogens(items[end - 1]) && (c > 0 || ext > 0))) && hetero(items[k + 1])))) {
+  if (!el(items[c], 'C') || counted + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !(goesOn(items[k + 1]) || (((end !== k || 'group' in items[k]) && !!items[k + 2] && (el(items[k + 1], 'O') || el(items[k + 1], 'N'))) || (end !== k || 'group' in items[k] || (!hydrogens(items[end - 1]) && (c > 0 || ext > 0))) && hetero(items[k + 1])))) {
     // (three groups on it and nothing after the N2, Me3CN2: flagged as one with a bond too many)
     const read = end === k ? azo() : items;
     if (read !== items || counted < 3 || items[k + 1] || !el(items[c], 'C')) return read;
@@ -4628,8 +4628,8 @@ function acylFirst(label: string): Part | null {
   if (rest === 'H') r.g.atoms[0].hCount = 1;
   else {
     // (an N2 on the ester's C, which has no bond left for a diazo group, is an azo group: EtO2CN2CH2N2CO2Et)
-    const n2 = /^(?:N2|\(N2\))(?=C)/.exec(rest)?.[0].length, body = groupWritten(n2 ? `N=N${rest.slice(n2)}` : rest);
-    if (n2 && body?.pos) body.pos = new Map([...body.pos].filter(([at]) => at !== 1).map(([at, i]) => [at < 1 ? n2 - 2 : at < 3 ? n2 - 1 : at + n2 - 3, i]));
+    const n2 = /^(?:N2|\(N2\))(?=[A-GI-Z(]|H(?!\d))/.exec(rest)?.[0].length, body = groupWritten(n2 ? `N=N${rest.slice(n2)}` : rest);
+    if (n2 && body?.pos) body.pos = new Map([...body.pos].filter(([at]) => at !== 1).map(([at, i]) => [at < 1 ? +(n2 > 2) : at < 3 ? 1 + +(n2 > 2) : at + n2 - 3, i]));
     if (!body || body.g.atoms[0].dummy !== isGenericLabel(rest) || isMetal(body.g.atoms[0].z)) return null;
     r = joinedParts(r, 0, body, start);
     for (const [c, i] of r.pos!) pos.set(c, i);

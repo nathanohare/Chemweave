@@ -50,19 +50,22 @@ describe('a diazo group written in a label', () => {
     // no source needed: ethylhydrazine and phenylhydrazine as their formulas write them
     expect(saved(drawn('CH2N2H3', 1))).toBe(canonical('CCNN'));
     expect(saved(drawn('NHNH2', 1))).toBe(canonical('CNN'));
+    // no source needed: ethyl carbazate and thiosemicarbazide's group, with the hydrogens and the sulfur as they are written
+    expect(saved(drawn('EtO2CN2H3'))).toBe(canonical('CCOC(=O)NN'));
+    expect(saved(drawn('N2HCSNH2', 1))).toBe(canonical('CNNC(N)=S'));
   });
   // Structures by name in PubChem: 1-diazopropan-2-one, dimethyl (1-diazo-2-oxopropyl)phosphonate, tosyldiazomethane, 2-diazo-1-phenylpropan-1-one
   it.each([
     ['AcCHN2', 'CC(=O)C=[N+]=[N-]'], ['(MeO)2P(O)C(N2)COMe', 'COP(=O)(OC)C(=[N+]=[N-])C(C)=O'], ['TsCHN2', 'Cc1ccc(cc1)S(=O)(=O)C=[N+]=[N-]'], ['PhCOC(N2)Me', 'CC(=[N+]=[N-])C(=O)c1ccccc1'], ['PhCOC(=N2)Me', 'CC(=[N+]=[N-])C(=O)c1ccccc1'],
   ])('%s is the diazo compound', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
-  // Structures by name in PubChem: trimethylsilyl(phenyl)diazomethane, trimethyl diazophosphonoacetate, ethyl diazo(phenylsulfonyl)acetate, bis(phenylsulfonyl)diazomethane, bromo(diazo)phenylmethane
+  // Structures by name in PubChem: trimethylsilyl(phenyl)diazomethane, trimethyl diazophosphonoacetate, ethyl diazo(phenylsulfonyl)acetate, bis(phenylsulfonyl)diazomethane, bromo(diazo)phenylmethane, diazo(methoxy)phenylmethane
   it.each([
     ['PhC(N2)SiMe3', 'C[Si](C)(C)C(=[N+]=[N-])c1ccccc1'], ['MeO2CC(N2)P(O)(OMe)2', 'COC(=O)C(=[N+]=[N-])P(=O)(OC)OC'], ['EtO2CC(=N2)SO2Ph', 'CCOC(=O)C(=[N+]=[N-])S(=O)(=O)c1ccccc1'],
-    ['PhSO2CN2SO2Ph', 'O=S(=O)(c1ccccc1)C(=[N+]=[N-])S(=O)(=O)c1ccccc1'], ['PhC(N2)Br', 'BrC(=[N+]=[N-])c1ccccc1'],
-  ])('%s has its diazo group beside a silicon, phosphorus, sulfur or halogen', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
+    ['PhSO2CN2SO2Ph', 'O=S(=O)(c1ccccc1)C(=[N+]=[N-])S(=O)(=O)c1ccccc1'], ['PhC(N2)Br', 'BrC(=[N+]=[N-])c1ccccc1'], ['PhC(N2)OMe', 'COC(=[N+]=[N-])c1ccccc1'],
+  ])('%s has its diazo group beside a silicon, phosphorus, sulfur, oxygen or halogen', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
   // no source needed: the text's own atoms, whose ester or nitrile carbon has no bond left for a diazo group
   it.each([
-    ['EtO2CN2CH2N2CO2Et', 'CCOC(=O)N=NCN=NC(=O)OCC'], ['EtO2C(N2)CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['EtO2CN2CH2Ph', 'CCOC(=O)N=NCc1ccccc1'], ['NCN2CN', 'N#CN=NC#N'], ['NCN2C6H4N2CN', 'N#CN=Nc1ccc(N=NC#N)cc1'],
+    ['EtO2CN2CH2N2CO2Et', 'CCOC(=O)N=NCN=NC(=O)OCC'], ['EtO2C(N2)CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['EtO2CN2CH2Ph', 'CCOC(=O)N=NCc1ccccc1'], ['EtO2CN2NMe2', 'CCOC(=O)N=NN(C)C'], ['NCN2CN', 'N#CN=NC#N'], ['NCN2C6H4N2CN', 'N#CN=Nc1ccc(N=NC#N)cc1'],
   ])('%s has azo groups', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
   // Azobenzene, azomethane and azodicarboxylates by name in PubChem: diethyl, diisopropyl and di-tert-butyl azodicarboxylate
   it.each([['EtO2CN2CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['iPrO2CN2CO2iPr', 'CC(C)OC(=O)N=NC(=O)OC(C)C'], ['BocN2Boc', 'CC(C)(C)OC(=O)N=NC(=O)OC(C)(C)C'], ['PhN2Ph', 'c1ccc(cc1)N=Nc1ccccc1'], ['CH3N2CH3', 'CN=NC']])('%s is an azo compound, not a diazo one', (label, smiles) => {
@@ -170,7 +173,7 @@ describe('ligands and complexes written in other ways', () => {
     for (const [label, same] of [['PdPPh3OAc', 'Pd(OAc)(PPh3)'], ['AgPPh3OTf', 'Ag(OTf)(PPh3)'], ['AuPPh3NTf2', 'Au(NTf2)(PPh3)']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
   });
   it('two acetates or triflates without brackets are two', () => {
-    for (const [label, same] of [['Pd(PPh3)OAc2', 'Pd(PPh3)(OAc)2'], ['PdPPh3OAc2', 'Pd(PPh3)(OAc)2'], ['PdOAc2', 'Pd(OAc)2'], ['CuOTf2', 'Cu(OTf)2'], ['PdOAc2-', 'Pd(OAc)2-'], ['CuOTf2+', 'Cu(OTf)2+']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
+    for (const [label, same] of [['Pd(PPh3)OAc2', 'Pd(PPh3)(OAc)2'], ['PdPPh3OAc2', 'Pd(PPh3)(OAc)2'], ['PdOAc2', 'Pd(OAc)2'], ['CuOTf2', 'Cu(OTf)2'], ['PdOAc2-', 'Pd(OAc)2-'], ['CuOTf2+', 'Cu(OTf)2+'], ['PdOAc-', 'Pd(OAc)-'], ['PdOTf+', 'Pd(OTf)+'], ['PdOPh-', 'Pd(OPh)-']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
   });
   it('counts the electrons of halides written before the metal', () => {
     // Pd(II) and Pt(II) with 16, Ir(I) with 16 (Vaska's complex), Au(I) with 14: Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapter 24
