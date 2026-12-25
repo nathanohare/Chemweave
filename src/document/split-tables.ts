@@ -5,10 +5,12 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, splitParagraphs } from '../text/paragraphs';
+import { headingLinkPara } from './toc';
+import { innerMapped } from './revisions';
 import type { DocObject, DocText, HeaderFooter, HfBody } from './document';
 
 type Objects = Record<number, DocObject | undefined>;
-interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[] }
+interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[]; /** Where the text (or the only table) of each paragraph is now, by its number before. */ at: Map<number, number> }
 
 /** What a paragraph has once, at its start: it stays with the first part only. */
 const AT_START = ['pageBreak', 'colBreak', 'section', 'clear', 'soft', 'marks', 'spaceBefore'] as const;
@@ -38,7 +40,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
   const breaks: TextRun[] = [];
   for (const r of runs) for (let i = r.text.indexOf('\n'); i >= 0; i = r.text.indexOf('\n', i + 1)) breaks.push({ ...r, text: '\n' });
   const styles = fitParas(paras, lines.length);
-  const out: Split = { runs: [], paras: [], from: [] };
+  const out: Split = { runs: [], paras: [], from: [], at: new Map() };
   lines.forEach((line, p) => {
     const parts: { runs: TextRun[]; table: boolean }[] = [];
     for (const r of line) {
@@ -66,6 +68,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         if (i !== Math.max(0, firstText)) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
         if (i < parts.length - 1) delete style.spaceAfter;
       }
+      if (i === Math.max(0, firstText)) out.at.set(p, out.paras.length);
       out.paras.push(style);
       out.from.push(p);
     });
@@ -108,21 +111,16 @@ export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: nu
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
   });
   if (!s && !changed) return { t };
-  // (a link to a heading by its place, #heading:N, goes to where that heading's text is now)
-  const at = s ? headingPlaces(s) : undefined;
-  const linked = <B extends { runs: TextRun[] }>(b: B): B => (at && b.runs.some((r) => r.link?.startsWith('#heading:')) ? { ...b, runs: b.runs.map((r) => { const m = /^#heading:(\d+)$/.exec(r.link ?? ''), to = m ? at.get(Number(m[1])) : undefined; return to === undefined ? r : { ...r, link: `#heading:${to}` }; }) } : b);
-  if (at) for (const [k, o] of Object.entries(objects)) {
-    if (o?.kind === 'textbox' || o?.kind === 'note') objects[Number(k)] = linked(o);
-    else if (o?.kind === 'table') objects[Number(k)] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(linked)) } };
-  }
-  return { t: { ...t, runs: s ? linked(s).runs : t.runs, paras, objects, hf }, ...(s ? { from: s.from } : {}) };
+  const out = { ...t, runs: s?.runs ?? t.runs, paras, objects, hf };
+  return { t: s ? headingLinksMoved(out, s.at) : out, ...(s ? { from: s.from } : {}) };
 }
 
-/** Where each paragraph of the document given is now, by its place there: the last of its parts that is still in its style (its text, where a table is before it), else its first. */
-function headingPlaces(s: Split): Map<number, number> {
-  const out = new Map<number, number>();
-  s.from.forEach((p, i) => { if (!out.has(p) || s.paras[i].style) out.set(p, i); });
-  return out;
+/** The document with its links to a heading by its place (#heading:N) going to where that heading's text is now (`at`, by its place before). */
+function headingLinksMoved(t: DocText, at: ReadonlyMap<number, number>): DocText {
+  const moved = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.link?.startsWith('#heading:')) ? runs.map((r) => { const to = at.get(headingLinkPara(r.link)); return to === undefined ? r : { ...r, link: `#heading:${to}` }; }) : runs);
+  const out = innerMapped(t, (x) => { const runs = moved(x.runs); return runs === x.runs ? x : { ...x, runs }; });
+  const objects = Object.fromEntries(Object.entries(out.objects).map(([k, o]) => [k, o?.kind === 'table' && (o.table.title || o.table.notes) ? { ...o, table: { ...o.table, ...(o.table.title ? { title: moved(o.table.title) } : {}), ...(o.table.notes ? { notes: moved(o.table.notes) } : {}) } } : o]));
+  return { ...out, runs: moved(out.runs), objects };
 }
 
 /** Each paragraph's page after tablesApart. */

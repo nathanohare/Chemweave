@@ -39,7 +39,7 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -68,6 +68,8 @@ const onPaper = (page: PageSetup, own: Partial<PageSetup>): PageSetup => {
   const { cols, colGap, ...rest } = own;
   return { ...page, ...rest, ...(own.w === 0 || own.h === 0 ? { w: page.w, h: page.h } : {}), ...(cols ? { cols, colGap: colGap ?? COL_GAP } : {}) };
 };
+/** A column break before a table: in a paragraph 1 point high, as docx-write's. */
+const COLUMN_GAP = '\\pard\\plain\\sl-20\\slmult0\\fs2{\\column}\\par\n';
 /** A section's columns of text (RTF 1.9.1, Section Formatting Properties: \\cols and \\colsx); none said for one. */
 const colsWords = (pg: PageSetup): string => { const { n, gap } = pageColumns(pg, Math.max(36, pg.w - pg.left - pg.right)); return n > 1 ? `\\cols${n}\\colsx${Math.round(gap * 20)}` : ''; };
 
@@ -1349,6 +1351,8 @@ class RtfReader {
     if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
     if (this.xe.length) { ps.xe = [...(ps.xe ?? []), ...this.xe]; this.xe = []; }
     if (this.ta.length) { ps.ta = [...(ps.ta ?? []), ...this.ta]; this.ta = []; }
+    // (the paragraph a file saved here has before a table for its column break: the break is the table's)
+    if (this.own && !soft && !this.b.hasText && this.b.pendingColumn && this.isGap(ps)) { this.soft = soft; return; }
     const gap = !soft && !this.b.hasText && !this.b.pendingBreak && !this.b.pendingColumn && this.tableEnd === this.b.paraCount && this.isGap(ps);
     // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
     this.b.endPara(ps, this.look().rev);
@@ -1430,6 +1434,8 @@ class RtfReader {
         const b = breaks[next];
         if (b.cell > cell || (b.cell === cell && b.paras > paras)) return;
         if (!b.sec) { this.b.pendingBreak = true; continue; }
+        // (with nothing before it, as newSection's)
+        if (!this.b.paraCount) this.b.endPara({});
         this.laterSect = true;
         this.sec = b.sec;
         this.sec.at = this.b.paraCount;
@@ -1832,7 +1838,8 @@ class RtfReader {
       case 'column':
         if (st.dest !== 'text') return;
         if (this.paraHasText()) this.par();
-        if (!this.note && !this.ps.intbl) { this.flushTable(); this.b.pendingColumn = true; }
+        // (between a row's cells it is none: the row goes on)
+        if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) { this.flushTable(); this.b.pendingColumn = true; }
         return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
@@ -1855,6 +1862,7 @@ class RtfReader {
       // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): how it starts, Different First Page, the first number and its format
       case 'sectd':
         this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.restart = undefined; this.sec.pgnFormat = undefined;
+        if (!this.laterSect) { delete this.sec.page.cols; delete this.sec.page.colGap; }
         if (this.laterSect) { this.sec.page = {}; this.sec.kind = 'nextPage'; }
         return;
       // how a later section starts (RTF 1.9.1: \\sbknone on the same page, \\sbkeven and \\sbkodd on the next even or odd one)
@@ -3117,7 +3125,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
-    `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}${colsWords(t.page)}${hf}\n${body}}`;
+    `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}${hf}\n${body}}`;
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
   return out;
@@ -3170,12 +3178,6 @@ export function dttmOf(date: string): number | null {
 export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to keep it.';
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
-
-/** The heading paragraph a link to a heading by its place (#heading:N, as the link window picks one) goes to, or -1. */
-function headingLinkPara(link: string | undefined): number {
-  const m = link ? /^#heading:(\d+)$/.exec(link) : null;
-  return m ? Number(m[1]) : -1;
-}
 
 class RtfWriter {
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
@@ -3972,10 +3974,10 @@ class RtfWriter {
     const rowMark = this.revWords(rev);
     const marked = (runs: TextRun[]): TextRun[] => (rowMark ? runs.map((r) => ({ ...r, rev: r.rev ?? rev })) : runs);
     // (in the document's font and size where they have none of their own, as they are shown: with no \\fs a reader takes 12 pt)
-    const N = styleOf(this.t, {}), sized = (runs: TextRun[]): TextRun[] => runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
-    const styled = (cell: TableCell, look: CellText | undefined): TextRun[] => sized(marked(look ? cell.runs.map((r) => ({ ...r, bold: r.bold ?? look.bold, italic: r.italic ?? look.italic, color: r.color ?? look.color })) : cell.runs));
+    const N = styleOf(this.t, {}), sized = (runs: TextRun[], ps?: ParaStyle): TextRun[] => { const st = ps?.style ? styleOf(this.t, ps) : N; return runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size })); };
+    const styled = (cell: TableCell, look: CellText | undefined): TextRun[] => marked(look ? cell.runs.map((r) => ({ ...r, bold: r.bold ?? look.bold, italic: r.italic ?? look.italic, color: r.color ?? look.color })) : cell.runs);
     // its title above it and its footnotes below it, as Word's writer saves them (at NOTE_SCALE of the size)
-    let out = tb.title?.some((r) => r.text) ? await this.tableText(tb.title, 1, 12, pageBreak, rev) : '';
+    let out = tb.title?.some((r) => r.text) ? await this.tableText(sized(tb.title), 1, N.size, pageBreak, rev) : '';
     const cellBreak = pageBreak && !out;
     for (let r = 0; r < tb.rows.length; r++) {
       const row = tb.rows[r];
@@ -4010,6 +4012,7 @@ class RtfWriter {
         // (the index entries and marked citations of the table's own paragraph, `of`, in its first cell: a table has no paragraph of its own in the file)
         let ps = withTableMarks(fitParas(cell.paras, paras.length).map((p) => ({ ...p, align: p.align ?? ca })), r || c ? undefined : of);
         if (cellBreak && !r && !c) ps = [{ ...ps[0], pageBreak: true }, ...ps.slice(1)];
+        paras.forEach((rs, k) => { paras[k] = sized(rs, ps[k]); });
         const at = this.listing(ps);
         const was = this.inCell;
         this.inCell = true;
@@ -4022,7 +4025,7 @@ class RtfWriter {
       out += rowMark ? `{${rowMark}\\row}\n` : '\\row\n';
     }
     // (no \\pard here: every paragraph after the table starts with its own, and one with nothing after it would read back as an empty paragraph before a section break)
-    if (tb.notes?.some((r) => r.text)) out += '\n' + await this.tableText(tb.notes, NOTE_SCALE, tb.size ?? 12, false, rev);
+    if (tb.notes?.some((r) => r.text)) out += '\n' + await this.tableText(tb.notes.map((r) => (r.font ? r : { ...r, font: N.font })), NOTE_SCALE, tb.size ?? N.size, false, rev);
     return out;
   }
 
@@ -4044,7 +4047,7 @@ class RtfWriter {
     const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : ownFormat ? '\\pgndec' : '';
     // (Different Odd & Even Pages is the document's in RTF: on when any section has it)
     const facing = this.facing;
-    return `${facing ? '\\facingp' : ''}\\sectd\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
+    return `${facing ? '\\facingp' : ''}\\sectd${colsWords(t.page)}\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
   }
 
   /**
@@ -4193,7 +4196,8 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
+      // (a column break before it is in a paragraph a point high: a table has none of its own)
+      if (tb) { out += (paras[p].colBreak && p > 0 ? COLUMN_GAP : after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
       after = null;
       out += `${await this.lines(g, runsOf, paras, li, at, ends, false, ownOf)}${this.end(ends[g[g.length - 1]]).trimEnd()}\n`;
     }

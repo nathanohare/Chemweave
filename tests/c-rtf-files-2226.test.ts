@@ -29,7 +29,8 @@ describe('RTF text columns', () => {
     const d = newDocument();
     const t = doc([{ ...N, text: 'One\nTwo' }], [{}, { section: { kind: 'nextPage', page: { ...d.page, cols: 3, colGap: 18 } } }], {}, { page: { ...d.page, cols: 2, colGap: 24 } });
     const s = await text(t);
-    expect(s).toContain('\\cols2\\colsx480');
+    // (after \\sectd, which puts a section's own words back)
+    expect(s).toContain('\\sectd\\cols2\\colsx480');
     expect(s).toContain('\\cols3\\colsx360');
     const back = await again(t);
     expect(back.page).toMatchObject({ cols: 2, colGap: 24 });
@@ -56,6 +57,23 @@ describe('RTF column breaks', () => {
   });
 });
 
+describe('an RTF column break before a table', () => {
+  it('stays with the table, also after saving twice', async () => {
+    const d = newDocument(), table: TableData = { cols: [80], head: 0, lines: 'grid', rows: [[cell('x')]] };
+    let t = doc([{ ...N, text: 'A\n' }, { ...N, obj: 1, text: OBJ }, { ...N, text: '\nB' }], [{}, { colBreak: true }, {}], { 1: { kind: 'table', table } }, { page: { ...d.page, cols: 2 } });
+    for (let k = 0; k < 2; k++) {
+      t = await again(t);
+      expect(plain(t)).toBe(`A\n${OBJ}\nB`);
+      expect(t.paras.map((p) => !!p.colBreak)).toEqual([false, true, false]);
+    }
+  });
+
+  it('between the cells of a row leaves the row whole', async () => {
+    const t = await read('\\trowd\\cellx1000\\cellx2000\\pard\\intbl A\\cell\\pard\\column\\pard\\intbl B\\cell\\row\\pard After\\par');
+    expect(tableOf(t).rows[0].map((c) => c.runs.map((r) => r.text).join(''))).toEqual(['A', 'B']);
+  });
+});
+
 // Font (Character) Formatting Properties: \fsN, 24 (12 pt) when not given
 describe('RTF table text with no size of its own', () => {
   it('is in the document’s size, as it is shown', async () => {
@@ -63,6 +81,16 @@ describe('RTF table text with no size of its own', () => {
     expect(N.size).not.toBe(12);
     const run = tableOf(await again(t)).rows[0][0].runs[0];
     expect(run).toMatchObject({ size: N.size, font: N.font });
+  });
+
+  it('is in the size of its paragraph’s style, and a title in the document’s', async () => {
+    const h = runStyleOf(newDocument().styles.Heading1);
+    const t = doc([{ ...N, obj: 1, text: OBJ }], [{}], { 1: { kind: 'table', table: { cols: [80], head: 0, lines: 'grid', title: [{ text: 'Title words' }], rows: [[{ ...cell('head'), paras: [{ style: 'Heading1' }] }]] } } });
+    expect(h.size).not.toBe(N.size);
+    const back = await again(t);
+    expect(tableOf(back).rows[0][0].runs[0].size).toBe(h.size);
+    const words = [...(tableOf(back).title ?? []), ...back.runs].find((r) => r.text.includes('Title words'));
+    expect(words?.size).toBe(N.size);
   });
 });
 
@@ -79,6 +107,22 @@ describe('a link to a heading after a table in a line of text', () => {
     const mark = new Set([...s.matchAll(/HYPERLINK \\\\l "([^"]+)"/g)].map((m) => m[1]));
     expect([...mark]).toEqual([tocMark(4)]);
     expect(s).toMatch(/\{\\\*\\bkmkstart _Toc100000004\}(?:(?!\\par\b).)*Results/);
+  });
+});
+
+describe('links to headings by their place, beside tables in lines of text', () => {
+  const table: TableData = { cols: [80], head: 0, lines: 'grid', rows: [[cell('x')]] };
+  it('go to the heading’s words, not to a table after them', () => {
+    const t = doc([{ ...N, text: 'Go', link: '#heading:1' }, { ...N, text: '\nResults' }, { ...N, obj: 1, text: OBJ }, { ...N, text: ' more' }], [{}, { style: 'Heading1' }], { 1: { kind: 'table', table } });
+    const { t: apart, from } = tablesApart(t, false);
+    expect(from).toEqual([0, 1, 1, 1]);
+    expect(apart.runs[0].link).toBe('#heading:1');
+  });
+
+  it('are changed in headers too', () => {
+    const d = newDocument();
+    const t = doc([{ ...N, text: 'q ' }, { ...N, obj: 1, text: OBJ }, { ...N, text: '\nResults' }], [{}, { style: 'Heading1' }], { 1: { kind: 'table', table } }, { hf: { ...d.hf, bodies: { header: { runs: [{ ...N, text: 'top', link: '#heading:1' }], paras: [{}] } } } });
+    expect(tablesApart(t, false).t.hf.bodies?.header?.runs[0].link).toBe('#heading:2');
   });
 });
 
@@ -118,5 +162,10 @@ describe('a contents bookmark kept from a Word file', () => {
     const xml = strFromU8(unzipSync(await writeDocx(t, deps))['word/document.xml']);
     expect(xml.match(/w:name="_Toc100000002"/g)).toHaveLength(1);
     expect(xml).toMatch(/w:name="_Toc100000002"(?:(?!<\/w:p>).)*Introduction/);
+    // (a link to the old one still goes there, and one to a heading by its place to that heading's bookmark)
+    const linked = strFromU8(unzipSync(await writeDocx({ ...t, runs: [...t.runs, { ...N, text: ' a', link: `#${tocMark(2)}` }, { ...N, text: ' b', link: '#heading:2' }] }, deps))['word/document.xml']);
+    const anchors = [...linked.matchAll(/w:anchor="([^"]+)"/g)].map((m) => m[1]);
+    expect(anchors.slice(-2)).toEqual(['_Toc100000002_kept', '_Toc100000002']);
+    expect(linked).toMatch(/w:name="_Toc100000002_kept"(?:(?!<\/w:p>).)*Old/);
   });
 });
