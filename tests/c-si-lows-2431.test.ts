@@ -61,7 +61,9 @@ describe('Project Settings', () => {
     const folder = new MemoryFolder('Example');
     if (styles) await folder.writeText(SI_STYLES_FILE, styles);
     siSettingsWindow({ settings: {}, readOnly: false, folder } as unknown as SiProject, { save: async (f) => { await f(); }, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} }, page);
-    await tick(20);
+    // (what the page was filled with is noted a frame after it is built: Apply goes by it)
+    await vi.waitFor(() => expect(document.querySelector(page === 'styles' ? '[aria-label="Normal line spacing"]' : '[data-field="tolH"] input')).toBeTruthy(), { timeout: 4000 });
+    await tick(50);
   };
   it('Reset to Built-in Table changes nothing where the table is the built-in one', async () => {
     vi.spyOn(globalThis as unknown as { requestAnimationFrame: (f: () => void) => number }, 'requestAnimationFrame').mockImplementation((f) => { setTimeout(f); return 1; });
