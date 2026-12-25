@@ -110,15 +110,18 @@ export class SheetPivots {
     const R = reportRange(pt, rep);
     const problem = placeProblem(s, pt, R);
     if (problem) { this.host.flash(problem, 6000); return false; }
+    const wb = this.wb, was = s.pivots.find((p) => p.id === pt.id);
     if (wouldCover(s, pt, R) && !quiet) {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
+      if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${this.view.wb !== wb ? 'another workbook is showing now' : 'the PivotTable was changed meanwhile'}.`, 6000); return false; }
       // (looked at again after the question: the sheet may change while it is open)
       const now = placeProblem(s, pt, R);
       if (now) { this.host.flash(now, 6000); return false; }
     }
     this.view.commitEdit();
-    this.wb.edit(label, () => writePivot(s, pt), this.view.place());
+    // (on the PivotTable's own sheet, whichever is showing now)
+    wb.edit(label, () => writePivot(s, pt), this.view.sheet === s ? this.view.place() : { sheet: s, sel: R });
     this.view.refresh();
     if (this.fieldsWin && ToolWindow.open === this.fieldsWin && this.fieldsOf?.id === pt.id) this.renderFields();
     const lost = excelFieldsNote(pt);
@@ -502,7 +505,7 @@ export class SheetPivots {
 
   /** Tick the items of a field that the report counts (Excel's filter drop-down). */
   private async filterItems(field: string, src: PivotSource): Promise<void> {
-    const c = this.current();
+    const of = this.fieldsOf, c = this.current(of);
     if (!c) return;
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
@@ -518,12 +521,12 @@ export class SheetPivots {
       if (hidden.length) h[field] = hidden;
       else delete h[field];
       return { ...p, hidden: h };
-    });
+    }, of);
   }
 
   /** Value Field Settings: how a value field sums its records, how it shows them, its name and number format. */
   async valueSettings(i: number): Promise<void> {
-    const c = this.current();
+    const of = this.fieldsOf, c = this.current(of);
     const vf = c?.pt.values[i];
     if (!c || !vf) return;
     // the names as the report writes them, made different where two would be the same ("Sum of Yield2")
@@ -549,7 +552,7 @@ export class SheetPivots {
       if (fields.some(same)) { this.host.flash('That name is already used by a field of the source data.'); return; }
       if (name !== valueCaption(vf.name ? { ...vf, name: undefined } : vf) && name !== valueCaption(next)) next.name = name;
     }
-    this.change('Value Field Settings', (p) => ({ ...p, values: p.values.map((v, k) => (k === i ? next : v)) }));
+    this.change('Value Field Settings', (p) => ({ ...p, values: p.values.map((v, k) => (k === i ? next : v)) }), of);
   }
 
   // ---------------------------------------------------------------- the PivotTable tab and the right-click menu

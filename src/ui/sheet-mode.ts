@@ -368,7 +368,7 @@ export class SheetMode {
     });
     this.page = new SheetPage({
       view: this.view,
-      edit: (label, fn) => this.edit(label, fn),
+      edit: (label, fn, on) => (on ? this.editSheet(on, label, fn) : this.edit(label, fn)),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.formulas = new SheetFormulas({
@@ -1764,8 +1764,8 @@ export class SheetMode {
   }
 
   /** The last row (column) a command on whole rows (columns) reaches; says so when that stops short of the selection's end. */
-  private reachOf(R: Range, kind: 'row' | 'col'): number {
-    const used = kind === 'row' ? this.view.sheet!.lastRow : this.view.sheet!.lastCol;
+  private reachOf(R: Range, kind: 'row' | 'col', s: Sheet = this.view.sheet!): number {
+    const used = kind === 'row' ? s.lastRow : s.lastCol;
     const end = lastLine(R, kind, used);
     if (cutShort(R, kind, used)) {
       const n = end - (kind === 'row' ? R.r1 : R.c1) + 1;
@@ -3628,13 +3628,13 @@ export class SheetMode {
   }
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
-    const v = this.view;
+    const v = this.view, s = v.sheet!;
     const R = v.sel.range, areas = v.areas();
     const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
     const cur = size(kind === 'row' ? R.r1 : R.c1);
     // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
     const differ = areas.some((a) => {
-      const end = lastLine(a, kind, kind === 'row' ? v.sheet!.lastRow : v.sheet!.lastCol);
+      const end = lastLine(a, kind, kind === 'row' ? s.lastRow : s.lastCol);
       for (let i = kind === 'row' ? a.r1 : a.c1; i <= end; i++) if (Math.round(size(i)) !== Math.round(cur)) return true;
       return false;
     });
@@ -3643,7 +3643,8 @@ export class SheetMode {
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
     const shut = Math.round(n) === 0 && (kind === 'row' ? 'Hide Rows' : 'Hide Columns');
-    this.edit(shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind)]), Math.min(2000, n)));
+    // (on the sheet it was asked for, whichever is showing now)
+    this.editSheet(s, shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind, sh)]), Math.min(2000, n)), R);
     v.focus();
   }
 

@@ -488,6 +488,20 @@ describe('Settings that change how labels are drawn', () => {
     expect(doc.allDirty).toBe(false);
   });
 
+  it.each([[false], [true]])('Settings that change how labels are drawn ▸ the methyls of a drawing that came up under the Settings window are left as they are (another drawing: %s)', async (another) => {
+    let doc = new Doc();
+    const first = doc, second = new Doc(), chosen: unknown[] = [];
+    const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
+      doc: new Proxy({}, { get: (_t, k) => Reflect.get(doc, k, doc) as unknown, set: (_t, k, v) => Reflect.set(doc, k, v) }), haptoLook: { delocalized: false }, mapLookPrefs: { look: 'plain' }, MAP_LOOKS: looks,
+      ask: async () => { if (another) doc = second; return { methyl: 'CH3', haptoDeloc: 'false', mapLook: 'plain' }; }, chooseMethylStyle: (...a: unknown[]) => { chosen.push(a); },
+      renderer: { invalidate: () => {} }, editor: new Proxy({ options: { methylStyle: 'Me' }, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+    }, PREF_STAND_INS);
+    await run();
+    expect(chosen).toEqual([['CH3', another]]);
+    doc = first;
+  });
+
   it('Settings that change how labels are drawn ▸ the stand-ins refuse a name of the app that is not listed', () => {
     const run = runWithStandIns<() => unknown>('function f() { listed.x = 1; return notListed(); }', 'f', {}, ['listed']);
     expect(() => run()).toThrow('f uses notListed');

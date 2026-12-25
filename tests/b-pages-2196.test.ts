@@ -37,7 +37,7 @@ describe('a window answered after another drawing came up', () => {
 
   it.each([[true], [false]])('Highlight Style: what is selected in another drawing is not highlighted (left: %s)', async (left) => {
     const { flash, leave, sameDrawing } = app(), apply = vi.fn();
-    await run<() => Promise<void>>(body('async function chooseHighlightLook('), { flash, sameDrawing, ask: async () => { if (left) leave(); return { look: '0' }; }, allLooks: () => [{ name: 'Fill', style: {} }], applyHighlightLook: apply, highlightSample: () => null, highlightColour: '', BUILT_IN_LOOKS: [], ownLooks: [] })();
+    await run<() => Promise<void>>(body('async function chooseHighlightLook('), { editor: { sel: { atoms: new Set([1]), bonds: new Set([1]) } }, flash, sameDrawing, ask: async () => { if (left) leave(); return { look: '0' }; }, allLooks: () => [{ name: 'Fill', style: {} }], applyHighlightLook: apply, highlightSample: () => null, highlightColour: '', BUILT_IN_LOOKS: [], ownLooks: [] })();
     expect(apply).toHaveBeenCalledTimes(left ? 0 : 1);
     expect(flash).toHaveBeenCalledTimes(left ? 1 : 0);
   });

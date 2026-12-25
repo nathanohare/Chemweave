@@ -7343,12 +7343,13 @@ export class Editor {
   /**
    * Give the selected highlights a look (a saved one): its style, and its colour when it has
    * one. With a colour, atoms and bonds that aren't highlighted yet are highlighted too.
+   * `on`: what was selected when a window asked for the look, in place of what is selected now.
    */
-  highlightLook(colour: string | undefined, style: HighlightStyle | undefined): boolean {
+  highlightLook(colour: string | undefined, style: HighlightStyle | undefined, on: { atoms: Iterable<number>; bonds: Iterable<number> } = this.sel): boolean {
     const doc = this.doc;
     const lit = (x: { highlight?: string }) => !!colour || !!x.highlight;
-    const atoms = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
-    const bonds = [...this.sel.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
+    const atoms = [...on.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
+    const bonds = [...on.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
     if (!atoms.length && !bonds.length) return false;
     const hl = style && tidyStyle(style);
     doc.edit('Highlight Style', () => {
