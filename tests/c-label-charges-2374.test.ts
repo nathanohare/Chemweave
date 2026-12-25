@@ -10,8 +10,13 @@ import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { plainMeasure } from '../src/chem/reaction';
 import { labelCharge } from '../src/label-charge';
-import { Doc } from '../src/model';
+import { Doc, type Arrow } from '../src/model';
+
+const ARROW: Omit<Arrow, 'id'> = { tail: { x: 0, y: 0 }, head: { x: 1, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
 
 /** A label alone, or on a CH3. */
 function typed(label: string, charge = 0, onMethyl = false) {
@@ -59,6 +64,23 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
       expect(of.length, label).toBeGreaterThan(0);
       expect(of.map((c) => [c.oxidation, c.d, c.total]), label).toEqual(usual.map((c) => [c.oxidation, c.d, c.total]));
     }
+  });
+  it('goes from an oxygen whose pair an arrow takes, as the usual one does', () => {
+    /** The product of a methoxide with this label for its oxygen that adds to formaldehyde: each atom's element, label and charge. */
+    const product = (label: string) => {
+      const { doc, id } = typed(label, 0, true), L = doc.style.bondLength;
+      doc.edit('x', () => doc.updateAtom(id, { z: 8 }));
+      const [c, o] = doc.edit('x', () => { const q = doc.addAtom(4 * L, 0, 6).id, r = doc.addAtom(5 * L, 0, 8).id; doc.addBond(q, r, 2); return [q, r]; });
+      for (const [from, to] of [[{ kind: 'atom', id }, { kind: 'atom', id: c }], [{ kind: 'bond', id: doc.bondBetween(c, o)!.id }, { kind: 'atom', id: o }]] as [PushEnd, PushEnd][]) {
+        const p = pushArrow(doc, plainMeasure(doc), from, to, { addPair: true, fishhook: false })!;
+        doc.edit('arrow', () => doc.addArrow({ ...ARROW, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p) }));
+      }
+      const pushes = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+      return JSON.stringify(productDrawing(doc, pushes), (k, v) => (['x', 'y', 'id'].includes(k) ? undefined : v instanceof Map ? [...v.values()] : v));
+    };
+    const usual = product('O−');
+    expect(usual).toContain('"label":"O"');
+    for (const label of ['O(-)', 'O^-', 'O–']) expect(product(label), label).toBe(usual);
   });
   it('gives the warnings its usual spelling gives', () => {
     for (const [label, same] of [['O(-)', 'O−'], ['N^+', 'N+'], ['NH3(+)', 'NH3+']]) {
