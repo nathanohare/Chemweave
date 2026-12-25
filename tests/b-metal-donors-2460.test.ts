@@ -140,6 +140,7 @@ describe('other ligands of a metal written in one label', () => {
     ['CpFe(CO)2ClO4', `[C-]#[O+].[C-]#[O+].[O-][Cl+3]([O-])([O-])O[Fe]${CP}`], ['PdFNO3', 'F[Pd]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', 'N.N.N.N.N.O=[N+]([O-])O[Co+2]'], ['AuClO4-', '[O-][Cl+3]([O-])([O-])O[Au-]'], ['FrNO3', '[Fr+].O=[N+]([O-])[O-]'],
     ['PtHCl2-', 'Cl[PtH-]Cl'], ['Pd(PPh3)HCl-', `Cl[PdH-].${PH3}`],
     ['CuBH4', '[Cu+].[BH4-]'], ['TiCl3BH4', 'Cl[Ti+](Cl)Cl.[BH4-]'], ['Cu(MeCN)4PF6', '[Cu+].CC#N.CC#N.CC#N.CC#N.F[P-](F)(F)(F)(F)F'], ['Zn(BF4)2', '[Zn+2].F[B-](F)(F)F.F[B-](F)(F)F'],
+    // (no source needed, as above: the siloxide and the alkoxide by their own formulas)
     ['AlEt2OSiiPr3', 'CC[Al](CC)O[Si](C(C)C)(C(C)C)C(C)C'], ['AlEt2OCF3', 'CC[Al](CC)OC(F)(F)F'], ['Cl2PdOH22+', 'Cl[Pd+2]Cl.O'],
   ])('%s', reads);
 
@@ -172,6 +173,7 @@ describe('other ligands of a metal written in one label', () => {
     // Green, J. Organomet. Chem. 1995, 500, 127: an ester, amide, isocyanide or phosphine gives two electrons, an alkoxide, siloxide or halide one; Ti has 4, Pd 10, Fe 8, Co 9
     for (const [label, oxidation, electrons] of [['TiCl4(EtOAc)2', 4, 12], ['PdCl2(MeCONMe2)2', 2, 16], ['TiOR4', 4, 8], ['PdOR2', 2, 12], ['PdCl(PPh3)2OSiMe3', 2, 16], ['AuPPh3OSiMe3', 1, 14], ['PdOR42-', 2, 16], ['CpCo(CNMe)2', 1, 18], ['CpFe(CO)2(MeNC)+', 2, 18], ['AlEt2OSiiPr3', 3, 0]] as const) {
       const { doc, id } = drawn(label), e = countElectrons(doc, id)[0];
+      // (aluminum with an ether-like oxygen: only its oxidation state is checked)
       if (label !== 'AlEt2OSiiPr3') expect(e?.electrons, label).toBe(electrons);
       expect(e?.oxidation, label).toBe(oxidation);
     }
