@@ -7,3 +7,7 @@ Fixed: Draw Next Intermediate: the big plus of a scheme is no longer taken for t
 Fixed: Curved arrows: an arrow no longer goes round a charge sign of a hidden figure.
 Fixed: Show/Hide Lone Pairs: with more than 5,000 atoms selected, charges go back in their labels too.
 Fixed: Join Structures: fusing a ring at a later atom of a label, such as the CH of CCH, keeps the ring's double bond where that atom has room for it.
+Fixed: Labels: the tooltip and Expand Label agree with the saved file for a line drawn from the S, Se or P of a label such as PhCH2SMe to a metal.
+Fixed: Labels: a selenide or telluride at the end of a chain, such as CH2SeMe, gives a metal its lone pair as a sulfide does, with no extra hydrogen in the file.
+Fixed: Labels: a bond from the start of a label such as O2NC6H4NH2 to boron or a metal goes from the amine, not from the nitro group.
+Fixed: Draw Next Intermediate: a star point of attachment with a margin of its own keeps charges and lone pairs as clear of it as on the page.

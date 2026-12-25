@@ -412,8 +412,9 @@ function clearFor(doc: Doc, m: Measure, id: number, at: Vec, r: number): boolean
   if (own < r) return false;
   for (const s of doc.shapes.values()) {
     if (s.kind !== 'symbol' || s.hidden || s.ole?.hidden) continue;
-    // (a pair is long and thin: its own box, as it is turned, for all of them)
-    if (Math.min(at.x + r - Math.min(s.x1, s.x2), Math.max(s.x1, s.x2) - at.x + r, at.y + r - Math.min(s.y1, s.y2), Math.max(s.y1, s.y2) - at.y + r) > tuck) return false;
+    // (a pair's box is as thin as a line: with room for its dots)
+    const pad = 0.08 * L;
+    if (pad + Math.min(at.x + r - Math.min(s.x1, s.x2), Math.max(s.x1, s.x2) - at.x + r, at.y + r - Math.min(s.y1, s.y2), Math.max(s.y1, s.y2) - at.y + r) > 0) return false;
   }
   for (const a of doc.atomsNear(at, reach)) {
     if (a.id !== id && dist(a, at) < own) return false;
