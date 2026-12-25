@@ -586,11 +586,14 @@ export class SheetAnalysis {
 
   /** Write results on `R` (`go`), asking first when its cells hold something (`kept`: what the window says after Cancel). `blocked` says what stops them, looked at again after the question. */
   private overwrite(s: Sheet, R: Range, what: string, kept: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
+    // (typing still open goes in first: what the question is about is judged with it)
+    this.view.commitEdit();
     const held = contentsIn(s, R);
     if (!held && !calculatedIn(s, R)) { go(); return null; }
     return ask('Overwrite?', [], { ok: 'Overwrite', note: `${what} ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
       .then((ok) => {
         if (!ok) return kept;
+        this.view.commitEdit();
         const now = blocked();
         if (now) return now;
         // (asked again when the cells were changed meanwhile: what was agreed to is what they held then)

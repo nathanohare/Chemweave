@@ -698,8 +698,11 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
-      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
-        .then((c) => { if (c === 'ok') go(); });
+      // (asked again when the cells were changed while the question was open)
+      const held = (): string => (outRange ? contentsIn(s, outRange) : '');
+      const question = (): void => { const before = held(); void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+        .then((c) => { if (c !== 'ok') return; if (held() === before) go(); else question(); }); };
+      question();
       return undefined;
     });
     open(w, null);
@@ -967,9 +970,9 @@ export class SheetData {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
-          const held = `${block} ${contentsIn(s, { r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 })}`;
+          const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+          const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => contentsIn(s, x))].join(' ');
           if (held !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
-            const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
             void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected || v.sheet !== s) return;
               const msg = run(held);

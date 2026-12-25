@@ -14,7 +14,7 @@ import { rememberFile, runQuery } from '../src/ui/sheet-query-ui';
 import type { Cell, Sheet } from '../src/sheet/workbook';
 
 const asked = vi.hoisted(() => ({ answer: {} as Record<string, string>, during: [] as (() => void)[], titles: [] as string[] }));
-vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async (title: string) => { asked.titles.push(title); asked.during.shift()?.(); return asked.answer; } }));
+vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<object>()), ask: async (title: string) => { asked.titles.push(title); asked.during.shift()?.(); return asked.answer; }, askChoice: async (title: string) => { asked.titles.push(title); asked.during.shift()?.(); return 'ok'; } }));
 
 vi.setConfig({ testTimeout: 60000 });
 beforeEach(() => {
@@ -230,6 +230,13 @@ describe('a question about cells to write over', () => {
       expect(asked.titles, how).toEqual(['Replace the cells?', 'Replace the cells?']);
     }
   });
+  it('Data Analysis asks about what is still being typed in the cells it writes on', async () => {
+    const s = setup(), done = vi.fn(), a = s.part('analysis');
+    asked.answer = { yes: '1' };
+    vi.spyOn(s.mode.view, 'commitEdit').mockImplementation((() => { s.wb.edit('typed', () => s.sheet.setInput(1, 1, 'typed')); return true; }) as never);
+    await a.overwrite(s.sheet, { r1: 0, c1: 1, r2: 3, c2: 1 }, 'Output range', 'Kept.', () => null, done);
+    expect(asked.titles).toEqual(['Overwrite?']);
+  });
   it('Advanced Filter asks again when the cells were changed while it was open', async () => {
     const { wb, sheet, part, mode } = setup();
     wb.edit('fill', () => { [['Base', 'Yield'], ['KOtBu', '80'], ['K2CO3', '60']].forEach((row, r) => row.forEach((v, c) => sheet.setInput(r, c, v))); sheet.setInput(1, 5, 'old'); });
@@ -245,6 +252,30 @@ describe('a question about cells to write over', () => {
     d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(asked.titles).toHaveLength(2));
     await vi.waitFor(() => expect(sheet.cell(2, 5)?.input).toBe('K2CO3'));
+    // (copied two rows lower, over part of that copy, which goes whole: what is typed in it meanwhile too)
+    asked.titles = [];
+    asked.during = [() => wb.edit('typed meanwhile', () => sheet.setInput(0, 5, 'mine'))];
+    mode.view.select({ r1: 0, c1: 0, r2: 2, c2: 1 }, { r: 0, c: 0 });
+    part('data').advancedFilter();
+    const d2 = last(), copy2 = d2.querySelector<HTMLInputElement>('input[value="copy"]')!;
+    copy2.checked = true;
+    copy2.dispatchEvent(new Event('change', { bubbles: true }));
+    [...d2.querySelectorAll('label.ask-row')].find((x) => x.querySelector('span')?.textContent === 'Copy to')!.querySelector('input')!.value = '$F$3';
+    d2.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(asked.titles).toHaveLength(2));
+  });
+  it('Text to Columns asks again when the cells were changed while it was open', async () => {
+    const { wb, sheet, part, mode } = setup();
+    wb.edit('fill', () => { sheet.setInput(0, 0, 'a,b'); sheet.setInput(0, 1, 'old'); });
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    asked.during = [() => wb.edit('typed meanwhile', () => sheet.setInput(0, 1, 'mine'))];
+    part('data').textToColumns();
+    const d = last(), comma = [...d.querySelectorAll('label')].find((x) => x.textContent?.trim() === 'Comma')!.querySelector('input')!;
+    comma.checked = true;
+    comma.dispatchEvent(new Event('change', { bubbles: true }));
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(sheet.cell(0, 1)?.input).toBe('b'));
+    expect(asked.titles).toEqual(['Text to Columns', 'Text to Columns']);
   });
 });
 
