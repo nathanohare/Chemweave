@@ -1237,8 +1237,8 @@ function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<ty
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
  */
 function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
-  // (AlCl2OMe2 with a −, two methoxides, or none, an ether: the ligands its charge gives it, as it is read when the label is back)
-  const q = /[OS][A-Za-z]{1,3}2/.test(label) ? ids.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) : 0, spelled = q ? countedInBrackets(label, ext, q) : label;
+  // (AlCl2OMe2 with a −, two methoxides, or none, an ether: the ligands its charge gives it, as it is read when the label is back; a charge typed in the label is in its text)
+  const q = /[OS][A-Za-z]{1,3}2/.test(label) && !labelCharge(label) ? ids.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) : 0, spelled = q ? countedInBrackets(label, ext, q) : label;
   if (spelled !== label && spelled !== countedInBrackets(label, ext)) {
     const read = labelGraph(spelled, ext);
     return !!read && sameAsLabel(spelled, read, mol, ids, ext, head, near);

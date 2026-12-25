@@ -222,8 +222,9 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
   // (nor a metal's label whose ligands are counted by its state, PdOMe2: the whole Pd(OMe)2, not a group with an ether on it)
   if (!bonds.length && a.label && !a.group && /[OS].*[2-9]/.test(a.label)) {
-    const whole = labelGraph(a.label.trim(), 0);
-    if (whole?.atoms.some((m) => !m.dummy && isMetal(m.z)) && whole.atoms.length !== labelGraph(a.label.trim(), 1)?.atoms.length) return [];
+    // (with the charge beside it, FeOH2 with a +)
+    const whole = atomLabelGraph(a, 0);
+    if (whole?.atoms.some((m) => !m.dummy && isMetal(m.z)) && whole.atoms.length !== atomLabelGraph(a, 1)?.atoms.length) return [];
   }
   return [1];
 }

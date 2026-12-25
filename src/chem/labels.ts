@@ -2442,7 +2442,8 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
   // (TiOTMS4 too, and SH)
   if (!(carbonNick(one) || (oxygen && nickOn(one, 14)) || (!oxygen && plainItem(one, 'H')) || (n > 1 && oxygen && plainItem(one, 'H'))) || n > 6) return null;
   if (n === 1) return { group: [it, one], count: 1, charge };
-  const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + (charge ? signedCharge(charge) : 0));
+  // (the charge typed on any of them is the complex's, AlOMe2Cl2−)
+  const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + items.reduce((t, x) => { const c = isBond(x) ? '' : ('tok' in x ? x.tok : x).charge; return t + (c ? signedCharge(c) : 0); }, 0));
   // (OH2 on a platinum metal, silver or gold is water, as PdOH2 is counted)
   const water = n === 2 && plainItem(one, 'H') && PRECIOUS.has(metal);
   // (and beside three or more CO, two and a Cp, or five other donors, Cr(CO)5·OEt2, CpMn(CO)2·SMe2 and Co(NH3)5·OH2: no metal has the places, or in a
@@ -4124,7 +4125,8 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
   // (what is after it may have one of its own, N2CHCOCHN2; a label has at most a few)
   if (!inside && items.length > 100 && items.filter(n2).length > 20) return items;
   const more = (its: Item[]): Item[] => (its.some(n2) && its.length < items.length ? diazoItems(its, 1, true) : its);
-  const oxygen = (it: Item | undefined) => el(it, 'O') || el(it, 'O', 2) || (!!it && 'group' in it && it.group.length === 1 && el(it.group[0], 'O')) || (!!it && isBond(it));
+  // (a double-bonded O, S or NH in brackets as well: N2HC(S)NH2 is a thiosemicarbazide's part)
+  const oxygen = (it: Item | undefined) => el(it, 'O') || el(it, 'O', 2) || (!!it && isBond(it)) || (!!it && 'group' in it && ((it.group.length === 1 && (el(it.group[0], 'O') || el(it.group[0], 'S') || el(it.group[0], 'Se'))) || (el(it.group[0], 'N') && (it.group.length === 1 || (it.group.length === 2 && isH(it.group[1]) && hydrogens(it.group[1]) === 1)))));
   // (beside a carbonyl's carbon it is an azo group: EtO2CN2CO2Et, and N2CONH2 on a bond, never a second double bond on that carbon)
   // (and so it is between any two groups, whose hydrogens the text would write on a hydrazine: PhN2Ph, CH3N2CH3, BocN2Boc)
   const n1 = (): Item => ({ tok: { kind: 'el', text: 'N', count: 1, charge: '' } });
