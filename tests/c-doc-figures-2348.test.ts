@@ -32,7 +32,7 @@ const words = (items: Item[]) => items.filter((x): x is Text => x.kind === 'text
 /** The label's letters and digits as read from the left. */
 const label = (items: Item[]) => words(items).filter((x) => /^[NH2]+$/.test(x.text)).sort((a, b) => a.x - b.x).map((x) => x.text).join('');
 
-describe('A structure flipped one way (Arrange > Rotate), on the page and in a PDF', () => {
+describe('A structure flipped one way (Arrange ▸ Rotate), on the page and in a PDF', () => {
   // IUPAC Recommendations 2008 for graphical representation of structures, GR-2.1.2: a label is written with the bonded atom at the bond, H2N- on the left
   for (const flip of [{ flipH: true }, { flipV: true }]) it(`has its label the right way round: ${Object.keys(flip)[0]}`, () => {
     const plain = page({}), got = page(flip);
