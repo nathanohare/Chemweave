@@ -302,8 +302,8 @@ import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
-import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
-import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, pageAngle, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
+import { pageAngle, clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
+import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
@@ -2627,7 +2627,7 @@ function phaseColours(v: Record<string, string>): { colours?: [string, string] }
 function orbitalSpec(v: Record<string, string>, atom: Atom | undefined): OrbitalSpec {
   const kind = (ORBITAL_KINDS.some((k) => k.value === v.kind) ? v.kind : 'p') as OrbitalKind;
   const a = readAngle(v.angle);
-  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a ? { fixed: true } : {}), ...phaseColours(v) };
+  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a !== orbitalAngle(kind, atom) ? { fixed: true } : {}), ...phaseColours(v) };
 }
 
 /** A picture of an orbital as the window will draw it: on its atom with the atom's bonds, as it will look there. */
@@ -2705,8 +2705,8 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       // (made a p orbital, it faces the viewer as a new one does)
       if (patch.kind === 'p' && now.spec.kind !== 'p') spec.face = true;
       for (const k of ['flip', 'fixed', 'behind', 'style', 'face'] as const) if (!spec[k]) delete spec[k];
-      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted; 0 on a flat drawing is the usual one)
-      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { if (spec.up || spec.angle) spec.fixed = true; else delete spec.fixed; }
+      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted, but for the usual one on a flat drawing)
+      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { const at = orbitalAtom(doc, parts); if (spec.up || spec.angle !== orbitalAngle('p', at === undefined ? undefined : doc.atoms.get(at))) spec.fixed = true; else delete spec.fixed; }
       // a phase color changed: only that one, each orbital keeping its other color
       if (colour[0] || colour[1]) { const c = spec.colours ?? PHASE_COLOURS; spec.colours = [colour[0] ?? c[0], colour[1] ?? c[1]]; }
       // Auto: each points its own way on its own atom

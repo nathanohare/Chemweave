@@ -9,10 +9,10 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pageAngle, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
-import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
+import { atomsKey, clearNodes, isPiPart, keepPlace, pageAngle, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;

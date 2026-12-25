@@ -19,7 +19,6 @@ import { newGroupNumber } from '../group-numbers';
 import { mix } from '../render/fills';
 import { arialWidth } from '../text-metrics';
 import { labelBonds, labelSpec, layoutLabel } from './labels';
-import { ringsThroughBond } from './rings-through-bond';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'solid' | 'colour' | 'outline';
@@ -538,9 +537,11 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
   // what was changed by hand on a lobe stays on it (new phases, colors or shading paint its fill anew); a lobe that wasn't there gets what all the others have
-  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, lobeByHand(s, given[s.orb!.part] ?? s)]));
+  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined ? {} : lobeByHand(s, given[s.orb!.part] ?? s)]));
   if (spec.look !== now.spec.look || spec.style !== now.spec.style || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
+  // (its outline only: the fill tells the phases apart. An orbital with no line width of its own is from before lobes had one, and was drawn in other colors.)
   const common = sharedLook([...hand.values()]);
+  for (const k of LOBE_PAINT) delete common[k];
   const keep = parts[0];
   const grp = keep.grp;
   for (const s of parts) doc.removeShape(s.id);
@@ -589,19 +590,6 @@ export function readAngle(text: string | undefined): number | 'auto' {
   if (!t || /^auto/i.test(t)) return 'auto';
   const v = Number(t);
   return Number.isFinite(v) ? degrees(v) : 'auto';
-}
-
-/**
- * Which way a p orbital starts on a flat drawing, in degrees clockwise from up: up the page, as textbooks draw it, but level
- * on an atom of a chain with a bond that runs up the page: along the bond it would be read as a σ orbital. (A ring's stand up, as its π orbitals do.)
- */
-export function pageAngle(doc: Doc, atom: number): number {
-  const a = doc.atoms.get(atom);
-  if (!a) return 0;
-  const bonds = (doc.adj.get(atom) ?? []).map((id) => { const b = doc.bonds.get(id)!, o = doc.atoms.get(b.a1 === atom ? b.a2 : b.a1)!; return { id, x: Math.abs(o.x - a.x), y: Math.abs(o.y - a.y) }; });
-  // (within 10 degrees)
-  const along = (p: number, q: number) => q > 0 && p < 0.18 * q;
-  return bonds.some((b) => along(b.x, b.y)) && !bonds.some((b) => along(b.y, b.x) || ringsThroughBond(doc, b.id).length) ? 90 : 0;
 }
 
 /** Degrees clockwise from up for a direction. */

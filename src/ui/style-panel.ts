@@ -202,8 +202,8 @@ export class StylePanel {
   pi: { restyle(shapeIds: number[], look: PiPatch, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
   /** The atom and the bond of a π system whose values are shown, by their places in it. */
   private piPick = { atom: 0, bond: 0 };
-  /** What to say of a value just typed that was out of its range, and the orbital it was for: until something else of it is changed. */
-  private piLimit = { text: '', id: -1 };
+  /** What to say of a value just typed that was out of its range, and where it was typed: said for as long as that box has the value it was changed to. */
+  private piLimit = { text: '', at: '' };
   /** Tie captions to the structure nearest each (Tie to Structure). */
   tie: ((captionIds: number[]) => void) | null = null;
   /** Electron Count's Insert as Table (set up by the app): the count's rows as a table beside the metal's structure. */
@@ -631,9 +631,10 @@ export class StylePanel {
     }
     if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
     this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe at 100% scale, in bond lengths');
-    if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
-    // (a surface too small or large to be worked out is drawn as lobes, with their scale)
-    if (!blended || !objects.some((o) => o.parts.some(isSheet))) {
+    // (a surface too small or large to be worked out is drawn as lobes, with their settings)
+    const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
+    if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
+    if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);
       if (look.near) {
@@ -726,17 +727,19 @@ export class StylePanel {
     const ownCount = (own.atoms?.size ?? 0) + (own.bonds?.size ?? 0) + (own.electrons !== undefined ? 1 : 0);
     this.group('Hückel Values', ownCount ? `${ownCount} Custom` : 'Automatic', () => {
       const num = (v: string): number | null | undefined => { if (v.trim() === '') return undefined; const n = Number(v.trim().replace(',', '.').replace('−', '-')); return Number.isFinite(n) ? n : null; };
-      const field = (label: string, value: number | undefined, auto: string, min: number, max: number, put: (v: number | undefined) => void, tip: string) => this.text(label, value === undefined ? '' : String(value), auto, (t) => {
+      const field = (label: string, value: number | undefined, auto: string, min: number, max: number, put: (v: number | undefined) => void, tip: string) => {
+        const here = (x: number | undefined) => [o.parts[0].orb!.id, this.piPick.atom, this.piPick.bond, label, x].join();
+        this.text(label, value === undefined ? '' : String(value), auto, (t) => {
         const v = num(t);
         if (v === null) { this.refresh(true); return; }
         const kept = v === undefined ? undefined : Math.max(min, Math.min(max, v)), minus = (x: number) => String(x).replace('-', '−');
         put(kept);
         if (kept === v) return;
-        this.piLimit = { text: `${label} can be from ${minus(min)} to ${minus(max)}, so ${minus(v!)} was changed to ${minus(kept!)}.`, id };
+        this.piLimit = { text: `${label} can be from ${minus(min)} to ${minus(max)}, so ${minus(v!)} was changed to ${minus(kept!)}.`, at: here(kept) };
         this.refresh(true);
       }, tip);
-      const id = o.parts[0].orb!.id ?? -1;
-      if (this.piLimit.text && this.piLimit.id === id) this.warning(this.piLimit.text);
+        if (this.piLimit.text && this.piLimit.at === here(value)) this.warning(this.piLimit.text);
+      };
       const set = own.set ?? 'vancatledge', source = PARAMETER_SETS.find((x) => x.value === set)!;
       this.select<ParameterSet>('Parameters', PARAMETER_SETS.map((x): Opt<ParameterSet> => [x.value, x.label]), set, (v) => on({ ...own, set: v }));
       this.tipOnLast([`${source.source}.`, borrowedWords(s) ?? '', ...sys.notes].filter(Boolean).join(' '));

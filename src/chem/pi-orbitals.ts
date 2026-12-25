@@ -20,7 +20,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { angleOfDir, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { piSurface, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
@@ -203,6 +203,17 @@ function upright(doc: Doc, atoms: readonly number[]): V3 {
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
   // (squared, an s-cis diene is 0.3 as wide as it is long)
   return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
+}
+
+/**
+ * Which way a p orbital starts on a flat drawing, in degrees clockwise from up: the way all of its π system's do, so that they
+ * are drawn parallel. Up the page, as textbooks draw them, unless the system runs up the page: along its bonds they would be read as σ orbitals.
+ */
+export function pageAngle(doc: Doc, atom: number): number {
+  const got = doc.atoms.has(atom) ? piSystems(doc, [atom]) : 'none';
+  if (typeof got === 'string') return 0;
+  const u = upright(doc, got[0].atoms.map((a) => a.id));
+  return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
 
 /** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */

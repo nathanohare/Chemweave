@@ -6,13 +6,15 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as orbitals from '../src/chem/orbitals';
+import * as pi from '../src/chem/pi-orbitals';
 import { redrawPi, shows } from '../src/chem/pi-orbitals';
+import { ORBITAL_LOBE } from '../src/design/geo';
 import { applyStyle } from '../src/drawing-styles';
 import { addFigure } from '../src/cli/figures';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Doc, Shape } from '../src/model';
 import type { Selection } from '../src/editor/editor';
-import { addPi, build, editorOn, pick, piParts, polyene, shapesOf } from './orbital-kit';
+import { addPi, build, editorOn, pick, piParts, polyene, shapesOf, turn } from './orbital-kit';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -44,7 +46,31 @@ describe('an orbital drawn anew with another setting', () => {
   });
 });
 
+describe('an orbital that keeps no look of its own', () => {
+  it('from before lobes had a line width is painted anew', () => {
+    const { doc, atoms } = polyene(4), ids = p(doc, atoms[1], { look: 'colour' });
+    doc.edit('Old', () => { for (const id of ids) doc.updateShape(id, { lineWidth: undefined, transparency: 0.35, color: '#3b6fb6' }); });
+    const now = again(doc, ids, { look: 'outline' });
+    expect(now.some((s) => s.transparency || s.color === '#3b6fb6')).toBe(false);
+  });
+  it('made another kind has its two phases', () => {
+    const { doc, atoms } = polyene(4), ids = p(doc, atoms[1], { kind: 's' });
+    doc.edit('Fill', () => doc.updateShape(ids[0], { fillColor: '#00ff00', color: '#0000ff' }));
+    const now = again(doc, ids, { kind: 'p' });
+    expect(now.map((s) => s.fillColor)).not.toContain('#00ff00');
+    expect(now.map((s) => s.color)).toEqual(['#0000ff', '#0000ff']);
+  });
+});
+
 describe('a new drawing style', () => {
+  it('gives the lobes of an MO diagram’s pictures its line width too', async () => {
+    const { doc } = build([], []);
+    await addFigure(doc, 'mo', { atoms: ['N', 'N'], pictures: true });
+    const lines = () => new Set([...doc.shapes.values()].filter((s) => s.geo === ORBITAL_LOBE).map((s) => s.lineWidth));
+    expect([...lines()]).toEqual([orbitals.lobeLine(doc)]);
+    doc.edit('Style', () => applyStyle(doc, { ...doc.style, lineWidth: 2 * doc.style.lineWidth }, 'restyle'));
+    expect([...lines()]).toEqual([orbitals.lobeLine(doc)]);
+  });
   it('gives the lobes its line width, but for one set by hand', () => {
     const { doc, atoms } = polyene(4), one = p(doc, atoms[0]);
     addPi(doc, atoms, { side: true });
@@ -62,21 +88,31 @@ describe('a new drawing style', () => {
 });
 
 describe('the way a p orbital starts on a flat drawing', () => {
-  // (degrees clockwise from up; along a bond it would be read as a σ orbital)
-  const at = (points: [number, number][], bonds: [number, number, 1 | 2][], atom = 0) => {
+  // (degrees clockwise from up; along a bond it would be read as a σ orbital, and those of one π system are parallel)
+  const angles = (points: [number, number][], bonds: [number, number, 1 | 2][]) => {
     const { doc, atoms } = build(points.map(() => ({})), bonds);
     doc.edit('Place', () => points.forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })));
-    return orbitals.pageAngle(doc, atoms[atom]);
+    return { doc, atoms, all: atoms.map((a) => ((pi.pageAngle(doc, a) % 180) + 180) % 180) };
   };
-  it('is level on a bond that runs up the page, and up it elsewhere', () => {
-    expect(at([[0, 0], [0, 14]], [[0, 1, 2]])).toBe(90);
-    expect(at([[0, 0], [14, 0]], [[0, 1, 2]])).toBe(0);
-    expect(at([[0, 0], [12, 7]], [[0, 1, 2]])).toBe(0);
-    // (a bond across the page too: neither way is clear)
-    expect(at([[0, 0], [0, 14], [14, 0]], [[0, 1, 1], [0, 2, 1]])).toBe(0);
+  it('is level on a double bond that runs up the page, and up it elsewhere', () => {
+    expect(angles([[0, 0], [0, 14]], [[0, 1, 2]]).all).toEqual([90, 90]);
+    expect(angles([[0, 0], [14, 0]], [[0, 1, 2]]).all).toEqual([0, 0]);
+    expect(angles([[0, 0], [12, 7]], [[0, 1, 2]]).all).toEqual([0, 0]);
+    expect(angles([[0, 0], [0, 14]], [[0, 1, 1]]).all).toEqual([0, 0]);
   });
-  it('is up the page in a ring, as its π orbitals are', () => {
-    expect(at([[0, 0], [0, 14], [12, 7]], [[0, 1, 1], [1, 2, 1], [2, 0, 1]])).toBe(0);
+  it('is the same for every atom of one π system', () => {
+    // an s-cis and an s-trans diene whose middle bond is upright, and a ring with an upright bond to a vinyl group
+    const cis = angles([[12, 0], [0, 7], [0, 21], [12, 28]], [[0, 1, 2], [1, 2, 1], [2, 3, 2]]).all, trans = angles([[-12, 0], [0, 7], [0, 21], [12, 28]], [[0, 1, 2], [1, 2, 1], [2, 3, 2]]).all;
+    for (const all of [cis, trans]) expect(new Set(all).size).toBe(1);
+    const ring = Array.from({ length: 6 }, (_, i): [number, number] => [14 * Math.sin(i * Math.PI / 3), -14 * Math.cos(i * Math.PI / 3)]);
+    expect(new Set(angles([...ring, [0, -28], [12, -35]], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1], [6, 7, 2]]).all)).toEqual(new Set([0]));
+  });
+  it('is that again once a tilted molecule is flat', () => {
+    const { doc, atoms } = angles([[0, 0], [0, 14]], [[0, 1, 2]]);
+    const ids = p(doc, atoms[0], { angle: 90 });
+    turn(doc, [0, 1, 0], 50);
+    doc.edit('Flat', () => { for (const id of atoms) doc.updateAtom(id, { depth: undefined }); });
+    expect(orbitals.readOrbital(shapesOf(doc, ids))!.spec.angle % 180).toBeCloseTo(90, 3);
   });
 });
 

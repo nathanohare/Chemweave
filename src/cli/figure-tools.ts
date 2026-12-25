@@ -147,7 +147,7 @@ O2 O 0.384 0.5 0.5
 export const SAMPLE_FIGURES: Record<FigureType, Args> = {
   tlc: { lanes: [{ label: 'SM', spots: [0.55] }, { label: 'co', spots: [0.55, 0.3] }, { label: 'rxn', spots: [{ rf: 0.55, strength: 'faint' }, 0.3] }], solvent: '20% EtOAc/hexanes', stain: 'uv' },
   gel: { lanes: [{ label: 'M', ladder: '1kb' }, { label: '1', bands: [3] }, { label: '2', bands: [3, { size: 1.2, strength: 'faint' }] }], dye: 'etbr' },
-  mo: { atoms: ['N', 'N'] },
+  mo: { atoms: ['N', 'N'], pictures: true },
   energy: { levels: [{ label: 'SM', energy: 0 }, { label: 'TS‡', energy: 22 }, { label: 'P', energy: -8 }] },
   torsion: { smiles: 'CCCC', step: 15 },
   newman: { smiles: 'CCCC', dihedral: 180 },
