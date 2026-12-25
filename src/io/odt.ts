@@ -48,6 +48,9 @@ import { GUIDES_NOTE } from './phonetic';
 import { linePoints, lineTimes } from '../text/line-spacing';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
+/** In meta.xml: the links are written as OpenDocument has them (odfHref); a file saved here without it has them raw. */
+const LINKS_MARK = '<meta:user-defined meta:name="Links">ODF</meta:user-defined>';
+
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
   style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
@@ -114,12 +117,26 @@ export function odfHref(link: string): string {
   const to = officeTarget(link);
   return linkKind(link) !== 'file' || /^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(to) ? to : `../${to}`;
 }
-/** The link of such an address (the other way from odfHref); a path with no ../ in front, as earlier versions wrote it, is read as it is. */
-function linkOfHref(href: string | null): string | undefined {
+/** An address that would run a script or a macro when it is followed (its letters, whatever is typed between them). */
+const RUNS = /^(?:(?:java|vb|live)script|data|macro|vnd\.sun\.star\.script):/i;
+/** The link of such an address (the other way from odfHref); `raw`: from a file an earlier version saved, which has links as they are. */
+function linkOfHref(href: string | null, raw: boolean): string | undefined {
   if (href === null) return undefined;
-  const link = href.startsWith('#') ? href : linkFromTarget(href.replace(/^\s*\.\.\//, ''));
-  // (javascript: and other schemes no link here may have are left out, as in pasted text)
-  return allowedLink(link, true) ? link : undefined;
+  const link = raw || href.startsWith('#') ? href : linkFromTarget(href.replace(/^\s*\.\.\//, ''));
+  // (other kinds of link no browser opens, such as onenote: and zotero:, are kept as they are)
+  return !allowedLink(link, true) && RUNS.test(link.replace(/[^a-z:.]/gi, '')) ? undefined : link;
+}
+
+/** The joined cell at each place one covers, by row times the number of columns plus column; undefined where a table has none. */
+type Owners = Map<number, { r: number; c: number; r1: number; c1: number }> | undefined;
+function ownersOf(tb: TableData): Owners {
+  const out: NonNullable<Owners> = new Map(), rows = tb.rows.length, cols = tb.cols.length;
+  tb.rows.forEach((row, r) => row.forEach((cell, c) => {
+    const r1 = Math.min(rows, r + Math.max(1, Math.floor(cell.rowSpan ?? 1))), c1 = Math.min(cols, c + Math.max(1, Math.floor(cell.span ?? 1)));
+    if ((r1 === r + 1 && c1 === c + 1) || isCovered(tb, r, c)) return;
+    for (let y = r; y < r1; y++) for (let x = c; x < c1; x++) out.set(y * cols + x, { r, c, r1, c1 });
+  }));
+  return out.size ? out : undefined;
 }
 
 /** How many spaces a text:s is (text:c, ODF 1.3 Part 3, 19.763: 1 when not given; 0 is none). */
@@ -464,6 +481,8 @@ class OdtReader {
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
 
+  /** Saved here by a version that wrote links as they are (odfHref). */
+  private rawLinks = false;
   /** Saved here (its meta.xml names this program as its generator): its tables as wide as they were made. */
   private own: boolean;
   /** Saved by LibreOffice (or OpenOffice). */
@@ -473,6 +492,7 @@ class OdtReader {
   constructor(private files: Record<string, Uint8Array>, private asLines: ReadonlySet<number> = new Set()) {
     const meta = files['meta.xml'] ? strFromU8(files['meta.xml']) : '';
     this.own = /<meta:generator>Chemweave<\/meta:generator>/.test(meta);
+    this.rawLinks = this.own && !meta.includes(LINKS_MARK);
     this.libre = /<meta:generator>[^<]{0,40}Office/.test(meta) && !/<meta:generator>[^<]{0,20}Microsoft/.test(meta);
   }
 
@@ -751,6 +771,8 @@ class OdtReader {
           if (LEVEL.test(lv.localName) && at >= 1 && at <= 10) { byLevel.set(at, isNumber(lv) ? 'number' : 'bullet'); written.set(at, odLevel(lv, at)); }
         }
         this.levelKinds.set(name, byLevel);
+        // (a heading's number leaves out the levels above it that have none)
+        if (outline) for (const lv of written.values()) if (lv.number) lv.number = { ...lv.number, text: lv.number.text.replace(/%(\d+)\.?/g, (m, k: string) => (written.get(Number(k))?.number ? m : '')) };
         this.levels.set(name, written);
         this.schemes.set(name, schemeOfStyle(written));
       }
@@ -899,7 +921,7 @@ class OdtReader {
       Object.assign(out.para, s.para);
       if (s.master !== undefined) out.master = s.master;
       out.heading = styleIdOf(s.display) ?? styleIdOf(s.name) ?? out.heading;
-      if (s.listStyle) out.list = s.listStyle;
+      if (s.listStyle !== undefined) out.list = s.listStyle;
     }
     out.text = family === 'paragraph' ? { ...this.defaults.text, ...out.own } : out.own;
     return out;
@@ -975,7 +997,7 @@ class OdtReader {
             }
             plainTo = got.to;
           }
-          this.paragraph(el, !into && !ctx.list && el.localName === 'h' ? { list: this.outlineOf(el) } : ctx, into);
+          this.paragraph(el, !into?.holder && !ctx.list && el.localName === 'h' ? { list: this.outlineOf(el) } : ctx, into);
           break;
         }
         case 'list': {
@@ -1112,8 +1134,13 @@ class OdtReader {
   /** The numbering of a heading outside lists by the headings' own numbering (text:outline-style): null where its level has none, or it is not numbered (text:is-list-header, 19.832). */
   private outlineOf(el: Element): ListCtx | null {
     const level = Math.round(Number(attr(el, 'text', 'outline-level') ?? '1')) - 1;
-    if (!(level >= 0 && level <= 8) || !this.levels.get(OUTLINE)?.get(level + 1)?.number || attr(el, 'text', 'is-list-header') === 'true') return null;
-    const { n } = this.outline, given = attr(el, 'text', 'start-value'), sv = Math.round(Number(given)), first = this.listStarts.get(OUTLINE)?.get(level + 1) ?? 1;
+    if (!(level >= 0 && level <= 8) || attr(el, 'text', 'is-list-header') === 'true') return null;
+    // (nor where its style takes it out of every list, style:list-style-name="", 19.509)
+    if (this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list === '') return null;
+    const { n } = this.outline;
+    // (one with no number still starts the levels below it again)
+    if (!this.levels.get(OUTLINE)?.get(level + 1)?.number) { n.length = Math.min(n.length, level); return null; }
+    const given = attr(el, 'text', 'start-value'), sv = Math.round(Number(given)), first = this.listStarts.get(OUTLINE)?.get(level + 1) ?? 1;
     n.length = Math.min(n.length, level + 1);
     const want = attr(el, 'text', 'restart-numbering') === 'true' ? (given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : first) : n[level] === undefined ? first : n[level]! + 1;
     n[level] = want;
@@ -1390,7 +1417,7 @@ class OdtReader {
       let text = '', textLink: string | undefined;
       const flush = () => { if (text) out.push({ ...look, ...(textLink ? { link: textLink } : {}), text }); text = ''; };
       // (a link in them goes on the words inside it, as at shallower levels)
-      for (const [part, at] of bodyText(el, link)) {
+      for (const [part, at] of bodyText(el, link, this.rawLinks)) {
         if (part === '\t') { flush(); out.push({ ...look, ...(at ? { link: at } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else { if (text && at !== textLink) flush(); textLink = at; text += part; }
       }
       flush();
@@ -1416,7 +1443,7 @@ class OdtReader {
       if (c.namespaceURI === NS.draw && c.localName !== 'frame') { this.drawShapes(c, look, out, link, cell); continue; }
       switch (c.localName) {
         case 'span': this.inline(c, overText(look, this.resolved(attr(c, 'text', 'style-name'), 'text').text), out, link, cell); break;
-        case 'a': this.inline(c, look, out, linkOfHref(attr(c, 'xlink', 'href')), cell); break;
+        case 'a': this.inline(c, look, out, linkOfHref(attr(c, 'xlink', 'href'), this.rawLinks), cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, spaceCount(attr(c, 'text', 'c')))) }); break;
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
@@ -1506,7 +1533,7 @@ class OdtReader {
       if (c.namespaceURI !== NS.draw) continue;
       if (c.localName === 'frame') { this.frame(c, look, out, cell, at, onPage); continue; }
       if (c.localName === 'g' || c.localName === 'a') {
-        const to = c.localName === 'a' ? linkOfHref(attr(c, 'xlink', 'href')) ?? at : at;
+        const to = c.localName === 'a' ? linkOfHref(attr(c, 'xlink', 'href'), this.rawLinks) ?? at : at;
         for (let k = c.lastElementChild; k; k = k.previousElementSibling) todo.push([k, to]);
         continue;
       }
@@ -1971,7 +1998,7 @@ const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other obje
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
 /** An element's own text, found without going down level by level, leaving out what a note, annotation, frame or tracked deletion in it holds. */
-function bodyText(el: Element, inherited?: string): [string, string | undefined][] {
+function bodyText(el: Element, inherited?: string, rawLinks = false): [string, string | undefined][] {
   const out: [string, string | undefined][] = [];
   const todo: [Node, string | undefined][] = [[el, inherited]];
   for (let it = todo.pop(); it; it = todo.pop()) {
@@ -1989,7 +2016,7 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
       if (name === 's') { out.push([' '.repeat(Math.min(1000, spaceCount(attr(e, 'text', 'c')))), link]); continue; }
       if (name === 'line-break') { out.push(['\n', link]); continue; }
     }
-    const here = name === 'a' && e.namespaceURI === NS.text ? linkOfHref(attr(e, 'xlink', 'href')) : link;
+    const here = name === 'a' && e.namespaceURI === NS.text ? linkOfHref(attr(e, 'xlink', 'href'), rawLinks) : link;
     for (let c = n.lastChild; c; c = c.previousSibling) todo.push([c, here]);
   }
   return out;
@@ -2131,6 +2158,9 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp' };
 
 /** Said when a later section's own headers and footers are left out of an OpenDocument file (the first section's go on its master page). */
+/** What of a page's setup is in the file, to compare two. */
+const samePage = (p: DocText['page']): string => { const { n, gap } = columnsOf(p, p.w - p.left - p.right); return [p.w, p.h, p.left, p.right, p.top, p.bottom, n, n > 1 ? gap : 0].join(' '); };
+export const ODT_PAGE_NOTE = "A section's own paper size, margins and columns were left out (the whole document uses the first section's): save as .docx to keep them.";
 export const ODT_HF_NOTE = "A section's own headers and footers were left out (the whole document uses the first section's): save as .docx to keep them.";
 
 /**
@@ -2774,6 +2804,7 @@ class OdtWriter {
     const head = Math.min(tb.head ?? 0, tb.rows.length), res = resolveTable(tb, this.t.tableStyles);
     /** The text with what the table's style gives it (its own wins), as the .rtf writer has it. */
     const styled = (runs: TextRun[], look: CellText | undefined): TextRun[] => (look ? runs.map((x) => ({ ...x, bold: x.bold ?? look.bold, italic: x.italic ?? look.italic, color: x.color ?? look.color })) : runs);
+    const owner = ownersOf(tb);
     for (let r = 0; r < tb.rows.length; r++) {
       if (r === 0 && head) out += '<table:table-header-rows>';
       out += '<table:table-row>';
@@ -2788,7 +2819,7 @@ class OdtWriter {
         const inner = await this.paragraphs(paras, cellParas, 'Table_20_Contents');
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
-        out += `<table:table-cell table:style-name="${this.cellStyle(tb, res, r, k)}" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
+        out += `<table:table-cell table:style-name="${this.cellStyle(tb, res, r, k, owner)}" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
@@ -2962,7 +2993,7 @@ class OdtWriter {
 
   /** The looks of table cells so far (their lines, shading, margins and the way their text runs), each a style of its own. */
   private cellStyles = new Map<string, string>();
-  private cellStyle(tb: TableData, res: ResolvedTable, r: number, c: number): string {
+  private cellStyle(tb: TableData, res: ResolvedTable, r: number, c: number, owner: Owners): string {
     const cell = tb.rows[r]?.[c], dir = cell?.textDir, flow = dir && Object.hasOwn(CELL_FLOWS, dir) ? CELL_FLOWS[dir] : '';
     const down = Math.min(tb.rows.length, r + Math.max(1, Math.floor(cell?.rowSpan ?? 1))), across = Math.min(tb.cols.length, c + Math.max(1, Math.floor(cell?.span ?? 1)));
     // (each edge once, as LibreOffice writes them: a cell's top and left, and the table's last lines by its last cells)
@@ -2972,9 +3003,16 @@ class OdtWriter {
       // (a double line is two lines and the space between them, each as thick as the line here: style:border-line-width)
       return ` fo:border-${side}="${pt(b.style === 'double' ? 3 * w : w)} ${b.style === 'single' ? 'solid' : b.style} ${/^#[0-9a-f]{6}$/i.test(b.color) ? b.color.toLowerCase() : '#000000'}"${b.style === 'double' ? ` style:border-line-width-${side}="${pt(w)} ${pt(w)} ${pt(w)}"` : ''}`;
     };
+    // (beside a joined cell, an edge that is not the same all along it is its neighbors', each with its part)
+    const as = (b: BorderLine | null | undefined) => (b && b.style !== 'none' ? `${b.style} ${b.w} ${b.color}` : '');
+    const evenTop = (y: number, x0: number, x1: number) => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; };
+    const evenLeft = (x: number, y0: number, y1: number) => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; };
+    const under = down < tb.rows.length ? owner?.get(down * tb.cols.length + c) : undefined, beside = across < tb.cols.length ? owner?.get(r * tb.cols.length + across) : undefined;
+    const top = r === 0 || evenTop(r, c, across) ? res.h[r]?.[c] : null, left = c === 0 || evenLeft(c, r, down) ? res.v[r]?.[c] : null;
+    const bottom = down === tb.rows.length || (under && !evenTop(down, under.c, under.c1)) ? res.h[down]?.[c] : null, right = across === tb.cols.length || (beside && !evenLeft(across, beside.r, beside.r1)) ? res.v[r]?.[across] : null;
     const pad = cellMargins(tb, r, c), fill = res.fill[r]?.[c];
     const props = SIDES.map((s) => ` fo:padding-${s}="${pt(Math.max(0, boxLen(pad[s], 0, 0)))}"`).join('') +
-      edge('top', res.h[r]?.[c]) + edge('bottom', down === tb.rows.length ? res.h[down]?.[c] : null) + edge('left', res.v[r]?.[c]) + edge('right', across === tb.cols.length ? res.v[r]?.[across] : null) +
+      edge('top', top) + edge('bottom', bottom) + edge('left', left) + edge('right', right) +
       (fill && /^#[0-9a-f]{6}$/i.test(fill) ? ` fo:background-color="${fill.toLowerCase()}"` : '') + (cell?.valign ? ` style:vertical-align="${cell.valign === 'center' ? 'middle' : 'bottom'}"` : '') +
       (flow ? ` ${flow === 'bt-lr' ? 'loext' : 'style'}:writing-mode="${flow}"` : '');
     let name = this.cellStyles.get(props);
@@ -3069,13 +3107,14 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   const master = await w.masterParts();
   // (nor one linked to the first that shows its first page another way)
   if (sectionsOf(t).some((s) => s.index > 0 && (!s.linked || !sameHf(s.hf, t.hf)) && hasHeaderFooter(s.hf))) deps.warn?.(ODT_HF_NOTE);
+  if (sectionsOf(t).some((s) => s.index > 0 && samePage(s.page) !== samePage(t.page))) deps.warn?.(ODT_PAGE_NOTE);
   const styles = w.stylesXml(master);
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;
   const manifest = `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="${NS.manifest}" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${MIME}"/>` +
     ['content.xml', 'styles.xml', 'meta.xml'].map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="text/xml"/>`).join('') +
     Object.keys(pics).map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="${PICTURE_MEDIA[p.split('.').pop() ?? ''] ?? 'image/jpeg'}"/>`).join('') + '</manifest:manifest>';
-  const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="${NS.office}" xmlns:meta="${NS.meta}" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3"><office:meta><meta:generator>Chemweave</meta:generator>${t.props?.title ? `<dc:title>${esc(t.props.title)}</dc:title>` : ''}</office:meta></office:document-meta>`;
+  const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="${NS.office}" xmlns:meta="${NS.meta}" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3"><office:meta><meta:generator>Chemweave</meta:generator>${t.props?.title ? `<dc:title>${esc(t.props.title)}</dc:title>` : ''}${LINKS_MARK}</office:meta></office:document-meta>`;
   // the mimetype first and uncompressed, as the standard asks
   return zipFiles([
     ['mimetype', strToU8(MIME), false],

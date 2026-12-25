@@ -65,6 +65,18 @@ describe('ODT table lines', () => {
     expect(drawn(await again(t))).toEqual(drawn(t));
   });
 
+  it('keeps a line along part of a joined cell, above it or beside it', async () => {
+    const red = { style: 'single' as const, w: 1, color: '#c00000' };
+    for (const k of [0, 1]) {
+      const above = table({ lines: 'none' }), beside = table({ lines: 'none' });
+      above.rows[1][0] = cell('wide', { span: 2 });
+      above.rows[0][k].borders = { bottom: red };
+      beside.rows[0][1] = cell('tall', { rowSpan: 2 });
+      beside.rows[k][0].borders = { right: red };
+      for (const t of [above, beside]) expect(drawn(await again(t))).toEqual(drawn(t));
+    }
+  });
+
   it('writes an edge two cells share once', async () => {
     const xml = await content(docOf(table()));
     const styles = [...xml.matchAll(/<style:style style:name="Cell\d+"[^>]*><style:table-cell-properties([^>]*)\/>/g)].map((m) => m[1]);
@@ -128,6 +140,13 @@ describe('ODT text columns', () => {
     expect(readOdt(await writeOdt(t)).doc.page).toMatchObject({ cols: 2, colGap: 24 });
   });
 
+  it('says so when a later section has other columns', async () => {
+    const d = newDocument(), said: string[] = [];
+    const t: DocText = { ...d, runs: [{ ...N, text: 'a\nb' }], paras: [{}, { section: { kind: 'nextPage', page: { ...d.page, cols: 2 } } }] };
+    await writeOdt(t, { warn: (n) => said.push(n) });
+    expect(said.some((n) => n.includes('columns'))).toBe(true);
+  });
+
   it('reads the space from the columns’ own sides', () => {
     const layout = '<style:page-layout style:name="pl"><style:page-layout-properties fo:page-width="612pt" fo:page-height="792pt"><style:columns fo:column-count="2" fo:column-gap="0pt"><style:column style:rel-width="1*" fo:start-indent="0pt" fo:end-indent="9pt"/><style:column style:rel-width="1*" fo:start-indent="9pt" fo:end-indent="0pt"/></style:columns></style:page-layout-properties></style:page-layout>';
     expect(readOdt(odt('<text:p>x</text:p>', { layout })).doc.page).toMatchObject({ cols: 2, colGap: 18 });
@@ -149,6 +168,17 @@ describe('ODT links to files', () => {
   it('writes a file beside the document as from outside the package, and reads it back', async () => {
     expect(await content(linked('data/my report #2.pdf'))).toContain('xlink:href="../data/my%20report%20%232.pdf"');
     for (const link of ['data/my report #2.pdf', '../up.pdf', 'https://example.org/a?b=1#c', 'mailto:jdoe@example.org']) expect(textRun(readOdt(await writeOdt(linked(link))).doc, 'here').link).toBe(link);
+  });
+
+  it('keeps links of kinds other programs open', async () => {
+    for (const link of ['zotero://select/items/1', 'onenote:https://example.org/a', 'tel:+15550100']) expect(textRun(readOdt(await writeOdt(linked(link))).doc, 'here').link).toBe(link);
+  });
+
+  it('reads a link in a file an earlier version saved as it was written', async () => {
+    const f = unzipSync(await writeOdt(linked('x')));
+    f['meta.xml'] = strToU8(strFromU8(f['meta.xml']).replace(/<meta:user-defined.*?<\/meta:user-defined>/, ''));
+    f['content.xml'] = strToU8(strFromU8(f['content.xml']).replace('"../x"', '"../up.pdf"'));
+    expect(textRun(readOdt(zipFiles(Object.entries(f).map(([n, b]) => [n, b, true]))).doc, 'here').link).toBe('../up.pdf');
   });
 
   it('leaves out a link that would run a script', () => {
@@ -186,6 +216,18 @@ describe('ODT numbered headings', () => {
     expect(shown(doc)).toEqual(want);
     expect(doc.paras[0].style).toBe('Heading1');
     expect(shown(readOdt(await writeOdt(doc)).doc)).toEqual(want);
+  });
+
+  it('count from one again under a heading whose level has no number, and leave that level out', () => {
+    const some = '<text:outline-style style:name="Outline"><text:outline-level-style text:level="1" style:num-format="" style:num-suffix="."/><text:outline-level-style text:level="2" style:num-format="1" style:num-suffix="." text:display-levels="2"/></text:outline-style>';
+    expect(shown(readOdt(odt(h(1, 'A') + h(2, 's') + h(2, 't') + h(1, 'B') + h(2, 'u'), { styles: some })).doc)).toEqual(['A', '1. s', '2. t', 'B', '1. u']);
+  });
+
+  it('leave out a heading whose style is in no list, and count one in a table cell', () => {
+    const none = '<style:style style:name="Free" style:family="paragraph" style:list-style-name=""/>';
+    const { doc } = readOdt(odt(h(1, 'A') + h(1, 'B', 'text:style-name="Free"') + `<table:table><table:table-column/><table:table-row><table:table-cell>${h(1, 'C')}</table:table-cell></table:table-row></table:table>` + h(1, 'D'), { styles: levels('1') + none }));
+    expect(shown(doc)).toEqual(['1. A', 'B', '￼', '3. D']);
+    expect(tableOf(doc).rows[0][0].paras?.[0].startAt).toBe(2);
   });
 
   it('have none where the file’s headings are not numbered', () => {
