@@ -194,6 +194,13 @@ export const BUILTIN_FORMATS: Record<number, string> = {
   45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@',
 };
 
+/** Excel's built-in currency and accounting formats, in U.S. English: only read, where a file uses their number and doesn't say the format, for their currency is that of whoever made it. */
+export const MONEY_FORMATS: Record<number, string> = {
+  5: '"$"#,##0_);("$"#,##0)', 6: '"$"#,##0_);[Red]("$"#,##0)', 7: '"$"#,##0.00_);("$"#,##0.00)', 8: '"$"#,##0.00_);[Red]("$"#,##0.00)',
+  41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
+  43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)',
+};
+
 // FIELDVALUE too: Excel has it, but for its own data types, and would find no compound here
 // (and the chemistry functions that need no structure: SIGMA)
 const CHEM_FUNCTION = new RegExp(`\\b(${[...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), ...Object.keys(CHEM_FUNCTIONS), 'HAMMETT', 'FIELDVALUE'].join('|')})\\s*\\(`, 'i');
@@ -2222,7 +2229,7 @@ const fontXml = (f: Element): string => partsXml(f, FONT_PARTS);
 function readStyles(doc: Document | null, theme: string[], faces: { minor: string; major: string } = { minor: 'Calibri', major: 'Calibri Light' }, kept: ExcelStyles = {}): (CellStyle | undefined)[] {
   if (!doc) return [];
   const root = doc.documentElement;
-  const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
+  const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
   for (const f of kids(kid(root, 'numFmts'), 'numFmt')) {
     const id = Number(f.getAttribute('numFmtId')), code = f.getAttribute('formatCode') ?? 'General';
     // a code of the file's own that is also a built-in one's stays the file's own when saved
@@ -3611,17 +3618,25 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           return { ...t, id: mine.id };
         }));
       }
+      // (a table's name with its sheet before it, in our copy: not one the file gives that sheet for its own, which the name with the sheet then means)
+      const tableSaved = ({ sheet, name }: { sheet: string; name: string }): boolean => {
+        const low = name.toLowerCase(), on = sheet.toLowerCase(), has = (x: { tables?: { name: string }[] } | undefined) => !!x?.tables?.some((t) => t.name.toLowerCase() === low);
+        if (definedNames.some((d) => d.getAttribute('name')?.toLowerCase() === low && allSheetEls[Number(d.getAttribute('localSheetId') ?? NaN)]?.getAttribute('name')?.toLowerCase() === on)) return false;
+        // (a sheet given another name in Excel is not in our copy under it)
+        const at = model?.sheets.find((x) => x.name.toLowerCase() === on);
+        return at ? has(at) : !!model?.sheets.some(has);
+      };
       const pivots: PivotTable[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== PIVOT_REL.table) continue;
         const td = besideAt(r.target, `${si} ${rid}`);
         const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id]) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id] ?? MONEY_FORMATS[id]) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), tableSaved)) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
           // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
           // not those it had when saved here, which can hold what was typed in Excel since). Only the

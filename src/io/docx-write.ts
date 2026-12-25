@@ -3392,7 +3392,11 @@ function textEffects(r: TextRun, color: string | undefined): string {
 function soundW14(xml: string): boolean {
   let ok = w14Checked.get(xml);
   if (ok === undefined) {
-    try { const el = parseNoDoctype(`<x xmlns:w14="${W14_NS}">${xml}</x>`).documentElement.firstElementChild; ok = !!el && !badW14(el); } catch { ok = false; }
+    try {
+      // (Chromium puts a parsererror among what it could read; a DOCTYPE would be cut off here, but not from what is written)
+      const doc = parseNoDoctype(`<x xmlns:w14="${W14_NS}">${xml}</x>`), root = doc.documentElement, el = root.firstElementChild;
+      ok = !!el && root.childElementCount === 1 && el.namespaceURI === W14_NS && !/<!(?:doctype|entity)/i.test(xml) && !doc.getElementsByTagName('parsererror').length && Array.from(el.getElementsByTagName('*')).every((e) => e.namespaceURI === W14_NS) && !badW14(el);
+    } catch { ok = false; }
     if (w14Checked.size > 500) w14Checked.clear();
     w14Checked.set(xml, ok);
   }
