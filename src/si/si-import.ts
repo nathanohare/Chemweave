@@ -239,6 +239,8 @@ const drStarts = (m: RegExpExecArray, t: string): boolean => {
 const METHOD = '\\([^()]{0,60}\\)\\s?';
 /** An er or ee that goes on from a dr: ", 97:3 er", " (NMR), 97:3 e.r.", ", er 97:3", ", 94% ee". */
 const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?ee\\b)|(?:er|e\\.\\s?r\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?\\d)`;
+/** What a dr with its ratio first may come after: the start of a sentence, or an er, "97:3 er, " or "er 97:3 (HPLC), ". */
+const AFTER_ER = /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?(?:(?:and|&)\s)?|(?:^|[^A-Za-z])e\.?\s?r\.?\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?(?:\s?\([^()\d]{1,20}\))?,?\s?(?:(?:and|&)\s)?)$/;
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -253,8 +255,8 @@ export const KEYS: [string, RegExp][] = [
     ownEr, false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   // (the ratio first only as a sentence of its own, "10:1 dr.", or after an er, "97:3 er, 10:1 dr": in running text, "the 10:1 dr mixture", it would cut that text in two)
-  ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|dr\\.(?=\\s?[=:]\\s?\\d|\\s+\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d)|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
-    (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?(?:(?:and|&)\s)?)$/.test(t.slice(Math.max(0, m.index - 13), m.index)) && ownDr(m, t)), false)],
+  ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|dr\\.(?=\\s?[=:]\\s?[<≤>≥]?\\s?\\d|\\s*(?:[<≤>≥]\\s?|\\s)\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d)|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
+    (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : AFTER_ER.test(t.slice(Math.max(0, m.index - 48), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
 ];
@@ -286,6 +288,8 @@ function cleanState(textIn: string): string {
 }
 
 /** Mass and yield from what a state's parentheses hold: "57.4 mg, 94%", "94% yield", "57 mg, 0.47 mmol, 94%". */
+/** What the text in a yield's brackets says of the selectivity, which is no note of the yield. */
+const QUALIFIED = rx('\\b(?:ee|er|dr)\\b|\\b(?:d\\.\\s?r|e\\.\\s?[er])\\.|\\d+\\s*:\\s*\\d+', 'i');
 function insideValues(inside: string): Values {
   const out: Values = {};
   const m = search(MASS, inside);
@@ -294,7 +298,7 @@ function insideValues(inside: string): Values {
   if (p) {
     out.percent = strip(p.group('sign') ?? '') + p.group('v');
     const note = strip(sub(rx('^\\s*(?:yield\\b)?[\\s,;]*', 'i'), '', inside.slice(p.end)), ' ,;');
-    if (note && !search(rx('\\b(?:ee|er|dr|d\\.\\s?r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i'), note)) out.note = note;       // "(57.4 mg, 94% over two steps)"
+    if (note && !search(QUALIFIED, note)) out.note = note;       // "(57.4 mg, 94% over two steps)"
   } else if (search(rx('\\bquant(?:\\.|itative)', 'i'), inside)) out.percent = 'quant.';
   return out;
 }
@@ -310,7 +314,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|Li|Cl|Br|Ag|Cs))\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -329,8 +333,9 @@ export function adductText(raw: string): string {
     if (fullmatch(rx('M[+•]'), t)) return t === 'M+' ? '[M]+' : '[M]+•';
     // (a radical ion with no brackets: "M•−", "M⁻•", "M+•")
     if (fullmatch(rx('M(?:•[+⁺⁻−-]|[+⁺⁻−-]•)'), t)) return /[+⁺]/.test(t) ? '[M]+•' : '[M]−•';
-    t = superToPlain(t).replaceAll('-', '−');
-    const bare = /^(M(?:[+−]\d*[A-Z][A-Za-z0-9]*)+)([+−])?$/.exec(t);
+    // (a mass number stays raised, M+⁷Li)
+    t = t.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹](?![⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[A-Z])/g, superToPlain).replaceAll('-', '−');
+    const bare = /^(M(?:[+−]\d*[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*)+)([+−])?$/.exec(t);
     if (bare && bare[2]) t = `[${bare[1]}]${bare[2]}`;
     else {
       let z = 1;
@@ -469,12 +474,14 @@ const NEUTRAL_STATES: Record<string, number[] | undefined> = Object.assign(Objec
 });
 /** A metal with ligands in brackets and a last H, as an ion of one plus: Ir(ppy)3H+, [Ir(ppy)3H]+. */
 const WITH_H = /(?:^|[^A-Za-z0-9)])([A-Z][a-z]?)((?:\([A-Za-z*]{1,12}\)\d{0,2}){1,6})H[\])}]{0,2}\s?(?:\+|⁺)(?!\d)/;
+/** The same with ligands before the metal: (ppy)3IrH+, (ppy)2Ir(acac)H+. */
+const WITH_H_LAST = /(?:^|[^A-Za-z0-9)])((?:\([A-Za-z*]{1,12}\)\d{0,2}){1,6})([A-Z][a-z]?)((?:\([A-Za-z*]{1,12}\)\d{0,2}){0,5})H[\])}]{0,2}\s?(?:\+|⁺)(?!\d)/;
 /**
  * Whether that H is a proton a neutral complex took up, [M+H]+: where every ligand is an anion (ppy, acac) and the metal has a usual oxidation state with them. With a neutral one, as in
  * [Ru(bpy)2(CO)H]+, it is a hydride of the ion itself, and one with ligands not known is read as it is printed.
  */
 function protonated(line: string): boolean {
-  const [, metal, ligands] = WITH_H.exec(line) ?? [];
+  const last = WITH_H_LAST.exec(line), [, metal, ligands = ''] = last ? ['', last[2], last[1] + last[3]] : WITH_H.exec(line) ?? [];
   if (!metal || /\bhydrid[eo]/i.test(line)) return false;
   let charge = 0;
   for (const [, name, count] of ligands.matchAll(/\(([A-Za-z*]+)\)(\d*)/g)) {
@@ -501,11 +508,11 @@ const CALCD_GROUPS = rx(String.raw`(${CALCD_FOR})((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰
 /** The same with the formula printed after it. */
 const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
 /** Groups in brackets that say how they are bound or which isomer they are, with only their atoms: (η5-C5H5) → (C5H5), (t-Bu) → (Bu), (p-Tol) → (Tol). */
-const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}|tert|sec|[ntisopm])-(?=[A-Z](?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\([A-Za-z0-9]{0,20}\)){0,30}\)){0,30}\))/g, '(');
-/** A counted or charged group whose atoms aren't known, (Unknown)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
-const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
+const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}|tert|sec|[ntisopm])-(?=[A-Z](?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\((?:[A-Za-z0-9]|\([A-Za-z0-9]{0,20}\)){0,20}\)){0,30}\)){0,30}\))/g, '(');
+/** A group whose atoms aren't known: a word, (Unknown), one counted or charged, (Unk)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
+const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|(?!Calc|Found|Exact|Mass|Theor|Obs|Pos|Neg)[A-Z][a-z]{2,20}\)|[A-Za-z[][^()]*\)(?:\d|(?:[A-Z][a-z]?){0,4}(?:\d|(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z]))))/;
 /** The same with a hyphen in its name, C10H12(t-bu)+, which no group of a formula has once its prefix is off (plainGroups). */
-const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z]))[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
+const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((?!\d?M(?![a-z])|(?:[HL]R|N?ESI|EI|N?CI|FAB|AP[CP]I|MALDI|DART|Q)-)[A-Za-z0-9]{1,20}-[A-Za-z0-9-]{1,20}\)[A-Za-z0-9]{0,40}(?:\s?\d)?\s?[•·]?\s?[+⁺−⁻-](?![A-Za-z0-9])`, 'i');
 
 /**
  * The text after "calcd" with the charge of an ion's formula written one way, C10H16N2²+ (with a radical's dot after the
@@ -548,7 +555,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), search(ADDUCT, read)?.[0] ?? '');
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
@@ -795,7 +802,6 @@ export function parseRf(textIn: string): Values {
 }
 
 const STEPS = rx('^\\s*(?:over|in|for)\\s+(?:\\w+|\\d+)\\s+steps?\\b', 'i');
-const QUALIFIED = rx('\\b(?:ee|er|dr|d\\.\\s?r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i');
 
 /** What qualifies a yield (the Yield field's note): [note, start, end] in `text`; ["", 0, 0] if none. */
 function yieldNote(text: string, percent: { index: number; end: number }): [string, number, number] {
@@ -957,6 +963,8 @@ const drIn = (text: string): ReturnType<typeof search> => search(DR_LABELLED, te
 
 export const parseDr = (text: string): Values => readDr(text).value;
 
+/** A person's title and name, "Dr. Lee", and one alone in brackets. */
+const PERSON = /^\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}/u, PERSON_IN_BRACKETS = /^\(\s?(?:Dr|Prof|Mrs?|Ms)\b\.?\s?\p{Lu}[^()]{0,40}\)[.,;]?$/u;
 /** A dr with how it was measured, and what else the text says ("The minor isomer decomposes"), which no box holds. */
 function readDr(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
@@ -967,7 +975,7 @@ function readDr(textIn: string): { value: Values; left: string } {
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
   // (a person, "(Dr. Lee)", is no way of measuring it)
-  if (inside && !/\d+\s*:\s*\d+/.test(inside) && !/^\s?(?:Dr|Prof|Mr|Mrs|Ms)\b\.?\s?\p{Lu}/u.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
+  if (inside && !/\d+\s*:\s*\d+/.test(inside) && !PERSON.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
   const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
@@ -1133,7 +1141,8 @@ function drBeside(textIn: string): Values | null {
   for (const m of read.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     if (!/d\.?\s?r/.test(m[0])) continue;
     const { value, left } = readDr(m[0].trim());
-    if (value.value && !left) return value;
+    // (a person after it, "90:10 dr (Dr. Lee)", takes nothing from it)
+    if (value.value && (!left || PERSON_IN_BRACKETS.test(left))) return value;
   }
   return null;
 }
@@ -1157,7 +1166,7 @@ function sentencesOf(piece: string): string[] {
   const out: string[] = [];
   for (const part of piece.split('. ')) {
     const last = out[out.length - 1];
-    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)))) out[out.length - 1] = `${last}. ${part}`;
+    if (last !== undefined && (!/^(?:[A-Z\d<>(]|t\s?_?\{?R)/.test(part) || ABBREVIATED.test(last.slice(-12)) || /[(\s](?:Dr|Prof|Mrs?|Ms)$/.test(last.slice(-6)))) out[out.length - 1] = `${last}. ${part}`;
     else out.push(part);
   }
   return out;
