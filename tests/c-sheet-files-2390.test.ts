@@ -15,6 +15,7 @@ import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 import { keyOf } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
+import { newValidation } from '../src/sheet/validation';
 import { Workbook } from '../src/sheet/workbook';
 
 const pictures: XlsxPictures = { picture: async () => null };
@@ -136,6 +137,15 @@ describe('cells of an .xlsx file', () => {
   it('whose value has nothing in it are empty', async () => {
     const { book } = await readXlsx(excelFile('<sheetData><row r="1"><c r="A1" t="s"><v/></c><c r="B1"><v> </v></c><c r="C1" t="s"><v> </v></c><c r="D1" t="b"><v/></c><c r="E1" t="s"><v>0</v></c><c r="F1"><v>7</v></c></row></sheetData>', ['first']));
     expect([0, 1, 2, 3, 4, 5].map((c) => book.sheet.cell(0, c)?.input)).toEqual([undefined, undefined, undefined, undefined, 'first', '7']);
+  });
+  it('and are no item of a list kept on a hidden sheet', async () => {
+    const wb = filled({ A1: 'x' });
+    wb.build(() => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: '"Run 1, repeat", Run 2, Run 3' })]));
+    const file = await writeXlsx(wb, pictures), before = (await readXlsx(file)).book.sheet.validations[0].value1;
+    let cut = 0;
+    const emptied = changed(file, (xml, name) => (name.includes('worksheets/sheet2') ? xml.replace(/<c r="A2"[^>]*>.*?<\/c>/, () => { cut++; return '<c r="A2" t="b"><v/></c>'; }) : xml));
+    expect([cut, before]).toEqual([1, '"Run 1, repeat", Run 2, Run 3']);
+    expect((await readXlsx(emptied)).book.sheet.validations[0].value1).toBe('"Run 1, repeat", Run 3');
   });
   it('with a function whose name ends as a chemistry one does go to Excel as formulas', async () => {
     const xml = part(await writeXlsx(filled({ A1: '=ADDIN.MW(A2)', B1: '=1+MW(A2)' }), pictures), SHEET);
