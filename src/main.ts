@@ -18248,9 +18248,9 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
   const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
-  // (the file showing: its own answers are here too)
   // (the drawing showing now: what is changed in a drawing is changed in this one only)
   const asked = doc.contentsKey;
+  // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
     { name: 'hConstraints', label: 'Bond constraints and pointer aids', type: 'heading', value: '', sec: 'constraints' },
