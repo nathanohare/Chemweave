@@ -2732,8 +2732,8 @@ class LabelBuilder {
       // (or typed after it, NH2- and OH-)
       const typed = i === 0 && !charge0 && this.ext > 0 && a.charge === -1 && !!a.hCount && (a.z === 7 || a.z === 8);
       let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
-      // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2)
-      if (this.ligands.has(i) && !q && (a.z === 7 || a.z === 8) && used - 1 === max) used--;
+      // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2, the C⁻ of an isocyanide, Cl2Pd(MeNC)2)
+      if (this.ligands.has(i) && ((!q && (a.z === 7 || a.z === 8)) || (q === -1 && a.z === 6)) && used - 1 === max) used--;
       // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an S or Se
       // with two bonds take a 2− no atom of the label can hold, SCH2CH2NH2 2−)
       const past = i === 0 && this.ext === 1 && ((!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 16 || a.z === 34)));
@@ -4854,16 +4854,16 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
-  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
-  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴])⁺$/.exec(label.trim()) : null;
+  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with only the sign raised, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
+  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])⁺$/.exec(label.trim()) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
-    r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴'.indexOf(cation[2]) + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+    r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴234'.indexOf(cation[2]) % 3 + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;
   }
   // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
   if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = metalFormula(label);
   // (NCN alone on a metal is cyanamide, NCN²⁻, as Electron Count has it, not a chain with a hydrogen on its N nor the pincer)
-  if (/^[A-Z][a-z]?\(NCN\)$/.test(label)) label = label.replace('(', '(=');
+  if (/^[A-Z][a-z]?\(NCN\)$/.test(label) && leadingMetal(label) !== null) label = label.replace('(', '(=');
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
   const boxed = NICKNAMES[label] ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(label));
   if (boxed) {

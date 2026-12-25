@@ -9,6 +9,7 @@ import { structures } from '../src/cli/ops';
 import { labelBridge } from '../src/chem/diatomic-bridge';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
+import { metalFormula } from '../src/chem/elements';
 import { labelGraph, unreadIon } from '../src/chem/labels';
 import { readSpecies, splitCharge } from '../src/chem/species';
 import { readCdxml } from '../src/io/cdxml';
@@ -185,5 +186,40 @@ describe('what the first version of these changes got wrong', () => {
     // no source needed: a neutral oxygen makes two bonds and a nitrogen three
     expect([bridge(8, 1), bridge(7, 2)]).toEqual([null, null]);
     expect([bridge(6, 2), bridge(7, 1)].map((g) => g !== null)).toEqual([true, true]);
+  });
+});
+
+describe('ligands before their metal with only the sign of the charge raised', () => {
+  it('are one metal with that charge, and isocyanides are read with or without a dash', async () => {
+    // no source needed: the formulas typed, with the charge
+    await formulas([['(PPh3)2ClRh2⁺', 45, 'C36H30ClP2Rh 2+'], ['(CO)4Fe2⁻', 26, 'C4FeO4 2−'], ['(PPh3)2Pd22⁺', 46, 'C36H30P2Pd2 2+'], ['(CO)5Mn1-', 25, 'C5MnO5−'],
+      ['Cl2Pd(i-PrNC)2', 46, 'C8H14Cl2N2Pd'], ['Cl2Pd(n-BuNC)2', 46, 'C10H18Cl2N2Pd'], ['ClAu(t-BuNC)', 79, 'C5H9AuClN']]);
+    expect(metalFormula('(PPh3)2ClRh2⁺')).toBe(metalFormula('(PPh3)2ClRh2+'));
+    // (a cluster's sign, and an ion of one element, as they were)
+    expect(['O2⁻', 'Al13⁻', 'MnO4⁻'].map(metalFormula)).toEqual(['O2⁻', 'Al13⁻', 'MnO4⁻']);
+  });
+});
+
+describe('a metal ion with only its sign raised, or its sign first', () => {
+  it('has the charge that was typed', async () => {
+    // no source needed: the charges typed
+    for (const [text, z, formula, charge] of [['Fe3⁺', 26, 'Fe 3+', 3], ['Cu2⁺', 29, 'Cu 2+', 2], ['Pr3⁺', 59, 'Pr 3+', 3], ['Fe⁺²', 26, 'Fe 2+', 2], ['SO4⁻²', 16, 'O4S 2−', -2]] as const) {
+      await formulas([[text, z, formula]]);
+      expect(labelCharge(text), text).toBe(charge);
+      expect(readSpecies(text)?.graph.atoms.reduce((q, a) => q + a.charge, 0), text).toBe(charge);
+    }
+    // (superoxide and a cluster's one charge stay)
+    expect(['O2⁻', 'Al13⁻'].map((t) => labelCharge(t))).toEqual([-1, -1]);
+    expect(countElectrons(lone('Fe⁺²', 26), 1)[0]).toMatchObject({ charge: 2, oxidation: 2 });
+  });
+});
+
+describe('Electron Count of halides before a metal with isocyanides', () => {
+  it('counts each halide and each isocyanide', () => {
+    // CNR is a two-electron donor and a halide an X ligand: Pd(II) 16 e−, Fe(I) 17 e− (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., section 13.3 and table 13.1)
+    const count = (t: string, z: number) => countElectrons(lone(t, z), 1).map((c) => [c.oxidation, c.l, c.x, c.electrons]);
+    expect(count('Cl2Pd(MeNC)2', 46)).toEqual([[2, 2, 2, 16]]);
+    expect(count('ClFe(CNtBu)4', 26)).toEqual([[1, 4, 1, 17]]);
+    expect(count('Cl2Pd(O2CCF3)2⁻', 46)).toEqual(count('Cl2Pd(O2CCF3)2-', 46));
   });
 });

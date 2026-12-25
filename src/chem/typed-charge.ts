@@ -12,6 +12,11 @@ export function plainSigns(text: string): string {
   return /[⁺⁻]$/.test(text) ? text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/, (s) => [...s].map((c) => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')) : text;
 }
 
+/** A label or formula whose raised charge has its sign first, Fe⁺² or SO₄⁻², with its number first, as the others are written: Fe²⁺, SO₄²⁻. */
+export function numberFirst(text: string): string {
+  return /[⁺⁻][²³⁴-⁸]$/.test(text) ? text.slice(0, -2) + text.slice(-1) + text.slice(-2, -1) : text;
+}
+
 /**
  * A charge typed in superscript characters at the end of a label or formula, where it starts and in plain
  * characters: the 2− of C8H8²⁻, whose digits are never a count (IUPAC Red Book 2005, IR-4.3), and the − of MnO4⁻,

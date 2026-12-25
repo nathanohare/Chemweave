@@ -89,6 +89,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
     const level = t.slice(0, -1) + SUP[t[t.length - 1]];
     if (/\s\d.$/.test(t) || /\]\d[+-]$/.test(level) || (!SPECIES_BY_NAME.has(t.slice(0, -1)) && chargeDigitAt(level) !== undefined)) t = level;
   }
+  // (a metal alone, Fe3⁺ or Pr3⁺: its charge, as in Fe3+; no ion of two or three metal atoms has one charge)
+  const lone = /^([A-Z][a-z]?)([2-8])⁺$/.exec(t);
+  if (lone && !/[₀-₉]/.test(written) && isMetal(elementNumber(lone[1]) ?? 0)) return { body: lone[1], charge: Number(lone[2]) };
   const before = trimEndChars(t, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻');
   if (before !== t) {
     const q = chargeOf([...t.slice(before.length)].map((c) => SUP[c]).join(''));
