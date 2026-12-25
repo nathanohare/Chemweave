@@ -5,7 +5,7 @@ import { outsideValence, type Atom, type Doc } from '../model';
 import { labelBridge } from './diatomic-bridge';
 import { isMetal, valenceOfBonds } from './elements';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
-import { atomLabelGraph, groupForm, labelGraph, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { atomLabelGraph, groupForm, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
 import { joinsLater } from './later-joins';
 import { wedgeEnd } from './stereo';
 
@@ -123,16 +123,20 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const text = !a.group || ((g) => !!g && readAsWritten(labelGraph(label, own, near.length), g))(atomLabelGraph(a, own));
   const bonds = text ? all.filter((b) => !joinsLater(doc, id, label, own, b)) : all;
   // (a lone pair given to its boron or metal is a side the drawing shows too: H3N→BMeEt, H3N→AlMeEt)
-  const taken = near.filter((b) => b.display === 'dative' && b.a2 === id && !b.endAttach).length;
+  // (one drawn to any letter of its first atom, the l of AlMeEt; not to a later atom)
+  const atFirst = (ch: number | undefined): boolean => !ch || !text || !labelJoinAt(label, own, ch, 1, false).k;
+  const taken = near.filter((b) => b.display === 'dative' && b.a2 === id && atFirst(b.endAttach)).length;
   const out = wedges.filter((b) => bonds.includes(b)).map((b) => b.id);
   if (!out.length || bonds.length > 2) return [];
   const ext = valenceOfBonds(bonds.map((b) => b.order)), read = given ?? atomLabelGraph(a, ext);
   if (!read) return [];
   const g = a.charge ? withLabelCharge(read, label, a.charge, ext) : read, z = g.atoms[0].z;
+  // (tin and lead with one more than their four are drawn in space, as other metals with five are)
+  if (taken && TETRAHEDRAL_METALS.has(z)) return [];
   const drawn = bonds.length + (z === 5 || isMetal(z) ? taken : 0);
   if (drawn > 2) return [];
   const radical = !!a.radical && labelMarksGoTo(a.z, z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, drawn, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && !b.beginAttach) }) ? out : [];
+  return hasTwoSides(g, drawn, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
 }
 
 /** What Check Structure says of such a wedge. */

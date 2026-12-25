@@ -181,18 +181,22 @@ describe('a label with two groups on its atom, between two bonds', () => {
     }
   });
   it('a lone pair given to its boron or metal is one of its four groups', () => {
-    const wedges = (label: string, given: number, sigma = 1): number => {
+    const wedges = (label: string, given: number, sigma = 1, endAttach?: number, group?: string): number => {
       const doc = new Doc(), L = doc.style.bondLength;
       const id = doc.edit('Draw', () => {
-        const x = doc.addAtom(0, 0, 6, { label }).id;
+        const x = doc.addAtom(0, 0, 6, { label, ...(group ? { group } : {}) }).id;
         doc.addBond(x, doc.addAtom(-L, 0, 9).id, 1, 'wedge');
         if (sigma === 2) doc.addBond(x, doc.addAtom(L, 0, 17).id);
-        for (let k = 0; k < given; k++) doc.addBond(doc.addAtom((k - 0.5) * L, L, 7).id, x, 1, 'dative');
+        for (let k = 0; k < given; k++) doc.addBond(doc.addAtom((k - 0.5) * L, L, 7).id, x, 1, 'dative', endAttach === undefined ? {} : { endAttach });
         return x;
       });
       return Number(flagged({ doc, id }));
     };
     expect([wedges('BMeEt', 1), wedges('AlMeEt', 1), wedges('PdMeCl', 1)]).toEqual([1, 1, 1]);
+    // (drawn to a letter of the first atom, or to a contracted group's label, it is that atom's too)
+    expect([wedges('AlMeEt', 1, 1, 1), wedges('PdMeCl', 1, 1, 1), wedges('BX2', 1, 1, 1, 'B(C)CC')]).toEqual([1, 1, 1]);
+    // (tin with a lone pair more than its four bonds is drawn in space: two alike on it, or a double bond, or none alike)
+    expect([wedges('SnMe2Cl', 1), wedges('Sn(=O)Me', 1), wedges('SnMeEtPh', 1), wedges('SnMeEtPh', 0)]).toEqual([0, 0, 0, 1]);
     // (three bonds are flat; two alike are no stereocenter; five round a metal are drawn in space)
     expect([wedges('BMeEt', 0), wedges('BMe2', 1), wedges('PdMeCl', 1, 2), wedges('PdMeCl', 2)]).toEqual([0, 0, 0, 0]);
   });
