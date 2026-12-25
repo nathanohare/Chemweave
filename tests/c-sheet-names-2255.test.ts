@@ -165,6 +165,7 @@ describe('a LAMBDA of another sheet\'s own names', () => {
       wb.setNames([
         { name: 'Total', formula: '=LAMBDA(x,SUM(x))', sheet: a }, { name: 'Row', formula: '=LAMBDA(x,ROW()+ROW(x))', sheet: a }, { name: 'Mine', formula: '=LAMBDA(x,SUM(x)+SUM($A$1:$A$2))', sheet: a },
         { name: 'Own', formula: '=LAMBDA(x,$A$1:$A$2)', sheet: a }, { name: 'Both', formula: '=$A$1:$A$2', sheet: a }, { name: 'Off', formula: '=LAMBDA(x,SUM(OFFSET(x,1,0)))', sheet: a },
+        { name: 'Here', formula: '=ROW()', sheet: a }, { name: 'Named', formula: '=LAMBDA(x,x+Here)', sheet: a }, { name: 'Inner', formula: '=LAMBDA(x,LET(f,LAMBDA(y,y+ROW()),f(x)))', sheet: a }, { name: 'Beside', formula: '=LAMBDA(x,x+@$A$1:$A$2)', sheet: a },
       ]);
       ['100', '200', '300', '400'].forEach((v, r) => b.setInput(r, 0, v));
       b.setInput(0, 3, '1'); b.setInput(1, 3, '2');
@@ -179,12 +180,20 @@ describe('a LAMBDA of another sheet\'s own names', () => {
   });
   it('gives back cells of its own sheet, as a name of that sheet does, and is worked out for the cell that calls it', () => {
     expect(book(['=SUM(Data!Own(1))', '=SUM(Data!Both)', '=SUMIF(Data!Both,">7")', '=Data!Row(A3)'])).toEqual([15, 15, 8, 7]);
+    // (the names and the LAMBDAs inside it too; rows 1 to 6, and Data's own cells beside rows 1 and 2)
+    expect(book(['=Data!Named(100)', '=Data!Beside(100)', '=Data!Inner(100)', '=Data!Named(100)', '=SUM(MAP(D1:D2,Data!Inner))', '=LET(f,LAMBDA(x,Data!Named(x)+ROW()),f(100))'])).toEqual([101, 108, 103, 104, 13, 112]);
   });
   it('is #REF! with nothing after it once its sheet is deleted', () => {
     const { wb, a, b } = two();
     wb.edit('t', () => { wb.setNames([{ name: 'Dbl', formula: '=LAMBDA(x,x*2)', sheet: a }]); b.setInput(0, 0, '=1+Data!Dbl(SUM(3,(4)))*2'); });
     wb.edit('t', () => wb.removeSheet(a));
     expect([b.effectiveInput(0, 0), shown(b, 0, 0)]).toEqual(['=1+#REF!*2', '#REF!']);
+    // (with a space before what it is given, and called again)
+    const more = two();
+    more.wb.edit('t', () => { more.wb.setNames([{ name: 'Add', formula: '=LAMBDA(x,LAMBDA(y,x+y))', sheet: more.a }]); more.b.setInput(0, 0, '=1+Data!Add (1)(2)*2'); });
+    expect(shown(more.b, 0, 0)).toBe(7);
+    more.wb.edit('t', () => more.wb.removeSheet(more.a));
+    expect([more.b.effectiveInput(0, 0), shown(more.b, 0, 0)]).toEqual(['=1+#REF!*2', '#REF!']);
   });
   it('is found by a query that reads only the sheets it needs', () => {
     const { wb, a, b } = two();

@@ -55,6 +55,8 @@ export interface EvalHost {
   readonly sheetName?: string;
   /** The cell the formula is in (for ROW(), COLUMN() and @). */
   home?: { row: number; col: number };
+  /** The sheet's own host, where this is one of its with more names known: `home` is kept there, so the names it works out see it too. */
+  base?: EvalHost;
   /** Names given by LET, and a LAMBDA's parameters, upper case. */
   vars?: Map<string, Arg>;
   /** The cells a LET name, or a LAMBDA's parameter, was given as a reference to (LET(amt, B1, …)), by name; undefined for one given anything else. */
@@ -258,6 +260,7 @@ function nameValue(name: string, host: EvalHost): Arg {
 /** A host that also knows some names (LET's, or a LAMBDA's parameters). */
 function withVars(host: EvalHost, add: Map<string, Arg>, refs?: Given[]): EvalHost {
   const child = Object.create(host) as EvalHost;
+  child.base = host.base ?? host;
   child.vars = new Map([...(host.vars ?? []), ...add]);
   // (a name given again hides the cell an outer one stood for)
   child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k, i) => [k, refs?.[i]] as const)]);
@@ -295,7 +298,9 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
   const here = caller.sheetName, there = f.host.sheetName, across = here !== undefined && there !== undefined && here !== there;
   if (across) { args = args.map((a) => blockOnSheet(a, here)); refs = refs?.map((r) => refOnSheet(r, here)); }
   const inside = withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]])), refs);
-  if (across && caller.home) inside.home = caller.home;
+  // (kept on the sheet's own host, for the names and the LAMBDAs in its formula)
+  const base = f.host.base ?? f.host, was = base.home;
+  if (across) base.home = caller.home;
   lambdaDepth++;
   try {
     const v = evalNode(f.body, inside);
@@ -303,6 +308,7 @@ function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, cal
     given = refOnSheet(given, there);
     return blockOnSheet(v, there);
   } finally {
+    base.home = was;
     lambdaDepth--;
   }
 }

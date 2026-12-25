@@ -173,12 +173,15 @@ export function mapNameSheets(text: string, to: (sheet: string) => string | null
   let changed = false;
   // (a call of a LAMBDA that went with its sheet goes with what it was given: #REF! takes nothing)
   let call = false, open = 0;
-  const out = toks.map((t) => {
+  const takesMore = (i: number) => { let j = i + 1; while (toks[j]?.t === 'ws') j++; return toks[j]?.t === '('; }; // bounded: the tokens after this one
+  const out = toks.map((t, i) => {
     if (call || open) {
       if (t.t === '(') open++;
       else if (t.t === ')') open--;
-      if (t.t === '(' || open || t.t === ')') { call = false; return ''; }
-      call = false;
+      // (with a space before what it was given, or called again: Data!Add (1)(2))
+      if (t.t === ')' && !open) call = takesMore(i);
+      else if (t.t !== 'ws') call = false;
+      return '';
     }
     if (t.t !== 'name' && t.t !== 'fn') return t.t === 'ref' ? refText(t.v) : t.s;
     const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
