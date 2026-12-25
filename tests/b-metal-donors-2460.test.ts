@@ -140,7 +140,7 @@ describe('other ligands of a metal written in one label', () => {
     ['CpFe(CO)2ClO4', `[C-]#[O+].[C-]#[O+].[O-][Cl+3]([O-])([O-])O[Fe]${CP}`], ['PdFNO3', 'F[Pd]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', 'N.N.N.N.N.O=[N+]([O-])O[Co+2]'], ['AuClO4-', '[O-][Cl+3]([O-])([O-])O[Au-]'], ['FrNO3', '[Fr+].O=[N+]([O-])[O-]'],
     ['PtHCl2-', 'Cl[PtH-]Cl'], ['Pd(PPh3)HCl-', `Cl[PdH-].${PH3}`],
     ['CuBH4', '[Cu+].[BH4-]'], ['TiCl3BH4', 'Cl[Ti+](Cl)Cl.[BH4-]'], ['Cu(MeCN)4PF6', '[Cu+].CC#N.CC#N.CC#N.CC#N.F[P-](F)(F)(F)(F)F'], ['Zn(BF4)2', '[Zn+2].F[B-](F)(F)F.F[B-](F)(F)F'],
-    // (no source needed, as above: the siloxide and the alkoxide by their own formulas)
+    // no source needed: the siloxide and the alkoxide by their own formulas
     ['AlEt2OSiiPr3', 'CC[Al](CC)O[Si](C(C)C)(C(C)C)C(C)C'], ['AlEt2OCF3', 'CC[Al](CC)OC(F)(F)F'], ['Cl2PdOH22+', 'Cl[Pd+2]Cl.O'],
   ])('%s', reads);
 
