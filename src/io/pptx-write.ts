@@ -277,6 +277,13 @@ export function tagLooksCut(value: string): boolean {
 }
 
 /** The group a structure or scheme picture's things are all in, if they are all in one. */
+/**
+ * A box PowerPoint can be given a length for: each side and each length is a number, and still a number once it
+ * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not).
+ */
+const fitsEmu = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
+  [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Number.isFinite(emu(v)));
+
 function selGroup(doc: Doc, sel: Selection): number | undefined {
   const gs = new Set<number | undefined>();
   for (const id of sel.atoms) gs.add(doc.atoms.get(id)?.grp);
@@ -1547,6 +1554,7 @@ class Writer {
         // (it couldn't be written: each part is written by itself, the others in their turn)
         summary = null;
       }
+      const sid0 = id;
       mark({ shapes: new Set([p.id]) }, id);
       if (p.kind !== 'picture') {
         spOf.set(p.id, id);
@@ -1556,7 +1564,17 @@ class Writer {
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
       // (a box whose width or height is no number, from a damaged file: no length PowerPoint reads can be written
       // for it, so the picture, video or object is left out and said so, as one whose bytes can't be read is)
-      if (!p.chart && !p.math && (p.src || p.video || p.embed) && (!Number.isFinite(box.x2 - box.x1) || !Number.isFinite(box.y2 - box.y1))) { this.pictureLost(); return; }
+      if (!p.chart && !p.math && (p.src || p.video || p.embed) && !fitsEmu(box)) {
+        this.pictureLost();
+        // (as for one whose bytes can't be read: no shape is there, so its group is drawn round what is left of
+        // it, no animation aims at it, and its number is free for the next shape)
+        id = sid0;
+        lostPics.add(p.id);
+        const key = `shape ${p.id}`;
+        const left = (spids.get(key) ?? []).filter((x) => x !== sid0);
+        if (left.length) spids.set(key, left); else spids.delete(key);
+        return;
+      }
       if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden, p)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
       if (p.zoom && p.link) { const z = await this.zoomXml(path, p, await this.drawnStill(p), box, id); if (z) { out.push(z); id++; return; } }
@@ -2440,7 +2458,7 @@ class Writer {
     if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
     // (a box whose width or height is no number, from a damaged file: the picture is left out and said so, rather
     // than written at a size PowerPoint takes for no length, as a video's poster with such a box is)
-    if (!Number.isFinite(box.x2 - box.x1) || !Number.isFinite(box.y2 - box.y1)) { this.pictureLost(); return null; }
+    if (!fitsEmu(box)) { this.pictureLost(); return null; }
     // (a photo turned by its Exif orientation goes in upright)
     ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
     // (as it is written, so its print in the tags is of the file's own bytes)

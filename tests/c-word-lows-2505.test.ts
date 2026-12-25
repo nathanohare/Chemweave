@@ -165,3 +165,36 @@ describe('a picture of a slide whose size could not be read', () => {
     expect(notes).toEqual([PICTURE_LOST_NOTE]);
   });
 });
+
+describe('a picture of a slide whose box no length can be written for', () => {
+  const deckOfDoc = async (on: Doc, notes: string[]): Promise<string> => {
+    const deck = new Deck();
+    const file = await writePptx({ size: deck.size, master: deck.master, slides: [{ id: 1, layout: 'blank', doc: on, notes: '' }], sections: [{ name: 'Section 1', count: 1 }] } as never as DeckData,
+      { async picture() { return null; }, async svgToPng() { return new Uint8Array([137, 80, 78, 71]); }, notes } as never);
+    return strFromU8(unzipSync(file)['ppt/slides/slide1.xml']);
+  };
+
+  it('is left out of the group it was in, which is drawn round what is left', async () => {
+    const notes: string[] = [], on = new Doc(), g = { grp: 1, grpName: 'Mine' };
+    on.edit('Draw', () => {
+      on.addShape({ kind: 'box', x1: 100, y1: 100, x2: 200, y2: 175, name: 'Box 1', ...g } as never);
+      on.addShape({ kind: 'box', x1: 220, y1: 100, x2: 300, y2: 175, name: 'Box 2', ...g } as never);
+      on.addShape({ kind: 'picture', x1: 100, y1: 100, x2: Number.NaN, y2: 175, src: 'data:image/png;base64,iVBORw0KGgo=', name: 'Part 1', ...g } as never);
+    });
+    const xml = await deckOfDoc(on, notes);
+    expect(xml).not.toContain('name="Part 1"');
+    expect(xml).not.toMatch(/NaN|Infinity/);
+    expect(notes).toEqual([PICTURE_LOST_NOTE]);
+  });
+
+  it('is left out when its size is a number too big for PowerPoint to hold', async () => {
+    const notes: string[] = [], on = new Doc();
+    on.edit('Draw', () => {
+      on.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 1e307, y2: 1e307, src: 'data:image/png;base64,iVBORw0KGgo=', name: 'Part 2' } as never);
+    });
+    const xml = await deckOfDoc(on, notes);
+    expect(xml).not.toContain('name="Part 2"');
+    expect(xml).not.toMatch(/NaN|Infinity/);
+    expect(notes).toEqual([PICTURE_LOST_NOTE]);
+  });
+});
