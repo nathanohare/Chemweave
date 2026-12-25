@@ -137,3 +137,35 @@ describe('the tooltip of a group\'s cation typed alone', () => {
     expect(tip('NMe3+').ext).toEqual([1]);
   });
 });
+
+describe('CO2−, SO3− and the like written from their oxygens, at the left of a bond', () => {
+  const atLeft = async (label: string, charge = 0) => {
+    const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label, charge }); doc.addBond(doc.addAtom(14, 0, 6).id, a.id); return a.id; });
+    return { smiles: (await read(doc))?.smiles, warnings: atomWarnings(doc, doc.atoms.get(id)!) };
+  };
+  it('have the charge on an oxygen or sulfur', async () => {
+    // no source needed: each is the same anion as the label beside it
+    for (const [label, same] of [['O2C−', 'CO2−'], ['O2C-', 'CO2−'], ['O2C⁻', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−'], ['S2C−', 'CS2−']]) {
+      expect(await atLeft(label), label).toEqual({ smiles: (await onMethyl(same)).smiles, warnings: [] });
+    }
+    expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
+    // (a group past the carbon has its ester's oxygen first, as before)
+    expect((await atLeft('O2CMe')).smiles).toBe('COC(C)=O');
+  });
+});
+
+describe('superoxide, peroxide and disulfide on a metal, their charge typed', () => {
+  it('are those ions, not an oxide or a hydride', async () => {
+    const onIron = async (label: string) => {
+      const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label }); doc.addBond(a.id, doc.addAtom(14, 0, 6, { label: 'Fe' }).id); return a.id; });
+      return { formula: (await read(doc)).formula, warnings: atomWarnings(doc, doc.atoms.get(id)!) };
+    };
+    // superoxide O2−, peroxide O2 2−, ozonide O3−, disulfide S2 2−, S2−, Se2 2−: IUPAC Red Book 2005, table IX
+    for (const [label, formula] of [['O2⁻', 'FeO2−'], ['[O2]−', 'FeO2−'], ['O2²⁻', 'FeO2 2−'], ['[O2]2−', 'FeO2 2−'], ['O3⁻', 'FeO3−'], ['O3−', 'FeO3−'], ['S2²⁻', 'FeS2 2−'], ['S2⁻', 'FeS2−'], ['Se2²⁻', 'FeSe2 2−']]) {
+      expect(await onIron(label), label).toEqual({ formula, warnings: [] });
+    }
+    // (O2− on the line is an oxide, there as everywhere)
+    expect((await onIron('O2−')).formula).toBe('FeO 2−');
+    expect((await alone('Se2²⁻')).formula).toBe('Se2 2−');
+  });
+});

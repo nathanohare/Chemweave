@@ -110,6 +110,9 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   if (!graph && noPairWithBond(label, 1)) return false;
+  // (superoxide, peroxide, disulfide and the like with their charge typed raised: the ion gives its pair, as O2 with that charge beside it does)
+  const ion = graph || others ? null : raisedPairIon(label);
+  if (ion && ion.charge < 0 && chargedDiatomic(ion.body, 0, ion.charge)) return true;
   // (a salt written as one label, PhONa: by its anion's O or S, else, as NaOAc, it has none to give)
   const salt = graph ? null : saltAnionAt(label);
   if (salt !== null) return salt >= 0 && !others;
@@ -4595,6 +4598,11 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       const nitro = 'NO2';
       return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: nitro, count: 1, charge: '' } }];
     }
+    // (the charge typed at the end of O2C−, O3S−, O2S− or S2C− is one of its oxygens' or sulfurs', as in CO2− written from the C)
+    if (units.length === 2 && mid.length === 1 && 'tok' in centre && centre.tok.kind === 'el' && (centre.tok.text === 'C' || centre.tok.text === 'S') && centre.tok.count <= 1 && /^[-−]$/.test(centre.tok.charge)) {
+      const { chargeAt, ...bare } = centre.tok;
+      return [{ tok: { ...bare, charge: '' } }, { tok: { ...first.tok, charge: centre.tok.charge, ...(chargeAt === undefined ? {} : { chargeAt }) } }];
+    }
     return flip([...units].reverse().flat());
   }
   // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
@@ -6179,6 +6187,8 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
+  const ion = ext === 0 && !charge ? raisedPairIon(name) : null;
+  if (ion) return chargedDiatomic(ion.body, ext, ion.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
@@ -6200,6 +6210,20 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   // (the atom that gives the metal its pair is the first: the + is on the other)
   const atoms = charge === 1 ? [at(z, 0), at(z, 1, 2)] : charge === -1 ? [at(z, -1), at(z, 0, 2)] : [at(z, -1), at(z, -1)];
   return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
+}
+
+/**
+ * An ion of two or more of one element (CHAIN_IONS, N2, O2, C2 or Hg2) with its charge typed raised, O2⁻, S2²⁻ or O2⁻⁻, or after brackets, [O2]−
+ * or [S2]2−: its text and that charge; null for any other label. Its digit counts atoms, where the 3 of Fe3⁺ is the charge's.
+ */
+function raisedPairIon(label: string): { body: string; charge: number } | null {
+  const m = /^(?:([A-Z][a-z]?\d{1,2})|\[([A-Z][a-z]?\d{1,2})\])([²³⁴-⁹]?)([⁺⁻]{1,3})$/.exec(label) ?? /^()\[([A-Z][a-z]?\d{1,2})\]([2-9]?)([+\-−])$/.exec(label)
+    // (O3− on the line is ozonide on a metal as it is alone; O2− is an oxide)
+    ?? /^(O3)()()([-−])$/.exec(label);
+  const body = m ? m[1] || m[2] : '';
+  if (!m || NICKNAMES[label] || NICKNAMES[body] || !(CHAIN_IONS.test(body) || diatomicOrder(body) || body === 'C2' || body === 'Hg2')) return null;
+  const digit = m[3] ? ('²³⁴⁵⁶⁷⁸⁹'.includes(m[3]) ? '²³⁴⁵⁶⁷⁸⁹'.indexOf(m[3]) + 2 : Number(m[3])) : m[4].length;
+  return { body, charge: (/[⁺+]/.test(m[4]) ? 1 : -1) * digit };
 }
 
 /** A label's text and the charge typed at its end: the digit and sign after a count (SO42−; `digit`), or the signs alone, of one kind; null for none. */
@@ -6644,7 +6668,7 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (N2 given its + by the charge tool, on one bond, is the diazonium N2+ is: N≡N, whose first N the + goes on)
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
-  if (a.charge === -1 && ext === 1 && /^S(?:O2|\(O\)2|\(O2\))$/.test(a.label?.trim() ?? '')) return SULFINIC;
+  if (a.charge === -1 && ext === 1 && /^(?:S(?:O2|\(O\)2|\(O2\))|O2S)$/.test(a.label?.trim() ?? '')) return SULFINIC;
   // (Ac, Pr or Np alone with a charge of 2 or more beside it, as a file has Ac3+, is the metal: no acetyl or propyl has two)
   if (ext === 0 && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0)) {
     return { atoms: [{ z: elementNumber(a.label!.trim())!, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
