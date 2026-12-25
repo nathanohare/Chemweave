@@ -2166,6 +2166,7 @@ export class SheetView {
     const drawn = new Set<Range>();
     const borders: (() => void)[] = [];
     const contents: (() => void)[] = [];
+    const marks: (() => void)[] = [];
     for (let r = g.r1; r <= g.r2; r++) {
       if (s.hiddenRows.has(r)) continue;
       let spillUntil = -1;
@@ -2178,18 +2179,7 @@ export class SheetView {
         if ((nv === undefined || nv === null || nv === '') && !here?.structure && !s.mergeAt(r, c0)) continue;
         if (typeof nv === 'string' && !here?.structure && !s.mergeAt(r, c0) && !s.condLook(r, c0)?.hideValue) {
           const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
-          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X));
-        }
-        break;
-      }
-      // and text set to the right, or centered, that runs on from a cell right of this part (not from the frozen columns' part once the rest is scrolled)
-      const past = g.c2 < this.frozen().fc && this.scroller.scrollLeft !== 0 ? g.c2 : Math.min(MAX_COLS - 1, g.c2 + 60);
-      for (let c0 = g.c2 + 1; c0 <= past; c0++) {
-        if (s.hiddenCols.has(c0) || freeForText(s, r, c0)) continue;
-        const as = runsAs(s, r, c0);
-        if (as === 'right' || as === 'center') {
-          const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
-          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X, spillUntil));
+          contents.push(() => { const last = this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X); if (last > c0) spillUntil = last; });
         }
         break;
       }
@@ -2231,6 +2221,9 @@ export class SheetView {
           const last = this.drawText(rr, cc, x + mark, y, w - mark, h, style, X, spillUntil);
           if (last > c) spillUntil = last;
         }
+        });
+        // (after the row's texts, which can run over this cell from either side)
+        marks.push(() => {
         if (style?.borders) borders.push(() => this.drawBorders(style.borders!, x, y, w, h));
         // a value typed over a property column's own: a small mark in the corner
         if (s.isOverride(rr, cc)) {
@@ -2264,8 +2257,20 @@ export class SheetView {
         if (rr === filterRow && filter && cc >= filter.range.c1 && cc <= filter.range.c2) this.drawFilterButton(x, y, w, h, cc in filter.conditions);
         });
       }
+      // text set to the right, or centered, that runs on from a cell right of this part (not from the frozen columns' part once the rest is scrolled), as far as the texts before it leave room
+      const past = g.c2 < this.frozen().fc && this.scroller.scrollLeft !== 0 ? g.c2 : Math.min(MAX_COLS - 1, g.c2 + 60);
+      for (let c0 = g.c2 + 1; c0 <= past; c0++) {
+        if (s.hiddenCols.has(c0) || freeForText(s, r, c0)) continue;
+        const as = runsAs(s, r, c0);
+        if (as === 'right' || as === 'center') {
+          const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
+          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X, spillUntil));
+        }
+        break;
+      }
     }
     for (const f of contents) f();
+    for (const f of marks) f();
     for (const b of borders) b();
     if (pg) ctx.restore();
     // the copied cells

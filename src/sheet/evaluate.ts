@@ -51,8 +51,12 @@ export interface EvalHost {
   nameRef?(name: string): RefToken | undefined;
   /** The block an array spills into from its formula's cell (A1#); #REF! when that cell's formula doesn't spill. */
   spill?(sheet: string | undefined, row: number, col: number): Range | CellError;
+  /** The formula's own sheet, by name. */
+  readonly sheetName?: string;
   /** The cell the formula is in (for ROW(), COLUMN() and @). */
   home?: { row: number; col: number };
+  /** The sheet's own host, where this is one of its with more names known: `home` is kept there, so the names it works out see it too. */
+  base?: EvalHost;
   /** Names given by LET, and a LAMBDA's parameters, upper case. */
   vars?: Map<string, Arg>;
   /** The cells a LET name, or a LAMBDA's parameter, was given as a reference to (LET(amt, B1, …)), by name; undefined for one given anything else. */
@@ -140,6 +144,9 @@ export function refOnSheet(r: Given, sheet: string): Given {
   if (typeof r !== 'function') return named(r);
   return () => { const c = r(); return c && named(c); };
 }
+
+/** A value as another sheet's formula reads it: a block of cells of the formula's own sheet named as that sheet's (`sheet`). */
+export const blockOnSheet = (a: Arg, sheet: string): Arg => (isBlock(a) && a.at && !a.array && a.sheet === undefined ? { ...a, sheet } : a);
 
 const known = (g: Given): Cells | undefined => (typeof g === 'function' ? g() : g === 'array' ? undefined : g);
 /** A reference to one cell, or undefined. */
@@ -253,6 +260,7 @@ function nameValue(name: string, host: EvalHost): Arg {
 /** A host that also knows some names (LET's, or a LAMBDA's parameters). */
 function withVars(host: EvalHost, add: Map<string, Arg>, refs?: Given[]): EvalHost {
   const child = Object.create(host) as EvalHost;
+  child.base = host.base ?? host;
   child.vars = new Map([...(host.vars ?? []), ...add]);
   // (a name given again hides the cell an outer one stood for)
   child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k, i) => [k, refs?.[i]] as const)]);
@@ -277,24 +285,37 @@ let lambdaDepth = 0;
 function callLambda(f: LambdaValue, argNodes: Node[], host: EvalHost): Arg {
   const refs: Given[] = [];
   const args = argNodes.map((a, i) => { const v = evalNode(a, host); refs[i] = given; return v; });
-  return applyLambda(f, args, refs);
+  return applyLambda(f, args, refs, host);
 }
 
-/** Call a LAMBDA with its values (`refs`: the cells some of them come from). */
-export function applyLambda(f: LambdaValue, args: Arg[], refs?: Given[]): Arg {
+/**
+ * Call a LAMBDA with its values (`refs`: the cells some of them come from) from a formula of `caller`. One of another sheet's own
+ * names reads that sheet's cells, but those it is given, and the cell it is worked out for, are the caller's.
+ */
+function applyLambda(f: LambdaValue, args: Arg[], refs: Given[] | undefined, caller: EvalHost): Arg {
   if (args.length !== f.params.length) return plain(ERR.value(`This LAMBDA takes ${f.params.length} value${f.params.length === 1 ? '' : 's'}, not ${args.length}`));
   if (lambdaDepth > 300) return plain(ERR.num('Too many LAMBDA calls inside each other (one that calls itself without stopping?)'));
+  const here = caller.sheetName, there = f.host.sheetName, across = here !== undefined && there !== undefined && here !== there;
+  if (across) { args = args.map((a) => blockOnSheet(a, here)); refs = refs?.map((r) => refOnSheet(r, here)); }
+  const inside = withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]])), refs);
+  // (kept on the sheet's own host, for the names and the LAMBDAs in its formula)
+  const base = f.host.base ?? f.host, was = base.home;
+  if (across) base.home = caller.home;
   lambdaDepth++;
   try {
-    return evalNode(f.body, withVars(f.host, new Map(f.params.map((p, i) => [p, args[i]])), refs));
+    const v = evalNode(f.body, inside);
+    if (!across) return v;
+    given = refOnSheet(given, there);
+    return blockOnSheet(v, there);
   } finally {
+    base.home = was;
     lambdaDepth--;
   }
 }
 
 /** A LAMBDA's answer where one value is wanted (MAP, BYROW…): an array there is #CALC!, as in Excel. */
-function lambdaValue(f: LambdaValue, args: Arg[], refs?: Given[]): Value {
-  const r = applyLambda(f, args, refs);
+function lambdaValue(f: LambdaValue, args: Arg[], refs: Given[] | undefined, caller: EvalHost): Value {
+  const r = applyLambda(f, args, refs, caller);
   if (isMulti(r)) return ERR.calc('The LAMBDA must give one value here, not an array');
   return scalar(r);
 }
@@ -659,25 +680,25 @@ const FUNCTIONS: Record<string, FnDef> = {
   // MAP(array1, …, LAMBDA): the LAMBDA worked out for each value (of each array together)
   MAP: {
     min: 2, max: 254,
-    fn: (args) => {
+    fn: (args, host) => {
       const f = args[args.length - 1];
       if (!(f instanceof LambdaValue)) return needLambda('MAP', f);
       const from = args.slice(0, -1);
       // (each value knows its cell, as in Excel: MAP(A5:A9, LAMBDA(c, ROW(c))))
-      return lift(from, (vals, i, j) => lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined))));
+      return lift(from, (vals, i, j) => lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host));
     },
   },
   // REDUCE(start, array, LAMBDA(total, value)): one total carried through every value
-  REDUCE: { min: 3, max: 3, fn: (args) => scan(args, false) },
+  REDUCE: { min: 3, max: 3, fn: (args, host) => scan(args, false, host) },
   // SCAN(start, array, LAMBDA(total, value)): the running totals
-  SCAN: { min: 3, max: 3, fn: (args) => scan(args, true) },
+  SCAN: { min: 3, max: 3, fn: (args, host) => scan(args, true, host) },
   // BYROW(array, LAMBDA(row)) and BYCOL(array, LAMBDA(column)): one answer per row (column)
-  BYROW: { min: 2, max: 2, fn: (args) => byLine(args, true) },
-  BYCOL: { min: 2, max: 2, fn: (args) => byLine(args, false) },
+  BYROW: { min: 2, max: 2, fn: (args, host) => byLine(args, true, host) },
+  BYCOL: { min: 2, max: 2, fn: (args, host) => byLine(args, false, host) },
   // MAKEARRAY(rows, columns, LAMBDA(row, column))
   MAKEARRAY: {
     min: 3, max: 3,
-    fn: (args) => {
+    fn: (args, host) => {
       const r = numArg(args, 0), c = numArg(args, 1);
       if (isError(r)) return r;
       if (isError(c)) return c;
@@ -686,7 +707,7 @@ const FUNCTIONS: Record<string, FnDef> = {
       const R = Math.trunc(r), C = Math.trunc(c);
       if (R < 1 || C < 1) return ERR.value('Rows and columns must be 1 or more');
       if (R * C > 1_000_000) return ERR.num('The array would be too large');
-      return array(Array.from({ length: R }, (_, i) => Array.from({ length: C }, (_, j) => lambdaValue(f, [i + 1, j + 1]))));
+      return array(Array.from({ length: R }, (_, i) => Array.from({ length: C }, (_, j) => lambdaValue(f, [i + 1, j + 1], undefined, host))));
     },
   },
 };
@@ -700,7 +721,7 @@ const isEmptySlot = (n: Node | undefined): boolean => n?.t === 'str' && n.missin
 const slotValue = (n: Node, host: EvalHost): Arg => (isEmptySlot(n) ? plain(0) : evalNode(n, host));
 
 /** REDUCE and SCAN. */
-function scan(args: Arg[], keepAll: boolean): Arg {
+function scan(args: Arg[], keepAll: boolean, host: EvalHost): Arg {
   const f = args[2];
   if (!(f instanceof LambdaValue)) return needLambda(keepAll ? 'SCAN' : 'REDUCE', f);
   // a left-out start is 0, as in REDUCE(, A1:A3, …); a written "" stays text, as in REDUCE("", A1:A3, LAMBDA(t, v, t&v))
@@ -715,7 +736,7 @@ function scan(args: Arg[], keepAll: boolean): Arg {
   for (let i = 0; i < rows.length; i++) {
     const line: Value[] = [];
     for (let j = 0; j < rows[i].length; j++) {
-      acc = applyLambda(f, [acc, rows[i][j]], [from, cellIn(args[1], i, j)]);
+      acc = applyLambda(f, [acc, rows[i][j]], [from, cellIn(args[1], i, j)], host);
       from = given;
       if (keepAll) line.push(isMulti(acc) ? ERR.calc('The LAMBDA must give one value here, not an array') : scalar(acc));
     }
@@ -725,17 +746,17 @@ function scan(args: Arg[], keepAll: boolean): Arg {
 }
 
 /** BYROW and BYCOL. */
-function byLine(args: Arg[], byRow: boolean): Arg {
+function byLine(args: Arg[], byRow: boolean, host: EvalHost): Arg {
   const f = args[1];
   if (!(f instanceof LambdaValue)) return needLambda(byRow ? 'BYROW' : 'BYCOL', f);
   const rows = rowsOf(args[0]);
   const from = args[0];
   /** One row or column: still cells where it came from cells, so SUBTOTAL and ROW can tell which. */
   const part = (cells: Value[][], i: number, j: number): Value => {
-    if (!isBlock(from) || !from.at || from.array) return lambdaValue(f, [array(cells)]);
+    if (!isBlock(from) || !from.at || from.array) return lambdaValue(f, [array(cells)], undefined, host);
     const h = cells.length, wide = cells[0]?.length ?? 0, r = from.at.r + i, c = from.at.c + j;
     const b: Block = { block: cells, h, w: wide, at: { r, c }, ...(from.sheet !== undefined ? { sheet: from.sheet } : {}) };
-    return lambdaValue(f, [b], [rangeRef(from.sheet, { r1: r, c1: c, r2: r + h - 1, c2: c + wide - 1 })]);
+    return lambdaValue(f, [b], [rangeRef(from.sheet, { r1: r, c1: c, r2: r + h - 1, c2: c + wide - 1 })], host);
   };
   if (byRow) return array(rows.map((r, i) => [part([r], i, 0)]));
   const w = rows[0]?.length ?? 0;
