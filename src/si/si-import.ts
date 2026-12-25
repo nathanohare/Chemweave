@@ -774,7 +774,7 @@ export function parseYield(textIn: string): [Values, string, boolean] {
 export const parseMp = (text: string): Values => readMp(text).value;
 
 /** A temperature with its unit right after a remark on the one before it, ", 210–212 °C" or "; melts at 210 °C"; not a heating rate, ", 10 °C min⁻¹", or a literature value, ", 112 °C (lit.)". */
-const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?C?\s?(?:\/|min|\((?:lit|ref)))/i;
+const MELTS_NEXT = /^[\s,;]{0,4}(?:(?:and|then) )?(?:(?:melts(?: at)?|m\.?\s?p\.?:?) )?[<>~]?[-−–]?\d{1,4}(?:\.\d{1,2})?(?:\s?[-–—]\s?\d{1,4}(?:\.\d{1,2})?)?\s?°\s?C?(?!\s?C?\s?(?:\/|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\)))/i;
 
 /** What says of a temperature that it is not the compound's own melting point. */
 const NOT_ITS_MELTING = /\b(?:b\.?\s?p|boil\w*|lit|literature|ref|reported|rate|DSC|density)\b/i;
@@ -812,9 +812,10 @@ function readMp(textIn: string): { value: Values; left: string } {
     const remark = /^\s?(?:\([^()]{1,20}°\s?[CFK]\)\s?)?\([^()]{0,60}\)/.exec(after)?.[0] ?? '';
     const passes = !!remark && meltsNot('', after) && (/^\s?(?:\([^()]*\)\s?)?\(\s?(?:Tg|glass transition)\s?\)$/.test(remark) || MELTS_NEXT.test(text.slice(m.end + remark.length)));
     // (once past one, only a temperature with its unit or said to be the melting point, not a heating rate, a boiling point or a literature value)
+    // (what a bracket after the temperature before says, "(DSC)" or "(ref. 5)", is of that one)
     // (said in its own clause where that one says it melts: "loses 2H2O at 120 °C (DSC, 10 °C/min), melts at 210 °C")
     const melting = /melt|\bm\.?\s?p\b/i.test(clauseEnd(before));
-    const other = from > start && ((!unit && !melting) || /^\s?(?:\/\s?min|min|\((?:lit|ref)(?![a-z]{3}))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before));
+    const other = from > start && ((!unit && !melting) || /^\s?(?:\/\s?min|min|\(lit[.a-z]{0,8}\s?(?:\[\d{1,3}\]\s?)?\)|\(ref(?![a-z]{3})[^()°]{0,20}\))/i.test(after) || NOT_ITS_MELTING.test(melting ? clauseEnd(before) : before.replace(/\([^()]*\)/g, ' ')));
     if (!water && !denied && !lost && !passes && !other) break;
     // (with the rest of its bracket, "(248 °F)", and of a heating rate)
     const next = m.end + (passes ? remark.length : /^(?:\s?(?:\/\s?min|min\s?(?:[-−⁻][1¹])?))?(?:[^(),;]{0,40}\))?/.exec(after)![0].length);
@@ -1108,10 +1109,15 @@ const saysHow = (t: string): boolean => search(EE_METHOD, t) !== null || RETENTI
 const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|medium)\b/gi;
 /** An anion in a name, "iridium(III) hexafluorophosphate", "ruthenium(II) chloride", "iridium(III) PF6": right after the metal, or one no neutral compound's name ends with (not the "amide" of a "selenium-containing amide"). */
 const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:ate|ide|ite)\b|hexafluoro(?:phosphate|antimonate|arsenate)\b|(?:borate|perchlorate)\b(?! ester)|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|ClO4)\b|\]\s?(?:PF6|BF4|SbF6|OTf|NTf2|ClO4|Cl|Br|I)/;
-/** The same with words between, after the metal's oxidation state: "ruthenium(II) tris(2,2′-bipyridine) acetate", not an "iridium(III) complex of an amide". */
+/** Elements among those whose compounds are no salts of a cation of theirs. */
+const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|medium)$/i;
+/** A name that ends with a common counterion. */
+const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|(?:trifluoro)?acetate|nitrate|sulfate|triflate|tosylate|mesylate|hydroxide|perchlorate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?[.,]?$/i;
+/** The same with words between, after the metal's oxidation state: "ruthenium(II) tris(2,2′-bipyridine) acetate", not an "iridium(III) complex of an amide"; with none, or after "complex with", a common counterion at the end: "ruthenium tris(bipyridine) chloride". */
 const anionLater = (name: string): boolean => {
+  if (ENDS_COUNTERION.test(name.trim()) && [...name.matchAll(ELEMENT_IUM)].some((m) => !NO_CATION.test(m[0]) && /[\s(]/.test(name[m.index + m[0].length] ?? ''))) return true;
   const after = /\((?:0|[IV]{1,4})\)([^;]{0,120})/.exec(name)?.[1] ?? '';
-  return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?,?$/i.test(w) && (!/(?:am|im)ide\)?,?$/i.test(w) || /sul(?:f|ph)onyl\)imide|trifl[a-z]{0,8}imide|\(trifluoromethane\)sul(?:f|ph)onimide/i.test(w)));
+  return !/\bcomplex (?:of|with)\b/i.test(after) && after.split(/\s/).some((w) => /(?:ate|ide|ite)\)?[.,]?$/i.test(w) && (!/(?:am|im)ide\)?[.,]?$/i.test(w) || /sul(?:f|ph)onyl\)imide|trifl[a-z]{0,8}imide|\(trifluoromethane\)sul(?:f|ph)onimide/i.test(w)));
 };
 /** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
 const namesSalt = (name: string): boolean => search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) || anionLater(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;

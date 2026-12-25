@@ -113,7 +113,7 @@ const ENDS_THERE = /^ ?\]? ?(?:$|[;.]|\((?![^()]{0,40}(?:hydrate|densit|gravity|
 export const startsValue = (before: string, after: string): boolean => STARTS_VALUE.test(before) || (STARTS_ABOUT.test(before) && ENDS_THERE.test(after));
 
 /** Water lost, or a glass transition: what happens there is no melting. */
-const NOT_MELTING = /\b(?:los(?:es?|t|ing|s of) (?:(?:about|all|its|of|the) ){0,3}(?:(?:\d{1,2}(?:\.\d|\/\d)?|½|half an?|[a-z]{3,5}) ?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:(?:crystal|lattice) )?(?:H[2₂]O|water)|water loss|(?:\d{0,2} ?H[2₂]O|water) (?:is |was )?lost|dehydrat(?:es|ion|ed (?=at |above |by |on ))|(?:becomes?|turns) anhydrous|glass[ -]transition)\b/i;
+const NOT_MELTING = /\b(?:los(?:es?|t|ing|s of) (?:(?:about|all|its|of|the) ){0,3}(?:(?:\d{1,2}(?:\.\d|\/\d)?|½|half an?|[a-z]{3,5}) ?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:(?:crystal|lattice) )?(?:H[2₂]O|water)|water loss|(?:\d{0,2} ?H[2₂]O|water) (?:(?:is|are|was|were) )?(?:lost|loss)|dehydrat(?:es|ion|ed (?=at |above |by |on ))|(?:becomes?|turns) anhydrous|glass[ -]transition)\b/i;
 /** Its symbol, "Tg 105 °C"; not TG, thermogravimetry. */
 const GLASS = /(?:^|[^-\w])Tg(?!\w)/;
 /** The same said right after a temperature: "(loses H2O)", "(−2H2O)", "(glass transition)", "(Tg)"; "(anhydrous)" only names the form that melts. */
