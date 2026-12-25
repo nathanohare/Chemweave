@@ -21,7 +21,7 @@ import { chartPictureAs } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
 import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
+import { PAGE_SWITCHES, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';

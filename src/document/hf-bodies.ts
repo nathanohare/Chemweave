@@ -171,7 +171,7 @@ export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'pr
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
   const doc = { runs: t.runs, paras: t.paras, objects: t.objects, hf: t.hf, props: t.props, shown, gone }, at = pageOf ?? (() => num);
   // (one that points at a bookmark: the words of one in a header or footer are what the fields there show too)
-  if (o.target !== undefined && t.hf && t.objects) { const all = cache?.shown ?? withHfFields(doc, at, pages); if (cache) cache.shown = all; doc.shown = all; }
+  if (o.target !== undefined && t.hf && t.objects) { const all = cache?.shown ?? withHfFields(doc, at, pages, true); if (cache) cache.shown = all; doc.shown = all; }
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
   return fieldText(o, doc, para, at, pages, cache);
 }

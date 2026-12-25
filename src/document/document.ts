@@ -1634,10 +1634,12 @@ function hfObjects(t: Pick<DocText, 'objects'> & Partial<Pick<DocText, 'hf' | 'p
 
 /**
  * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
- * the text or in another header shows. A page number there is the one its section starts on.
+ * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
+ * footer, which needs nothing worked out where it is the only field there.
  */
-export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number): Map<number, string> {
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
   const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
+  if (forHf && theirs.length < 2) return all;
   for (const [id] of theirs) {
     const o = objects[id];
     if (o?.kind === 'form') all.set(id, formShown(o));
