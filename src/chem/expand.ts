@@ -611,8 +611,9 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
   return { at, dropH: at !== head && hOn[at] >= 0 && !(implicitH(zs[at].z, used[at])) ? hOn[at] : -1 };
 }
 
-/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-], a borate's [B-] or an ammonium's [N+] (labelSmiles). */
-const writtenIn = (a: Atom, raw: RawMol): boolean => Math.abs(a.charge ?? 0) === 1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge;
+/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
+const writtenIn = (a: Atom, raw: RawMol, one = false): boolean => !a.group && !!a.label && !labelCharge(a.label)
+  && (a.charge === -1 ? raw.atoms.reduce((t, p) => t + p.chg, 0) === -1 : a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1)));
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 
@@ -738,7 +739,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const written = !nb && !!a.label && !a.group && !a.charge && !NICKNAMES[a.label] && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
-  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : a.charge ?? 0;
+  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }

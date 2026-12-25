@@ -37,6 +37,11 @@ describe('wedges from a label with two groups', () => {
     expect(differ('C([C@H]1C[C@@H](C)C1)[C@H]2C[C@H](C)C2')).toBe(true);
     expect(differ('C([C@H]1C[C@@H](C)C1)[C@@H]2C[C@H](C)C2')).toBe(false);
     expect(differ('C(C1CCC(C)CC1)C2CCC(C)CC2')).toBe(false);
+    // (a mark that says nothing, on CHMe2, =CMe2 or one end of a ring, makes no other group)
+    for (const group of ['C([C@H](C)C)C(C)C', 'C(/C=C(/C)C)C=C(C)C', 'C([C@H]1CCC(C)CC1)C2CCC(C)CC2']) expect(differ(group), group).toBe(false);
+    // (nor do many rings in a row, more ways than are tried)
+    const row = Array.from({ length: 8 }, () => '[C@H]1CC[C@H](CC1)').join('') + 'C';
+    expect(differ(`C(${row})${row}`)).toBe(false);
   });
   it('a group with its hydrogens written as atoms is the same group', () => {
     expect([differ('C(C([H])([H])[H])C'), differ('C(C([H])([H])C)CC'), differ('C(c1ccc([H])cc1)c2ccccc2'), differ('C([C@]([H])(C)O)[C@H](C)O')]).toEqual([false, false, false, false]);

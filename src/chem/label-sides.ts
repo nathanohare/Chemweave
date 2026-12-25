@@ -107,6 +107,8 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
   };
   const bySid = new Map(g.atoms.flatMap((a, k) => (a.sid === undefined ? [] : [[a.sid, k] as const])));
   const others = (end: number, other: number): number[] => next[end].filter((x) => x.to !== other).map((x) => x.to);
+  /** The marks left out, which tell nothing apart, and those tried the other way round. */
+  const dropped = new Set<number>(), flipped = new Set<number>();
   // (then by the stereo a contracted group keeps, an (R) and an (S) sec-butyl or an E and a Z alkene: told by the numbers of what is round it. Again
   // while that tells more apart, for a center that only others' stereo makes one)
   const withStereo = (from: number[], part: readonly number[]): number[] => {
@@ -119,14 +121,14 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
       for (const k of part) {
         const a = g.atoms[k];
         let word = String(was[k]);
-        if (a.chiral) { const odd = oddOrder(a.chiral.ref.map(rank)); if (odd !== null) word += odd === (a.chiral.at === '@') ? '@' : '@@'; }
-        for (const d of a.dbl ?? []) {
+        if (a.chiral && !dropped.has(k)) { const odd = oddOrder(a.chiral.ref.map(rank)); if (odd !== null) word += odd === (a.chiral.at === '@') !== flipped.has(k) ? '@' : '@@'; }
+        if (!dropped.has(k)) for (const d of a.dbl ?? []) {
           // (the side of the higher-numbered neighbor at each end, whichever the mark names)
           // (two alike at one end, =CMe2, make no E or Z, whatever marks are written)
           const top = (end: number, other: number, ref: StereoRef): boolean => others(end, other).every((x) => was[x] <= rank(ref));
           const alike = (end: number, other: number): boolean => { const two = others(end, other); return two.length === 2 && was[two[0]] === was[two[1]]; };
           const to = bySid.get(d.to);
-          if (to !== undefined && !alike(k, to) && !alike(to, k)) word += d.same === (top(k, to, d.mine) === top(to, k, d.theirs)) ? 'Z' : 'E';
+          if (to !== undefined && !alike(k, to) && !alike(to, k)) word += d.same === (top(k, to, d.mine) === top(to, k, d.theirs)) !== flipped.has(k) ? 'Z' : 'E';
         }
         words[k] = id(word);
       }
@@ -140,24 +142,45 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
   // (and by the stereo between two centers of a ring that is the same both ways round, cis and trans 4-methylcyclohexyl: each way round is numbered
   // first in turn, and the ways compared. Not for two groups that are one ring)
   let picks = 0;
+  /** The neighbors that a mark at atom k sets apart, by the two atoms or more at each place it does. */
+  const marked = (k: number): number[][] => {
+    const a = g.atoms[k];
+    if (dropped.has(k)) return [];
+    return [...(a.chiral ? [a.chiral.ref.flatMap((x) => (typeof x === 'number' ? bySid.get(x) ?? [] : []))] : []),
+      ...(a.dbl ?? []).flatMap((d) => { const to = bySid.get(d.to); return to === undefined ? [] : [others(k, to), others(to, k)]; })];
+  };
+  const tiedAt = (k: number, from: readonly number[]): number[] => marked(k).flatMap((two) => two.filter((x, i) => two.some((y, j) => j !== i && from[y] === from[x])).map((x) => from[x]));
   const ways = (from: number[], part: readonly number[]): string => {
-    let tied: number | undefined;
-    const see = (two: readonly number[]): void => { for (const [i, k] of two.entries()) if (part.includes(k) && two.some((x, j) => j !== i && from[x] === from[k]) && (tied === undefined || from[k] < tied)) tied = from[k]; };
-    for (const k of part) {
-      const a = g.atoms[k];
-      if (a.chiral) see(a.chiral.ref.flatMap((x) => (typeof x === 'number' ? bySid.get(x) ?? [] : [])));
-      for (const d of a.dbl ?? []) { const to = bySid.get(d.to); if (to !== undefined) { see(others(k, to)); see(others(to, k)); } }
-    }
-    if (tied === undefined || picks > MOST_PICKS) return part.map((k) => from[k]).sort((x, y) => x - y).join();
-    const tries = part.filter((k) => from[k] === tied).map((k) => {
+    const tied = Math.min(...part.flatMap((k) => tiedAt(k, from)));
+    if (!Number.isFinite(tied) || picks > MOST_PICKS) return part.map((k) => from[k]).sort((x, y) => x - y).join();
+    let best = '';
+    for (const k of part) if (from[k] === tied && picks <= MOST_PICKS) {
       picks++;
-      return ways(withStereo(settle(from.map((x, i) => (i === k ? id(`${x} first`) : x)), part), part), part);
-    });
-    return tries.sort()[0];
+      const one = ways(withStereo(settle(from.map((x, i) => (i === k ? id(`${x} first`) : x)), part), part), part);
+      if (!best || one < best) best = one;
+    }
+    return best;
+  };
+  /** The ways of a part without the marks that say nothing, one at CHMe2: the same with the mark the other way round. */
+  const waysOf = (part: readonly number[]): string => {
+    let said = ways(kind, part);
+    for (const k of part) if (tiedAt(k, kind).length && picks <= MOST_PICKS) {
+      const both = [k, ...(g.atoms[k].dbl ?? []).flatMap((d) => bySid.get(d.to) ?? [])];
+      for (const x of both) flipped.add(x);
+      const other = ways(kind, part);
+      flipped.clear();
+      if (other !== said) continue;
+      for (const x of both) dropped.add(x);
+      said = ways(kind, part);
+    }
+    return said;
   };
   const parts = groups.map((n) => { const seen = new Set([at, n.to]), queue = [n.to]; for (const k of queue) for (const x of next[k]) if (!seen.has(x.to)) { seen.add(x.to); queue.push(x.to); } return queue; });
-  const told = keys.map((key, i) => (keys.some((x, j) => j !== i && x === key) && parts[i].some((k) => g.atoms[k].chiral || g.atoms[k].dbl?.length) && !groups.some((n, j) => j !== i && parts[i].includes(n.to)) ? `${key}/${ways(kind, parts[i])}` : key));
-  if (picks > MOST_PICKS || !settled) return true;
+  const same = (i: number): number[] => keys.flatMap((x, j) => (x === keys[i] ? [j] : [])), alone = (i: number): boolean => !groups.some((n, j) => j !== i && parts[i].includes(n.to));
+  const told = keys.map((key, i) => (same(i).length > 1 && same(i).some((j) => parts[j].some((k) => g.atoms[k].chiral || g.atoms[k].dbl?.length)) && same(i).every(alone) ? `${key}/${waysOf(parts[i])}` : key));
+  if (!settled) return true;
+  // (too many ways to try: as the numbers say, alike)
+  if (picks > MOST_PICKS) told.splice(0, told.length, ...keys);
   const different = new Set(told).size;
   return drawn === 1 ? different === groups.length : different > 1;
 }
@@ -172,7 +195,7 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const wedges = near.filter((b) => !outsideValence(b) && wedgeEnd(doc, b)?.at === id);
   if (!wedges.length) return [];
   // (a hydrogen bond or a metal's dative bond to it says nothing of its sides, nor does a plain line it gives a metal its lone pair along take its valence)
-  const all = near.filter((b) => !outsideValence(b)), pair = new Set(all.filter((b) => labelGivesPair(doc, a, b, { files: true })));
+  const all = near.filter((b) => !outsideValence(b)), pair = new Set(all.filter((b) => labelGivesPair(doc, a, b, { files: true, kekule: new Map(all.map((x) => [x.id, orderOf(doc, x)])) })));
   const own = valenceOfBonds(all.filter((b) => !pair.has(b)).map((b) => orderOf(doc, b)));
   const bridge = labelBridge(doc, a);
   if (bridge) {
