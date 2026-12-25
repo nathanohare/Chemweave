@@ -5496,8 +5496,8 @@ function ringWithoutPlaces(label: string): boolean {
     if (!first || named(`C6${text}`) || named(`C6${first.name}${first.count > 1 ? first.count : ''}`)) continue;
     // (too few hydrogens for a chain of six carbons, C6H3, with more groups to put on the ring)
     if (first.name === 'H' && first.count <= 3 && (groups.length > 1 || label.slice(m.index + 2 + text.length).startsWith('('))) return true;
-    // (or groups of more than one kind on it, C6Cl3Me2, or a group of its own all round it, C6Ph5,
-    // where they and the bond to what is before fill the ring's six places)
+    // (or groups the reading has no rule to place: more than one kind of them, C6Cl3Me2, or a group
+    // with a name of its own, C6Ph5, where they and the bond before them fill the ring's six places)
     if (groups.reduce((n, g) => n + g.count, 0) + 1 <= 6 && (groups.length > 1 || !SYMBOLS.includes(first.name))) return true;
   }
   return false;
@@ -5519,8 +5519,11 @@ function sideOnLigand(label: string): boolean {
     const n = Number(m[1] ?? m[3]), h = Number(m[2] ?? m[4]);
     if (!(n > 1 && h % 2 === 0) || FORMULA_GROUPS.includes(`C${n}H${h}`)) return false;
     // (a bridge between two atoms is no ligand on the metal: the (C2H4) of TiO(C2H4)OH is a glycolate's,
-    // and what follows it is written plainly. A ligand of its own in brackets, a metal, or nothing but
-    // the label's end, brackets and a charge, leaves it on the metal)
+    // and what follows it is written plainly. The metal itself before it, Pt(C2H4)Cl2, another ligand of
+    // its own in brackets, a metal after it, or nothing but the label's end, brackets and a charge,
+    // leaves it on the metal)
+    const before = /([A-Z][a-z]?)\d*[([]?$/.exec(label.slice(0, m.index));
+    if (before && transition(before[1])) return true;
     const after = label.slice(m.index + m[0].length).replace(/^[)\]\d+\u2212\u207a\u207b-]*/, '').trim();
     const metal = /^([A-Z][a-z]?)/.exec(after)?.[1] ?? '';
     return after === '' || /^[([]/.test(after) || transition(metal) || ALKALI.has(metal);
