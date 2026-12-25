@@ -44,7 +44,9 @@ function betaFront(x: number, y: number, a: number, b: number): number {
   if (b < 10) return Math.exp(logs() - lnGamma(b) - rest - b + b * Math.log(n) - (a - 0.5) * Math.log1p(-b / n));
   // (measured from the top of the curve, x = a/n)
   const off = x * b - y * a;
-  return Math.sqrt((a * b) / (n * 2 * Math.PI)) * Math.exp(a * log1pLess(off / a) + b * log1pLess(-off / b) - rest - stirlingRest(b));
+  // (far from there the logarithms as they are: 1 − off/b has no digits left for an x next to 0)
+  const power = Math.abs(off) > 0.1 * b ? a * Math.log((x * n) / a) + b * Math.log((y * n) / b) : a * log1pLess(off / a) + b * log1pLess(-off / b);
+  return Math.sqrt((a * b) / (n * 2 * Math.PI)) * Math.exp(power - rest - stirlingRest(b));
 }
 
 /**

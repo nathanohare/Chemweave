@@ -108,16 +108,36 @@ function emptyAreas(s: Sheet, R: Range, filled: (r: number, c: number) => boolea
   return apartFromMerges(s, joinRuns(runs.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1)));
 }
 
-/** Blocks found with the merged cells cut out of them, and each merged cell whose first cell was in one as a block of its own. */
+/**
+ * Blocks found (none over another) with the merged cells cut out of them, and each merged cell whose first cell was in one as a
+ * block of its own. Each block meets only the merged cells on its rows, from the top: what is left above one is done with.
+ */
 function apartFromMerges(s: Sheet, areas: Range[]): Range[] {
-  let out = areas;
-  for (const m of s.merges) {
-    if (!out.some((a) => rangesOverlap(a, m))) continue;
-    const found = out.some((a) => inRange(a, m.r1, m.c1));
-    out = out.flatMap((a) => cut(a, m));
-    if (found) out.push({ r1: m.r1, c1: m.c1, r2: m.r1, c2: m.c1 });
+  const merges = [...s.merges].sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
+  if (!merges.length) return areas.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
+  // (the lowest row of each merged cell and those before it, to skip the ones that all end above a block)
+  let low = -1;
+  const ends = merges.map((m) => (low = Math.max(low, m.r2)));
+  const left: Range[] = [], firsts: Range[] = [];
+  for (const area of areas) {
+    let lo = 0, hi = merges.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < area.r1) lo = mid + 1; else hi = mid; } // bounded: halves
+    let open = [area];
+    for (let i = lo; i < merges.length && merges[i].r1 <= area.r2; i++) {
+      const m = merges[i];
+      if (!rangesOverlap(area, m)) continue;
+      if (inRange(area, m.r1, m.c1)) firsts.push({ r1: m.r1, c1: m.c1, r2: m.r1, c2: m.c1 });
+      const next: Range[] = [];
+      for (const a of open) {
+        if (a.r2 < m.r1) left.push(a);
+        else for (const piece of cut(a, m)) next.push(piece);
+      }
+      open = next;
+    }
+    for (const a of open) left.push(a);
   }
-  return out.sort((a, b) => a.r1 - b.r1 || a.c1 - b.c1);
+  const inOrder = (a: Range, b: Range) => a.r1 - b.r1 || a.c1 - b.c1;
+  return [...joinRuns(left.sort(inOrder)), ...firsts].sort(inOrder);
 }
 
 /** Every cell of some blocks, in reading order, without repeats. */
@@ -458,10 +478,12 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
         }
         const [lo, hi] = byRow ? [R.c1, R.c2] : [R.r1, R.r2], base = byRow ? active.c : active.r;
         const cell = (line: number, at: number): [number, number] => (byRow ? [line, at] : [at, line]);
+        // (as `differs` has it for a cell with nothing: a lone ' shows nothing either)
+        const shows = (r: number, c: number) => !!s.effectiveInput(r, c)?.startsWith('=') || look(r, c) !== 'v';
         const runs: Range[] = [];
         for (const line of [...lines.keys()].sort((a, b) => a - b)) {
           const held = lines.get(line)!.filter((at) => at >= lo && at <= hi);
-          const spans = has(...cell(line, base)) ? gaps(lo, hi, [base, ...held.filter((at) => !test(...cell(line, at)))])
+          const spans = shows(...cell(line, base)) ? gaps(lo, hi, [base, ...held.filter((at) => !test(...cell(line, at)))])
             : held.filter((at) => test(...cell(line, at))).map((at) => [at, at] as [number, number]);
           for (const [a, b] of spans) runs.push({ r1: line, c1: a, r2: line, c2: b });
         }
@@ -946,7 +968,7 @@ export function coveredMerges(s: Sheet, target: Range, holds: (i: number, j: num
 }
 
 /** What a paste that leaves a merged cell as it is says. */
-export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge), or use Paste.`;
+export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home ▸ Merge), or use Paste.`;
 
 /** What a cell holds after an operation with a pasted input: a number, or a formula joining the two. */
 function combineInputs(s: Sheet, r: number, c: number, pasted: string | undefined, op: Exclude<PasteOp, 'none'>): string | null {
@@ -1287,9 +1309,11 @@ export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boo
   }
   const total = Math.max(0, last - first + 1);
   if (keep.length === total) return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
-  // (rows moved up past a merged cell that stays would lie hidden under it: nothing is moved)
+  // (rows moved up past a merged cell that stays would lie hidden under it: nothing is moved, unless every row that moves is merged alike)
   const from = keep.findIndex((r, i) => r !== first + i), moving: Range = { ...R, r1: from < 0 ? first + keep.length : first + from, r2: last };
-  const merged = s.merges.find((m) => rangesOverlap(m, moving));
+  const inWay = s.merges.filter((m) => rangesOverlap(m, moving)), alike = new Map<string, number>();
+  for (const m of inWay) if (m.r1 === m.r2) alike.set(`${m.c1}:${m.c2}`, (alike.get(`${m.c1}:${m.c2}`) ?? 0) + 1);
+  const merged = inWay.find((m) => m.r1 !== m.r2 || alike.get(`${m.c1}:${m.c2}`) !== moving.r2 - moving.r1 + 1);
   if (merged) return { removed: 0, kept: total, merged };
   moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
   return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };

@@ -233,16 +233,17 @@ export function setCollapsed(s: Sheet, axis: Axis, g: OutlineGroup, collapse: bo
 /**
  * The group whose button is at a row or column at a level, if any (`groups`: the outline, where it is known). A group from the
  * very first row or column with its summary before it has its button there, inside itself: folded away, it is drawn at the
- * first row or column that shows, and found there.
+ * first row or column that shows, and found there (unless an open group has its button there: that one is folded first).
  */
 export function groupAtButton(s: Sheet, axis: Axis, at: number, level: number, groups: OutlineGroup[] = outlineGroups(s, axis)): OutlineGroup | undefined {
+  const own = groups.find((g) => g.level === level && g.button === at);
   const top = groups.find((g) => g.level === level && g.button === 0 && g.from === 0 && g.collapsed);
-  if (top && at > top.to) {
+  if (top && !(own && !own.collapsed) && at > top.to) {
     let first = top.to + 1;
     while (first < at && isHidden(s, axis, first)) first++; // bounded: up to `at`
     if (first === at) return top;
   }
-  return groups.find((g) => g.level === level && g.button === at);
+  return own;
 }
 
 /** The 1 2 3 buttons: show rows (or columns) above a level, hide the deeper ones. */

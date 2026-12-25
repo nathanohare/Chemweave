@@ -4955,7 +4955,8 @@ export class Workbook {
       for (const i of ring) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
       off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
     }
-    ring.forEach((i, k) => put(i, was[k]));
+    // (none of them spilled before: what one spilled from the values put in goes)
+    ring.forEach((i, k) => { this.unspill(g.nodes[i].s, g.nodes[i].key); put(i, was[k]); });
     return off;
   }
 
@@ -5026,7 +5027,7 @@ export class Workbook {
         const own = tested ? [] : this.ownReaders(g, work, made);
         tested = true;
         if (!own.length) break;
-        for (const i of own) { const n = g.nodes[i]; circular.add(i); n.s.values.set(n.key, ERR.circ()); }
+        for (const i of own) { const n = g.nodes[i]; circular.add(i); this.unspill(n.s, n.key); n.s.values.set(n.key, ERR.circ()); }
         continue;
       }
       if (pass >= VOLATILE_PASSES && (g.restless || (left -= work.length) < 0)) { g.restless = true; break; }

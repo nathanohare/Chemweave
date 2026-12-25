@@ -51,6 +51,8 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         else v = takesOneValue(name, k);
         // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
         if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
+        // (=SUM(ROW(INDIRECT("1:5"))) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good)
+        if (!old && !value && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
         valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)));
       });

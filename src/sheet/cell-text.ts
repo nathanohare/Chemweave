@@ -17,7 +17,7 @@ const HILL = /^((?:[A-Z][a-z]?\d*)+)((?:\s\d+)?[+\-−])?$/;
  * An ion whose charge is written with no space before it (Ca2+, Fe3+, SO42-): the last digit is the charge's, not a count. Metals
  * alone and the common oxoanions only: NH4+, NO3- and C8H11N4O2+ end in a count.
  */
-const ION = /^((?:Mg|Ca|Sr|Ba|Ra|Be|Zn|Cd|Cu|Ni|Co|Pd|Pt|Fe|Mn|Cr|V|Ti|Pb|Sn|Ru|Rh|Ir|Al|Ga|In|Tl|Bi|Sc|Y|La|Ce|Eu|Gd|Yb|Lu|Au|Hg)(?=[2-4][+])|(?:SO[34]|S2O[3-8]|SeO[34]|H?PO[34]|HPO3|CO3|C2O4|SiO[34]|(?:Cr|Mo|W|Mn|Fe)O4|Cr2O7|B4O7)(?=[2-4][-−]))([2-4][+\-−])$/;
+const ION = /^((?:Mg|Ca|Sr|Ba|Ra|Be|Zn|Cd|Cu|Ni|Co|Pd|Pt|Fe|Mn|Cr|V|Ti|Pb|Sn|Ru|Rh|Ir|Al|Ga|In|Tl|Bi|Sc|Y|La|Ce|Eu|Gd|Yb|Lu|Au|Hg)(?=[2-4][+])|(?:Zr|Hf|Th|Pr|Nd|Sm|Tb|Dy|Ho|Er|Tm)(?=[2-4][+])|(?:Cr|Mo|W|V|Nb|Ta|Mn|Tc|Re|Os|U|Fe|Ru|Ir)(?=[2-7][+])|(?:SO[34]|AsO[34]|S2O[3-8]|SeO[34]|H?PO[34]|HPO3|CO3|C2O4|SiO[34]|(?:Cr|Mo|W|Mn|Fe)O4|Cr2O7|B4O7)(?=[2-4][-−]))([2-7][+\-−])$/;
 const ELEMENT = new Set(SYMBOLS.filter(Boolean));
 /** Every capital letter of a Hill formula starts an element symbol (Q1 isn't a formula). */
 const allElements = (f: string) => (f.match(/[A-Z][a-z]?/g) ?? []).every((e) => ELEMENT.has(e));

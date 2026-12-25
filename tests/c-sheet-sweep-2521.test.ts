@@ -48,6 +48,11 @@ describe('formulas', () => {
     const { wb, s } = sheet({ A1: '=INDIRECT("A1")', B1: '=A1' });
     wb.edit('Typing', () => s.setInput(0, 0, '4'));
     expect(shows(s, 'A1', 'B1')).toEqual([4, 4]);
+    // (nothing is left of what a formula would show for another result)
+    const once = sheet({ A1: '=SEQUENCE(1+(INDIRECT("B1")>0))', B1: '=IF(TRUE,0,A1)', C1: '=COUNT(A1:A5)' }).s;
+    expect([once.value(0, 0), once.value(1, 0), once.value(0, 1), once.value(0, 2), once.spills.size]).toEqual([1, null, 0, 1, 0]);
+    const self = sheet({ A1: '=IF(INDIRECT("A1")=1,SEQUENCE(3),0)' }).s;
+    expect([shows(self, 'A1'), self.value(1, 0), self.value(2, 0), self.spills.size]).toEqual([['#CIRC!'], null, null, 0]);
   });
 
   it('keep an array made wider than the sheet whole', () => {
@@ -85,6 +90,9 @@ describe('formulas', () => {
     // (and with few: t(0.975, 10) = 2.228, F(0.05; 5, 10) = 3.326, the same handbook, 1.3.6.7.2 and 1.3.6.7.3)
     expect(stats.tInv(0.975, 10)).toBeCloseTo(2.228, 3);
     expect(stats.fInvTail(0.05, 5, 10)).toBeCloseTo(3.326, 3);
+    // far out, F(f; 30, 30) is f^15 / (15 B(15, 15)), with B(15, 15) = 14! 14! / 29! (DLMF 8.17.7 and 5.12.1)
+    const f = (n: number): number => (n ? n * f(n - 1) : 1), first = (x: number): number => (x ** 15 * f(29)) / (15 * f(14) ** 2);
+    for (const x of [1e-14, 1e-17]) { expect(stats.fCdf(x, 30, 30) / first(x)).toBeCloseTo(1, 10); expect(stats.fTail(1 / x, 30, 30) / first(x)).toBeCloseTo(1, 10); }
   });
 
   it('take T for tritium in the isotope functions', () => {
@@ -97,6 +105,7 @@ describe('formulas', () => {
 describe('an Excel file', () => {
   it('marks formulas that read row numbers of a block, or turn one, as dynamic arrays', async () => {
     expect(['=SUM(ROW(A1:A5))', '=MAX(COLUMN(A1:C1))', '=SUM(TRANSPOSE(A1:B2))'].map(needsDynamic)).toEqual([true, true, true]);
+    expect(['=SUM(ROW(INDIRECT("1:5")))', '=SUM(ROW(OFFSET(A1,0,0,5,1)))', '=INDEX(A:A,ROW(OFFSET(A1,2,0)))'].map(needsDynamic)).toEqual([true, true, false]);
     expect(['=SUM(ROW(A1))', '=ROW()', '=SUM(ROWS(A1:A5))'].map(needsDynamic)).toEqual([false, false, false]);
     expect(part(await saved(sheet({ B1: '=SUM(ROW(A1:A5))' }).wb), 'xl/worksheets/sheet1.xml')).toMatch(/<c r="B1"[^>]* cm="1"/);
   });
@@ -136,6 +145,7 @@ describe('the look of cells', () => {
     const look = (t: string) => chemPieces(t).map((p) => (p.pos === 'sub' ? '_' : p.pos === 'sup' ? '^' : '') + p.text).join('');
     // no source needed: how the charge of an ion is written
     expect(['Ca2+', 'Fe3+', 'SO42-', 'PO43-', 'Cr2O72-', 'S2O32-'].map(look)).toEqual(['Ca^2+', 'Fe^3+', 'SO_4^2-', 'PO_4^3-', 'Cr_2O_7^2-', 'S_2O_3^2-']);
+    expect(['Zr4+', 'Nd3+', 'Cr6+', 'Mn7+', 'AsO43-'].map(look)).toEqual(['Zr^4+', 'Nd^3+', 'Cr^6+', 'Mn^7+', 'AsO_4^3-']);
     expect(['NH4+', 'NO3-', 'C8H11N4O2+', 'C4H12N2 2+'].map(look)).toEqual(['NH_4^+', 'NO_3^-', 'C_8H_11N_4O_2^+', 'C_4H_12N_2^ 2+']);
   });
 
@@ -211,6 +221,12 @@ describe('the Data tab', () => {
     expect(took(() => { rows = goToSpecial(s, all, A1, { kind: 'rowdiff' }); cols = goToSpecial(s, all, A1, { kind: 'coldiff' }); })).toBeLessThan(1000);
     expect(rows).toEqual([{ r1: 0, c1: 2, r2: 0, c2: 5999 }, { r1: 2, c1: 1, r2: 2, c2: 5999 }, { r1: 999, c1: 5999, r2: 999, c2: 5999 }]);
     expect(cols).toEqual([{ r1: 1, c1: 0, r2: 999, c2: 2 }, { r1: 999, c1: 5999, r2: 999, c2: 5999 }]);
+    // (and with thousands of merged cells, each a block of its own by its first cell)
+    const many = sheet({}), rows3 = 6000;
+    many.wb.edit('Merge', () => { for (let r = 0; r < rows3; r++) many.s.setInput(r, 0, 'a'); many.s.setInput(rows3 - 1, 40, 'far'); many.s.setMerges(Array.from({ length: rows3 }, (_, r) => ({ r1: r, c1: 1, r2: r, c2: 2 }))); });
+    expect(took(() => { blanks = goToSpecial(many.s, all, A1, { kind: 'blanks' }); })).toBeLessThan(1500);
+    expect(blanks).toHaveLength(rows3 + 2);
+    expect(blanks).toContainEqual({ r1: 0, c1: 3, r2: rows3 - 2, c2: 40 });
   }, 60_000);
 
   it('circles invalid data at once on a sheet with one cell far out', () => {
@@ -232,6 +248,12 @@ describe('the Data tab', () => {
     wb.edit('Merge', () => { s.setMerges([{ r1: 0, c1: 0, r2: 0, c2: 1 }]); });
     wb.edit('Remove Duplicates', () => { got = removeDuplicates(s, { r1: 0, c1: 0, r2: 4, c2: 1 }, [0], false); });
     expect(got).toMatchObject({ removed: 1, kept: 4 });
+    // (nor are rows all merged alike)
+    const alike = sheet({ A1: 'a', B1: 'x', A2: 'a', B2: 'x', A3: 'b', B3: 'y' });
+    alike.wb.edit('Merge', () => alike.s.setMerges([0, 1, 2].map((r) => ({ r1: r, c1: 1, r2: r, c2: 2 }))));
+    alike.wb.edit('Remove Duplicates', () => { got = removeDuplicates(alike.s, { r1: 0, c1: 0, r2: 2, c2: 2 }, [0, 1], false); });
+    expect(got).toMatchObject({ removed: 1, kept: 2 });
+    expect(shows(alike.s, 'A1', 'A2', 'B2')).toEqual(['a', 'b', 'y']);
   });
 
   it('leaves old subtotals where there is nothing else to total', () => {
@@ -255,6 +277,11 @@ describe('the Data tab', () => {
     // (row 4 is the first that shows, where the button is drawn)
     expect(outline.groupAtButton(s, 'row', 3, 1)).toMatchObject({ from: 0, to: 2, collapsed: true });
     expect(outline.groupAtButton(s, 'row', 4, 1)).toBeUndefined();
+    // (an open group with its own button on that row is the one clicked)
+    wb.edit('Group', () => { for (let r = 4; r < 7; r++) s.setRowLevel(r, 1); });
+    expect(outline.groupAtButton(s, 'row', 3, 1)).toMatchObject({ from: 4, to: 6 });
+    wb.edit('Hide Detail', () => outline.setCollapsed(s, 'row', outline.groupAtButton(s, 'row', 3, 1)!, true));
+    expect(outline.groupAtButton(s, 'row', 3, 1)).toMatchObject({ from: 0, to: 2 });
   });
 });
 
