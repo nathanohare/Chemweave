@@ -407,12 +407,13 @@ interface Cells { from: number; step: number; n: number; lo: number; hi: number;
 /** For each of the picture's own rows or columns, the cells it counts in and by how much; a cell's own add up to 1. */
 function sharesOf(c: Cells): { cell: number; part: number }[][] {
   const out: { cell: number; part: number }[][] = Array.from({ length: Math.ceil(c.hi) }, () => []);
-  const reach = c.soft ? c.step : c.step / 2;
   // (how much of a cell's weight is before a place, from -1 to 1 across its reach)
-  const before = (t: number) => { const u = Math.max(-1, Math.min(1, t)); return !c.soft ? (u + 1) / 2 : u < 0 ? (u + 1) ** 2 / 2 : 1 - (1 - u) ** 2 / 2; };
+  const before = (t: number, soft: boolean) => { const u = Math.max(-1, Math.min(1, t)); return !soft ? (u + 1) / 2 : u < 0 ? (u + 1) ** 2 / 2 : 1 - (1 - u) ** 2 / 2; };
   for (let cell = 0; cell < c.n; cell++) {
-    const mid = c.from + (cell + 0.5) * c.step, a = Math.max(c.lo, mid - reach), b = Math.min(c.hi, mid + reach);
-    const at = (v: number) => before((Math.max(a, Math.min(b, v)) - mid) / reach), all = at(b) - at(a);
+    const mid = c.from + (cell + 0.5) * c.step;
+    // (one at the picture's edge has nothing past it to count: all it covers alike, not more of one side)
+    const soft = c.soft && mid - c.step > c.lo - 1e-6 && mid + c.step < c.hi + 1e-6, reach = soft ? c.step : c.step / 2, a = Math.max(c.lo, mid - reach), b = Math.min(c.hi, mid + reach);
+    const at = (v: number) => before((Math.max(a, Math.min(b, v)) - mid) / reach, soft), all = at(b) - at(a);
     if (b - a < 1e-6 || !(all > 0)) continue;
     for (let s = Math.floor(a); s < b; s++) {
       const part = (at(s + 1) - at(s)) / all;
