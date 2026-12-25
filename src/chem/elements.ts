@@ -531,6 +531,19 @@ function ligandsOnly(text: string): boolean {
   return true;
 }
 /** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
+/**
+ * Whether triphenylphosphine oxides counted without brackets come after this start of a label, PdCl2 of PdCl2TPPO2 or
+ * UO2(NO3)2 of UO2(NO3)2TPPO2: a metal with two or more halides, nitrates or acetates of its own has no room for a porphyrin.
+ * Not after a group's halogens, FeC6F5TPPO2, a porphyrin with a dioxygen as FeTPPO2 is.
+ */
+export function phosphineOxidesAfter(start: string): boolean {
+  const s = start.replace(/^[[(]+/, ''), metal = (symbol: string) => isMetal(elementNumber(symbol) ?? 0);
+  const after = /^([A-Z][a-z]?)O?2?((?:(?:F|Cl|Br|I|OAc|\((?:F|Cl|Br|I|OAc|NO3|OTf|NCS|SCN)\))[2-4]?){1,3})(?:\([A-Za-z\d]{1,20}\)[2-4]?){0,2}$/.exec(s);
+  if (after) return metal(after[1]) && [...after[2].matchAll(/(?:[A-Z][A-Za-z]*?|\([A-Za-z\d]+\))([2-4]?)(?=[A-Z(]|$)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) > 1;
+  const before = /^(?:F|Cl|Br|I)[2-4]([A-Z][a-z]?)$/.exec(s);
+  return !!before && metal(before[1]);
+}
+
 export const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
 export const CYANAMIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Pb']);

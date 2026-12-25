@@ -40,11 +40,15 @@ describe('An acid of a metal, of selenium or of arsenic', () => {
     same('H2Cr2O7', 'O[Cr](=O)(=O)O[Cr](=O)(=O)O');
     same('H2SeO4', 'O[Se](=O)(=O)O');
     same('H3AsO4', 'O[As](=O)(O)O');
+    same('H3AsO3', 'O[As](O)O');
+    same('H6TeO6', 'O[Te](O)(O)(O)(O)O');
     expect(['H2MoO4', 'HReO4', 'H2SeO4', 'H2Cr2O7'].map(formula)).toEqual(['H2MoO4', 'HO4Re', 'H2O4Se', 'Cr2H2O7']);
   });
   it('is chloroauric or chloroplatinic acid with a proton beside the anion', () => {
     same('HAuCl4', '[H+].Cl[Au-](Cl)(Cl)Cl');
     same('H2PtCl6', '[H+].[H+].Cl[Pt-2](Cl)(Cl)(Cl)(Cl)Cl');
+    same('HAuBr4', '[H+].Br[Au-](Br)(Br)Br');
+    same('H2PdCl4', '[H+].[H+].Cl[Pd-2](Cl)(Cl)Cl');
   });
 });
 
@@ -62,15 +66,19 @@ describe('An O and a sulfonate on a metal', () => {
     same('CuOSO3H', '[Cu]OS(=O)(=O)O');
     same('VOSO3Me', 'O=[V]OS(=O)(=O)C');
     same('VOSO3NH2', 'O=[V]OS(=O)(=O)N');
+    same('CuOSO3C6H4Me', '[Cu]OS(=O)(=O)Oc1ccc(C)cc1');
   });
   it('is counted so too', () => {
-    expect(['CuOSO3Me', 'CuOSO3H', 'VOSO3Me', 'VOSO3NH2'].map(state)).toEqual([[[1, []]], [[1, []]], [[3, []]], [[3, []]]]);
+    expect(['CuOSO3Me', 'CuOSO3H', 'CuOSO3C6H4Me'].map(state)).toEqual(Array(3).fill([[1, []]]));
+    expect(['VOSO3Me', 'VOSO3NH2', 'VOSO3NMe2'].map(state)).toEqual(Array(3).fill([[3, []]]));
   });
 });
 
-describe('Two triphenylphosphine oxides beside two halides', () => {
+describe('Two triphenylphosphine oxides beside two halides or nitrates', () => {
   it('are not a porphyrin and two oxides', () => {
     same('PdCl2TPPO2', 'Cl[Pd]Cl.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
+    same('[PdCl2TPPO2]', 'Cl[Pd]Cl.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
+    expect([state('[PdCl2TPPO2]'), state('UO2(NO3)2TPPO2'), state('FeC6F5TPPO2')]).toEqual([[[2, []]], state('UO2(NO3)2(OPPh3)2'), state('Fe(TPP)(C6F5)O2')]);
     expect([state('PdCl2TPPO2'), state('FeTPPO2')]).toEqual([[[2, []]], state('Fe(TPP)O2')]);
   });
 });

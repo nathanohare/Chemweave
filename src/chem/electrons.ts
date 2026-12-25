@@ -20,7 +20,7 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, OXO_METALS, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, OXO_METALS, phosphineOxidesAfter, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -275,7 +275,9 @@ function organicAnions(label: string, ext: number): string {
   }
   // (an O and a sulfonate, CuOSO3Me, a methyl sulfate, and VOSO3Me, an oxide and a mesylate)
   const oxo = /^([A-Z][a-z]?)O(?=SO3)/.exec(label), oxoEnd = oxo ? organic(oxo[0].length + 3) : -1;
-  if (oxo && ends(oxoEnd)) return `${OXO_METALS.has(oxo[1]) ? oxo[0] : oxo[1]}(OMs)${label.slice(oxoEnd)}`;
+  if (oxo && label[oxo[0].length + 3] !== '(' && ends(oxoEnd)) return `${OXO_METALS.has(oxo[1]) ? oxo[0] : oxo[1]}(OMs)${label.slice(oxoEnd)}`;
+  const amideAfter = oxo && OXO_METALS.has(oxo[1]) ? SULFAMATE.exec(label.slice(oxo[0].length)) : null;
+  if (oxo && amideAfter) return `${oxo[0]}(OMs)${label.slice(oxo[0].length + amideAfter[0].length)}`;
   if (oxo && !OXO_METALS.has(oxo[1]) && /^SO3H(?=$|[([])/.test(label.slice(oxo[0].length))) return `${oxo[1]}(HSO4)${label.slice(oxo[0].length + 4)}`;
   // (and after a bare oxo, VOSO4Me)
   if (/^[A-Z][a-z]?O(?:SO4|CO3)/.test(label) && start < label.indexOf('O') + 1) { const o = label.indexOf('O') + 1, end = organic(o + 3); if (ends(end)) return `${label.slice(0, o)}(${label.startsWith('SO4', o) ? 'OMs' : 'OAc'})${label.slice(end)}`; }
@@ -319,9 +321,9 @@ function bareGroups(label: string): string {
   const moved = peroxideAfter(label);
   // (not in brackets of its own already, nor the end of a longer name, TTPP)
   return !/TPP|OEP/.test(moved) || !/^[[({]*(?:[A-Z][a-z]?|\d)/.test(moved) || leadingMetal(moved.replace(/^[[(]+/, '')) === null ? moved
-    : moved.replace(/TPPO(?![A-Za-z\d])|TPPO(?=[2-4]$)|(?:TPP|OEP)(?![a-z]|[TM]?S(?![a-z]))/g, (name, at: number) => {
+    : moved.replace(/TPPO(?![A-Za-z\d])|TPPO(?=[2-4](?:$|[\])(]))|(?:TPP|OEP)(?![a-z]|[TM]?S(?![a-z]))/g, (name, at: number) => {
       const before = moved.slice(0, at), open = before.split('(').length > before.split(')').length;
-      if (name === 'TPPO' && /\d$/.test(moved) && at + 5 === moved.length && !/(?:F|Cl|Br|I)[2-4]/.test(before)) return !open && /[A-Za-z\d)]$/.test(before) ? '(TPP)O' : name;
+      if (name === 'TPPO' && /\d/.test(moved[at + 4] ?? '') && !phosphineOxidesAfter(before)) return !open && /[A-Za-z\d)]$/.test(before) ? '(TPP)O' : name;
       return !open && /[a-z\d)OVWUYFI]$/.test(before) ? `(${name})` : name;
     });
 }
