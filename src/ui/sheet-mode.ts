@@ -30,7 +30,7 @@ import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
-import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
+import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
@@ -74,13 +74,12 @@ import { CATEGORIES, type Category } from '../sheet/fn-help';
 import { askLink, followLink, linkMenuLines, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
-import { plainTitle, type ChartKind } from '../sheet/chart';
+import { type ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { ReadPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
-import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
@@ -1198,23 +1197,8 @@ export class SheetMode {
 
   /** Alt Text… for the chart or picture picked. */
   async altText(): Promise<boolean> {
-    const v = this.view;
-    const chart = v.selectedChart;
-    if (chart) {
-      const got = await askAltText(plainTitle(chart.title) ? `"${plainTitle(chart.title)}"` : 'chart', chart.alt);
-      const cur = v.sheet?.charts.find((c) => c.id === chart.id);
-      if (got === null || !cur) return false;
-      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
-      return true;
-    }
-    const o = v.objSel !== null ? v.sheet?.objects.find((x) => x.id === v.objSel) : undefined;
-    if (o) {
-      const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
-      const cur = v.sheet?.objects.find((x) => x.id === o.id);
-      if (got === null || !cur) return false;
-      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
-      return true;
-    }
+    if (this.view.selectedChart) return this.charts.altText();
+    if (this.objects.picked) return this.objects.altText();
     this.host.flash('Click a chart or picture first, then Alt Text.');
     return false;
   }
@@ -3026,12 +3010,14 @@ export class SheetMode {
     // (the room inside the borders: where two cells meet, each has half of the wider line)
     const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
-    const text = oneBreaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
+    // (printed with no Wrap Text, a text's lines are one, as in the grid)
+    const breaks = fit && !num && !st?.wrap ? turnedLine : oneBreaks;
+    const text = breaks(fit && num && full && full !== TOO_LARGE.text ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
     // (a line break from Windows can have its two characters in two runs)
-    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: oneBreaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
+    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: breaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
     const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');
@@ -3060,7 +3046,7 @@ export class SheetMode {
       if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${safeColor(b.color) ?? '#000'}`);
     }
     // numbers sit on the right unless set otherwise, as on screen
-    if (num && !st?.align) css.push('text-align:right');
+    if (num && !st?.align) css.push(`text-align:${formatValue(v, st?.numFmt).align === 'center' ? 'center' : 'right'}`);
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       // (a number's lines are given: broken anywhere else it would read as two)

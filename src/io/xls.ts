@@ -416,6 +416,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
       case 0x22: {
         const n = d[i] & 0x7f, code = u16(d, i + 1), tab = code & 0x7fff;
         i += 3;
+        // (fCeFunc: a command of the old macro language by its own numbers, not a function: [MS-XLS] 2.5.198.63)
+        if (code & 0x8000) throw new Unreadable('function');
         // (a function by name: the first of its arguments is the name)
         if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];

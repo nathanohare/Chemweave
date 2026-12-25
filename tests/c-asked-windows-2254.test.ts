@@ -213,7 +213,7 @@ describe('a window of the Canvas answered with something else selected or showin
     editor.paused = true;
     editor.sel.atoms.add(a);
     const look = { name: 'Fill', colour: '#ffee00', style: {} };
-    const deps: Record<string, unknown> = { doc, editor, flash: () => {}, tidyStyle: (x: unknown) => x, highlightColour: '#00ff00', highlightStyle: null };
+    const deps: Record<string, unknown> = { doc, editor, flash: () => {}, tidyStyle: (x: unknown) => x, highlightColour: '#00ff00', highlightStyle: null, anyHighlight: () => false };
     const apply = body<(...x: unknown[]) => void>('function applyHighlightLook(', deps);
     await body<() => Promise<void>>('async function chooseHighlightLook(', {
       ...deps, applyHighlightLook: apply, allLooks: () => [look], BUILT_IN_LOOKS: [look], highlightSample: () => null, sameDrawing: () => ({ left: () => false }),

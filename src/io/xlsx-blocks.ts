@@ -4,10 +4,12 @@
 // cells opens without a million cells.
 
 import { SMALL_BLOCK, type CellStyle, type RangeStyle, type Sheet } from '../sheet/workbook';
-import { keyOf, type Range } from '../sheet/refs';
+import { keyOf, MAX_COLS, type Range } from '../sheet/refs';
 
 /** Blocks at least this large are kept as blocks (smaller ones are cells, as for a sheet with few). */
 const MIN_BLOCK = 1000;
+/** Formatted empty cells this near the sheet's last column are kept as blocks, up to so many of them (each is looked through for a cell's format). */
+const NEAR_LAST = 100, MAX_EDGES = 1000;
 /** The plain look (no format of its own, in a formatted column), the same for every such cell. */
 const PLAIN: CellStyle = {};
 
@@ -62,7 +64,8 @@ export class BlankBlocks {
     // (with only so much room, the first ones in the sheet are kept)
     if (this.room.cells !== Infinity) pieces.sort((a, b) => a.range.r1 - b.range.r1 || a.range.c1 - b.range.c1);
     for (const b of pieces) {
-      if (many && area(b.range) >= MIN_BLOCK) { kept.push(b); continue; }
+      // (and those at the sheet's far right, as the right edge of a border round all of it: as cells they would make the sheet in use that far)
+      if ((many && area(b.range) >= MIN_BLOCK) || (b.range.c2 >= MAX_COLS - NEAR_LAST && kept.length < MAX_EDGES)) { kept.push(b); continue; }
       if (area(b.range) > this.room.cells) { this.left += area(b.range); continue; }
       this.room.cells -= area(b.range);
       for (let r = b.range.r1; r <= b.range.r2; r++) for (let c = b.range.c1; c <= b.range.c2; c++) {
