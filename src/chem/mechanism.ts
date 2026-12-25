@@ -604,7 +604,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const room = Math.max(...tries.map((x) => dist(x.t.at, x.h)), 0);
     const scene = clashScene(doc, m, padRect(boxOf([...starts.map((x) => x.at), ...heads.map((x) => x.at)]), room), o.addPair, from.kind === 'bond');
     // (the charge beside an atom makes way for the arrow, but a side where it needn't is better)
-    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus')).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
+    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus') && !symbolAtom(doc, q).unseen).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
     // (two arrows from one bond look better one on each side)
     const others = from.kind === 'bond' ? otherArrows(doc).filter((r) => r.id !== o.self) : [];
     // (nor does one start under another's head)

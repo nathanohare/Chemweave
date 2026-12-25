@@ -1,5 +1,5 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
-import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
 import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, valenceOfBonds } from './elements';
 
@@ -74,8 +74,8 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   const label = a.label;
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)
-  // (one drawn from the metal, the wrong way round for a donor, meets the same atom)
-  const given = lines.length === 1 && lines[0].display === 'dative' && (lines[0].a1 === id || otherIsMetal(doc, lines[0], id));
+  // (an oxide's arrow starts where oxideStart says: the N of an N-oxide, the S of a sulfoxide)
+  const given = lines.length === 1 && lines[0].display === 'dative' && lines[0].a1 === id && !isOxideBond(doc, lines[0]);
   if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || (!otherIsMetal(doc, b, id) && !given))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -88,8 +88,6 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
       if (minus !== null && minus >= 0) out.set(lines[0].id, { k: minus, gives: true });
       return out;
     }
-    // (a borane or alane, BH2OMe, takes a metal's pair on its B or Al)
-    if (given && lines[0].a2 === id && g.atoms.some((x) => x.z === 5 || x.z === 13)) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));

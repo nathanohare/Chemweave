@@ -151,18 +151,21 @@ export function starAtoms(smiles: string): number[] {
   return out;
 }
 
+/** A label's bonds that its tooltip shows: those that count toward valence, and a dative bond that starts at a known atom of it (metalEnds). */
+const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[] =>
+  (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && (!outsideValence(b) || ends.has(b.id)));
+
 /**
  * Which atom of the label's tooltip graph each of its bonds (as labelTipBonds lists them) meets: the
  * later atom a metal's line is drawn to when the label is joined there (the Cl of CH2Cl, the N of
  * CH2NH2), as the writer and the electron count join it (labelJoinAt); otherwise the first atom, 0.
  */
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
-  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const ends = metalEnds(doc, a.id), bonds = tipBonds(doc, a, ends);
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end)
   const bridge = labelBridge(doc, a);
   if (bridge) return bonds.map((b) => (b.id === bridge.second ? bridge.at : 0));
-  const ends = metalEnds(doc, a.id);
   return bonds.map((b) => {
     const end = ends.get(b.id);
     if (end) return end.k;
@@ -184,7 +187,7 @@ const readWholeOnly = (label: string): boolean =>
  */
 export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   const a = oneCharge(drawn);
-  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const ends = metalEnds(doc, a.id), bonds = tipBonds(doc, a, ends);
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
   // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an
   // SPh bridging two metals)
@@ -196,7 +199,6 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ends = metalEnds(doc, a.id);
   const ext = bonds.map((b) => (ends.has(b.id) ? (ends.get(b.id)!.gives ? 0 : b.order) : (donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
   // (an η-bonded ligand's own bonds, a Cp's or an allyl's, share its double bonds however they are
   // drawn: each counts as a 1½ bond, so CMe is the same group in a ring drawn with single bonds)

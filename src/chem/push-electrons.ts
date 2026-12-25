@@ -20,7 +20,7 @@ import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwne
 import { pairCount, pairDirs, shellOf } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
-import { figureHeld } from '../editor/frames';
+import { atomDrawn, figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
@@ -388,27 +388,29 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
     out.set(o, [...(out.get(o) ?? []), s]);
   }
   // (a charge shown by no sign on or near its atom: a loose one farther off, moved out there by hand or by another program)
-  const used = new Set<number>();
-  for (const id of atoms) {
-    const a = doc.atoms.get(id)!;
-    if (!a.hideCharge || Math.abs(a.charge) !== 1 || out.get(id)?.some(showsCharge)) continue;
-    let best: Shape | undefined, bestD = 1.5 * doc.style.bondLength;
-    for (const s of doc.shapes.values()) {
-      const d = dist(centre(s), a);
-      if (d < bestD && s.kind === 'symbol' && !s.pin && !s.hidden && !s.ole?.hidden && !used.has(s.id) && signOf(s) === a.charge && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen) { best = s; bestD = d; }
-    }
-    if (best) { used.add(best.id); out.set(id, [...(out.get(id) ?? []), best]); }
+  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && signOf(s) && !s.pin && !s.hidden && !s.ole?.hidden && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen);
+  if (!loose.length) return out;
+  // (the nearest first, each sign for one atom)
+  const signed = new Set([...doc.shapes.values()].filter((s) => s.kind === 'symbol' && showsCharge(s) && !s.hidden && !s.ole?.hidden).map((s) => symbolAtom(doc, s).id));
+  const bare = [...doc.atoms.values()].filter((a) => a.hideCharge && Math.abs(a.charge) === 1 && atomDrawn(doc, a.id) && !signed.has(a.id));
+  const near = bare.flatMap((a) => loose.filter((s) => signOf(s) === a.charge).map((s) => ({ a, s, d: dist(centre(s), a) }))).filter((x) => x.d < 1.5 * doc.style.bondLength).sort((x, y) => x.d - y.d);
+  const used = new Set<object>();
+  for (const { a, s } of near) {
+    if (used.has(a) || used.has(s)) continue;
+    used.add(a); used.add(s);
+    if (atoms.has(a.id)) out.set(a.id, [...(out.get(a.id) ?? []), s]);
   }
   return out;
 }
 
 /** Is there room for a sign reaching `r` from its middle at this place, for atom `id`: off every label and bond, and nearest that atom? */
 function clearFor(doc: Doc, m: Measure, id: number, at: Vec, r: number): boolean {
-  const L = doc.style.bondLength, own = dist(doc.atoms.get(id)!, at), reach = Math.max(own, 2 * L);
+  // (as signSpot lets its own signs: tucked a little into the corner of a letter)
+  const L = doc.style.bondLength, tuck = 0.09 * L, own = dist(doc.atoms.get(id)!, at), reach = Math.max(own, 2 * L);
   if (own < r) return false;
   for (const a of doc.atomsNear(at, reach)) {
     if (a.id !== id && dist(a, at) < own) return false;
-    if (withoutCharge(m).atomBoxes(a).some((b) => at.x + r > b.x1 && at.x - r < b.x2 && at.y + r > b.y1 && at.y - r < b.y2)) return false;
+    if (withoutCharge(m).atomBoxes(a).some((b) => Math.min(at.x + r - b.x1, b.x2 - at.x + r, at.y + r - b.y1, b.y2 - at.y + r) > (a.id === id ? tuck : 0))) return false;
     for (const n of doc.neighbors(a.id)) if (distToSegment(at, a, n) < r + 0.05 * L) return false;
   }
   return true;

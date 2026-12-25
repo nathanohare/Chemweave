@@ -7,15 +7,16 @@ import { createRequire } from 'node:module';
 import { Doc, type Shape } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { angleOf, dist, fromAngle, type Vec } from '../src/geom';
+import { angleOf, dist, distToSegment, fromAngle, type Vec } from '../src/geom';
 import { plainMeasure } from '../src/chem/reaction';
 import { isLonePair, pairsOn, placedSign, pushArrow, pushPins, type PushArrow, type PushEnd } from '../src/chem/mechanism';
 import { drawPairs } from '../src/chem/lone-pairs';
-import { chargesByAtoms } from '../src/chem/charge-signs';
+import { chargesByAtoms, chargeSpot } from '../src/chem/charge-signs';
 import { productDrawing, readPushes } from '../src/chem/push-electrons';
 import { removableHydrogens } from '../src/chem/hydrogens';
 import { joinBonds } from '../src/chem/join';
-import { labelTipJoins } from '../src/chem/label-tip';
+import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
+import { metalEnds } from '../src/chem/later-joins';
 import { makePin } from '../src/chem/pins';
 import { molfileToSave } from '../src/io/chem-formats';
 
@@ -123,6 +124,20 @@ describe('Draw Next Intermediate and a charge sign placed by hand', () => {
     expect(dist({ x: now.x - n.x, y: now.y - n.y }, { x: c.x - was.x, y: c.y - was.y })).toBeLessThan(0.01);
   });
 
+  it('leaves one nudged a little from where the program puts it', () => {
+    // no source needed: where the sign is drawn, not what the charge is
+    const probe = azaCope('CirclePlus', 0, 0.75 * L, true), m = plainMeasure(probe.doc), id = probe.at[1], n = probe.doc.atoms.get(id)!;
+    const spot = chargeSpot(probe.doc, m, id, 4), way = angleOf({ x: spot.x - n.x, y: spot.y - n.y }), out = dist(spot, n) + 0.06 * L;
+    const { next, n: now, c, doc, at } = azaCope('CirclePlus', way, out, true), was = doc.atoms.get(at[1])!, s = mid(signs(next)[0]);
+    expect(dist({ x: s.x - now.x, y: s.y - now.y }, { x: c.x - was.x, y: c.y - was.y })).toBeLessThan(0.01);
+  });
+
+  it('puts one again where a bond of the next drawing would run through it', () => {
+    // (the N's sign right on the line to its neighbor)
+    const { next, n, at } = azaCope('CirclePlus', (240 * Math.PI) / 180, 0.6 * L, true);
+    for (const o of [at[0], at[2]]) if (next.bondBetween(at[1], o)) expect(distToSegment(mid(signs(next)[0]), n, next.atoms.get(o)!)).toBeGreaterThan(2);
+  });
+
   it.each(['Plus', 'CirclePlus'] as const)('takes one along that is stuck to nothing, a bond length out: %s', (symbol) => {
     const { next, n } = azaCope(symbol, (60 * Math.PI) / 180, L, false);
     expect(n).toMatchObject({ charge: 1, hideCharge: true });
@@ -131,8 +146,8 @@ describe('Draw Next Intermediate and a charge sign placed by hand', () => {
   });
 });
 
-describe('the size of a drawing with many lone pairs', () => {
-  it('asks each lone pair once which atom it is on, not once for every atom', () => {
+describe('a drawing with many lone pairs', () => {
+  it('gives every atom its own pairs, also after one is hidden', () => {
     const doc = new Doc();
     const os = doc.edit('b', () => Array.from({ length: 60 }, (_, k) => doc.addAtom(100 + (k % 10) * 3 * L, 100 + Math.floor(k / 10) * 3 * L, 8).id));
     doc.edit('pairs', () => { const m = plainMeasure(doc); for (const id of os) drawPairs(doc, m, id, 2); });
@@ -202,6 +217,13 @@ describe('a ring fused at a label’s atom', () => {
   });
 });
 
+describe('an atom with neither label nor bond, drawn as nothing', () => {
+  it('takes no room in a drawing being made, as on the page', () => {
+    const doc = new Doc(), a = doc.edit('b', () => doc.addAtom(100, 100, 6, { bare: true }));
+    expect(plainMeasure(doc).atomBoxes(a)).toEqual([]);
+  });
+});
+
 describe('a star point of attachment', () => {
   it('has the same outline in a drawing being made as on the page', () => {
     const doc = new Doc();
@@ -226,21 +248,22 @@ describe('a dative bond at a label written ligand last', () => {
 
   // (borane is bonded by the lone pair of the N, O or S: H. C. Brown, Organic Syntheses via Boranes, 1975, on amine and
   // ether boranes; benzylamine–borane is one)
-  it.each([['PhCH2NH2', 'B<-NCc1ccccc1'], ['PhCH2OH', 'B<-OCc1ccccc1'], ['PhCH2SMe', 'B<-S(C)Cc1ccccc1']])('gives boron the pair of its N, O or S: %s', (label, want) => {
+  it.each([['PhCH2NH2', 'B<-NCc1ccccc1'], ['PhCH2OH', 'B<-OCc1ccccc1'], ['PhCH2SMe', 'B<-S(C)Cc1ccccc1'],
+    // (an ester's and an amide's on the C=O oxygen, the more basic one: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 8 and 10)
+    ['PhCO2Me', 'B<-O=C(OC)c1ccccc1'], ['CH3CONH2', 'B<-O=C(C)N'], ['CH3COCH3', 'B<-O=C(C)C']])('gives boron the pair of its N, O or S: %s', (label, want) => {
     const { doc, a, mol } = draw(label, 5, 'label');
     expect(mol()).toBe(canon(want));
     // (the tooltip's bond is at the same atom, not at a carbon of the phenyl)
-    expect(labelTipJoins(doc, a)).toEqual([]);
+    const joins = labelTipJoins(doc, a), tip = labelTip(label, labelTipBonds(doc, a), undefined, joins)!;
+    expect(joins).toHaveLength(1);
+    expect(canon(tip.smiles.replaceAll('*', 'B'))).toBe(canon(want));
   });
 
-  it('saves a structure other programs can read when the arrow is drawn from the metal', () => {
-    // no source needed: the same atoms are joined whichever way the label is written
-    for (const [last, first] of [['PhCH2OH', 'HOCH2Ph'], ['PhCH2NH2', 'H2NCH2Ph']]) {
-      const got = draw(last, 78, 'acceptor').mol();
-      expect(got, last).toBeTruthy();
-      expect(got).toBe(draw(first, 78, 'acceptor').mol());
+  it('leaves the arrow of an oxide on its N or S', () => {
+    // (an N-oxide and a sulfoxide, drawn N→O and S→O: IUPAC Recommendations 2008, Graphical representation standards, GR-1.7)
+    for (const label of ['HCONMe2', 'MeCOSMe']) {
+      const { doc } = draw(label, 8, 'label'), id = [...doc.atoms.values()].find((x) => x.label)!.id;
+      expect(metalEnds(doc, id).size, label).toBe(0);
     }
-    // (a borane takes the metal's pair on its B)
-    expect(draw('BH2OMe', 78, 'acceptor').mol()).toBe(canon('[Pt]->BOC'));
   });
 });
