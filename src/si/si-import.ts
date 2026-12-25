@@ -116,7 +116,7 @@ export const newPlan = (): ImportPlan => ({
 export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
 export const STEREO = '(?:\\((?:[RSEZ](?:,\\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-)?';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
-export const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
+const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
 const COMPOUND_WORD = rx(`^(?:Compound|Product)\\s+(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`);
 const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');

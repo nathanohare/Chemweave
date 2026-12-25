@@ -3,6 +3,7 @@
 // Small faults the outside review of a merged group found (coordinators #2469), and what was left of racemate labels and "dec."
 // (#2433). Every drawing, sheet and page is made here.
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ionLabel, isStateLabel } from '../src/chem/polymer';
 import { toMolfile } from '../src/chem/molfile';
@@ -60,6 +61,8 @@ describe('pasted white text', () => {
   it('keeps to what its background shows, whatever is in an address or a function', () => {
     expect(color('background:#ffffff url(\'x)linear-gradient(black,black)\')')).toBe('#ffffff');
     expect(color('background:linear-gradient(color-mix(in srgb, white 95%, black), #ffffff)')).toBe('#ffffff');
+  });
+  it('is read against a pale gradient, and against the color under one that fades out', () => {
     // (pale over a dark color that it covers)
     expect(color('background:linear-gradient(#ffffff, #eeeeee), #000000')).toBe('#ffffff');
     // (see-through at one end, over a dark one)
@@ -146,5 +149,12 @@ describe('a bracket that only marks a transition state', () => {
       doc.addShape(l); doc.addShape({ ...r, repeat: '‡' });
     });
     expect(writeSdfFile(doc).text).not.toContain('SRU');
+  });
+
+  it('strips the same stereo after an ID in a PDF as elsewhere', () => {
+    // (si-import-pdf.ts writes it out as a regular expression of its own: the two must say the same)
+    const after = /const STEREO_AFTER = '(.*)';/.exec(readFileSync('src/si/si-import.ts', 'utf8'))![1].replace(/\\\\/g, '\\');
+    const end = /const STEREO_END = \/(\S+)\$\/;/.exec(readFileSync('src/si/si-import-pdf.ts', 'utf8'))![1];
+    expect(end).toBe(after);
   });
 });
