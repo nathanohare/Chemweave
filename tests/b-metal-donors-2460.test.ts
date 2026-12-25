@@ -130,6 +130,43 @@ it('counts the R groups of a metal alkoxide with an open R', () => {
   }
 });
 
+describe('other ligands of a metal written in one label', () => {
+  // no source needed: each ligand by its own formula, joined by its O or S, its lone pair (left out of the engine's text) or as its ion beside the metal
+  const [CP, PH3] = ['[CH]1C=CC=C1', 'P(c1ccccc1)(c1ccccc1)c1ccccc1'];
+  it.each([
+    ['PdCl2(MeOBz)2', 'Cl[Pd]Cl.COC(=O)c1ccccc1.COC(=O)c1ccccc1'], ['PdCl2(MeNHBz)2', 'Cl[Pd]Cl.CNC(=O)c1ccccc1.CNC(=O)c1ccccc1'], ['PdCl2(CNm-Tol)2', 'Cl[Pd](<-[C-]#[N+]c1cccc(C)c1)(<-[C-]#[N+]c1cccc(C)c1)Cl'],
+    ['Pd(CF3CO2)2', 'FC(F)(F)C(=O)O[Pd]OC(=O)C(F)(F)F'], ['Pd(HCO2)2', 'O=CO[Pd]OC=O'], ['PdCl2(sBu2SO)2', 'Cl[Pd]Cl.CCC(C)S(=O)C(C)CC.CCC(C)S(=O)C(C)CC'], ['PdCl2((CH3)2S=O)2', 'Cl[Pd]Cl.CS(C)=O.CS(C)=O'], ['(PPh3)PdCl2(Me2S=O)', `Cl[Pd]Cl.CS(C)=O.${PH3}`],
+    ['PdClPPh3OTMS', `Cl[Pd]O[Si](C)(C)C.${PH3}`], ['PdPPh3OSiMe2tBu', `[Pd]O[Si](C)(C)C(C)(C)C.${PH3}`], ['PdOSiMe3OMe', 'CO[Pd]O[Si](C)(C)C'], ['AuSiPrI', 'CC(C)S[Au]I'], ['AuSiPr(PPh3)', `CC(C)S[Au].${PH3}`],
+    ['CpFe(CO)2ClO4', `[C-]#[O+].[C-]#[O+].[O-][Cl+3]([O-])([O-])O[Fe]${CP}`], ['PdFNO3', 'F[Pd]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', 'N.N.N.N.N.O=[N+]([O-])O[Co+2]'], ['AuClO4-', '[O-][Cl+3]([O-])([O-])O[Au-]'], ['FrNO3', '[Fr+].O=[N+]([O-])[O-]'],
+    ['PtHCl2-', 'Cl[PtH-]Cl'], ['Pd(PPh3)HCl-', `Cl[PdH-].${PH3}`],
+    ['CuBH4', '[Cu+].[BH4-]'], ['TiCl3BH4', 'Cl[Ti+](Cl)Cl.[BH4-]'], ['Cu(MeCN)4PF6', '[Cu+].CC#N.CC#N.CC#N.CC#N.F[P-](F)(F)(F)(F)F'], ['Zn(BF4)2', '[Zn+2].F[B-](F)(F)F.F[B-](F)(F)F'],
+    ['AlEt2OSiiPr3', 'CC[Al](CC)O[Si](C(C)C)(C(C)C)C(C)C'], ['AlEt2OCF3', 'CC[Al](CC)OC(F)(F)F'], ['Cl2PdOH22+', 'Cl[Pd+2]Cl.O'],
+  ])('%s', reads);
+
+  it('an open alkoxide with a charge, or whose R has a number', () => {
+    // no source needed: as many O–R as typed; PdOR3 and AlOR4 have one, R³ and R⁴, for palladium holds no three and aluminum no four
+    for (const [label, n, charge] of [['PdOR42-', 4, -2], ['PdOR22-', 2, -2], ['PdOR3', 1, 0], ['TiOR1', 1, 0], ['PdClOR2', 1, 0], ['AlOR4', 1, 0], ['PdOR12', 1, 0]] as const) {
+      const smiles = saved(drawn(label));
+      expect([(smiles.match(/\*/g) ?? []).length, /=\[?O/.test(smiles), Number(/\[Pd-(\d)/.exec(smiles)?.[1] ?? 0)], `${label} ${smiles}`).toEqual([n, false, Math.abs(charge)]);
+    }
+  });
+
+  it('are counted by the electron count as they are read', () => {
+    // Green, J. Organomet. Chem. 1995, 500, 127: an ester, amide, isocyanide or phosphine gives two electrons, an alkoxide, siloxide or halide one; Ti has 4, Pd 10, Fe 8, Co 9
+    for (const [label, oxidation, electrons] of [['TiCl4(EtOAc)2', 4, 12], ['PdCl2(MeCONMe2)2', 2, 16], ['TiOR4', 4, 8], ['PdOR2', 2, 12], ['PdCl(PPh3)2OSiMe3', 2, 16], ['AuPPh3OSiMe3', 1, 14], ['PdOR42-', 2, 16], ['CpCo(CNMe)2', 1, 18], ['CpFe(CO)2(MeNC)+', 2, 18], ['AlEt2OSiiPr3', 3, 0]] as const) {
+      const { doc, id } = drawn(label), e = countElectrons(doc, id)[0];
+      if (label !== 'AlEt2OSiiPr3') expect(e?.electrons, label).toBe(electrons);
+      expect(e?.oxidation, label).toBe(oxidation);
+    }
+  });
+
+  it('a protonated ether on a metal is no two ethyls, and a small molecule alone is read as it was typed', () => {
+    // no source needed: the ether whole, with its proton
+    expect(saved(drawn('PdCl2(Et2OH)+'))).not.toContain('OH]');
+    for (const label of ['((CH3)2CO)', '((H2N)2CO)']) expect(warned(drawn(label)), label).not.toBe('');
+  });
+});
+
 describe('what is not such a molecule stays as it was', () => {
   // no source needed: a charged ligand, or a group joined by its carbon, by its own formula
   it.each([

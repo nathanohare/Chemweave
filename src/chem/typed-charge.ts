@@ -28,6 +28,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   const z = last ? elementNumber(last) : undefined;
   if (last === head) return loneIon(z, count, charge, formula.endsWith('+')) ? at : undefined;
   // (an aryl group, not argon: BArF24−, an anion of 24 fluorines)
+  // (an open alkoxide's count and the complex's charge, PdOR42− and AlOAr42−)
+  if (/[A-Z][a-z]?O(?:R|Ar)$/.test(head) && isMetal(elementNumber(/([A-Z][a-z]?)O(?:R|Ar)$/.exec(head)![1]) ?? 0)) return at;
   if (symbols.includes('Ar')) return undefined;
   // (a metal's symbol, not the start of a group's name: the Ac of AcO, the Pr of iPr, the Fm of Fmoc, the P with
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
@@ -44,7 +46,7 @@ export function chargeDigitAt(formula: string): number | undefined {
   // (and the boranes BnHn 2−, B12H12 2−: ch. 6 of Greenwood and Earnshaw)
   if (z === 1 && charge === 2 && head === `B${count}H` && formula.at(-1) !== '+') return at;
   // (the water or hydroxides last on a metal, Co(NH3)5OH23+ and CuOH22+: two hydrogens and 3+, not 23 of them)
-  if (z === 1 && metal && count === 2 && /(?:^(?!Li|Na|K|Rb|Cs)[A-Z][a-z]?|\)\d*|(?:Cl|Br|F|I|Me|Et|Ph|Cp)\d?)OH$/.test(head)) return at;
+  if (z === 1 && metal && count === 2 && /(?:^(?:(?:Cl|Br|F|I)\d?|\([^()]*\)\d?)*(?!Li|Na|K|Rb|Cs)[A-Z][a-z]?|\)\d*|(?:Cl|Br|F|I|Me|Et|Ph|Cp)\d?)OH$/.test(head)) return at;
   if (z === 1 || z === 6) return undefined;
   const carbons = countOf(head, 6);
   return carbons && Number(digits) <= 3 * carbons ? undefined : at;
