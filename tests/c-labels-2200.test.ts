@@ -86,6 +86,7 @@ describe('Groups in brackets written from their far end', () => {
     same('N(PhCO)2', 'CN(C(=O)c1ccccc1)C(=O)c1ccccc1', true);
     same('N(CF3CO)2', 'CN(C(=O)C(F)(F)F)C(=O)C(F)(F)F', true);
     same('N(ClCH2CH2)2', 'CN(CCCl)CCCl', true);
+    expect(formula('PdCl2(P(CF3CH2)3)2')).toBe(formula('PdCl2(P(CH2CF3)3)2'));
     same('Zr(PhCH2)4', '[Zr](Cc1ccccc1)(Cc1ccccc1)(Cc1ccccc1)Cc1ccccc1');
   });
   it('and ones written from the atom out are as they were', () => {

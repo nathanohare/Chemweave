@@ -2640,13 +2640,20 @@ function acidAnion(items: Item[]): Item[] | null {
  * A group in brackets written from its far end after the atom it is on, N(PhCH2)3, P(CF3CH2)3 or N(PhCO)2, joined by its last
  * CH2, CO or CH2O: its first group, which makes one bond, has none for that atom. `items` itself for any other label.
  */
-function groupsBack(items: Item[]): Item[] {
+function groupsBack(items: Item[]): Item[] { // bounded: a group's own items are fewer than the label's
   const back = (it: Item, i: number): boolean => {
     if (!i || isBond(it) || !('group' in it) || it.rev || it.hang || it.charge) return false;
     const first = it.group[0], on = sulfurNick(first) || ['F', 'Cl', 'Br', 'I'].some((x) => plainItem(first, x, 1)) ? 1 : organyl(it.group, 0);
     return on > 0 && /^(?:(?:CH2)+O?|CO)$/.test(it.group.slice(on).map((x) => (plainItem(x) ? itemText(x) : '?')).join(''));
   };
-  return items.some(back) ? items.map((it, i) => (back(it, i) ? { ...it, rev: true } as Item : it)) : items;
+  // (and in the brackets of a ligand, Pd(P(PhCH2)3)2)
+  const out = items.map((it, i): Item => {
+    if (isBond(it) || !('group' in it)) return it;
+    if (back(it, i)) return { ...it, rev: true };
+    const group = it.rev || it.hang ? it.group : groupsBack(it.group);
+    return group === it.group ? it : { ...it, group };
+  });
+  return out.some((it, i) => it !== items[i]) ? out : items;
 }
 
 /** An abbreviation of a neutral ligand or a Cp, after which a new ligand of the metal starts: the COD of PdCODSO3. */
