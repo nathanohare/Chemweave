@@ -287,6 +287,9 @@ function phosphine(name: string): string | null {
 /** Whether a name is a phosphine's: one P with three groups or hydrogens, in any order. */
 export const isPhosphine = (name: string): boolean => phosphine(name) !== null;
 
+/** An amine written with its groups before its N, Me2NiPr or Et2NiBu, where the N and the group's first letter would spell nickel. */
+export const AMINE_FIRST = /^(?:Me|Et|Ph|Cy|Bn|(?:[int]-?)?(?:Pr|Bu))2N(?:[in]-?(?:Pr|Bu))$/;
+
 /** A thioether written S last, Me2S or i-Pr2S, whose S would take one group and the other its carbon. */
 const THIOETHER = /^(Me|Et|Ph|Bn|(?:[int]-?)?(?:Pr|Bu))2S$/;
 
@@ -375,10 +378,15 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   }
   if (!groups) return null;
   // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
-  // (the P of PtBu3 and the N of NiPr2 are no metals where the label reader reads them so: at the start of the
-  // ligand or after an atom a group bonds from. After a group, (Ph2PtBu)2Pd2+, the reader has platinum, so the
-  // label names two metals and is left unread)
-  const notMetal = (l: string): string => l.replace(/(^|[([]|[HCSiNOS])(?:Pt-?Bu|N(?:iPr|iBu))/g, (_all: string, before: string) => before);
+  // (the N of NiPr2 is no metal where the label reader reads it so: at the start of the ligand or after an atom a
+  // group bonds from. After a group, (Me2NiPr)2Pd2+, the reader has nickel, so the label names two metals and is
+  // left unread. A PtBu is the P of a phosphine wherever it is written, as the label reader reads it)
+  const notMetal = (l: string): string => {
+    // (an amine spelled with its groups before its N, (Me2NiPr)2, as the label reader reads it)
+    const inner = /^\((.+)\)\d*$/.exec(l)?.[1] ?? l;
+    const amine = AMINE_FIRST.test(inner) ? l.replace(/N(?:iPr|iBu)/g, '') : l;
+    return amine.replace(/Pt-?Bu/g, '').replace(/(^|[([]|Si|[HCNOS])N(?:iPr|iBu)/g, (_all: string, before: string) => before);
+  };
   if (ligands.some((l) => (notMetal(l).match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
 }

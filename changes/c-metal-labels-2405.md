@@ -4,10 +4,10 @@ Fixed: Canvas: a complex with its geometry written before it, such as cis-(PPh�
 Fixed: Canvas: an isocyanide ligand, as in Ni(CNtBu)₄ or (CNiPr)₄Ni²⁺, is on the metal by its own carbon. The ligands were read as a chain from one to the next, so the formula and mass were wrong.
 Fixed: Analysis panel: four bridging carboxylates hold two metals however they are spelled, so (OAc)₄(H₂O)₂Rh²⁺ is no longer read as one rhodium with a 2+ charge.
 Fixed: Analysis panel: a cyclopentadienyl in brackets of its own, as in (Cp)₂(CO)₄Fe²⁺, fills the two places a bare Cp does, so it is read as the dimer the unbracketed form is.
-Fixed: Analysis panel: a ligand that holds a metal of its own, as in (Ph₂PtBu)₂Pd²⁺ or (Me₂NiPr)₂Pd²⁺, is no longer read as one metal with that charge.
+Fixed: Canvas: a phosphine or an amine written with its groups before its donor atom, such as Ph₂PtBu or (Me₂NiPr)₂Pd²⁺, is read by that atom. The letters were read as platinum or nickel, which made the label two metals and the formula wrong.
 Fixed: Canvas: a phosphine written after a metal keeps the groups its name writes beside its tert-butyls, such as ClAuPtBuMe₂, which was read as platinum.
 Fixed: Canvas: an acyl label on a double bond to a metal, such as PhCO, MeCO, Ac or Bz, is marked as having too many bonds, as COPh already was.
 Fixed: Canvas: a metal's hydrogen and halide written after its groups, as in Me₂SnHCl or Et₂AlHCl, are both on the metal. They were read as a chain through the hydrogen, which left the halide with two bonds.
 Fixed: Canvas: an ester or a carbonate written before the atom it is on, such as F₂CHCO₂SiMe₂ or Cl₃CCH₂OCO₂Pd, is joined by that atom, with its C=O on the carbon it belongs to.
-Fixed: Canvas: a phosphine with its acid written after it, such as PtBu₃HCl, is read as the phosphine and no longer as platinum.
+Fixed: Canvas: a phosphine with its acid written after it, such as PtBu₃HCl, has its first letter read as the phosphine's phosphorus, not as platinum with a butyl.
 Fixed: Canvas: a sulfur, selenium or tellurium drawn with three bonds is marked as having one too many, as the label SMe₂ now is.

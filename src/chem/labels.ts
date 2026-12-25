@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, SYMBOLS, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -602,6 +602,20 @@ export function digitsCountAtoms(el: string, tail: string): boolean {
   return COUNTED_IONS.has(el + tail.replace('−', '-')) || /^\d\d/.test(tail);
 }
 
+/** What the innermost brackets around the character at `at` hold, or the whole label where none do. */
+function around(label: string, at: number): string {
+  let from = 0, to = label.length;
+  const open: number[] = [];
+  for (let i = 0; i < label.length; i++) { // bounded: one turn per character of the label
+    if (label[i] === '(' || label[i] === '[') open.push(i);
+    else if (label[i] === ')' || label[i] === ']') {
+      const o = open.pop();
+      if (o !== undefined && o < at && i > at && i - o < to - from) { from = o + 1; to = i; }
+    }
+  }
+  return label.slice(from, to);
+}
+
 export function tokenize(label: string): Token[] {
   const out: Token[] = [];
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
@@ -672,7 +686,10 @@ export function tokenize(label: string): Token[] {
       const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:[23](?:Me|Et|Ph|Cy|H)?|(?:Me|Et|Ph|Cy|H)[23]?)(?![a-z\d])/.test(rest);
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(label.slice(0, signTail)) : null;
-      const phosphineP = onMetal || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
+      // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
+      const spelled = around(label.slice(0, signTail), i);
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -680,7 +697,7 @@ export function tokenize(label: string): Token[] {
       // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
       // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
       // (and alone in brackets of its own, [NiPr2] or Pd(NiPr2)2, but not [NiBu2(PPh3)2], nickel)
-      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (AMINE_FIRST.test(spelled) || i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;

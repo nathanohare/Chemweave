@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { atomWarnings } from '../src/chem/warnings';
-import { labelGraph } from '../src/chem/labels';
+import { labelGraph, tokenize } from '../src/chem/labels';
 import { metalAfterLigands } from '../src/chem/elements';
 import { readSpecies, speciesFormula } from '../src/chem/species';
 
@@ -81,12 +81,17 @@ describe('a metal with more ligands than one takes', () => {
     expect(metalAfterLigands('Cp2(CO)4Fe2+')).toBeNull();
     expect(metalAfterLigands('(PPh3)2Pd2+')).toMatchObject({ metal: 'Pd' });
   });
-  it('is no single metal where a ligand holds a second one', () => {
-    expect(metalAfterLigands('(Ph2PtBu)2Pd2+')).toBeNull();
-    expect(metalAfterLigands('(Me2NiPr)2Pd2+')).toBeNull();
-    // (the P of PtBu3 and the N of NiPr2 at the start of their ligand are no metals)
+  it('counts a ligand\'s own donor atom, not the metal its letters spell', () => {
+    // (a phosphine or an amine spelled with its groups first, read as platinum and nickel, made the label two metals')
+    for (const text of ['(Ph2PtBu)2Pd2+', '(Cy2PtBu)2Pd2+', '(Me2NiPr)2Pd2+'])
+      expect(metalAfterLigands(text), text).toMatchObject({ metal: 'Pd' });
+    expect(formula('(Ph2PtBu)2Pd2+')).toBe('C32H38P2Pd 2+');
+    expect(formula('Ph2PtBu')).toBe('C16H19P');
+    // (the P of PtBu3 and the N of NiPr2 at the start of their ligand are no metals either)
     expect(metalAfterLigands('(PtBu3)2Pd2+')).toMatchObject({ metal: 'Pd' });
     expect(metalAfterLigands('(NiPr2)2Pd2+')).toMatchObject({ metal: 'Pd' });
+    // (a ligand that does hold a metal of its own leaves the label unread as one metal)
+    expect(metalAfterLigands('(Ph3P)2Pd(PtCl3)2+')).toBeNull();
   });
 });
 
@@ -161,6 +166,9 @@ describe('an ester or a carbonate written before the atom it is on', () => {
 describe('a phosphine with its acid written after it', () => {
   it('is the phosphine, not platinum', () => {
     expect(formula('PtBu3HCl')).toBe('C12H28ClP');
+    // (read as platinum, which the formula hid: tokenize split the label PtBu3HCl, not P tBu3 H Cl)
+    expect(tokenize('PtBu3HCl')[0]).toMatchObject({ text: 'P' });
+    expect(labelGraph('PtBu3HCl', 0)?.atoms.map((a) => a.z)).toContain(15);
     expect(formula('PtBu3HBr')).toBe('C12H28BrP');
     // (whole as it is, so it has no bond for a structure)
     expect(warnings('PtBu3HCl', 1).join(' ')).toContain("can't be read as chemistry");
