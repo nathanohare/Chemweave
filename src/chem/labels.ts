@@ -5661,7 +5661,7 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
       if (!m) { out.push(it); continue; }
       const single: Token = { ...o, count: 1, explicit: false }, own = rest.slice(0, n);
       const acid: Item[] = [{ tok: single }, items[i + 1], ...(m[0] === 'H' ? own : [{ group: own, count: 1, charge: '' }]), { tok: single }];
-      if (rest.length === n) out.push(...acid); else out.push({ group: acid, count: 1, charge: '' });
+      if (rest.length === n) for (const x of acid) out.push(x); else out.push({ group: acid, count: 1, charge: '' });
       i += 1 + n;
     } else out.push(!isBond(it) && 'group' in it ? { ...it, group: carboxylatesInside(it.group, true) } : it);
   }
