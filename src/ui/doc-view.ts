@@ -495,6 +495,8 @@ export class DocView {
     const page = lay && this.nearestPage(lay, before.x, before.y);
     const was = lay && page ? this.place(page, lay).x : 0;
     this.zoom = z;
+    // (the column beside the page as wide as it is at this zoom, before where the pages are is read from it)
+    this.gutter = this.gutterAt()?.(z) ?? this.gutter;
     this.onResize();
     this.sizeSpace();
     if (lay && page) before.x += this.place(page, lay).x - was;

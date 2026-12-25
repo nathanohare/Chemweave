@@ -347,7 +347,10 @@ function textSelected(at: EventTarget | null): boolean {
   }
   return !!window.getSelection()?.toString();
 }
+/** Whether the person has been in another window since the last drawing was copied here, so the clipboard may hold what was copied there. */
+let leftSinceCopy = false;
 if (typeof window !== 'undefined') {
+  window.addEventListener('blur', () => { leftSinceCopy = true; });
   // (text copied or cut with the keyboard, or by the browser's own menu, is a newer copy than a drawing still waiting for its picture)
   for (const ev of ['copy', 'cut']) window.addEventListener(ev, (e) => {
     writeRefused = false;
@@ -889,6 +892,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
+  leftSinceCopy = false;
   lastPart = part;
   const native = nativeDrawingText(part);
   lastNative = native;
@@ -1704,9 +1708,11 @@ export interface MenuClipboard {
   text: string;
   html: () => Promise<string | null>;
   items: ClipboardItems;
-  /** It holds a text that the browser named and then did not give, so what was copied here last is not what it holds. */
+  /** What was copied here last may not be what it holds: it has a text that the browser named and then did not give, or the browser would not show it and the person has been in another window since. */
   unread?: boolean;
 }
+
+const notAllowed = (err: unknown): boolean => (err as Error | null)?.name === 'NotAllowedError';
 
 /**
  * The clipboard's text, and its HTML when asked for, for a Paste from a menu, in one reading: Firefox and Safari put
@@ -1726,10 +1732,12 @@ export async function readMenuClipboard(): Promise<MenuClipboard> {
       return { text: text ?? '', html: () => get('text/html').catch(() => null), items, ...(text === null ? { unread: true } : {}) };
     } catch (err) {
       // (the person said no: not asked again)
-      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null, items: [] };
+      if (notAllowed(err)) return { text: '', html: async () => null, items: [], ...(leftSinceCopy ? { unread: true } : {}) };
     }
   }
-  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null, items: [] };
+  let unread = false;
+  const text = (await board?.readText?.().catch((err: unknown) => { unread = leftSinceCopy && notAllowed(err); return ''; })) ?? '';
+  return { text, html: async () => null, items: [], ...(unread ? { unread } : {}) };
 }
 
 /**
@@ -1778,18 +1786,21 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }, 
   if (looksLikeChemistry(text)) return fromText(text);
   if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
-    const type = it.types.find((t) => t.startsWith('image/'));
-    const bytes = type ? await it.getType(type).then((b) => b.arrayBuffer()).catch(() => null) : null;
-    if (type && bytes) return picturePasted(new Uint8Array(bytes), type);
+    for (const type of it.types.filter((t) => t.startsWith('image/'))) {
+      const bytes = await it.getType(type).then((b) => b.arrayBuffer()).catch(() => null);
+      if (bytes) return picturePasted(new Uint8Array(bytes), type);
+    }
   }
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  return lastCopy && !menu?.unread ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
+  // (nor when the clipboard was seen to hold something else: HTML alone, say)
+  const other = items.some((it) => it.types.some((t) => t !== 'text/plain'));
+  return lastCopy && !menu?.unread && !other ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
 
 /** What Paste from a menu on a drawing takes in a browser, read in one go, so the person is asked about it once. */
-export const readWebMenu = async (): Promise<Pasted> => readWebClipboard(false, undefined, await readMenuClipboard());
+export const readWebMenu = async (): Promise<Pasted> => refusedCopy() ?? readWebClipboard(false, undefined, await readMenuClipboard());
 
 /**
  * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole

@@ -18,7 +18,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { Doc, type Contents, type ParaStyle, type Shape, type TabStop, type TextRun } from '../model';
 
-import { geoDef, geoShapeStyle } from '../design/geo';
+import { flatten, geoDef, geoShapeStyle, insideOutline, shapeOutline } from '../design/geo';
 import type { DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import type { Measure } from '../text/layout';
@@ -3162,8 +3162,8 @@ export class DocumentMode {
         const kinds = seen.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
         if (kinds.some(takesFromText(kind)) && !kinds.some((k) => k !== 'note' && LISTS_AND_BOXES.includes(k))) {
           const paras = marksBrought(seen.paras.map((_, i) => offThePage(r.paras[i] ?? {})), seen.paras, kind);
-          const runs = seen.runs.map(({ size: _s, font: _f, ...x }) => x);
-          this.pasteOwnInBox({ ...own, runs, paras }, kind, takesFromText(kind));
+          // (a size or font given by hand stays, as it does in a copy with no field in it)
+          this.pasteOwnInBox({ ...own, runs: seen.runs, paras }, kind, takesFromText(kind));
           return;
         }
       }
@@ -4013,30 +4013,34 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- links and bookmarks
 
-  /** The link under a point of the page: in the text box or cell being typed into, else in the body. */
-  private linkAtPoint(p: { x: number; y: number }): string | null {
+  /** The link under a point of the page: in the text box or cell being typed into, else in the body. `over`: only in the text of this filled box or shape, which covers what is under it (coveringBox). */
+  private linkAtPoint(p: { x: number; y: number }, over: number | null = null): string | null {
     const f = this.file;
     if (!f) return null;
-    if (f.box) {
+    if (f.box && (over === null || f.box.id === over)) {
       const s = linkAtPoint(f.box.ed.layout(), f.box.ed.t.runs, p.x, p.y);
       if (s) return s.link;
     }
     // (in a table cell, text box or note not typed in too)
     for (const u of textsUnder(f.t, f.layout(), p)) {
+      if (over !== null && u.id !== over) continue;
       const s = linkAtPoint(u.lay, u.runs, u.x, u.y);
       if (s) return s.link;
     }
+    if (over !== null) return null;
     const lay = f.layout().text;
     return linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
   }
 
-  /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note. */
-  private siFieldAt(f: DocFile, p: { x: number; y: number }): number | null {
+  /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note (`over`: as for linkAtPoint). */
+  private siFieldAt(f: DocFile, p: { x: number; y: number }, over: number | null = null): number | null {
     if (!f.t.siLink || f.box?.hf) return null;
     for (const u of textsUnder(f.t, f.layout(), p)) {
+      if (over !== null && u.id !== over) continue;
       const id = DocSiUI.fieldAt(u.lay, f.t, u.x, u.y, f.gone);
       if (id !== null) return id;
     }
+    if (over !== null) return null;
     return DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone);
   }
 
@@ -4316,6 +4320,17 @@ export class DocumentMode {
     return !!fl && fl.wrap !== 'behind' && objectOffsets(f.t.runs).has(id);
   }
 
+  /** This text box or shape (as objectAt finds it at `p`), when it floats over the text with a fill there, so what is under it can't be seen. */
+  private coveringBox(id: number | null, p: { x: number; y: number }): number | null {
+    const o = id === null ? undefined : this.file!.t.objects[id];
+    if (id === null || o?.kind !== 'textbox' || !o.fill || o.fill === 'none' || isInkObject(o) || !this.floatsOver(id)) return null;
+    // (a shape only inside its outline: the text shows beside a circle's edge)
+    const at = o.geo ? this.file!.layout().objects.find((x) => x.id === id) : undefined;
+    if (!at) return id;
+    const q = this.flatOf(id, at)?.(p) ?? p;
+    return insideOutline(flatten(shapeOutline(o, at.w, at.h).body), { x: q.x - at.x, y: q.y - at.y }) ? id : null;
+  }
+
   /** The figure or picture under a point (client coordinates). */
   private objectAt(clientX: number, clientY: number): number | null {
     if (!this.file) return null;
@@ -4425,10 +4440,11 @@ export class DocumentMode {
     if (((isMac ? e.metaKey : e.ctrlKey) || this.reading) && !e.shiftKey && !e.altKey) {
       // (not one hidden under a picture or figure floating over the text)
       const top = this.objectAt(e.clientX, e.clientY), hidden = top !== null && f.t.objects[top]?.kind !== 'textbox' && this.floatsOver(top);
-      const link = hidden ? null : this.linkAtPoint(p);
+      const over = this.coveringBox(top, p);
+      const link = hidden ? null : this.linkAtPoint(p, over);
       if (link) { void followLink(link); return; }
       // a compound number or label of the linked SI: open it in the SI
-      const si = hidden ? null : this.siFieldAt(f, p);
+      const si = hidden ? null : this.siFieldAt(f, p, over);
       if (si !== null) { this.siUi.follow(si); return; }
     }
     const now0 = performance.now();
@@ -4672,8 +4688,9 @@ export class DocumentMode {
       // (a figure turned about a quarter has its corners' arrows the other way)
       const onSide = picked !== null && Math.abs(Math.sin(((turnOf(f.t.objects[picked])?.rot ?? 0) * Math.PI) / 180)) > Math.SQRT1_2;
       // a structure: a hand, since a double-click opens it for drawing (and a click picks it)
-      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note' ? this.linkAtPoint(p) : null;
-      const siField = !link && (id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') ? this.siFieldAt(f, p) : null;
+      const over = this.coveringBox(id, p);
+      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note' ? this.linkAtPoint(p, over) : null;
+      const siField = !link && (id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') ? this.siFieldAt(f, p, over) : null;
       const tip = link ? linkTip(link, !this.reading) : siField !== null ? this.siUi.tip(siField) : '';
       if (this.view.scroller.title !== tip) this.view.scroller.title = tip;
       if ((link || siField !== null) && (this.reading || (isMac ? e.metaKey : e.ctrlKey))) { this.view.scroller.style.cursor = 'pointer'; return; }
