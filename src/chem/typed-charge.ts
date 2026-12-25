@@ -43,8 +43,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   // number that no such compound has is split (C2O42−, C4H4O62−, not C10H22+ or C30H52O26−)
   // (and the boranes BnHn 2−, B12H12 2−: ch. 6 of Greenwood and Earnshaw)
   if (z === 1 && charge === 2 && head === `B${count}H` && formula.at(-1) !== '+') return at;
-  // (the water last on a metal, Co(NH3)5OH23+: two hydrogens and 3+, not 23 of them)
-  if (z === 1 && metal && count === 2 && /\)\d*OH$/.test(head)) return at;
+  // (the water or hydroxides last on a metal, Co(NH3)5OH23+ and CuOH22+: two hydrogens and 3+, not 23 of them)
+  if (z === 1 && metal && count === 2 && /OH$/.test(head)) return at;
   if (z === 1 || z === 6) return undefined;
   const carbons = countOf(head, 6);
   return carbons && Number(digits) <= 3 * carbons ? undefined : at;

@@ -605,6 +605,10 @@ function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: s
  */
 const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
 
+/** Whether what follows Et2O in a label is on its O, so that the ethyls are two groups of their own: AlEt2OMe, AlEt2OH, AlEt2OAc. `at`: where the Et2O starts (Et2OH+ is a protonated ether). */
+export const oxygenIsNext = (after: string, at: number): boolean =>
+  /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu)|Ac|Bz|Piv|Tf|Ts|Ms|TFA|TMS|TES|TBS|TIPS|TBDPS|SiMe3|SiEt3)/.test(after) || (at > 0 && /^H(?![a-z])/.test(after));
+
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
   // (no ion has a charge of ten: C60− has 60 atoms)
@@ -639,7 +643,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.get(label[i])?.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && !(n === 'Et2O' && /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu))/.test(rest.slice(4)))
+      && !(n === 'Et2O' && oxygenIsNext(rest.slice(4), i))
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
@@ -2280,7 +2284,7 @@ export const DIOXO: ReadonlySet<string> = new Set(['V', 'Cr', 'Mo', 'W', 'Tc', '
  * atoms given, so they take no hydrogen and the label's charge is the complex's.
  */
 const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | undefined> = Object.assign(Object.create(null) as Record<string, { smiles: string; ends: number[] }>, {
-  NO3: { smiles: 'O[N+](=O)[O-]', ends: [0] }, CO3: { smiles: 'OC(=O)O', ends: [0, 3] }, SO4: { smiles: 'OS(=O)(=O)O', ends: [0, 4] }, SO3: { smiles: 'OS(=O)O', ends: [0, 3] },
+  NO3: { smiles: 'O[N+](=O)[O-]', ends: [0] }, ClO4: { smiles: 'OCl(=O)(=O)=O', ends: [0] }, CO3: { smiles: 'OC(=O)O', ends: [0, 3] }, SO4: { smiles: 'OS(=O)(=O)O', ends: [0, 4] }, SO3: { smiles: 'OS(=O)O', ends: [0, 3] },
   // (a peroxide on the metal by both its O, as in Pt(O2)(PPh3)2)
   O2: { smiles: 'OO', ends: [0, 1] },
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
@@ -2356,8 +2360,24 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       continue;
     }
     // (alkoxides, thiolates and hydroxides counted without brackets, Ti(OiPr)4 written TiOiPr4, or the ether, sulfide or water they spell: PdCl2SMe2)
+    // (and with an R or Ar group, whose count is no number of its own there: TiOR4, Al(OAr)3 written AlOAr3)
+    const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' && !next.tok.charge ? /^(R|Ar)([2-6])?$/.exec(next.tok.text) : null;
+    const n = generic ? Number(generic[2] ?? (next as { tok: Token }).tok.count) : 0;
+    if (generic && (n !== 2 || n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + charge))) {
+      out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, text: generic[1], count: 1 } }], count: n, charge: '' });
+      i++;
+      counted = i + 1;
+      continue;
+    }
     const several = starts(i) || afterOxo(i) || afterGroups(i) ? countedLigand(items, i, metal.text, ext + charge) : null;
     if (several) { out.push(several); i++; counted = i + 1; continue; }
+    // (a silyloxide spelled out, PdPPh3OSiMe3)
+    const on3 = items[i + 2];
+    if (starts(i) && plainItem(it, 'O', 1) && plainItem(next, 'Si', 1) && on3 && 'tok' in on3 && on3.tok.kind === 'nick' && on3.tok.count === 3 && !on3.tok.charge) {
+      out.push({ group: [it, next, on3], count: 1, charge: '' });
+      i += 2;
+      continue;
+    }
     if (starts(i) && plainItem(it, 'O', 1) && (carbonNick(next) || sulfurNick(next))) {
       out.push({ group: [it, next], count: 1, charge: '' });
       i++;
@@ -2453,9 +2473,10 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
   if (!(carbonNick(one) || (oxygen && nickOn(one, 14)) || (!oxygen && plainItem(one, 'H')) || (n > 1 && oxygen && plainItem(one, 'H'))) || n > 6) return null;
   if (n === 1) return { group: [it, one], count: 1, charge };
   // (the charge typed on any of them is the complex's, AlOMe2Cl2−)
-  const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + items.reduce((t, x) => { const c = isBond(x) ? '' : ('tok' in x ? x.tok : x).charge; return t + (c ? signedCharge(c) : 0); }, 0));
-  // (OH2 on a platinum metal, silver or gold is water, as PdOH2 is counted)
-  const water = n === 2 && plainItem(one, 'H') && PRECIOUS.has(metal);
+  const total = given + items.reduce((t, x) => { const c = isBond(x) ? '' : ('tok' in x ? x.tok : x).charge; return t + (c ? signedCharge(c) : 0); }, 0);
+  const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), total);
+  // (OH2 on a platinum metal, silver or gold is water, as PdOH2 is counted; not in an anion, Au(OH)2−)
+  const water = n === 2 && plainItem(one, 'H') && PRECIOUS.has(metal) && total >= 0;
   // (and beside three or more CO, two and a Cp, or five other donors, Cr(CO)5·OEt2, CpMn(CO)2·SMe2 and Co(NH3)5·OH2: no metal has the places, or in a
   // carbonyl the charge, for both; but not in an anion, Re(CO)3(OMe)2−, nor with two CO, Ru(CO)2(PPh3)2(SPh)2)
   const pairs = items.reduce((t, x, k) => t + (k && 'group' in x && !ligandCharge(items, k) ? x.count : 0), 0), carbonyls = items.reduce((t, x) => t + ('group' in x && /^(?:CO|OC)$/.test(x.group.map(itemText).join('')) ? x.count : 0), 0);
@@ -3442,7 +3463,10 @@ class LabelBuilder {
       if (a.charge !== -1 || a.dummy || !HALIDES.has(a.z)) return;
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
-      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to) || !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
+      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to)) return;
+      // (and one typed after the last halogen on a transition metal is the metal's, Pd(OMe)2Cl−: no halogen joined to one has it)
+      const transition = isMetal(c.z) && !ALKALI.has(SYMBOLS[c.z]) && ![4, 12, 13, 20, 31, 38, 49, 50, 56, 81, 82, 83].includes(c.z);
+      if (!transition && (!ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0))) return;
       if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;

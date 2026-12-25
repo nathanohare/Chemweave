@@ -1,2 +1,5 @@
 Fixed: Canvas: a small molecule in brackets on a metal, as in PdCl₂(MeOH)₂, TiCl₄(EtOAc)₂, AlCl₃(Me₂CO) or PdCl₂(PhNH₂)₂, was read as a chain on the metal, the CH₂OH of a hydroxymethyl. It now stays whole, joined by its O, S, N or P.
 Fixed: Canvas: isocyanides in a metal's label, as in PdCl₂(CNMe)₂, Fe(CNPh)₅ or PdCl₂(iPrNC)₂, were read as chains of carbons and nitrogens. Only CNtBu and CNCy were known.
+Fixed: Canvas: ligands written one after another on a metal are told apart. AlEt₂OH was read as an ether on a hydride, the siloxide of PdPPh₃OTMS sat on the phosphorus, the thiolate AuSiPr was read as a silyl group, and Pd(PPh₃)NO₃, Pd(PPh₃)ClO₄ and Pd(MeCO₂)₂ were joined by the wrong atom.
+Fixed: Canvas: a charge typed at the end of a metal's label, as in Pt(NH₃)Cl₃⁻, Pd(OMe)₂Cl⁻ or Rh(CO)₂I₂⁻, stays on the complex. It was put on the last halogen, which other programs refuse. CuOH₂²⁺ is the water complex, no longer 22 hydrogens.
+Fixed: Canvas: an alkoxide with an open R, as in TiOR₄ or PdOR₂, has as many OR groups as typed, no longer one oxygen.

@@ -88,6 +88,46 @@ describe('a small molecule in brackets on a metal', () => {
   });
 });
 
+const PPH3 = '[P](c1ccccc1)(c1ccccc1)c1ccccc1';
+/** A label reads as this SMILES, with no warning. */
+function reads(label: string, smiles: string): void { const d = drawn(label); expect([saved(d), warned(d)], label).toEqual([canonical(smiles), '']); }
+
+describe('the ligands of a metal written one after another, without brackets', () => {
+  // no source needed: each ligand by its own formula, on the metal by its first atom (the dative bonds of PPh3 are left out of the engine's text)
+  it.each([
+    ['AlEt2OH', 'CC[Al](O)CC'], ['AlEt2OAc', 'CC[Al](CC)OC(C)=O'], ['AuSiPr', '[Au]SC(C)C'],
+    ['PdPPh3OTMS', `C[Si](C)(C)O[Pd].${PPH3}`], ['PdPPh3OsBu', `CCC(C)O[Pd].${PPH3}`], ['AuPPh3SiMe3', `C[Si](C)(C)[Au].${PPH3}`],
+    ['PdPPh3NO3', `O=[N+]([O-])O[Pd].${PPH3}`], ['Ag(PPh3)NO3', `O=[N+]([O-])O[Ag].${PPH3}`], ['Pd(PPh3)ClO4', `O=Cl(=O)(=O)O[Pd].${PPH3}`], ['Pd(PPh3)2(ClO4)2', `O=Cl(=O)(=O)O[Pd]OCl(=O)(=O)=O.${PPH3}.${PPH3}`],
+    ['PtMe(Cl)(Me2S=O)', 'CS(C)=O.C[Pt][Cl]'], ['Pd(MeCO2)2', 'CC(=O)O[Pd]OC(C)=O'], ['Pd(PhCO2)2', 'O=C(O[Pd]OC(=O)c1ccccc1)c1ccccc1'],
+  ])('%s', reads);
+
+  // no source needed: an ether after a metal with no alkyl count of its own is still the ether
+  it.each([['AlCl3OEt2', 'AlCl3(OEt2)'], ['AlMe3OEt2', 'AlMe3(OEt2)']])('%s is still %s', (label, other) => same(label, other));
+
+  it('an isocyanide is read where the label starts with another ligand', () => {
+    // no source needed: the same complex with the ligands in another order
+    same('(PPh3)PdCl2(CNPh)', 'PdCl2(PPh3)(CNPh)');
+    reads('PdCl2(PPh3)(CNPh)', `[C-](#[N+]c1ccccc1)->[Pd]([Cl])[Cl].${PPH3}`);
+  });
+});
+
+describe('a charge typed at the end of a metal\'s label', () => {
+  // no source needed: the charge is as typed, on the metal, and the halides stay bonded
+  it.each([
+    ['Pd(OMe)2Cl-', 'CO[Pd-](Cl)OC'], ['Pt(NH3)Cl3-', 'N.Cl[Pt-](Cl)Cl'], ['Rh(CO)2I2-', '[C-]#[O+].[C-]#[O+].I[Rh-]I'],
+    ['PdOH2-', 'O[Pd-]O'], ['CuOH22+', 'O.[Cu+2]'], ['FeOH22+', 'O.[Fe+2]'],
+  ])('%s', reads);
+});
+
+it('counts the R groups of a metal alkoxide with an open R', () => {
+  // no source needed: four O–R on titanium and two on palladium, as typed
+  for (const [label, n] of [['TiOR4', 4], ['PdOR2', 2]] as const) {
+    const text = toMolfile(drawn(label).doc, [drawn(label).id]).molblock;
+    const m = RDKit.get_mol(text), smiles = m.get_smiles() as string; m.delete();
+    expect([(smiles.match(/\[O\]/g) ?? []).length, (smiles.match(/\*/g) ?? []).length], label).toEqual([n, n]);
+  }
+});
+
 describe('what is not such a molecule stays as it was', () => {
   // no source needed: a charged ligand, or a group joined by its carbon, by its own formula
   it.each([
