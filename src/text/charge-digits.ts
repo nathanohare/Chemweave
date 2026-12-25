@@ -97,7 +97,7 @@ function metalAlkyls(formula: string): number {
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
 const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
 /** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
-const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO))\)\d*/g;
+const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO)|H\(TFA\)|(?:H|Me|Et)O2C(?:Me|CH3|CF3|Et|Ph|H)|(?:Ac|Piv|Bz)O(?:H|Me|Et))\)\d*/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and

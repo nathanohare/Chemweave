@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+
+// Older faults in the labels of complexes that the outside review of Chemweave #1867 found, coordinators #2509. One describe
+// for each line of changes/c-complex-more-2509.md, in its order.
+
+import { describe, expect, it } from 'vitest';
+import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
+import { bondHapto } from '../src/chem/hapto';
+import { labelTipBonds } from '../src/chem/label-tip';
+import { Doc } from '../src/model';
+import { dimerUnit } from '../src/text/charge-digits';
+
+function typed(label: string) { const doc = new Doc(); return { doc, id: doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label }).id) }; }
+const all = async (doc: Doc) => await structures(doc) as unknown as { formula: string; smiles: string }[];
+const read = async (label: string) => (await all(typed(label).doc))[0];
+const types = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id).flatMap((c) => c.ligands.map((l) => `${l.count}${l.type}`)).join(' '); };
+
+describe('whole ligands written as formulas in a complex\'s label', () => {
+  it('are beside the metal', async () => {
+    // no source needed: each is the compound its label with the usual names is: acetone, trimethylphosphine oxide, piperidine, ethylene, hydrogen cyanide
+    for (const [label, ligand, metal] of [['PdCl2(OC(CH3)2)', 'CC(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(OP(CH3)3)', 'CP(C)(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(C5H10NH)', 'C1CCNCC1', '[Cl][Pd][Cl]'], ['PdCl2(HCN)', 'C#N', '[Cl][Pd][Cl]'], ['Me2Pt(C2H4)', 'C=C', '[CH3][Pt][CH3]']]) expect((await read(label)).smiles.split('.').sort(), label).toEqual([ligand, metal].sort());
+    // (an isopropoxide and a tert-butoxide are not)
+    expect((await read('Ti(OCH(CH3)2)4')).formula).toBe((await read('Ti(OiPr)4')).formula);
+    expect((await read('Al(OC(CH3)3)3')).formula).toBe((await read('Al(OtBu)3')).formula);
+  });
+});
+
+describe('a silyloxide after halides, or on any metal', () => {
+  it('is on the metal by its oxygen', async () => {
+    // no source needed: the same compounds as with brackets
+    for (const [label, same] of [['PdClOSiMe3', 'PdCl(OSiMe3)'], ['VOSiMe3', 'V(OSiMe3)'], ['LaOSiMe3', 'La(OSiMe3)']]) expect((await read(label)).smiles, label).toBe((await read(same)).smiles);
+    expect((await read('VOCl3')).smiles).toContain('=');
+  });
+});
+
+describe('the oxo of a cyclopentadienyl complex', () => {
+  it('is double-bonded to the metal, beside its halides', async () => {
+    // no source needed: C5H5 rings, oxo and chloride on molybdenum(VI), the states the formulas have
+    for (const [label, formula, oxos] of [['CpMoO2Cl', 'C5H5ClMoO2', 2], ['Cp2MoOCl2', 'C10H10Cl2MoO', 1], ['Cp2Mo(O)2', 'C10H10MoO2', 2]] as const) {
+      const { formula: found, smiles } = await read(label);
+      expect([found, smiles.match(/=\[O\]|\[O\]=/g)?.length], label).toEqual([formula, oxos]);
+    }
+  });
+});
+
+describe('a phosphole\'s PH or PMe typed as a label, in a ring drawn with a circle', () => {
+  it('gives the metal its lone pair', () => {
+    const on = (label?: string) => {
+      const doc = new Doc(), pd = doc.edit('Draw', () => {
+        const ids = Array.from({ length: 5 }, (_, i) => doc.addAtom(14 * Math.cos((i * 2 * Math.PI) / 5), 14 * Math.sin((i * 2 * Math.PI) / 5), i ? 6 : 15, i || !label ? {} : { label }).id);
+        ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % 5], 1.5));
+        const m = doc.addAtom(40, 0, 46).id;
+        doc.addBond(m, ids[0], 1);
+        return m;
+      });
+      return countElectrons(doc, pd)[0].ligands.map((l) => l.type);
+    };
+    // no source needed: a phosphole with a group on its phosphorus is a phosphine, L, and a phospholide X
+    for (const label of ['PH', 'PMe', 'PPh']) expect(on(label), label).toEqual(['L']);
+    expect(on()).toEqual(['X']);
+  });
+});
+
+describe('a nitrosyl typed N=O over four metals, one side-on, and an N whose O has a group', () => {
+  it('are counted as they are drawn', () => {
+    const doc = new Doc(), irons: number[] = [];
+    doc.edit('Draw', () => { const n = doc.addAtom(0, 40, 7, { label: 'N=O' }).id; for (let i = 0; i < 4; i++) { irons.push(doc.addAtom(i * 30, 0, 26).id); doc.addBond(irons[i], n, 1); } });
+    expect(countElectrons(doc, irons[0]).map((c) => c.ligands.map((l) => l.type).join())).toEqual(['X', 'X', 'X', '']);
+    const side = new Doc(), m = side.edit('Draw', () => { const [n, o, fe] = [side.addAtom(0, 0, 7).id, side.addAtom(20, 0, 8).id, side.addAtom(10, 20, 26).id]; side.addBond(n, o, 2); side.addBond(fe, n, 1); side.addBond(fe, o, 1); return fe; });
+    expect(countElectrons(side, m)[0].notes.join()).not.toContain('bent');
+    for (const label of ['PdNOSi(CH3)3', 'PdNOCD3', 'PdNOCH2Cl', 'PdNOHCl']) expect(types(label), label).toBe('');
+  });
+});
+
+describe('neutral acids and esters in a complex\'s brackets', () => {
+  it('are no acetates for the charge', () => {
+    // no source needed: each names the acid that HOAc is
+    for (const acid of ['HO2CMe', 'HO2CCH3', 'AcOH', 'H(TFA)', 'MeO2CMe']) expect(dimerUnit(`[PdCl2(${acid})2]`), acid).toBe(dimerUnit('[PdCl2(HOAc)2]'));
+  });
+});
+
+describe('a whole molecule typed as its formula', () => {
+  it('has no bond to give in the tooltip, and C5H5PtBu2 is a phosphine', async () => {
+    for (const [label, bonds] of [['NC5H5', []], ['C5H10NH', []], ['OMe', [1]]] as const) { const { doc, id } = typed(label); expect(labelTipBonds(doc, doc.atoms.get(id)!), label).toEqual(bonds); }
+    // no source needed: C5H5 with P and two C4H9
+    expect((await read('C5H5PtBu2')).formula).toBe('C13H23P');
+  });
+});
+
+describe('a cyclopentadienyl drawn on tin or on an aluminum with a charge', () => {
+  it('leaves the metal no hydrogens', async () => {
+    const on = (z: number, charge: number) => {
+      const doc = new Doc();
+      const ids = doc.edit('Draw', () => {
+        const ring = Array.from({ length: 5 }, (_, i) => doc.addAtom(14 * Math.cos((i * 2 * Math.PI) / 5), 14 * Math.sin((i * 2 * Math.PI) / 5), 6).id);
+        [2, 1, 2, 1, 1].forEach((o, i) => doc.addBond(ring[i], ring[(i + 1) % 5], o));
+        return [doc.addAtom(0, 60, z, { charge } as never).id, ...ring];
+      });
+      doc.edit('Hapto', () => bondHapto(doc, ids[0], ids.slice(1)));
+      return doc;
+    };
+    // no source needed: one C5H5 and the metal
+    for (const [z, charge, formula] of [[13, 1, 'C5H5Al+'], [50, 0, 'C5H5Sn'], [50, 1, 'C5H5Sn+']] as const) expect((await all(on(z, charge)))[0].formula.replace(/\s/g, ''), formula).toBe(formula);
+  });
+});

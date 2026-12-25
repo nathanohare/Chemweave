@@ -1376,9 +1376,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     kb.forEach((b, i) => bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: either[i] ? 3 : 0 }));
     for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };
-  /** For the engine, the bonds other than the ring's of an aluminum, magnesium or like metal written as the cation of an η-bonded anion; undefined for any other atom. */
+  /** For the engine, the bonds other than the ring's of an aluminum, magnesium, tin or like metal written as the cation of an η-bonded anion; undefined for any other atom. */
   const cationBonds = (id: number, a: Atom): number | undefined => {
-    if (files || !ofAnion.has(id) || !STATED_H(a.z) || hasImplicitH(a.z) || a.charge) return undefined;
+    if (files || !ofAnion.has(id) || !STATED_H(a.z) || (hasImplicitH(a.z) && a.z !== 50)) return undefined;
     const own = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)
       .filter((b) => !outsideValence(b) && !dative.has(b.id) && !doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi).map((b) => kekule.get(b.id) ?? b.order);
     return own.some((o) => o !== 1 && o !== 2 && o !== 3) ? undefined : own.reduce((t, o) => t + o, 0);
