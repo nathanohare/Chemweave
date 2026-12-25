@@ -9,7 +9,9 @@ import { Speller } from '../src/text/spelling';
 import * as spelling from '../src/text/spelling';
 import { CaptionEditor, type EditorHost } from '../src/ui/caption-editor';
 import { formulaStyleRange } from '../src/ui/si-formula';
-import { checkSpelling, spellingMenu } from '../src/ui/si-spell';
+import { SiMode } from '../src/ui/si-mode';
+import { setTypingPrefs } from '../src/text/typing';
+import { checkSpelling, formatTyped, spellingMenu } from '../src/ui/si-spell';
 
 vi.mock('../src/io/clipboard', async (real) => ({ ...await real<typeof clipboard>(), pasteLacksText: () => true, nativeText: vi.fn() }));
 vi.mock('../src/text/spelling', async (real) => ({ ...await real<typeof spelling>(), loadSpeller: vi.fn() }));
@@ -122,10 +124,11 @@ describe('SI Project text', () => {
     document.queryCommandState = () => false;
     document.execCommand = ((command: string, _ui: boolean, value: string) => {
       const r = getSelection()!.getRangeAt(0);
-      if (command === 'insertText') { r.deleteContents(); r.insertNode(document.createTextNode(value)); r.startContainer.parentElement?.normalize(); return true; }
-      if (command !== 'insertHTML') return true;
+      if (command !== 'insertHTML' && command !== 'insertText') return true;
       r.deleteContents();
-      const put = document.createRange().createContextualFragment(value), last = put.lastChild!;
+      const put = command === 'insertText' ? document.createDocumentFragment() : document.createRange().createContextualFragment(value);
+      if (command === 'insertText') put.append(value);
+      const last = put.lastChild!;
       r.insertNode(put);
       const next = last.nextSibling as Text | null;
       if (next?.data?.startsWith(' ')) next.replaceData(0, 1, '\u00a0');
@@ -186,34 +189,87 @@ describe('SI Project text', () => {
     await wait();
     expect(lines()).toEqual(['mixtrue']);
   });
-  it('has the same spaces beside a formula after a Fix', () => {
-    const box = boxOf('<div>H2O was</div>');
-    menu(box).find((b) => b.textContent!.startsWith('Fix:'))!.click();
-    expect(box.textContent).toBe('H2O was');
-    const unit = boxOf('<div>1.2mmol was</div>');
-    menu(unit).find((b) => b.textContent!.startsWith('Fix:'))!.click();
-    expect(unit.textContent).toBe('1.2 mmol was');
+  /** The browser's Undo or Redo: the text as it was, the characters that were changed selected, and Redo's spaces its own again. */
+  const history = (box: HTMLElement, inputType: 'historyUndo' | 'historyRedo', html: string, picked: string): void => {
+    box.innerHTML = html;
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+      const i = n.data.indexOf(picked);
+      if (i >= 0) { getSelection()!.setBaseAndExtent(n, i, n, i + picked.length); break; }
+    }
+    box.dispatchEvent(new InputEvent('input', { inputType }));
+  };
+  const at = (): [string, number, boolean] => { const s = getSelection()!; return [(s.anchorNode as Text).data, s.anchorOffset, s.isCollapsed]; };
+  /** An item of the menu run with the caret here (jsdom puts it at the start of a box that gets the keys; a browser leaves it). */
+  const run = (box: HTMLElement, name: string, place: () => void): void => {
+    const b = menu(box).find((x) => x.textContent!.startsWith(name))!;
+    place();
+    b.click();
+  };
+
+  it('has the same spaces beside a formula or a word after a change, and after Redo', async () => {
+    const box = boxOf('<div>a 1.2mmol was</div>');
+    run(box, 'Fix:', () => caret(box.firstChild!.firstChild!, 4));
+    expect(box.textContent).toBe('a 1.2 mmol was');
+    const fixed = box.innerHTML;
+    history(box, 'historyUndo', '<div>a 1.2mmol was</div>', '2mmol');
+    history(box, 'historyRedo', fixed.replace(' was', '&nbsp;was'), 'mmol');
+    expect(box.textContent).toBe('a 1.2 mmol was');
+    const word = boxOf('<div>the <b>mix</b>true was</div>');
+    await loaded(word);
+    run(word, 'mixture', () => caret(word.querySelector('b')!.firstChild!, 1));
+    expect(word.textContent).toBe('the mixture was');
   });
-  it('has the caret back where it was when a Fix is undone', () => {
-    const box = boxOf('<div>the</div><div>H2O was</div>');
-    box.focus();
-    caret(box.lastChild!.firstChild!, 6);
-    const was = box.innerHTML;
-    const fix = menu(box).find((b) => b.textContent!.startsWith('Fix:'))!;
-    // (jsdom puts the caret at the start of a box that gets the keys; a browser leaves it)
-    caret(box.lastChild!.firstChild!, 6);
-    fix.click();
-    expect(box.innerHTML).not.toBe(was);
-    // (the browser's Undo: the text as it was, with the character that was changed selected)
-    box.innerHTML = was;
-    getSelection()!.setBaseAndExtent(box.lastChild!.firstChild!, 1, box.lastChild!.firstChild!, 2);
-    box.dispatchEvent(new InputEvent('input', { inputType: 'historyUndo' }));
-    const s = getSelection()!;
-    expect([s.anchorNode === box.lastChild!.firstChild, s.anchorOffset, s.isCollapsed]).toEqual([true, 6, true]);
-    // (and only then: a later Undo of something typed leaves the caret where the browser puts it)
-    caret(box.lastChild!.firstChild!, 2);
-    box.dispatchEvent(new InputEvent('input', { inputType: 'historyUndo' }));
-    expect(getSelection()!.anchorOffset).toBe(2);
+  it('has an ordinary space after a formula formatted as it was typed', () => {
+    setTypingPrefs({ chemistry: true });
+    const box = boxOf('<div>see PdCl2\u00a0</div>');
+    caret(box.firstChild!.firstChild!, 10);
+    formatTyped(box, ' ');
+    expect(box.innerHTML).toBe('<div>see PdCl<sub>2</sub>&nbsp;</div>');
+    const rest = box.firstChild!.lastChild as Text;
+    rest.appendData('h');
+    box.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'h' }));
+    expect(box.innerHTML).toBe('<div>see PdCl<sub>2</sub> h</div>');
+  });
+  it('has the caret back where it was at each Undo of a Fix, a suggestion or formatting as typed', async () => {
+    const box = boxOf('<div>the</div><div>H2O was</div>'), was = box.innerHTML;
+    run(box, 'Fix:', () => caret(box.lastChild!.firstChild!, 6));
+    const fixed = box.innerHTML;
+    expect(fixed).not.toBe(was);
+    for (let i = 0; i < 2; i++) {
+      history(box, 'historyUndo', was, '2');
+      expect(at()).toEqual(['H2O was', 6, true]);
+      history(box, 'historyRedo', fixed, '2');
+      expect(at()).toEqual(['2', 0, false]);
+    }
+    // (the Undo of something else that ends in the same text leaves the caret where the browser puts it)
+    box.innerHTML = `${was}<div>x</div>`;
+    box.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'x' }));
+    history(box, 'historyUndo', was, 'was');
+    expect(at()).toEqual(['H2O was', 4, false]);
+
+    const word = boxOf('<div>the mixtrue was</div>');
+    await loaded(word);
+    run(word, 'mixture', () => caret(word.firstChild!.firstChild!, 7));
+    history(word, 'historyUndo', '<div>the mixtrue was</div>', 'mixtrue');
+    expect(at()).toEqual(['the mixtrue was', 7, true]);
+
+    setTypingPrefs({ chemistry: true });
+    const typed = boxOf('<div>see PdCl2,</div>');
+    caret(typed.firstChild!.firstChild!, 10);
+    formatTyped(typed, ',');
+    history(typed, 'historyUndo', '<div>see PdCl2,</div>', '2');
+    expect(at()).toEqual(['see PdCl2,', 10, true]);
+  });
+  it('has the caret in the text at each Undo of Fix All, one for each paragraph', () => {
+    const box = boxOf('<div>a H2O b</div><div>in PdCl2 and</div>'), was = box.innerHTML;
+    run(box, 'Fix All', () => caret(box.firstChild!.firstChild!, 7));
+    const all = box.innerHTML, first = all.replace('PdCl<sub>2</sub>', 'PdCl2');
+    expect(first).not.toBe(all);
+    history(box, 'historyUndo', first, '2 and');
+    expect(at()[2]).toBe(true);
+    history(box, 'historyUndo', was, '2');
+    expect(at()).toEqual(['a H2O b', 7, true]);
   });
   it('has no Fix for a formula in a raised note or a lowered label', () => {
     for (const html of ['x <sup>a PdCl2 was</sup>', 'x <span style="vertical-align: super;">a PdCl2</span>', 'x <sub>PdCl2</sub>', '<sup>a DMSO-d6</sup>']) {
@@ -224,16 +280,27 @@ describe('SI Project text', () => {
     // (a range of numbers beside one, and a formula with only its digit raised, still have theirs)
     for (const html of ['at 3-5 °C', 'H<sup>2</sup>O was']) expect([html, menu(boxOf(`<div>${html}</div>`)).filter((b) => b.textContent!.startsWith('Fix')).length]).toEqual([html, 1]);
   });
-  it('keeps a subscript that the browser wrote as a style when Formula Style is given to it', () => {
+  it('keeps a subscript that the browser wrote as a style when Formula Style or Raise Charge Digits is given to it', () => {
     const d = document.createElement('div');
     d.innerHTML = 'PdCl<span style="vertical-align: sub;">2</span>';
     const r = document.createRange();
     r.selectNodeContents(d);
     expect([formulaStyleRange(r), d.innerHTML]).toEqual([false, 'PdCl<span style="vertical-align: sub;">2</span>']);
+    // the sulfate ion, SO₄²⁻, its count lowered already
+    const box = boxOf('<div>SO<span style="vertical-align: sub;">42-</span></div>'), put: string[] = [];
+    getSelection()!.selectAllChildren(box.firstChild!);
+    const raise = (SiMode.prototype as unknown as { raiseCharges(this: object): void }).raiseCharges;
+    raise.call({ host: { flash: () => {} }, putFormatted: (html: string) => { put.push(html); } });
+    // (the charge comes out of the lowered run, not into it)
+    expect(put[0]).toMatch(/^SO<span style="vertical-align: sub;">4<\/span><sup>2<\/sup>/);
   });
   it('shows a subscript that the browser wrote as a style in the size of a subscript', () => {
     style('.si-rich span:is(');
-    const box = boxOf('<div>PdCl<span style="vertical-align: sub;">2</span> <span>was</span></div>');
-    expect([...box.querySelectorAll('span')].map((s) => s.matches(document.head.textContent!.split('{')[0].trim() || 'x'))).toEqual([true, false]);
+    // (the browser gives it the size of the line)
+    const box = boxOf('<div>PdCl<span style="vertical-align: sub; font-size: 16px;">2</span> <span style="font-size: 16px;">was</span></div>');
+    const rule = [...document.styleSheets].flatMap((s) => [...s.cssRules])[0] as CSSStyleRule;
+    expect([...box.querySelectorAll('span')].map((s) => s.matches(rule.selectorText))).toEqual([true, false]);
+    // (jsdom doesn't weigh !important against the element's own style, which it has to win over)
+    expect([rule.style.getPropertyValue('font-size'), rule.style.getPropertyPriority('font-size')]).toEqual(['smaller', 'important']);
   });
 });

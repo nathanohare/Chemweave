@@ -89,7 +89,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { nextMisspelled, setSiDictionary } from './si-spell';
+import { changeSelected, nextMisspelled, setSiDictionary } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -2226,6 +2226,13 @@ export class SiMode {
     pv.startPainting(keep);
   }
 
+  /** The selected text of a box written again with other formatting, as typing is (Ctrl+Z takes it back). */
+  private putFormatted(html: string): void {
+    const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
+    const put = (): boolean => document.execCommand('insertHTML', false, html);
+    if (box) changeSelected(box, put); else put();
+  }
+
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
     const sel = getSelection();
@@ -2242,7 +2249,7 @@ export class SiMode {
     all.selectNodeContents(copy);
     if (!formulaStyleRange(all)) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
     // (put back as typing is, so Ctrl+Z takes it back)
-    document.execCommand('insertHTML', false, copy.innerHTML);
+    this.putFormatted(copy.innerHTML);
   }
 
   /** Raise Charge Digits on the selected text (text/charge-digits.ts): each ion's charge digits and sign raised, as typing is (Ctrl+Z takes it back). */
@@ -2279,7 +2286,7 @@ export class SiMode {
         sup.append(rest);
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    document.execCommand('insertHTML', false, copy.innerHTML);
+    this.putFormatted(copy.innerHTML);
     if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
   }
 
