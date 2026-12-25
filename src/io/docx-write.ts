@@ -1244,22 +1244,16 @@ class DocxWriter {
     // (its hidden marks at the end of the text before the parts, with no line break: an empty line would be shown there)
     // (after the page or column break it starts with, in the break's paragraph, so they stay on the parts' page)
     if (bare && body) {
-      // (a page break of the line goes in the marks' own paragraph instead of a paragraph of its own, so no empty
-      // line stands before them; a column break keeps its 1-point paragraph, as nothing writes one before a paragraph)
-      const wanted = ps ? breakBefore(ps, false) : '';
-      const page = !!ps?.pageBreak && wanted !== '';
-      const broke = page ? '' : wanted;
+      const broke = ps ? breakBefore(ps, false) : '';
       para += broke;
       ps = undefined;
       // (into the paragraph before them only where one ends the text: after an embedded file of a line before, which
       // ends in an altChunk of its own, they would go before that file instead, and so before the text they mark)
       // (and never into the paragraph a break was just written as, which carries no numbering and no continuation
       // mark of its own: reading the file back would then lose both the marks and the item they carry on)
-      const at = !broke && !page && para.endsWith('</w:p>') ? para.lastIndexOf('</w:p>') : -1;
-      // (after the style and the keeps, where the file format puts it (ECMA-376 part 1, CT_PPr))
-      const props = page ? this.joinedProps.replace(/^(?:<w:(?:pStyle|keepNext|keepLines)\b[^>]*\/>)*/, '$&<w:pageBreakBefore/>') : this.joinedProps;
+      const at = !broke && para.endsWith('</w:p>') ? para.lastIndexOf('</w:p>') : -1;
       if (at >= 0) { para = para.slice(0, at) + body + para.slice(at); body = ''; }
-      else { para += `<w:p>${props ? `<w:pPr>${props}</w:pPr>` : ''}${cont === null ? '' : this.contMark(cont)}${body}</w:p>`; body = ''; }
+      else { para += `<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${cont === null ? '' : this.contMark(cont)}${body}</w:p>`; body = ''; }
     }
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
     if ((before || after) && !body) return para + (ps ? breakBefore(ps, false) : '') + before + after;

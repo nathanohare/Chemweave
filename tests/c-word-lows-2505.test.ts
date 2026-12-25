@@ -108,20 +108,20 @@ describe('a picture or a video of a slide whose file is damaged', () => {
 });
 
 describe('a list line of only an embedded file, with hidden marks and a page break', () => {
-  it('keeps the mark that says it carries the item on, in its own paragraph with the break', async () => {
+  it('keeps the mark that says it carries the item on, in a paragraph of its own after the break', async () => {
     const { d, own } = await embedded();
     const runs = [{ text: 'Item\n' }, own, { text: '\nEnd' }];
     const item = { list: 'bullet' } as ParaStyle;
     const line = { soft: true, list: 'bullet', cont: true, pageBreak: true, marks: ['here'] } as never as ParaStyle;
     const src = { ...d, runs, paras: [item, line, {}] };
     const xml = await docXml(src);
-    // (a break written as a paragraph of its own carries no numbering and no bookmark, so marks put in it are lost
-    // when the file is read back; the break goes before the marks' own paragraph instead, with no empty line)
+    // (the break is written as a paragraph 1 point high, which carries no numbering and no bookmark of its own,
+    // so marks put in it are lost when the file is read back: they go in a paragraph after it instead)
     const cont = /<w:p>(?:(?!<\/w:p>)[\s\S])*_ChemCont[\s\S]*?<\/w:p>/.exec(xml)?.[0] ?? '';
-    expect(cont).toContain('<w:pageBreakBefore/>');
     expect(cont).toContain('<w:numPr>');
     expect(cont).toContain('w:name="here"');
-    expect(xml).not.toContain('w:type="page"');
+    expect(xml.indexOf('w:type="page"')).toBeGreaterThan(0);
+    expect(xml.indexOf('w:type="page"')).toBeLessThan(xml.indexOf('_ChemCont'));
     const back = (await readDocx(await writeDocx(src, deps))).doc;
     expect(back.paras[1]).toMatchObject({ pageBreak: true, marks: ['here'] });
   });
