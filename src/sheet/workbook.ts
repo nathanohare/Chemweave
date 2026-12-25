@@ -20,7 +20,7 @@ import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
 import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
-import { Arg, isBlock, isMulti, rowsOf } from './args';
+import { Arg, isBlock, isMulti, MAX_ARRAY, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName } from './names';
@@ -523,6 +523,15 @@ const FEW_CROSSINGS = 256;
 
 /** Up to this many formatted blocks are looked through one by one; more are found by their rows, in bands of BAND rows. */
 const FEW_BLOCKS = 32, BAND = 64;
+/** The places in a list of blocks by the rows they are in: of those at most BAND rows high under each band of rows they touch, and of the taller ones in one list. */
+function byRowBands(blocks: readonly Range[]): { low: Map<number, number[]>; tall: number[] } {
+  const low = new Map<number, number[]>(), tall: number[] = [];
+  blocks.forEach(({ r1, r2 }, i) => {
+    if (r2 - r1 >= BAND) { tall.push(i); return; }
+    for (let b = Math.floor(r1 / BAND); b <= Math.floor(r2 / BAND); b++) { const at = low.get(b); if (at) at.push(i); else low.set(b, [i]); }
+  });
+  return { low, tall };
+}
 
 const span = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 
@@ -735,8 +744,16 @@ export class Sheet {
   styleAt(row: number, col: number): CellStyle | undefined {
     const def = this.colDefs.get(col);
     const defStyle = def && row >= def.firstRow ? def.style : undefined;
-    return mergeStyle(defStyle, this.baseStyle(row, col));
+    const own = this.baseStyle(row, col);
+    if (!defStyle || !own) return own ?? defStyle;
+    // (one style object for each two, so that what is kept by a cell's look is found again)
+    let by = this.propertyLooks.get(defStyle);
+    if (!by) this.propertyLooks.set(defStyle, by = new WeakMap());
+    let both = by.get(own);
+    if (!both) by.set(own, both = mergeStyle(defStyle, own)!);
+    return both;
   }
+  private propertyLooks = new WeakMap<CellStyle, WeakMap<CellStyle, CellStyle>>();
 
   /** A cell's own formatting, or what it takes when it has none (its block's, its column's, or the Normal style). */
   baseStyle(row: number, col: number): CellStyle | undefined {
@@ -772,12 +789,7 @@ export class Sheet {
   private blocksByRow(): { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } {
     const of = this.rangeStyles;
     if (this.blockRows?.of === of) return this.blockRows;
-    const low = new Map<number, number[]>(), tall: number[] = [];
-    of.forEach(({ range: { r1, r2 } }, i) => {
-      if (r2 - r1 >= BAND) { tall.push(i); return; }
-      for (let b = Math.floor(r1 / BAND); b <= Math.floor(r2 / BAND); b++) { const at = low.get(b); if (at) at.push(i); else low.set(b, [i]); }
-    });
-    return (this.blockRows = { of, low, tall });
+    return (this.blockRows = { of, ...byRowBands(of.map((b) => b.range)) });
   }
   private blockRows: { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } | null = null;
 
@@ -923,9 +935,19 @@ export class Sheet {
 
   /** The merged block a cell belongs to, if any. */
   mergeAt(row: number, col: number): Range | null {
-    for (const m of this.merges) if (inRange(m, row, col)) return m;
-    return null;
+    const list = this.merges;
+    if (list.length <= FEW_BLOCKS) {
+      for (const m of list) if (inRange(m, row, col)) return m;
+      return null;
+    }
+    if (this.mergeRows?.of !== list || this.mergeRows.count !== list.length) this.mergeRows = { of: list, count: list.length, ...byRowBands(list) };
+    const { low, tall } = this.mergeRows;
+    let first = Infinity;
+    for (const at of [low.get(Math.floor(row / BAND)), tall]) if (at) for (const i of at) { if (i >= first) break; if (inRange(list[i], row, col)) { first = i; break; } }
+    return list[first] ?? null;
   }
+  /** The merged blocks by the rows they are in (byRowBands), for a sheet with many of them. */
+  private mergeRows: { of: Range[]; count: number; low: Map<number, number[]>; tall: number[] } | null = null;
 
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {
@@ -2430,7 +2452,7 @@ export class Sheet {
   dataTableInputLeft(from: Range, dest: Sheet): Range | null {
     if (dest === this) return null;
     for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
-      const left = f ? formulaRefs(f).find((r) => r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
+      const left = f ? formulaRefs(f).find((r) => !r.broken && r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
       if (left) return { r1: left.a.row, c1: left.a.col, r2: left.a.row, c2: left.a.col };
     }
     return null;
@@ -3586,6 +3608,9 @@ const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
 const MAX_REFUSED = 8_000_000;
+/** The most cells gone through in one calculation to find what is in the way of legacy array formulas that can't be filled: a damaged file can hold many thousands of them. */
+const MAX_SEARCHED = 4_000_000;
+const TOO_MANY_FILLED = () => ERR.spill('The array formula fills too many cells');
 
 /** Where an array spilled, to compare. */
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
@@ -3763,6 +3788,8 @@ export class Workbook {
   private spilled = 0;
   /** The cells of the arrays past the limit while every cell is being worked out: after MAX_REFUSED of them the formulas left aren't worked out. */
   private refused = 0;
+  /** Cells gone through in this calculation for what is in the way of legacy array formulas that then weren't filled. */
+  private searched = 0;
   /**
    * A macro-enabled workbook's (.xlsm) VBA project, kept byte for byte and saved back into .xlsm
    * files. It is never run or changed here; null when the workbook has no macros.
@@ -4307,7 +4334,7 @@ export class Workbook {
         if (ts.some((t, i) => t !== s.dataTables[i])) s.setDataTables(ts);
       }
       if (s.pivots.length) {
-        const ps = s.pivots.map((p) => { const source = fn(p.source, s.name); return source === p.source ? p : { ...p, source }; });
+        const ps = s.pivots.map((p) => { const was = p.source.trim(), eq = was.startsWith('=') || !was.includes('!') ? was : '=' + was, source = fn(eq, s.name); return source === eq ? p : { ...p, source }; });
         if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
       }
       // data validation limits and lists that are formulas or references
@@ -4564,6 +4591,7 @@ export class Workbook {
     this.newSizedSums = false;
     this.spilled = 0;
     this.refused = 0;
+    this.searched = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
     const lastSpills = new Map<Sheet, Map<number, Range>>();
@@ -4739,6 +4767,7 @@ export class Workbook {
       for (const j of dependents[i]) if (--indeg[j] === 0) queue.push(j);
     }
     this.refused = 0;
+    this.searched = 0;
     if (queue.length < nodes.length) {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
@@ -4991,6 +5020,7 @@ export class Workbook {
     if (!g || g.sheets.length !== this.sheets.length || g.sheets.some((s, i) => s !== this.sheets[i])) return false;
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
+    this.searched = 0;
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {
@@ -5586,6 +5616,7 @@ export class Workbook {
   /** Work out again the formulas that read some cells whose values changed (and those that read those). */
   private workOutReaders(cells: { s: Sheet; key: number }[]): void {
     this.refused = 0;
+    this.searched = 0;
     const g = this.graph;
     if (!g || !cells.length) return;
     const order = [...this.readersOf(cells)].sort((a, b) => g.rank[a] - g.rank[b]);
@@ -5682,7 +5713,18 @@ export class Workbook {
       else {
         const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
-        if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
+        if (block && block.rows * block.cols > 1) {
+          // (a damaged file can give a block of billions of cells, or thousands of large ones)
+          // (and one with something in its way is found out before its cells are made)
+          const cells = block.rows * block.cols, search = Math.min(cells, s.cells.size + s.spillOwner.size + s.formulas.size) + s.merges.length + s.dataTables.length;
+          this.searched += search;
+          const blocked = this.searched > MAX_SEARCHED ? TOO_MANY_FILLED() : this.blockedSpill(s, n.key, block.rows, block.cols);
+          if (blocked || !this.roomFor(cells)) v = blocked ?? TOO_MANY_FILLED();
+          else {
+            this.searched -= search;
+            v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true);
+          }
+        }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
           v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
@@ -5709,6 +5751,20 @@ export class Workbook {
     s.values.set(n.key, v === null ? 0 : v);
   }
 
+  /** How many more cells legacy array formulas may fill before those filled are counted again. */
+  private roomLeft = 0;
+
+  /** Whether a legacy array formula's block of this many cells can be filled, with those the workbook's arrays fill already. */
+  private roomFor(cells: number): boolean {
+    if (cells > this.roomLeft) {
+      this.roomLeft = MAX_ARRAY;
+      for (const s of this.sheets) this.roomLeft -= s.spillOwner.size;
+    }
+    if (cells > this.roomLeft) return false;
+    this.roomLeft -= cells;
+    return true;
+  }
+
   /** Take an array's values out of the cells it spilled into. */
   private unspill(s: Sheet, key: number): void {
     this.forgetRunningSums();
@@ -5727,27 +5783,22 @@ export class Workbook {
     s.oneCellArrays.delete(key);
   }
 
-  /**
-   * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
-   * the formula's cell shows the first value. When anything is in the way (a typed value, a data
-   * table result, another formula, a merged block, another array) or the array runs off the
-   * sheet, the cell shows #SPILL!.
-   */
-  private spill(s: Sheet, key: number, a: Arg): Value {
-    this.forgetRunningSums();
-    const rows = rowsOf(a);
-    const h = rows.length, w = rows[0]?.length ?? 0;
+  /** Why an array of h × w cells can't spill from this cell, #SPILL! (the cells it wants are kept); null when nothing is in its way. */
+  private blockedSpill(s: Sheet, key: number, h: number, w: number): CellError | null {
     const r0 = rowOf(key), c0 = colOf(key);
     const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
     if (r0 + h > MAX_ROWS || c0 + w > MAX_COLS) {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
-    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);
       return !!(c?.input || c?.structure) || s.formulas.has(k) || s.spillOwner.has(k);
+    };
+    const anyIn = (keys: Iterable<number>): boolean => {
+      for (const k of keys) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) return true;
+      return false;
     };
     // (what is in the way is named: merged cells and a data table block an array even when they are empty)
     const merged = s.merges.some((m) => rangesOverlap(m, R));
@@ -5756,15 +5807,33 @@ export class Workbook {
     let blocked = merged || table;
     if (!blocked) {
       if (h * w > s.cells.size + s.spillOwner.size + s.formulas.size) {
-        for (const k of [...s.cells.keys(), ...s.formulas.keys(), ...s.spillOwner.keys()]) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) { blocked = true; break; }
+        // (the other arrays by their blocks, not cell by cell)
+        for (const [k, other] of s.spills) if (k !== key && rangesOverlap(other, R)) { blocked = true; break; }
+        blocked ||= anyIn(s.formulas.keys()) || anyIn(s.cells.keys());
       } else {
         for (let r = R.r1; r <= R.r2 && !blocked; r++) for (let c = R.c1; c <= R.c2; c++) if (inTheWay(keyOf(r, c))) { blocked = true; break; }
       }
     }
-    if (blocked) {
-      s.spillWanted.set(key, R);
-      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but ${merged ? 'merged cells are' : table ? 'a data table is' : 'non-empty cells are'} in the way`);
-    }
+    if (!blocked) return null;
+    s.spillWanted.set(key, R);
+    return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but ${merged ? 'merged cells are' : table ? 'a data table is' : 'non-empty cells are'} in the way`);
+  }
+
+  /**
+   * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
+   * the formula's cell shows the first value. When anything is in the way (a typed value, a data
+   * table result, another formula, a merged block, another array) or the array runs off the
+   * sheet, the cell shows #SPILL!.
+   */
+  private spill(s: Sheet, key: number, a: Arg, checked = false): Value {
+    this.forgetRunningSums();
+    const rows = rowsOf(a);
+    const h = rows.length, w = rows[0]?.length ?? 0;
+    const r0 = rowOf(key), c0 = colOf(key);
+    const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
+    const blocked = checked ? null : this.blockedSpill(s, key, h, w);
+    if (blocked) return blocked;
+    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
     for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {

@@ -17,7 +17,7 @@ import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, le
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -311,7 +311,10 @@ function writtenH(body: string, freeL = false): number | null {
  */
 function readFormula(body: string, written: number): Species | null {
   const original = body;
+  // (Pd(I) in (PPh3)2Pd(I)Cl is palladium(I), before its parts are put in another order)
+  if (!NICKNAMES[body] && writesOxidation(body, 0)) return null;
   if (!NICKNAMES[body]) body = metalFormula(body);
+  if (written && !NICKNAMES[body] && leadingMetal(body) !== null) body = countedInBrackets(body, 0, written);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;
@@ -543,6 +546,17 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
   // (Pr³⁺ and Ac³⁺ are the metals')
   if (NICKNAMES[word] && (Math.abs(at.charge) === 1 || at.z === 6)) return null;
   return Math.abs(at.charge) > 1 && [1, 9, 17, 35, 53].includes(at.z) ? null : at;
+}
+
+/** As ionOfOne, and one whose mass is typed raised before it or that is hydrogen's D or T, with its charge raised (¹⁸O²⁻, ²³Na⁺, D⁺), which no label reading takes. */
+export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
+  const heavy = bonds ? null : /^\s*([DT])([⁺⁻])\s*$/.exec(label);
+  if (heavy) return { z: 1, charge: heavy[2] === '⁺' ? 1 : -1, aromatic: false, dummy: false, hCount: 0, iso: heavy[1] === 'D' ? 2 : 3 };
+  const mass = /^\s*([¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2})(?=[A-Z])/.exec(label);
+  if (!mass) return ionOfOne(label, bonds);
+  const at = ionOfOne(label.slice(mass[0].length), bonds), iso = Number(mass[1].normalize('NFKC'));
+  // (a nucleus has at least as many nucleons as protons, and four times as many at most in all but a few seen for an instant: ⁸He)
+  return at && iso >= at.z && iso <= 4 * at.z ? { ...at, iso } : null;
 }
 
 /**
@@ -1056,8 +1070,9 @@ function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion;
+  // (its ligands counted without brackets too, AlOH2 with 2+)
   // (a metal's complex with no name listed is read from its text, with its ligands' bonds; one whose text without the charge has no reading, [Fe(CN)6] 3− or Fe(CN)₆ 4−, as typed with it)
-  const complex = !!ion && ion.body.includes('(') && leadingMetal(ion.body) !== null;
+  const complex = !!ion && leadingMetal(ion.body) !== null && countedInBrackets(ion.body, 0, q).includes('(');
   if (complex && !ion.name && labelGraph(label.trim(), 0)) return null;
   // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)
   // (nor one with carbon whose text has no structure of its own, HC2O4 −, or that is a listed cation, HPtBu3 with a +)
