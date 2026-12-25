@@ -567,10 +567,15 @@ function placesTaken(text: string): number {
   }
   return n;
 }
+/** Metals whose porphyrins take an O2, as dioxygen (Cr, Mn, Fe, Co, Ru, Rh: Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139) or as a peroxide or two oxides. */
+const DIOXYGEN_METALS: ReadonlySet<string> = new Set(['Ti', 'Cr', 'Mn', 'Fe', 'Co', 'Nb', 'Mo', 'W', 'Ru', 'Os', 'Rh', 'Ir']);
+/** Ligands in brackets that take one place. */
+const ONE_PLACE = /^\((?:py|(?:\d-?)?(?:Me)?Im|NH3|H3N|H2O|OH2?|CO|CN|NO|O2|MeCN|NCMe|THF|thf|DMSO|dmso|P(?:Ph|Me|Et|Cy)3|PR3|O(?:Me|Et|Ph|H|R)|S(?:Me|Et|Ph|H|R)|Cl|Br|I|F|H|Me|Et|Ph|C6[HF]5|C[HF]3)\)$/;
 /**
  * Whether triphenylphosphine oxides counted without brackets stand between this start of a label and this end, PdCl2 of PdCl2TPPO2,
  * Co(ClO4)2 of Co(ClO4)2TPPO2 or Pd and Cl2 of PdTPPO2Cl2: a porphyrin leaves two places on its metal, one of them for the dioxygen
- * that O2 would be, so with two or more other ligands there is none. Not with one, FeC6F5TPPO2 or FeTPPO2(py).
+ * that O2 would be, so with two or more other ligands there is none, nor with one of two places or one not known to take one between the
+ * metal and the TPP, Co(TMEDA)TPPO2, nor on a metal whose porphyrin takes no dioxygen, ZnTPPO2. Not with one, FeC6F5TPPO2 or FeTPPO2(1-MeIm).
  */
 export function phosphineOxidesAfter(start: string, end = ''): boolean {
   const s = start.slice(start.lastIndexOf('[') + 1).replace(/^(?:Li|Na|K|Rb|Cs)\d?(?=[A-Z(])/, '');
@@ -578,7 +583,8 @@ export function phosphineOxidesAfter(start: string, end = ''): boolean {
     // (the metal, not one in a ligand's brackets)
     if (!isMetal(elementNumber(m[0]) ?? 0) || s.slice(0, m.index).split('(').length !== s.slice(0, m.index).split(')').length) continue;
     const after = s.slice(m.index + m[0].length);
-    return /^\d/.test(after) || placesTaken(s.slice(0, m.index)) + placesTaken(after) + placesTaken(end.replace(/[\].·•\s+\-−⁺⁻].*$|\d[+\-−]$/, '')) > 1;
+    if (!DIOXYGEN_METALS.has(m[0]) || /^\d/.test(after) || (/^\([^()]*(?:\([^()]*\)[^()]*)*\)$/.test(after) && !ONE_PLACE.test(after))) return true;
+    return placesTaken(s.slice(0, m.index)) + placesTaken(after) + placesTaken(end.replace(/[\].·•\s].*$|\d?[+\-−⁺⁻]$/, '')) > 1;
   }
   return false;
 }
@@ -592,7 +598,7 @@ export function porphyrinAt(start: string, rest: string): string | null {
   if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
   if (!/[a-z\d)\]OVWUYFIS]$/.test(start) || /^(?:TPP|OEP)(?:M?S(?![a-z])|(?:F|Cl|Br)(?:[4-9]|\d\d))/.test(rest)) return '';
   if (rest.startsWith('TPPO') && (!/[A-Za-z\d]/.test(rest[4] ?? '') || /^TPPO(?:Cl|Br|I|F)[2-4]/.test(rest)
-    || (/^TPPO[2-6]/.test(rest) && phosphineOxidesAfter(start, rest.slice(5))) || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
+    || /^TPPO[3-6]/.test(rest) || (/^TPPO2/.test(rest) && phosphineOxidesAfter(start, rest.slice(5))) || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
   return /^...(?=[a-z])(?!py(?![a-z]))/.test(rest) ? null : rest.slice(0, 3);
 }
 

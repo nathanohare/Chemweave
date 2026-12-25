@@ -20,9 +20,9 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, OXO_METALS, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { acidsInBrackets, countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -244,21 +244,14 @@ const MAX_LABEL_LIGANDS = 24;
 
 /** The metal and the ligands before a sulfonate, carboxylate or aryloxide of its label: PdCl2, Pd(PPh3)2Cl, CuOH. */
 const BEFORE_ANION = /^[A-Z][a-z]?(?:(?:\([A-Za-z\d*-]{1,12}\)|OH|Cl|Br|I|F|COD|cod|NBD|nbd|COE|Cp\*?|bpy|bipy|phen|py|PPh3|PMe3|PCy3|dpp[mepbf]|TMEDA|tmeda|BINAP)\d?){0,6}/;
-/** A substituted sulfamate, SO3NHMe, SO3NiPr2 or SO3N(Me)2, to the end of its label or the next brackets, or with its groups in brackets before any ligand. */
-const SULFAMATE = /^SO3N(?:(?:H(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))(?:2|(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))))(?=$|[([])|(?:H\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)(?:2|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)))(?!\d))/;
 /** An organic group, bare or in brackets, to the end of its label, the next brackets or the SO3 it is on. */
 const ORGANIC = /(?:CF3|CCl3|C2F5|CH3|C2H5|C3H7|C4H9|Me|Et|Ph|(?:[omp]-?)?Tol|cHx|(?:[234omp]-)?(?:Me|CH3|MeO|NO2|Cl|Br|F)?C6H4(?:Me|CH3|OMe|NO2|Cl|Br|F)?|C6[HF]5|C4F9|(?:[nist]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([)]|SO3)/y;
 /**
- * A metal's label with a sulfonate, carboxylate or aryloxide written out, AgMeSO3, PdCl2SO3Ph, CuOCOCF3 or PdOC6H4Me, as
- * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
+ * A metal's label with a carboxylate or aryloxide written out, CuOCOCF3 or PdOC6H4Me, as
+ * one −1 ligand, (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions; its sulfonates and sulfates are acidsInBrackets'); and a sulfite before
  * other ligands, PdSO3(PPh3)2, in brackets.
  */
 function organicAnions(label: string, ext: number): string {
-  // (an alkyl sulfate or carbonate in brackets, Cu(SO4Me)2 or Cu(CO3Me)2, is one X each too)
-  label = label.replace(/\((SO4|CO3)\(?([A-Za-z\d][A-Za-z\d-]{1,12})\)?\)/g, (all, acid: string, group: string) => {
-    ORGANIC.lastIndex = 0;
-    return ORGANIC.exec(group)?.[0] !== group ? all : acid === 'SO4' ? '(OMs)' : '(OAc)';
-  });
   const start = BEFORE_ANION.exec(label)?.[0].length;
   if (!start) return label;
   /** Where an organic group from `at` ends, with its brackets; -1 for none. */
@@ -270,25 +263,10 @@ function organicAnions(label: string, ext: number): string {
   };
   const ends = (at: number): boolean => at > 0 && (at === label.length || /[([]/.test(label[at]));
   const as = (name: string, end: number) => `${label.slice(0, start)}(${name})${label.slice(end)}`;
-  const first = organic(start);
-  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as('OMs', first + 3);
-  if (/^(?:SO3|O3S|OCO)/.test(label.slice(start))) {
+  if (label.startsWith('OCO', start)) {
     const end = organic(start + 3);
-    if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
+    if (ends(end)) return as('OAc', end);
   }
-  // (an oxide and a sulfonate or sulfamate, VOSO3Me)
-  const oxo = /^([A-Z][a-z]?)O(?=SO3)/.exec(label);
-  if (oxo && OXO_METALS.has(oxo[1])) {
-    const at = oxo[0].length, end = organic(at + 3), amideAfter = SULFAMATE.exec(label.slice(at));
-    if (ends(end) || amideAfter) return `${oxo[0]}(OMs)${label.slice(amideAfter ? at + amideAfter[0].length : end)}`;
-  }
-  // (and after a bare oxo, VOSO4Me)
-  const bare = /^[A-Z][a-z]?O(?=SO4|CO3)/.exec(label)?.[0].length ?? 0;
-  if (bare && start <= bare && ends(organic(bare + 3))) return `${label.slice(0, bare)}(${label.startsWith('SO4', bare) ? 'OMs' : 'OAc'})${label.slice(organic(bare + 3))}`;
-  // (an alkyl sulfate or carbonate, CuSO4Me or CuCO3Et, and a substituted sulfamate, PdSO3NMe2: one X each too)
-  if (/^(?:SO4|CO3)/.test(label.slice(start)) && ends(organic(start + 3))) return as(label.startsWith('SO4', start) ? 'OMs' : 'OAc', organic(start + 3));
-  const amide = SULFAMATE.exec(label.slice(start));
-  if (amide) return as('OMs', start + amide[0].length);
   // (an alkoxide of a dioxovanadium(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
   if (!ext && label.startsWith('VO3') && ends(organic(3))) return `VO2(O${label.slice(3, organic(3))})${label.slice(organic(3))}`;
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
@@ -444,7 +422,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const first = groupsFirst(label);
   if (first) label = first[1] + first[0];
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
-  label = countedInBrackets(organicAnions(label, ext), ext, q);
+  label = countedInBrackets(organicAnions(acidsInBrackets(label, (t) => { const c = labelClass(t, 1, 0); return c.x === 1 && !c.l; }, ext, q), ext), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;

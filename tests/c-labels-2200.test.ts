@@ -182,4 +182,18 @@ describe('Electron Count', () => {
     // (nor is a free porphyrin in brackets taken apart)
     expect(state('Zn(H2TPP)Cl2')).toEqual([[2, []]]);
   });
+  it('reads the anions of acids for Electron Count as the label itself is read, whatever group they have', () => {
+    // (no source needed: each is one sulfonate, sulfamate, sulfate or carbonate of charge 1−, so the metal's state is their number and the halides')
+    for (const [text, ox] of [['Pd(SO3(CF3))2', 2], ['Cu(SO3(Me))2', 2], ['Cu(SO4(Me))2', 2], ['PdSO3NH(p-Tol)', 1], ['PdSO3NHC6F5', 1], ['PdSO3N(C4H9)2', 1], ['PdSO3NMe2Cl', 2], ['PdSO3NH2Cl', 2], ['PdSO3MeCl', 2], ['PdSO3CF3Cl', 2], ['PdOSO3Me', 1], ['PdenSO3Me', 1], ['PdPPh3SO3Me', 1], ['Cu(CH2)3SO3Me', 1], ['NaSO3NMe2', 1], ['VOSO3Me', 3]] as const) expect(state(text), text).toEqual([[ox, []]]);
+    expect(state('PdacacSO3Me')).toEqual([[2, []]]);
+    // (an SO3 or CO3 of its own is still a sulfite or carbonate, and a ring's sulfonate is the ring's)
+    for (const [text, ox] of [['PdSO3(PPh3)2', 2], ['Pd(SO3)(PPh3)2', 2], ['CuCO3', 2], ['PdOC6H4SO3Me', 1]] as const) expect(state(text), text).toEqual([[ox, []]]);
+  });
+  it('builds an alkyl sulfonate or sulfate with brackets of its own, before a halide or from its O by an O', () => {
+    for (const [text, smiles] of [['Pd(SO3(CF3))2', 'FC(F)(F)S(=O)(=O)O[Pd]OS(=O)(=O)C(F)(F)F'], ['Cu(SO4(Me))2', 'COS(=O)(=O)O[Cu]OS(=O)(=O)OC'], ['PdSO3MeCl', 'CS(=O)(=O)O[Pd]Cl'], ['PdSO3NMe2Cl', 'CN(C)S(=O)(=O)O[Pd]Cl'], ['PdOSO3Me', 'COS(=O)(=O)O[Pd]'], ['VOSO3Me', 'CS(=O)(=O)O[V]=O']] as const) expect(read(text, 0, false).smiles, text).toBe(canon(smiles));
+  });
+  it('TPPO2 is the porphyrin with an O2 only on a metal that takes one, with no other ligand of two places', () => {
+    // (Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139: the dioxygen complexes of metal porphyrins; triphenylphosphine oxide is a ligand of one place)
+    for (const [text, plain] of [['ZnTPPO2', 'Zn(TPPO)2'], ['ZnTPPO4', 'Zn(TPPO)4'], ['CoTPPO4', 'Co(TPPO)4'], ['FeTPPO4', 'Fe(TPPO)4'], ['LaTPPO6', 'La(TPPO)6'], ['Co(TMEDA)TPPO2', 'Co(TMEDA)(TPPO)2'], ['Pd(BINAP)TPPO2', 'Pd(BINAP)(TPPO)2'], ['CoTPPO2Cl2', 'CoCl2(TPPO)2'], ['CoTPPO2', 'Co(TPP)O2'], ['FeTPPO2(py)', 'Fe(TPP)O2(py)'], ['FeTPPO2(1-MeIm)', 'Fe(TPP)O2(1-MeIm)']] as const) expect([read(text, 0, false).smiles, state(text)], text).toEqual([read(plain, 0, false).smiles, state(plain)]);
+  });
 });
