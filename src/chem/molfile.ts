@@ -1359,8 +1359,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
       const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k], ga.charge, kb.some((b) => b.order === 2 && (b.a === k || b.b === k)), isocyanides[k])
-        // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
-        ?? (ga.hCount === 0 && !ga.charge && (used[k] > 0 || g.atoms.length > 1) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
+        // (an oxide's metal in a low state, Al2O or Mg2O, or the aluminum of CpAl+, which the engine fills with hydrogens; metalOxide)
+        ?? (ga.hCount === 0 && (used[k] > 0 || (!ga.charge && g.atoms.length > 1)) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({

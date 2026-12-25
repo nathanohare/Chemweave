@@ -3051,6 +3051,12 @@ class LabelBuilder {
     return this.g.atoms.every((a, i) => this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : !a.dummy && hasImplicitH(a.z) && implicitHydrogens(a.z, this.used(i), a.charge) === 0));
   }
   hasLigands(): boolean { return this.ligands.size > 0; }
+  /** Whether an atom is on a five-membered ring of carbons with two double bonds, a cyclopentadienyl. */
+  private onCp(m: number): boolean {
+    const carbons = (i: number, not: number) => this.g.bonds.filter((b) => b.a === i || b.b === i).map((b) => (b.a === i ? b.b : b.a)).filter((k) => k !== not && this.g.atoms[k].z === 6);
+    const double = (i: number, j: number) => this.g.bonds.some((b) => b.order === 2 && ((b.a === i && b.b === j) || (b.a === j && b.b === i)));
+    return carbons(m, -1).some((c) => carbons(c, m).some((p) => carbons(c, m).some((q) => q > p && carbons(p, c).some((x) => double(p, x) && carbons(q, c).some((y) => double(q, y) && carbons(x, p).includes(y))))));
+  }
   /** The bonds the S, Se, P and other atoms of a group in brackets with one bond to make can have (freeAtom): the S of (SMe) two, not the four or six S can make. */
   private caps = new Map<number, number>();
   /** A repeated CH2O, CH2S or CH2Se in brackets, (CH2S)2: a link of a chain joined at both ends, not formaldehyde or thioformaldehyde. */
@@ -3542,7 +3548,10 @@ class LabelBuilder {
     this.sharedCharge();
     this.esterCharge();
     // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
-    if (this.hasLigands()) for (const m of this.g.atoms) if (!m.dummy && [13, 31, 49, 50, 81, 82, 83].includes(m.z)) m.hCount ??= 0;
+    // (and one on a cyclopentadienyl, CpAl+ or CpSn: known with the metal in that low state)
+    this.g.atoms.forEach((m, i) => {
+      if (!m.dummy && ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && (this.hasLigands() || this.onCp(i)) || m.z === 32 && this.onCp(i))) m.hCount ??= 0;
+    });
     return this.g.atoms.length ? this.g : null;
   }
 
@@ -5147,7 +5156,8 @@ const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null)
 
 /**
  * Whole molecules typed as labels that read atom by atom would be a chain with hydrogens the text doesn't write: hydrogen
- * cyanide, pyridine, piperidine, pyrrolidine and THF, their N or O, which gives a metal its pair, first. Between two atoms
+ * cyanide, pyridine, piperidine, pyrrolidine and THF, their N or O, which gives a metal its pair, first. On one atom they have
+ * no bond to give either, and are flagged. Between two atoms
  * they are the linkers they were: HCN is CH=N, and C4H8NH a chain with an NH.
  */
 const WHOLE_ALONE: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
@@ -5487,7 +5497,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
   const oxide = ext === 0 && !charge && !mass && !nick ? metalCompound(label) : undefined;
   if (oxide !== undefined) { r.g = oxide; return r; }
-  const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')] ?? (ext || charge || mass ? undefined : WHOLE_ALONE[label]);
+  const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')] ?? (ext > 1 || link || charge || mass ? undefined : WHOLE_ALONE[label]);
   if (whole) {
     r.g = parseSmiles(whole);
     // (none of them has a bond to give: joined to a structure it is shown flagged, as before)
@@ -5639,6 +5649,17 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
       && ('tok' in next ? next.tok.count <= 1 && next.tok.text !== 'H' && (next.tok.kind === 'el' || i + 3 === items.length) : next.count <= 1 && i + 3 === items.length)) {
       const one: Item = { tok: { ...o, count: 1, explicit: false } };
       out.push(one, items[++i], { tok: { ...o, count: 1, explicit: false } });
+    } else if (start && o?.text === 'O' && o.count === 2 && !o.charge && !o.mass && c?.text === 'C' && c.count <= 1 && !c.charge && next && 'tok' in next && !next.tok.charge && !next.tok.mass) {
+      // (a formate, O2CH, a propionate written out, O2CC2H5 or O2CCH2CH3, and one before a halide or a ligand in brackets, SnO2CMeCl)
+      const rest = items.slice(i + 2), text = rest.map((x) => ('tok' in x ? `${x.tok.text}${x.tok.count > 1 ? x.tok.count : ''}` : '(')).join('');
+      const m = /^(?:H|(?:C2H5|CH2CH3|C3H7|CH3|Me|Et|Ph|CF3))(?=$|[(]|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
+      let n = 0;
+      for (let len = 0; m && len < m[0].length; n++) { const x = rest[n]; len += 'tok' in x ? `${x.tok.text}${x.tok.count > 1 ? x.tok.count : ''}`.length : 1; } // bounded: the group's few letters
+      if (!m) { out.push(it); continue; }
+      const single: Token = { ...o, count: 1, explicit: false }, own = rest.slice(0, n);
+      const acid: Item[] = [{ tok: single }, items[i + 1], ...(m[0] === 'H' ? own : [{ group: own, count: 1, charge: '' }]), { tok: single }];
+      if (rest.length === n) out.push(...acid); else out.push({ group: acid, count: 1, charge: '' });
+      i += 1 + n;
     } else out.push(!isBond(it) && 'group' in it ? { ...it, group: carboxylatesInside(it.group, true) } : it);
   }
   return out;
