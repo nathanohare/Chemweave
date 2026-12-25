@@ -183,11 +183,16 @@ export function themeFromMaster(m: Master, name: string, id: string): SlideTempl
   };
 }
 
-/** An id for a new theme of your own, not yet used. */
+/** An id for a new theme of your own, not yet used, and not one another window gives at the same time. */
 export function newThemeId(mine: SlideTemplate[]): string {
+  // (the number is the next one this list has room for, and the tail tells two windows apart: each reads its own
+  // list, so both would say mine-1, and the settings file, which merges your themes by id, would keep only one)
   let n = 1;
-  while (mine.some((t) => t.id === `mine-${n}`)) n++;
-  return `mine-${n}`;
+  for (const t of mine) {
+    const was = /^mine-(\d+)(?:-|$)/.exec(t.id);
+    if (was && Number(was[1]) >= n) n = Number(was[1]) + 1;
+  }
+  return `mine-${n}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
