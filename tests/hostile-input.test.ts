@@ -6,10 +6,10 @@
 // with a small, good sample written here, or listed in NOT_FILE_READERS under why it isn't one.
 // KNOWN_PROBLEMS holds what the harness found the day it began; it only shrinks. See
 // docs/developers.md, Rules for changes ("Hostile input").
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { hostileProblems, hostileVariants, runHostile } from './hostile-input';
+import { hostileProblems, hostileVariants, machineSlowness, REFERENCE_MS, runHostile } from './hostile-input';
 
 const ROOT = join(__dirname, '..');
 
@@ -260,7 +260,7 @@ describe('hostile input', () => {
 
   it('catches each way a reader can break the rule', async () => {
     const v = hostileVariants(MOL);
-    const of = async (fn: string) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1500));
+    const of = async (fn: string) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1500, [], () => 1));
     expect(await of('fine')).toEqual([]);
     expect(await of('refuses')).toEqual([]);
     expect((await of('crashes')).some((p) => p.includes('crashed (TypeError)'))).toBe(true);
@@ -274,5 +274,19 @@ describe('hostile input', () => {
     expect(slow.some((p) => p.includes('not run'))).toBe(false);
     // a promise is awaited, and what it rejects with is judged like a throw
     expect((await of('rejects')).some((p) => p.includes('crashed (TypeError)'))).toBe(true);
+  }, 60_000);
+
+  it('gives a slower machine a longer budget, up to a limit, and never a shorter one', async () => {
+    expect([0, REFERENCE_MS / 2, REFERENCE_MS * 1.4, REFERENCE_MS * 2.5, REFERENCE_MS * 100].map((took) => machineSlowness(took))).toEqual([1, 1, 1, 2.5, 4]);
+    expect(machineSlowness()).toBeGreaterThanOrEqual(1);
+    const v = hostileVariants('x'), of = async (fn: string, slower?: number) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1000, [], slower ? () => slower : undefined));
+    // (1.7 s: over 1 s, within four times that)
+    expect((await of('slow', 1)).some((p) => /too slow|still running/.test(p))).toBe(true);
+    expect(await of('slow', 4)).toEqual([]);
+    // (measured when nothing else is said: a clock that runs a hundred times faster here, not in the reader's worker, is a slow machine)
+    const now = performance.now.bind(performance), clock = vi.spyOn(performance, 'now').mockImplementation(() => now() * 100);
+    try { expect(await of('slow')).toEqual([]); } finally { clock.mockRestore(); }
+    // (a hang is stopped on a slow machine too)
+    expect((await of('hangsOnBig', 4)).some((p) => p.includes('still running'))).toBe(true);
   }, 60_000);
 });

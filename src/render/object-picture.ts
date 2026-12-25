@@ -5,6 +5,7 @@
 import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
+import { turnedLine } from '../sheet/cell-text';
 import type { Value } from '../sheet/values';
 import type { CellStyle, Workbook } from '../sheet/workbook';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
@@ -124,7 +125,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
     for (let c = 0; c < cols; c++) {
       const st = s.shownStyleAt(r, c);
       if (st?.rotate && !s.mergeAt(r, c)) {
-        const text = s.shownText(r, c), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
+        const text = turnedLine(s.shownText(r, c)), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
         if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn(st)(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
       }
       if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && s.shownText(r, c)) h = Math.max(h, linesOf(s.value(r, c), s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
@@ -197,7 +198,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       if (st?.rotate) {
         // turned text stays in its cell: at an angle, or stacked a letter to a line (255)
         clipTo(left, right);
-        text = text.replace(/\s*\n/g, ' ');
+        text = turnedLine(text);
         const cell = { w: cw, h: ch, line: lineH, size, pad, align, valign: st.valign };
         if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
         const stacked = st.rotate === 255;

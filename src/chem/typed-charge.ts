@@ -7,6 +7,53 @@
 
 import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
+/** A label or formula whose charge is written in superscript characters at its end, MnO4⁻ or CO3²⁻, with plain ones, each in the same place: MnO4−, CO32−. */
+export function plainSigns(text: string): string {
+  text = numberFirst(text);
+  return /[⁺⁻]$/.test(text) ? text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/, (s) => [...s].map((c) => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')) : text;
+}
+
+/** A label or formula whose raised charge has its sign first, Fe⁺² or SO₄⁻², with its number first, as the others are written: Fe²⁺, SO₄²⁻. */
+export function numberFirst(text: string): string {
+  return /[⁺⁻][²³⁴-⁸]$/.test(text) ? text.slice(0, -2) + text.slice(-1) + text.slice(-2, -1) : text;
+}
+
+/**
+ * A charge typed in superscript characters at the end of a label or formula, where it starts and in plain
+ * characters: the 2− of C8H8²⁻, whose digits are never a count (IUPAC Red Book 2005, IR-4.3), and the − of MnO4⁻,
+ * after which the 4 is one. Null where there is none, and where only the sign is raised after a charge digit on
+ * the line: a lone element's, Fe3⁺, which is read as Fe3+ is, and the 2 of SO42⁻, read as SO42− is (chargeDigitAt).
+ */
+export function raisedCharge(text: string): { at: number; charge: string } | null {
+  text = numberFirst(text);
+  // (its digit on the line but set apart, Fe(CN)6 3⁻, or after a lowered count, Fe(CN)₆3⁻)
+  const apart = /(?:\S(\s{1,3})|[₀-₉])[1-8][⁺⁻]$/.exec(text);
+  if (apart) return { at: text.length - 2 - (apart[1]?.length ?? 0), charge: plainSigns(text.slice(-2)) };
+  const m = /[⁺⁻]$/.test(text) ? /[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/.exec(text) : null;
+  if (!m?.index || /^[A-Z][a-z]?\d$/.test(text.slice(0, m.index)) && /^[⁺⁻]/.test(m[0])) return null;
+  if (/^[⁺⁻]$/.test(m[0]) && chargeDigitAt(plainSigns(text)) !== undefined) return null;
+  return { at: m.index, charge: plainSigns(m[0]) };
+}
+
+/**
+ * A cation of a metalloid or non-metal in one of its usual oxidation states with only its sign raised, Sb3⁺, Ge4⁺, P5⁺ or S6⁺: the
+ * element and its charge, as a metal's Fe3⁺ is read. No ion of that many of its atoms has one charge, as N5⁺ and N2⁺ have.
+ */
+export function oneAtomsCharge(label: string): { el: string; charge: number } | null {
+  const m = /^([A-Z][a-z]?)([2-8])⁺$/.exec(label);
+  if (!m) return null;
+  return isMetal(elementNumber(m[1]) ?? 0) || /^(?:B3|Si4|Ge[24]|P[35]|As[35]|Sb[35]|S[46]|Se[46]|Te[46])$/.test(m[1] + m[2]) ? { el: m[1], charge: Number(m[2]) } : null;
+}
+
+/**
+ * Whether a label is several atoms of one element with a charge that is not that digit: O2⁻, N3⁻ or I3⁻, with only its sign raised
+ * (a metal's, Fe3⁺, is its charge), and one in square brackets, [O3]−, [S2]2− or [N2]+.
+ */
+export function severalAtoms(label: string): boolean {
+  const m = /^(?:([A-Z][a-z]?)[2-9](?:⁺|⁻){1,2}|\[[A-Z][a-z]?[2-9₂-₉]\][⁰¹²³⁴⁵⁶⁷⁸⁹\d]?[+\-−⁺⁻])$/.exec(label.trim());
+  return !!m && (!m[1] || (!isMetal(elementNumber(m[1]) ?? 0) && !oneAtomsCharge(label.trim())));
+}
+
 /**
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
@@ -15,7 +62,8 @@ import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './element
  * after its ligands, (PPh3)2Pd2+ (metalAfterLigands).
  */
 export function chargeDigitAt(formula: string): number | undefined {
-  if (/^\[[^[\]]+\][2-8][+\-−]$/.test(formula)) return formula.length - 2;
+  // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
+  if (/^\[(?:[^[\]]+\][2-8]|[^[\]]*[A-Z][^[\]]*\]1)[+\-−]$/.test(formula)) return formula.length - 2;
   if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;
