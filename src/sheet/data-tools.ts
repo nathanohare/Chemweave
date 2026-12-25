@@ -10,7 +10,7 @@ import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
-import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
+import { Value, isError, isPercent, percentEntry, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
@@ -249,6 +249,8 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
     // (one that is a percentage itself, 5% in 95%, is no number of percent: 5%% is text, as in Excel; nor is one with a unit: 5 equiv% and -78 °C% are text)
     if (typeof value === 'number' && Number.isFinite(value) && PLAIN_NUMBER.test(number) && !dateKind(format)) next = /e/i.test(String(value)) ? String(+(value / 100).toPrecision(15)) : `${value}%`;
   }
+  // (a 0 shown with no % sign, 0.0%;0.0%;General, is found as 0: what takes its place is typed there, 5 being 5%)
+  else if (typed === was && Number(typed) === 0 && Number(cell.input) === 0) next = percentEntry(next, s.styleAt(r, c)?.numFmt);
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);
   return true;

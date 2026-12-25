@@ -5,12 +5,12 @@
 // video or sound starts or pauses it.
 
 import type { Deck } from '../deck/deck';
-import type { Player } from '../deck/playback';
+import type { Played, Player } from '../deck/playback';
 import type { Rect } from '../geom';
 import { keyOfLink, slideOfLink, SHOW_JUMPS } from '../links';
 
-/** A zoom to come back from: the zoom's slide, its box when it was clicked and its shape (`id`), the slides it zoomed into (`from` to `until`), and the last slide before coming back. */
-interface Return { slide: number; rect: Rect; id?: number; from: number; until: number }
+/** A zoom to come back from: the zoom's slide, its box when it was clicked and its shape (`id`), the animations the slide had played (`played`), the slides it zoomed into (`from` to `until`), and the last slide before coming back. */
+interface Return { slide: number; rect: Rect; id?: number; played: Played; from: number; until: number }
 
 export interface ShowActionHooks {
   /** Go to slide i (without its transition, as a link does). */
@@ -22,8 +22,8 @@ export interface ShowActionHooks {
   end(): void;
   /** Open something outside the show (a web page, a file, an e-mail). */
   open(link: string): void;
-  /** A zoom in or out was played here (presenter view tells the audience's window); `at`: where the slide it was played from was (Player.slidePlace), which its box is on; `id`: the zoom come back to. */
-  zoomed?(i: number, rect: Rect, out: boolean, at: { x: number; y: number; k: number }, id?: number): void;
+  /** A zoom in or out was played here (presenter view tells the audience's window); `at`: where the slide it was played from was (Player.slidePlace), which its box is on; `id`: the zoom come back to; `played`: the animations its slide had played. */
+  zoomed?(i: number, rect: Rect, out: boolean, at: { x: number; y: number; k: number }, id?: number, played?: Played): void;
   /** A canvas slide's view flew to a keyframe: to look at it, or (`go`) to go on from there (presenter view tells the audience's window). */
   flew?(key: number, go: boolean): void;
   /** A video or sound was clicked (presenter view tells the audience's window), as fractions of the canvas. */
@@ -101,7 +101,7 @@ export class ShowActions {
         if (zoom.back) {
           const to = zoom.to ? slideOfLink(zoom.to) : null;
           const until = to !== null ? d.slides.findIndex((s) => s.id === to) : i;
-          this.returns.push({ slide: cur, rect: zoom.rect, id: zoom.id, from: i, until: until >= i ? until : i });
+          this.returns.push({ slide: cur, rect: zoom.rect, id: zoom.id, played: this.player.played, from: i, until: until >= i ? until : i });
         } else this.leaveReturns(i);
         const at = this.player.slidePlace;
         this.player.zoom(i, zoom.rect);
@@ -171,8 +171,8 @@ export class ShowActions {
     if (!r || !this.atZoomEnd(r)) return false;
     this.returns.pop();
     const at = this.player.slidePlace;
-    this.player.zoom(r.slide, r.rect, true, r.id);
-    this.hooks.zoomed?.(r.slide, r.rect, true, at, r.id);
+    this.player.zoom(r.slide, r.rect, true, r.id, r.played);
+    this.hooks.zoomed?.(r.slide, r.rect, true, at, r.id, r.played);
     return true;
   }
 

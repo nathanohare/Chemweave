@@ -5,7 +5,7 @@
 // formula that spills or works on arrays is marked as a dynamic array formula; Excel's own
 // spellings are used for A1# (ANCHORARRAY), @ (SINGLE) and LET's and LAMBDA's names (_xlpm.).
 
-import { parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
+import { nameParts, parseFormula, tokenize, untokenize, type Node, type Token } from './formula';
 import { takesOneValue, FUNCTION_NAMES } from './evaluate';
 import { notAfter } from '../regex-behind';
 import { maskParts } from './formula-parts';
@@ -107,10 +107,10 @@ export function needsDynamic(text: string): boolean {
 
 /** Does a formula call a defined name like a function (a LAMBDA one)? Excel saves those as dynamic array formulas. `names` in capitals. */
 export function callsName(text: string, names: ReadonlySet<string>): boolean {
-  return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(t.v.toUpperCase()));
+  return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(nameParts(t.v).name.toUpperCase()));
 }
 
-const BUILT_IN = new Set(FUNCTION_NAMES);
+export const BUILT_IN = new Set(FUNCTION_NAMES);
 
 /**
  * The tokens (by place in `all`) that are names LET and LAMBDA give, where they are given and
