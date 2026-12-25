@@ -257,13 +257,14 @@ export class SheetObjects {
     return cur ?? null;
   }
 
-  async altText(o = this.picked): Promise<void> {
-    if (!o) return;
+  async altText(o = this.picked): Promise<boolean> {
+    if (!o) return false;
     const on = this.view.sheet;
     const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
     const cur = got === null ? null : this.still(o, on, 'Alt Text');
-    if (got === null || !cur) return;
+    if (got === null || !cur) return false;
     this.view.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
+    return true;
   }
 
   /** Bring to Front (+1) or Send to Back (−1). */

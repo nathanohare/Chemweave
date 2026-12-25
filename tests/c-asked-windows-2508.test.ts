@@ -18,6 +18,10 @@ import type { Chart } from '../src/sheet/chart';
 const asked = vi.hoisted(() => ({ answer: {} as Record<string, string>, during: (): void => {}, titles: [] as string[] }));
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async (title: string) => { asked.titles.push(title); asked.during(); return asked.answer; } }));
 
+const saved = vi.hoisted(() => ({ during: (): void => {}, data: '' as unknown }));
+vi.mock('../src/io/save-copy', async (orig) => ({ ...(await orig<object>()), saveCopy: async (name: string, _type: unknown, write: (where: { ref: unknown; name: string }) => Promise<void>) => { saved.during(); await write({ ref: null, name }); } }));
+vi.mock('../src/io/files', async (orig) => ({ ...(await orig<object>()), writeFile: async (_ref: unknown, _name: string, data: unknown) => { saved.data = data; } }));
+
 vi.setConfig({ testTimeout: 60000 });
 beforeEach(() => { stubBrowser(); asked.answer = {}; asked.during = () => {}; asked.titles = []; });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -60,6 +64,12 @@ describe('a PivotTable question', () => {
     expect(await ui.apply(first, { ...pt, rows: ['Catalyst', 'Base'] }, 'Add Field')).toBe(false);
     expect(first.cell(4, 5)?.input).toBe('typed since');
     expect(said.at(-1)).toMatch(/Add Field was not done: the cells it would replace were changed meanwhile/);
+  });
+
+  it('what is still being typed goes in before the report is made', async () => {
+    const { ui, mode, pt, first } = pivoted(), commit = vi.spyOn(mode.view, 'commitEdit');
+    await ui.apply(first, pt, 'Refresh');
+    expect(commit).toHaveBeenCalled();
   });
 
   it('Value Field Settings says so when no workbook is showing any more', async () => {
@@ -118,7 +128,99 @@ describe('a window on a chart or an object of a sheet', () => {
   });
 });
 
+describe('the parallel windows of a chart', () => {
+  const chart = { id: 7, kind: 'scatter', x: {}, y: {}, series: [{ x: '=Sheet1!$A$1:$A$2', y: '=Sheet1!$B$1:$B$2' }], w: 200, h: 100, at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as Chart;
+  const charted = () => {
+    const t = two(), said: string[] = [];
+    t.wb.edit('chart', () => { [['1', '2'], ['3', '5']].forEach((row, r) => row.forEach((v, c) => t.first.setInput(r, c, v))); t.first.setCharts([chart]); });
+    t.mode.view.pickChart(7);
+    priv(t.mode).charts.host.flash = (m: string) => said.push(m);
+    return { ...t, said, charts: priv(t.mode).charts };
+  };
+
+  it("the Chart tab's Alt Text goes on no chart or text box of another sheet with the same number", async () => {
+    const { mode, wb, first, second } = charted(), box = { id: 3, kind: 'text', w: 50, h: 20, text: 'Note', at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as SheetObject;
+    wb.edit('same', () => { second.setCharts([chart]); first.setObjects([box]); second.setObjects([box]); });
+    asked.answer = { alt: 'A chart', descr: 'A note' };
+    expect(await priv(mode).altText()).toBe(false);
+    expect(second.charts[0].alt).toBeUndefined();
+    mode.view.goSheet(0);
+    mode.view.pickObject(3);
+    expect(await priv(mode).altText()).toBe(false);
+    expect(second.objects[0].descr).toBeUndefined();
+  });
+
+  it('Alt Text, Axes and Chart Titles are done though the chart was made again meanwhile, as refreshing a PivotTable does', async () => {
+    const { charts, wb, first } = charted();
+    asked.during = () => wb.edit('refresh', () => first.setCharts([{ ...first.charts[0], series: [{ ...first.charts[0].series[0], y: '=Sheet1!$B$1:$B$3' }] }]));
+    asked.answer = { alt: 'A chart', title: 'Yields', x: '', y: '', ymin: '1', ymax: '', ystep: '', yfmt: '' };
+    await charts.altText();
+    await charts.titles();
+    await charts.axes();
+    expect(first.charts[0]).toMatchObject({ alt: 'A chart', title: 'Yields', y: { min: 1 } });
+  });
+
+  it('Save Chart as Picture draws the numbers the chart had when it was chosen', async () => {
+    const { charts, mode } = charted(), other = rig();
+    asked.during = () => {};
+    asked.answer = { format: 'svg', dpi: '300' };
+    saved.during = () => {};
+    await charts.savePicture();
+    const right = saved.data;
+    other.wb.edit('others', () => { [['900', '5'], ['7', '300']].forEach((row, r) => row.forEach((v, c) => other.wb.sheets[0].setInput(r, c, v))); });
+    saved.during = () => mode.show({ book: other.wb } as never);
+    await charts.savePicture();
+    saved.during = () => {};
+    expect(String(right)).toContain('<svg');
+    expect(saved.data).toEqual(right);
+  });
+
+  it('Fitted Line in Cells writes no formulas for data the series no longer shows, and says so', async () => {
+    const { charts, wb, first, said } = charted();
+    asked.during = () => wb.edit('other data', () => first.setCharts([{ ...first.charts[0], series: [{ x: '=Sheet1!$A$1:$A$2', y: '=Sheet1!$C$1:$C$2' }] }]));
+    asked.answer = { at: 'E1' };
+    await charts.fitToCells(0);
+    expect(first.cell(0, 4)?.input).toBeUndefined();
+    expect(said).toEqual(['Fitted Line in Cells was not done: the chart was changed meanwhile.']);
+  });
+});
+
 describe('the other windows of the Spreadsheet', () => {
+  it.each(['highlight', 'topBottom', 'average'])('Custom Format is not asked for a sheet deleted during the first question (%s)', async (which) => {
+    const { mode, wb, first } = two(), said: string[] = [], f = priv(mode).formatting;
+    f.host.flash = (m: string) => said.push(m);
+    asked.during = () => { if (wb.sheets.includes(first)) wb.edit('delete', () => wb.removeSheet(first)); };
+    asked.answer = { a: '1', n: '10', look: 'custom', range: 'A1:A3' };
+    await f[which](which === 'highlight' ? 'gt' : false, false);
+    expect(asked.titles).toHaveLength(1);
+    expect(said).toEqual([expect.stringMatching(/New Rule was not done/)]);
+  });
+
+  it("New Name, Name Manager's Delete and Create from Selection change no names of another workbook that came up", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+    const names = (r: ReturnType<typeof rig>): string[] => r.wb.names.map((n) => n.name);
+    const a = two(), other = rig(), f = priv(a.mode).formulas;
+    f.host.flash = () => {};
+    a.wb.edit('fill', () => { a.first.setInput(0, 0, 'Yield'); a.first.setInput(1, 0, '80'); a.wb.setNames([{ name: 'Old', formula: '=Sheet1!$C$1' }]); });
+    other.wb.edit('names', () => other.wb.setNames([{ name: 'Mass', formula: '=Sheet1!$A$1' }]));
+    const last = (): HTMLDialogElement => [...document.querySelectorAll('dialog')].at(-1)!;
+    const submit = (): void => { last().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); };
+    const under = (open: () => void, answer: () => void): void => {
+      a.mode.show({ book: a.wb } as never);
+      a.mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 }, { r: 0, c: 0 });
+      open();
+      a.mode.show({ book: other.wb } as never);
+      answer();
+      expect(names(other)).toEqual(['Mass']);
+      expect(names(a)).toEqual(['Old']);
+      last()?.remove();
+    };
+    under(() => void f.editName(null, { name: 'Conc', formula: '=Sheet1!$A$2' }), submit);
+    under(() => f.createFromSelection(), submit);
+    under(() => { f.nameManager(); (last().querySelector('tbody tr') as HTMLElement).click(); }, () => [...last().querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click());
+  });
+
   it('Edit Sparkline Data says so when a row was put in before its sparkline', async () => {
     const { mode, wb, first } = two(), said: string[] = [];
     wb.edit('sparkline', () => first.setSparklines([{ id: 1, kind: 'line', items: [{ row: 2, col: 0, data: 'A5:C5' }] } as unknown as SparklineGroup]));

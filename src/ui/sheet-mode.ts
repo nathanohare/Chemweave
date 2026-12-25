@@ -74,13 +74,12 @@ import { CATEGORIES, type Category } from '../sheet/fn-help';
 import { askLink, followLink, linkMenuLines, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
-import { plainTitle, type ChartKind } from '../sheet/chart';
+import { type ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { ReadPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
-import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
@@ -1198,23 +1197,8 @@ export class SheetMode {
 
   /** Alt Text… for the chart or picture picked. */
   async altText(): Promise<boolean> {
-    const v = this.view;
-    const chart = v.selectedChart;
-    if (chart) {
-      const got = await askAltText(plainTitle(chart.title) ? `"${plainTitle(chart.title)}"` : 'chart', chart.alt);
-      const cur = v.sheet?.charts.find((c) => c.id === chart.id);
-      if (got === null || !cur) return false;
-      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
-      return true;
-    }
-    const o = v.objSel !== null ? v.sheet?.objects.find((x) => x.id === v.objSel) : undefined;
-    if (o) {
-      const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
-      const cur = v.sheet?.objects.find((x) => x.id === o.id);
-      if (got === null || !cur) return false;
-      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
-      return true;
-    }
+    if (this.view.selectedChart) return this.charts.altText();
+    if (this.objects.picked) return this.objects.altText();
     this.host.flash('Click a chart or picture first, then Alt Text.');
     return false;
   }

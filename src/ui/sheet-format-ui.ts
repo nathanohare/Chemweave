@@ -201,8 +201,16 @@ export class SheetFormatting {
     ]);
   }
 
-  private async pickLook(values: Record<string, string>): Promise<CfLook | null> {
+  /** Whether the sheet a rule is for was deleted or closed since its first window (which says so), so no second one is asked. */
+  private gone(s: Sheet): boolean {
+    if (this.host.view.wb?.sheets.includes(s)) return false;
+    this.host.flash('New Rule was not done: its sheet was deleted or closed meanwhile.', 6000);
+    return true;
+  }
+
+  private async pickLook(values: Record<string, string>, s: Sheet): Promise<CfLook | null> {
     if (values.look !== 'custom') return { ...PRESET_LOOKS[Number(values.look)].look };
+    if (this.gone(s)) return null;
     const got = await ask('Custom Format', [
       { name: 'fill', label: 'Fill', type: 'color', value: '#ffeb9c' },
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
@@ -242,7 +250,7 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet);
     if (!l) return;
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges, home);
   }
@@ -257,7 +265,7 @@ export class SheetFormatting {
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
-    const home = this.host.view.place();
+    const home = this.host.view.place(), sheet = this.sheet;
     const got = await ask(`${bottom ? 'Bottom' : 'Top'} ${percent ? '10%' : '10 Items'}`, [
       { name: 'n', label: percent ? 'Percent' : 'How many', type: 'number', value: '10' },
       { name: 'look', label: 'With', value: '0', options: LOOK_OPTIONS },
@@ -266,13 +274,13 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet);
     if (!l) return;
     this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges, home);
   }
 
   private async average(below: boolean): Promise<void> {
-    const home = this.host.view.place();
+    const home = this.host.view.place(), sheet = this.sheet;
     const got = await ask(`${below ? 'Below' : 'Above'} Average`, [
       { name: 'look', label: 'With', value: '0', options: LOOK_OPTIONS },
       { name: 'range', label: 'Applies to', value: rangesText(this.targets()) },
@@ -280,7 +288,7 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet);
     if (!l) return;
     this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges, home);
   }
@@ -299,7 +307,7 @@ export class SheetFormatting {
   /** The window for a new rule (or changing one): what kind, its settings, its look. */
   async ruleDialog(start: CfRule | null, existing?: CondFormat): Promise<void> {
     // (what is showing and selected now, not once the window is answered)
-    const place = this.host.view.place(), sheet = this.sheet, targets = this.targets(), wb = this.host.view.wb;
+    const place = this.host.view.place(), sheet = this.sheet, targets = this.targets();
     const kinds = [
       { value: 'scale', label: 'Color scale' },
       { value: 'bar', label: 'Data bar' },
@@ -316,7 +324,7 @@ export class SheetFormatting {
     if (!kind) {
       const k = await ask('New Formatting Rule', [{ name: 'kind', label: 'Format', value: 'cells', options: kinds }]);
       if (!k) return;
-      if (this.host.view.wb !== wb || !wb?.sheets.includes(sheet)) { this.host.flash('New Rule was not done: its sheet was deleted or closed meanwhile.', 6000); return; }
+      if (this.gone(sheet)) return;
       kind = k.kind as CfRule['kind'];
     }
     const r = start;
