@@ -239,7 +239,7 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   let next = m.replace(typed, by);
   // (a percentage stays one without its %: 95% with 95% replaced by 90 is 90%, and with the % taken out still 95%, not 9500%)
   // (text marked with a ' is no percentage; 1,200 is read without its commas, and a date or 1e-2 goes in as it is)
-  if (typed === was && /[\d.]\s*%$/.test(typed) && isPercent(s.styleAt(r, c)?.numFmt) && typeof readTyped(next).value === 'number') {
+  if (typed === was && /[\d.]\s*%$/.test(typed) && typeof readTyped(next).value === 'number' && isPercent(s.styleAt(r, c)?.numFmt, readTyped(next).value as number)) {
     const pct = `${next.trim().replace(/,/g, '')}%`;
     if (typeof readTyped(pct).value === 'number') next = pct;
   }
