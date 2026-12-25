@@ -1,13 +1,14 @@
 // Sheet mode's pictures, shapes and text boxes: Insert > Pictures, Shapes and Text Box, typing
 // in a shape, the right-click menu, Format Shape, and the panel shown while one is picked.
 
+import { whyAway } from './sheet-away';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { askAltText } from './accessibility-pane';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
 import { SheetObject, ShapeKind, SHAPE_NAMES, newObjectId, objectLook, isLine } from '../sheet/sheet-objects';
 import { isSheetInk, recolorSheetInk } from '../sheet/sheet-ink';
 import { INK_WIDTH_MAX, INK_WIDTH_MIN } from '../design/ink';
@@ -20,6 +21,8 @@ export interface ObjectsHost {
   flash(msg: string, ms?: number): void;
   /** Ask for a picture file. */
   pickPicture?(): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 /** The shapes offered on Insert > Shapes, in the order of Excel's gallery. */
@@ -254,7 +257,7 @@ export class SheetObjects {
   /** The object a window was opened for, as it is now on its sheet; says so when it is gone or another sheet is showing. */
   private still(o: SheetObject, on: Sheet | null, label: string): SheetObject | null {
     const cur = this.view.sheet === on ? on?.objects.find((x) => x.id === o.id) : undefined;
-    if (!cur) this.host.flash(`${label} was not done: ${this.view.sheet === on ? 'the object is no longer there' : this.view.sheet ? 'another sheet is showing now' : 'its workbook is no longer open'}.`, 6000);
+    if (!cur) this.host.flash(`${label} was not done: ${(on && whyAway(this.host, on)) ?? 'the object is no longer there'}.`, 6000);
     return cur ?? null;
   }
 

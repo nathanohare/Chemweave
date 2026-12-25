@@ -2,6 +2,7 @@
 // ready-made rules and looks, a window for any rule, a list to reorder and change the rules,
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
+import { whyAway } from './sheet-away';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
@@ -206,9 +207,9 @@ export class SheetFormatting {
   /** Whether the sheet a rule is for was deleted or closed since its first window (which says so), so no second one is asked. */
   private gone(s: Sheet, label: string): boolean {
     // (as SheetMode's editOn, which puts the rule there also while another workbook is showing)
-    const open = this.host.isOpen?.(s.wb) ?? this.host.view.wb === s.wb;
-    if (open && s.wb.sheets.includes(s)) return false;
-    this.host.flash(`${label} was not done: ${open ? 'its sheet was deleted' : 'its workbook was closed'}.`, 6000);
+    const why = whyAway(this.host, s);
+    if (!why || !/deleted|closed/.test(why)) return false;
+    this.host.flash(`${label} was not done: ${why}.`, 6000);
     return true;
   }
 
@@ -514,12 +515,21 @@ export class SheetFormatting {
       return b;
     };
     let picked: number | null = null;
+    /** Whether the sheet the list is for is still the one showing; the window closes, and says why, when it isn't. */
+    const showing = (): boolean => {
+      const why = home && whyAway(this.host, home);
+      if (!why) return true;
+      this.host.flash(`Manage Rules was closed: ${why}.`, 6000);
+      if (d.isConnected) d.close();
+      return false;
+    };
     const rules = () => {
       const all = this.sheet.condFormats;
       const areas = this.host.view.areas();
       return show.value === 'all' ? all : all.filter((cf) => cf.ranges.some((r) => areas.some((R) => rangesOverlap(r, R))));
     };
     const render = () => {
+      if (!showing()) return;
       list.replaceChildren();
       const rs = rules();
       const selectedIndex = rs.findIndex((cf) => cf.id === picked);
@@ -550,7 +560,7 @@ export class SheetFormatting {
       }
     };
     const move = (step: number) => {
-      if (picked === null) return;
+      if (picked === null || !showing()) return;
       // next to the rule shown above (below) it, whatever rules for other cells lie between them in the sheet's list
       const shown = rules();
       const k = shown.findIndex((x) => x.id === picked);
@@ -563,6 +573,7 @@ export class SheetFormatting {
       render();
     };
     const change = async () => {
+      if (!showing()) return;
       const cf = this.sheet.condFormats.find((x) => x.id === picked);
       if (!cf) return;
       d.close();
@@ -570,7 +581,7 @@ export class SheetFormatting {
       again();
     };
     const remove = () => {
-      if (picked === null) return;
+      if (picked === null || !showing()) return;
       const id = picked;
       this.host.edit('Delete Rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
       picked = null;
@@ -584,7 +595,7 @@ export class SheetFormatting {
     const upButton = btn('▲', () => move(-1));
     const downButton = btn('▼', () => move(1));
     buttons.append(
-      btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(again); }),
+      btn('New Rule…', () => { if (!showing()) return; d.close(); void this.ruleDialog(null).then(again); }),
       editButton,
       deleteButton,
       upButton,

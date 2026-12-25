@@ -3,6 +3,7 @@
 // menus, and the defined names (Name Manager, Define Name, Use in Formula, Create from Selection,
 // and the name box going to or giving names).
 
+import { whyAway } from './sheet-away';
 import { popupMenu } from './sheet-view';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
@@ -23,6 +24,8 @@ export interface FormulasUiHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 
@@ -432,9 +435,10 @@ export class SheetFormulas {
     return true;
   }
 
-  /** Why names aren't changed when their workbook was closed, or another came up, under their window. */
-  private notShowing(): string {
-    return `${this.view.wb ? 'Another workbook is showing now' : 'The workbook is no longer open'}, so the names were not changed.`;
+  /** Why names aren't changed when their workbook (`wb`) was closed, or another came up, under their window. */
+  private notShowing(wb: Workbook): string {
+    const why = (whyAway(this.host, wb) ?? '').replace(/^its/, 'the');
+    return `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the names were not changed.`;
   }
 
   /** Change a workbook's names in one undoable step (renames carried into every formula); false when another workbook came up under the window. */
@@ -521,7 +525,7 @@ export class SheetFormulas {
         const next: DefinedName = { name: nm, formula: f, ...(sheet ? { sheet } : {}), ...(comment.value.trim() ? { comment: comment.value.trim() } : {}), ...(was?.hidden ? { hidden: true } : {}) };
         const list = was ? wb.names.map((n) => (n === was ? next : n)) : [...wb.names, next];
         const renames = was && was.name !== nm ? [{ from: was.name, to: nm, was }] : [];
-        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(this.notShowing());
+        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(this.notShowing(wb));
         finish(true);
       });
       document.body.append(d);
@@ -585,7 +589,7 @@ export class SheetFormulas {
     /** Whether the names listed are still those of the workbook showing; the window closes, and says why, when they aren't. */
     const showing = (): boolean => {
       if (v.wb === wb) return true;
-      this.host.flash(this.notShowing(), 6000);
+      this.host.flash(this.notShowing(wb), 6000);
       if (d.isConnected) d.close();
       return false;
     };
@@ -633,7 +637,7 @@ export class SheetFormulas {
     del.addEventListener('click', () => {
       if (!picked) return;
       const gone = picked;
-      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(this.notShowing(), 6000); d.close(); return; }
+      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(this.notShowing(wb), 6000); d.close(); return; }
       this.host.flash(`${gone.name} deleted: formulas using it show #NAME? (Undo brings it back).`);
       picked = null;
       render();
@@ -734,7 +738,7 @@ export class SheetFormulas {
       }
       if (!made.length) { this.host.flash(`Nothing named: ${skipped.join(', ')} ${skipped.length === 1 ? 'is' : 'are'} already in use.`, 5000); return; }
       const kept = wb.names.filter((n) => !replaced.some((m) => clash(n, m)));
-      if (!wb.sheets.includes(s) || !this.saveNames(wb, 'Create names from selection', [...kept, ...made])) { this.host.flash('Create Names was not done: its sheet was deleted or closed, or another workbook is showing now.', 6000); return; }
+      if (!wb.sheets.includes(s) || !this.saveNames(wb, 'Create names from selection', [...kept, ...made])) { this.host.flash(`Create Names was not done: ${whyAway(this.host, s) ?? 'another sheet is showing now'}.`, 6000); return; }
       this.host.flash(`Named ${made.map((n) => n.name).join(', ')}.${replaced.length ? ` Replaced: ${replaced.map((n) => n.name).join(', ')}.` : ''}${skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''}`, 5000);
     });
     document.body.append(d);

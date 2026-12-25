@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Windows of the Spreadsheet answered after their workbook, chart or cells changed (coordinators #2517). No chemistry values.
+// Windows of the Spreadsheet answered after their workbook, chart or cells changed (coordinators #2517). The catalysts and yields are made up.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -28,7 +28,9 @@ const setup = () => {
   const r = rig(), sheet = r.wb.sheets[0], said: string[] = [];
   /** One of the mode's parts, with what it says kept. */
   const part = (name: string) => { const p = priv(r.mode)[name]; p.host.flash = (m: string) => said.push(m); return p; };
-  return { ...r, sheet, said, part };
+  /** The workbook closed, with this one (or none) coming up. */
+  const close = (next: unknown = null) => { priv(r.mode).host.isOpen = (x: unknown) => x !== r.wb; r.mode.show(next as never); };
+  return { ...r, sheet, said, part, close };
 };
 const last = () => [...document.querySelectorAll('dialog')].at(-1)!;
 const press = (d: Element, text: string) => [...d.querySelectorAll('button')].find((x) => x.textContent === text)!.click();
@@ -53,12 +55,19 @@ describe('the windows of names', () => {
       expect(said, act).toEqual(['Another workbook is showing now, so the names were not changed.']);
     }
   });
-  it('say that the workbook is no longer open once it is closed', () => {
-    const { mode, f } = named();
-    void f.editName(null, { name: 'Conc', formula: '=0.5' });
-    mode.show(null as never);
-    last().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(last().querySelector('.dv-problem')!.textContent).toBe('The workbook is no longer open, so the names were not changed.');
+  it('say that the workbook was closed when it was, whatever is showing', () => {
+    const after = (act: (s: ReturnType<typeof named>) => void) => {
+      const s = named();
+      void s.f.editName(null, { name: 'Conc', formula: '=0.5' });
+      const d = last();
+      act(s);
+      d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      return d.querySelector('.dv-problem')!.textContent;
+    };
+    expect(after((s) => s.close())).toBe('The workbook was closed, so the names were not changed.');
+    expect(after((s) => s.close({ book: rig().wb }))).toBe('The workbook was closed, so the names were not changed.');
+    // (a document's tab in front, the workbook still open)
+    expect(after((s) => s.mode.show(null as never))).toBe('The workbook is not showing now, so the names were not changed.');
   });
 });
 
@@ -114,7 +123,10 @@ describe('a PivotTable that grows over cells', () => {
   };
   it('asks again after a change of any content, not of formatting alone', async () => {
     const put = (p: Partial<Cell>) => (s: Sheet) => { Object.assign(s.cell(4, 5)!, p); };
-    expect(await grown(put({ rich: [{ text: 'no', bold: true }, { text: 'te' }] } as never))).toBe(false);
+    expect(await grown((s) => s.setRichInput(4, 5, 'note', [{ text: 'no', bold: true }, { text: 'te' }]))).toBe(false);
+    expect(await grown(put({ rich: { vm: 1 } }))).toBe(false);
+    expect(await grown(put({ array: { r1: 4, c1: 5, r2: 4, c2: 5 } } as never))).toBe(false);
+    expect(await grown(put({ compound: { name: 'Example' } } as never))).toBe(false);
     expect(await grown((s) => s.patchStyle({ r1: 5, c1: 5, r2: 5, c2: 5 }, { bold: true }))).toBe(true);
   });
 });
@@ -122,12 +134,36 @@ describe('a PivotTable that grows over cells', () => {
 describe('a rule for a sheet', () => {
   it('goes on to its next window while another open workbook is showing', async () => {
     const { mode, sheet, part } = setup(), other = rig(), f = part('formatting');
-    f.host.isOpen = () => true;
     asked.during = [() => mode.show({ book: other.wb } as never)];
     asked.answer = { kind: 'duplicates', range: 'A1:A3', look: '0', stop: 'false' };
     await f.ruleDialog(null);
     expect(asked.titles).toHaveLength(2);
     expect(f.gone(sheet, 'New Rule')).toBe(false);
+  });
+  it('says so when its workbook was closed', async () => {
+    const { said, part, close } = setup(), f = part('formatting');
+    asked.during = [() => close()];
+    asked.answer = { kind: 'duplicates' };
+    await f.ruleDialog(null);
+    expect(said).toEqual(['New Rule was not done: its workbook was closed.']);
+  });
+  it('is never deleted, moved or listed in place of another’s that came up', () => {
+    const rules = (n: number) => [1, 2].map((id) => ({ id, ranges: [{ r1: 0, c1: 0, r2: n, c2: 0 }], rule: { kind: 'duplicates', look: {} } }));
+    for (const act of ['Delete', '▼', 'New Rule…', 'Edit Rule…', 'list']) {
+      const { mode, wb, sheet, said, part } = setup(), other = rig(), f = part('formatting');
+      wb.edit('rules', () => sheet.setCondFormats(rules(3) as never));
+      other.wb.edit('rules', () => other.wb.sheets[0].setCondFormats(rules(5) as never));
+      f.manage();
+      const d = last();
+      (d.querySelector('.cf-row') as HTMLElement).click();
+      mode.show({ book: other.wb } as never);
+      if (act === 'list') d.querySelector('select')!.dispatchEvent(new Event('change')); else press(d, act);
+      expect(other.wb.sheets[0].condFormats.map((x) => x.id), act).toEqual([1, 2]);
+      expect(d.textContent, act).not.toContain('A1:A6');
+      expect(d.isConnected, act).toBe(false);
+      expect(asked.titles, act).toEqual([]);
+      expect(said, act).toEqual(['Manage Rules was closed: another workbook is showing now.']);
+    }
   });
   it('names the command when its sheet was deleted', async () => {
     const { wb, sheet, said, part } = setup(), f = part('formatting');
@@ -142,14 +178,14 @@ describe('a rule for a sheet', () => {
 
 describe('Format Text Box', () => {
   it('is named in its messages, and says when its workbook was closed', async () => {
-    const { mode, wb, sheet, said, part } = setup(), objects = part('objects');
+    const { wb, sheet, said, part, close, mode } = setup(), objects = part('objects');
     const box = { id: 3, kind: 'text', w: 50, h: 20, text: 'Note', at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as SheetObject;
     wb.edit('box', () => sheet.setObjects([box]));
     mode.view.pickObject(3);
-    asked.during = [() => mode.show(null as never)];
+    asked.during = [() => close()];
     asked.answer = { w: '60', h: '20' };
     await objects.format();
     expect(asked.titles).toEqual(['Format Text Box']);
-    expect(said).toEqual(['Format Text Box was not done: its workbook is no longer open.']);
+    expect(said).toEqual(['Format Text Box was not done: its workbook was closed.']);
   });
 });

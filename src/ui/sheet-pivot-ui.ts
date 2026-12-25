@@ -4,6 +4,7 @@
 // right-click menu on a report refresh it, change how its numbers are summed or shown, show the
 // records behind a number, chart it, and take it away.
 
+import { whyAway } from './sheet-away';
 import { afterPress } from './after-press';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
@@ -24,6 +25,8 @@ import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot
 export interface PivotUiHost {
   readonly view: SheetView;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 type Area = 'filters' | 'cols' | 'rows' | 'values';
@@ -126,7 +129,7 @@ export class SheetPivots {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
       if (this.view.wb === wb) this.view.commitEdit();
-      if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${!this.view.wb ? 'its workbook is no longer open' : this.view.wb !== wb ? 'another workbook is showing now' : 'the PivotTable was changed meanwhile'}.`, 6000); return false; }
+      if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${whyAway(this.host, wb) ?? (wb.sheets.includes(s) ? 'the PivotTable was changed meanwhile' : 'its sheet was deleted')}.`, 6000); return false; }
       // (looked at again after the question: the sheet may change while it is open, and data added may make the report larger)
       const again = reportOf(wb, s, pt);
       if (typeof again === 'string' || rangeName(reportRange(pt, again)) !== rangeName(R)) { this.host.flash(typeof again === 'string' ? again : `${label} was not done: the data changed meanwhile, and the report now takes other cells. Try again.`, 6000); return false; }
