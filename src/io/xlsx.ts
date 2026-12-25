@@ -2105,8 +2105,8 @@ function limitShift(s: Sheet, date1904: boolean | undefined, by: 1 | -1): (at: R
     let left = 2000;
     const look = (r: number, c: number): boolean => {
       const f = s.styleAt(r, c)?.numFmt;
-      // (dates and times of day side by side: a limit under one day is a time's, whichever comes first)
-      if (holdsDate(f, 1e5)) { code ??= f; times ||= !holdsDate(f, 0.5); return true; }
+      // (dates and times of day side by side: a limit under one day is a time's, any other a date's, whichever comes first)
+      if (holdsDate(f, 1e5)) { const day = holdsDate(f, 0.5); if (day || !code) code = f; times ||= !day; return true; }
       const input = s.cell(r, c)?.input;
       return !input || (!input.startsWith('=') && !Number.isFinite(Number(input)));
     };

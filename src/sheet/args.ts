@@ -134,7 +134,7 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     }
     return v;
   };
-  return { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond };
+  return { block: rows, h: tall ? Math.max(MAX_ROWS, H) : H, w: wide ? Math.max(MAX_COLS, W) : W, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */

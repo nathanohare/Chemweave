@@ -15,6 +15,9 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
   'BYROW', 'BYCOL', 'MAKEARRAY', 'VSTACK', 'HSTACK', 'TAKE', 'DROP', 'CHOOSEROWS', 'CHOOSECOLS', 'TOCOL', 'TOROW', 'TEXTSPLIT', 'EXPAND',
   'WRAPROWS', 'WRAPCOLS']);
 
+/** Functions told by a number, or a text made from one, which cell to take. */
+const PLACES = new Set(['INDEX', 'INDIRECT', 'OFFSET', 'ADDRESS']);
+
 const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
  * Does Excel work out argument k (from 0) of a function as an array, however the formula was
@@ -32,13 +35,13 @@ function takesArray(name: string, k: number): boolean {
  * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
  * old-style formula (`old`) not those inside an argument Excel works out as an array.
  */
-function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false): void {
+function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false): void {
   switch (n.t) {
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray); return;
-    case 'bin': valueBlocks(n.l, true, out, old, inArray); valueBlocks(n.r, true, out, old, inArray); return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray, place); valueBlocks(n.r, true, out, old, inArray, place); return;
     case 'call': valueBlocks(n.f, false, out, old); n.args.forEach((a) => valueBlocks(a, false, out, old)); return;
     case 'fn': {
       const name = n.name;
@@ -51,10 +54,10 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         else v = takesOneValue(name, k);
         // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
         if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
-        // (=SUM(ROW(INDIRECT("1:5"))) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good)
-        if (!old && !value && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
+        // (=SUM(ROW(INDIRECT("1:5"))*1) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good)
+        if (!old && !place && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
-        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)));
+        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || PLACES.has(name)));
       });
       return;
     }

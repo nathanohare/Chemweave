@@ -827,7 +827,8 @@ export function complexText(re: number, im: number): string {
 export function readComplex(v: Value): [number, number] | null {
   if (typeof v === 'number') return [v, 0];
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s+/g, '');
+  // (spaces around the sign or before the i, not between two digits)
+  const s = v.trim().replace(/\s+/g, ' ').replace(/ ?([+-]) ?/g, '$1').replace(/ ([ij])$/, '$1');
   const num = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
   let m = new RegExp(`^(${num})$`).exec(s);
   if (m) return [Number(m[1]), 0];

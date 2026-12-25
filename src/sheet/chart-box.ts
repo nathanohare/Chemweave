@@ -442,7 +442,9 @@ export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values
     for (const [key, bs] of sheets) {
       if (!base || !out.get(key) || bs.some((b) => used(b))) continue;
       const [left, right] = reach(key, bs), from = base;
-      if (from + right - left >= MAX_COLS) { out.set(key, null); continue; }
+      if (from >= MAX_COLS) { out.set(key, null); continue; }
+      // (columns too far apart for the room left: one empty column does for all)
+      if (from + right - left >= MAX_COLS) { out.set(key, { col: () => from, row: (r) => r }); base = from + 2; continue; }
       out.set(key, { col: (c) => from + Math.min(Math.max(c, left), right) - left, row: (r) => r });
       base = from + right - left + 2;
     }

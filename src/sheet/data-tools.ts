@@ -1312,11 +1312,11 @@ export function removeDuplicates(s: Sheet, R: Range, cols: number[], header: boo
   }
   const total = Math.max(0, last - first + 1);
   if (keep.length === total) return { removed: 0, kept: total, ...(busy ? { busy } : {}) };
-  // (rows moved up past a merged cell that stays would lie hidden under it: nothing is moved, unless every row that moves is merged alike)
+  // (rows moved up past a merged cell that stays would lie hidden under it: nothing is moved, unless every row that moves is merged alike, inside what moves)
   const from = keep.findIndex((r, i) => r !== first + i), moving: Range = { ...R, r1: from < 0 ? first + keep.length : first + from, r2: last };
   const inWay = s.merges.filter((m) => rangesOverlap(m, moving)), alike = new Map<string, number>();
   for (const m of inWay) if (m.r1 === m.r2) alike.set(`${m.c1}:${m.c2}`, (alike.get(`${m.c1}:${m.c2}`) ?? 0) + 1);
-  const merged = inWay.find((m) => m.r1 !== m.r2 || alike.get(`${m.c1}:${m.c2}`) !== moving.r2 - moving.r1 + 1);
+  const merged = inWay.find((m) => m.r1 !== m.r2 || m.c1 < R.c1 || m.c2 > R.c2 || alike.get(`${m.c1}:${m.c2}`) !== moving.r2 - moving.r1 + 1);
   if (merged) return { removed: 0, kept: total, merged };
   moveRowsUp(s, { ...R, r1: first, r2: last }, keep);
   return { removed: total - keep.length, kept: keep.length, ...(busy ? { busy } : {}) };

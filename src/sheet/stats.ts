@@ -42,17 +42,22 @@ function betaFront(x: number, y: number, a: number, b: number): number {
   if (a < 10) return Math.exp(lnGamma(n) - lnGamma(a) - lnGamma(b) + logs());
   const rest = stirlingRest(a) - stirlingRest(n);
   if (b < 10) return Math.exp(logs() - lnGamma(b) - rest - b + b * Math.log(n) - (a - 0.5) * Math.log1p(-b / n));
-  // (measured from the top of the curve, x = a/n)
-  const off = x * b - y * a;
+  return Math.sqrt(((a / n) * b) / (2 * Math.PI)) * Math.exp(belowTop(x, y, a, b).power - rest - stirlingRest(b));
+}
+
+/** How far x is past the top of the curve x^a y^b, a/(a + b), as `off` = (a + b)x − a, and the logarithm of the curve there over its top; a is no less than b. */
+function belowTop(x: number, y: number, a: number, b: number): { off: number; power: number } {
+  // (from the smaller of x and y, which has more digits: of an x all but 1 the rest is lost, and a can be 10^12 times it)
+  const n = a + b, off = x > 0.5 ? b - y * n : x * n - a;
   // (far from there the logarithms as they are: 1 − off/b has no digits left for an x next to 0)
-  const power = Math.abs(off) > 0.1 * b ? a * Math.log((x * n) / a) + b * Math.log((y * n) / b) : a * log1pLess(off / a) + b * log1pLess(-off / b);
-  return Math.sqrt((a * b) / (n * 2 * Math.PI)) * Math.exp(power - rest - stirlingRest(b));
+  if (Math.abs(off) > 0.1 * b) return { off, power: a * (Math.abs(off) > 0.1 * a ? Math.log((x * n) / a) : Math.log1p(off / a)) + b * Math.log((y * n) / b) };
+  return { off, power: a * log1pLess(off / a) + b * log1pLess(-off / b) };
 }
 
 /**
  * The continued fraction of the incomplete beta function, I_x(a, b) over x^a y^b / B(a, b), for x up to about a/(a + b): the form of
  * Didonato and Morris (ACM Transactions on Mathematical Software 1992, 18, 360, equation 9), which takes 1 − x as given, so
- * nothing is lost where x is all but 1.
+ * nothing is lost where x is all but 1. NaN where it takes too many steps.
  */
 function betaFraction(a: number, b: number, x: number, y: number): number {
   const c = 1 + (a > b ? (a + b) * y - b : a - (a + b) * x), c0 = b / a, c1 = 1 + 1 / a;
@@ -68,18 +73,24 @@ function betaFraction(a: number, b: number, x: number, y: number): number {
     [bn, b1] = [b1, alpha * bn + beta * b1];
     const was = r;
     r = a1 / b1;
-    if (Math.abs(r - was) <= 1e-16 * r) break;
+    if (Math.abs(r - was) <= 1e-16 * r) return r;
     an /= b1; bn /= b1; a1 = r; b1 = 1;
   }
-  return r;
+  return NaN;
 }
 
 /** The regularised incomplete beta function I_x(a, b). */
 export function betaInc(x: number, a: number, b: number, /** 1 − x, where it is known better than x says (x all but 1). */ y = 1 - x): number {
   if (x <= 0) return 0;
   if (y <= 0) return 1;
-  const front = betaFront(x, y, a, b);
-  return x <= a / (a + b) ? front * betaFraction(a, b, x, y) : 1 - front * betaFraction(b, a, y, x);
+  const front = betaFront(x, y, a, b), low = x <= a / (a + b);
+  const tail = front && front * (low ? betaFraction(a, b, x, y) : betaFraction(b, a, y, x));
+  if (Number.isNaN(tail)) {
+    // (a and b of 10^17 and more: the normal distribution, by the square root of how far below its top the curve is, Temme's leading term, DLMF 8.18(ii))
+    const { off, power } = a < b ? belowTop(y, x, b, a) : belowTop(x, y, a, b);
+    return normCdf((off > 0 === a < b ? -1 : 1) * Math.sqrt(-2 * Math.min(0, power)));
+  }
+  return low ? Math.min(1, tail) : Math.max(0, 1 - tail);
 }
 
 /** Student's t: the chance of a value at or below t, with df degrees of freedom (df need not be whole). */

@@ -45,6 +45,8 @@ describe('formulas', () => {
     expect(shows(sheet({ A1: '=INDIRECT("B1")', B1: '=INDIRECT("A1")' }).s, 'A1', 'B1')).toEqual(['#CIRC!', '#CIRC!']);
     // (these only name themselves)
     expect(shows(sheet({ A1: '=ROW(INDIRECT("A1"))', B1: '=IF(TRUE,7,C1)', C1: '=INDIRECT("B1")' }).s, 'A1', 'B1', 'C1')).toEqual([1, 7, 7]);
+    // (one another circular cell lets read itself, and a number so large that one more is the same)
+    expect(shows(sheet({ A1: '=INDIRECT("A1")', C1: '=IF(ISERROR(A1),INDIRECT("C1"),5)' }).s, 'A1', 'C1')).toEqual(['#CIRC!', '#CIRC!']);
     const { wb, s } = sheet({ A1: '=INDIRECT("A1")', B1: '=A1' });
     wb.edit('Typing', () => s.setInput(0, 0, '4'));
     expect(shows(s, 'A1', 'B1')).toEqual([4, 4]);
@@ -58,6 +60,7 @@ describe('formulas', () => {
   it('keep an array made wider than the sheet whole', () => {
     expect(answer('=COLUMNS(SEQUENCE(1,20000)+1)')).toBe(20000);
     expect(answer('=SUM(SEQUENCE(1,20000)*1)')).toBe(200010000);
+    expect(answer('=COLUMNS(SEQUENCE(1,20000)+2:2)')).toBe(20000);
     expect(answer('=SUMPRODUCT(--(A:A="x"))', { A1: 'x', A3: 'x' })).toBe(2);
   });
 
@@ -74,6 +77,8 @@ describe('formulas', () => {
 
   it('read a complex number only with a sign between its two parts', () => {
     expect(readComplex('1.52.5i')).toBeNull();
+    // (digits apart are not one number)
+    expect((['3 4i', '1 2', '3 + 4i', ' 2 i '] as Value[]).map(readComplex)).toEqual([null, null, [3, 4], [0, 2]]);
     expect((['3+4i', '-2.5j', 'i', '-i', '2-i', '1e3+2e-1i', '.5i'] as Value[]).map(readComplex)).toEqual([[3, 4], [0, -2.5], [0, 1], [0, -1], [2, -1], [1000, 0.2], [0, 0.5]]);
   });
 
@@ -87,6 +92,17 @@ describe('formulas', () => {
     expect(stats.fTail(1, 1e9, 1e9)).toBeCloseTo(0.5, 9);
     // F with 10 and more and more is χ² of 10 over 10: 18.307 (the same handbook, 1.3.6.7.4) at 0.05
     expect(stats.fInvTail(0.05, 10, 1e10)).toBeCloseTo(1.8307, 4);
+    // (and of 20 over 20: 31.410, however many the second has)
+    for (const many of [1e12, 1e14, 1e16, 1e20]) { expect(stats.fTail(1.5705, 20, many), `${many}`).toBeCloseTo(0.05, 4); expect(stats.fCdf(1 / 1.5705, many, 20), `${many}`).toBeCloseTo(0.05, 4); }
+    // (so many that no more steps help, and that their product is no number: still a chance, and half on each side)
+    for (const many of [1e18, 1e20, 1e160]) {
+      expect(stats.fTail(1, many, many), `${many}`).toBeCloseTo(0.5, 6);
+      expect(stats.fTail(1.5, many, many)).toBe(0);
+      expect(stats.fTail(0.5, many, many)).toBe(1);
+      expect(stats.fPdf(1, many, many) / Math.sqrt(many / (8 * Math.PI)), `${many}`).toBeCloseTo(1, 6);
+    }
+    // no source needed: F of n and n has ln F next to normal with a spread of 2/√n, so one spread up is Φ(−1), 0.158655
+    expect(stats.fTail(1 + 2e-9, 1e18, 1e18)).toBeCloseTo(0.158655, 5);
     // (and with few: t(0.975, 10) = 2.228, F(0.05; 5, 10) = 3.326, the same handbook, 1.3.6.7.2 and 1.3.6.7.3)
     expect(stats.tInv(0.975, 10)).toBeCloseTo(2.228, 3);
     expect(stats.fInvTail(0.05, 5, 10)).toBeCloseTo(3.326, 3);
@@ -106,17 +122,20 @@ describe('an Excel file', () => {
   it('marks formulas that read row numbers of a block, or turn one, as dynamic arrays', async () => {
     expect(['=SUM(ROW(A1:A5))', '=MAX(COLUMN(A1:C1))', '=SUM(TRANSPOSE(A1:B2))'].map(needsDynamic)).toEqual([true, true, true]);
     expect(['=SUM(ROW(INDIRECT("1:5")))', '=SUM(ROW(OFFSET(A1,0,0,5,1)))', '=INDEX(A:A,ROW(OFFSET(A1,2,0)))'].map(needsDynamic)).toEqual([true, true, false]);
+    // (and with something done to the numbers first)
+    expect(['=SUM(ROW(INDIRECT("1:5"))*1)', '=SUM(-TRANSPOSE(INDIRECT("A1:B2")))', '=SUM(ABS(COLUMN(OFFSET(A1,0,0,1,3))))', '=INDEX(A:A,ROW(OFFSET(A1,2,0))+1)', '=INDEX(A:A,SUM(ROW(INDIRECT("1:3"))*1))'].map(needsDynamic)).toEqual([true, true, true, false, true]);
     expect(['=SUM(ROW(A1))', '=ROW()', '=SUM(ROWS(A1:A5))'].map(needsDynamic)).toEqual([false, false, false]);
     expect(part(await saved(sheet({ B1: '=SUM(ROW(A1:A5))' }).wb), 'xl/worksheets/sheet1.xml')).toMatch(/<c r="B1"[^>]* cm="1"/);
   });
 
   it('with a damaged custom view opens with the rest of it', async () => {
     const { wb } = sheet({ A1: 'x' });
-    wb.edit('Page Setup', () => wb.sheet.setPageSetup({ paper: 'a4', scale: 80 }));
+    wb.edit('Page Setup', () => wb.sheet.setPageSetup({ paper: 'a4', scale: 80, fit: { wide: 1, tall: 0 }, paperOwn: { width: '210mm', height: '297mm' }, centerH: true }));
     wb.edit('Add View', () => wb.setCustomViews([captureView(wb, 'Print', { printSettings: true, hiddenAndFilters: true })]));
     const file = await saved(wb), ITEM = 'customXml/item1.xml';
     expect((await readXlsx(file, PICTURES)).book.customViews[0].sheets[0].pageSetup).toMatchObject({ paper: 'a4', scale: 80 });
-    for (const [was, is] of [['a4', 'zz9'], ['"scale":80', '"scale":-4'], ['"hiddenRows":[]', '"hiddenRows":7']]) {
+    for (const [was, is] of [['a4', 'zz9'], ['"scale":80', '"scale":-4'], ['"hiddenRows":[]', '"hiddenRows":7'], ['"width":"210mm"', '"width":210'], ['"wide":1', '"wide":1.5'], ['"centerH":true', '"centerH":{}'],
+      ['"view":null', '"view":{"layout":"x"}'], ['"filter":null', '"filter":{"range":{"r1":0,"c1":0,"r2":2,"c2":0},"conditions":{"0":{"kind":"values","allowed":7}}}']]) {
       const bad = changed(file, ITEM, (t) => t.replaceAll('&quot;', '"').replaceAll(was, is));
       expect(bad).not.toEqual(file);
       const got = (await readXlsx(bad, PICTURES)).book.customViews;
@@ -127,16 +146,22 @@ describe('an Excel file', () => {
   });
 
   it('counting from 1904 keeps limits on times of day beside dates', async () => {
-    const wb = new Workbook(), s = wb.sheet;
-    wb.date1904 = true;
-    wb.edit('Typing', () => {
-      s.setInput(0, 0, '45000'); s.setInput(1, 0, '0.25');
-      s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt: 'm/d/yyyy' });
-      s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { numFmt: 'h:mm' });
-      s.setCondFormats([{ id: 1, ranges: [{ r1: 0, c1: 0, r2: 1, c2: 0 }], rule: { kind: 'cells', op: 'gt', value: 0.5, look: { fill: '#ffff00' } } }] as never);
-    });
-    const xml = part(await saved(wb), 'xl/worksheets/sheet1.xml');
-    expect(/<conditionalFormatting.*?<formula>([^<]*)<\/formula>/s.exec(xml)?.[1]).toBe('0.5');
+    const limitOf = async (value: number, dayFirst: boolean) => {
+      const wb = new Workbook(), s = wb.sheet;
+      wb.date1904 = true;
+      wb.edit('Typing', () => {
+        const [day, time] = dayFirst ? [0, 1] : [1, 0];
+        s.setInput(day, 0, '45000'); s.setInput(time, 0, '0.25');
+        s.patchStyle({ r1: day, c1: 0, r2: day, c2: 0 }, { numFmt: 'm/d/yyyy' });
+        s.patchStyle({ r1: time, c1: 0, r2: time, c2: 0 }, { numFmt: 'h:mm' });
+        s.setCondFormats([{ id: 1, ranges: [{ r1: 0, c1: 0, r2: 1, c2: 0 }], rule: { kind: 'cells', op: 'gt', value, look: { fill: '#ffff00' } } }] as never);
+      });
+      const xml = part(await saved(wb), 'xl/worksheets/sheet1.xml');
+      return /<conditionalFormatting.*?<formula>([^<]*)<\/formula>/s.exec(xml)?.[1];
+    };
+    expect(await limitOf(0.5, true)).toBe('0.5');
+    // (a day is one whichever comes first: 1462 days between the two counts, ECMA-376 part 1, 18.17.4.1)
+    for (const dayFirst of [true, false]) expect(await limitOf(100, dayFirst), String(dayFirst)).toBe('-1362');
   });
 });
 
@@ -254,6 +279,12 @@ describe('the Data tab', () => {
     alike.wb.edit('Remove Duplicates', () => { got = removeDuplicates(alike.s, { r1: 0, c1: 0, r2: 2, c2: 2 }, [0, 1], false); });
     expect(got).toMatchObject({ removed: 1, kept: 2 });
     expect(shows(alike.s, 'A1', 'A2', 'B2')).toEqual(['a', 'b', 'y']);
+    // (but merged with a cell beside what is selected they are)
+    const cut = sheet({ A1: 'a', B1: 'x', A2: 'a', B2: 'x', A3: 'b', B3: 'y' });
+    cut.wb.edit('Merge', () => cut.s.setMerges([0, 1, 2].map((r) => ({ r1: r, c1: 1, r2: r, c2: 2 }))));
+    cut.wb.edit('Remove Duplicates', () => { got = removeDuplicates(cut.s, { r1: 0, c1: 0, r2: 2, c2: 1 }, [0, 1], false); });
+    expect(got).toMatchObject({ removed: 0, merged: { r1: 1, c1: 1 } });
+    expect(shows(cut.s, 'A1', 'A2', 'A3')).toEqual(['a', 'a', 'b']);
   });
 
   it('leaves old subtotals where there is nothing else to total', () => {

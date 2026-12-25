@@ -4962,17 +4962,28 @@ export class Workbook {
   private ownReaders(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): number[] {
     if (![...made.values()].some((refs) => refs.length)) return [];
     const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
-    if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
+    const now = this.namesCalling(/\bNOW\s*\(/i);
+    if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || usesName(g.nodes[i].text, now) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
     const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
+    const about = ring.map((i) => { const { s, key } = g.nodes[i]; return { wanted: s.spillWanted.get(key), one: s.oneCellArrays.has(key), failure: s.chemistryFailures.get(key) }; });
+    // (a number so large that one more is the same is doubled)
+    const another = (v: number) => (v + 1 === v ? v * 2 : v + 1);
     const put = (i: number, v: Value | undefined) => { const n = g.nodes[i]; if (v === undefined) n.s.values.delete(n.key); else n.s.values.set(n.key, v); this.forgetChangedIdentities(n, undefined); };
-    ring.forEach((i, k) => put(i, typeof was[k] === 'number' ? (was[k] as number) + 1 : 1));
+    ring.forEach((i, k) => put(i, typeof was[k] === 'number' ? another(was[k] as number) : 1));
     let off = ring;
     for (let pass = 0; pass < ring.length && off.length; pass++) {
       for (const i of ring) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
       off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
     }
     // (none of them spilled before: what one spilled from the values put in goes)
-    ring.forEach((i, k) => { this.unspill(g.nodes[i].s, g.nodes[i].key); put(i, was[k]); });
+    ring.forEach((i, k) => {
+      const { s, key } = g.nodes[i], { wanted, one, failure } = about[k];
+      this.unspill(s, key);
+      put(i, was[k]);
+      if (wanted) s.spillWanted.set(key, wanted);
+      if (one) s.oneCellArrays.add(key);
+      if (failure) s.chemistryFailures.set(key, failure); else s.chemistryFailures.delete(key);
+    });
     return off;
   }
 
@@ -5005,7 +5016,8 @@ export class Workbook {
     // goes on changing uses its own result, and shows it)
     let ring = new Set<number>(), turns = 0;
     const circular = new Set<number>();
-    let tested = false;
+    // (a few times over: a cell found circular can let another read its own result)
+    let tests = 5;
     const keptRefs = this.madeRefs;
     // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
     for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
@@ -5040,8 +5052,7 @@ export class Workbook {
       // done when nothing changed, or when each was worked out after the cells it turned out to read
       if (!changed || (ordered && !moved && !restless.length)) {
         // (a formula that reads its own result through INDIRECT and shows a value that agrees with itself, 0 say, never changes)
-        const own = tested ? [] : this.ownReaders(g, work, made);
-        tested = true;
+        const own = tests-- > 0 ? this.ownReaders(g, work.filter((i) => !circular.has(i)), made) : [];
         if (!own.length) break;
         for (const i of own) { const n = g.nodes[i]; circular.add(i); this.unspill(n.s, n.key); n.s.values.set(n.key, ERR.circ()); }
         continue;
