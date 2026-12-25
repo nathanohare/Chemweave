@@ -88,10 +88,10 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
       if (sv.filter !== undefined) s.restoreFilter(sv.filter ? JSON.parse(JSON.stringify(sv.filter)) as Filter : null);
       const rows = new Set(sv.hiddenRows), cols = new Set(sv.hiddenCols);
       for (const r of [...s.hiddenRows.keys()]) if (!rows.has(r)) s.setRowHidden(r, false);
-      // (a row a filter hid is hidden by the view from now on, unless the view keeps it as filtered out, or is an older one, with no such list, and a filter of its own)
-      const left = new Set(sv.filteredRows);
+      // (a row a filter hid is hidden by the view from now on, unless the view keeps it as filtered out, or is an older one, with no such list, and the row is one of its own filter's)
+      const left = new Set(sv.filteredRows), own = sv.filteredRows ? null : s.filterRows();
       for (const r of rows) {
-        if ((sv.filteredRows || !s.filter) && s.hiddenRows.get(r) === 'filter' && !left.has(r)) s.setRowHidden(r, false);
+        if (s.hiddenRows.get(r) === 'filter' && !left.has(r) && !(own && r >= own.r1 && r <= own.r2)) s.setRowHidden(r, false);
         s.setRowHidden(r, true, left.has(r) ? 'filter' : undefined);
       }
       for (const c of [...s.hiddenCols.keys()]) if (!cols.has(c)) s.setColHidden(c, false);

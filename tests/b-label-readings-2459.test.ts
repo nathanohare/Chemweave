@@ -240,6 +240,27 @@ describe('a complex with its places taken', () => {
     }
   });
 
+  it('keeps the label of an ion with its charge typed in a saved file, and its tooltip has its ligands', () => {
+    // no source needed: iron(III) and aluminum(III) with two hydroxides, zinc(II) and titanium(IV) with an ether, aluminum(III) with two methoxides; formulas by hand
+    const typed: [string, number, string][] = [['FeOH2+', 0, 'FeH2O2+'], ['AlOH2+', 0, 'AlH2O2+'], ['ZnCl2OMe2-', 0, 'C2H6Cl2OZn−'], ['AlOMe2Cl2-', 0, 'C2H6AlCl2O2−'], ['TiOMe2Cl2+', 0, 'C2H6Cl2OTi+'],
+      ['FeOH2', 1, 'FeH2O2+'], ['AlOH2', 1, 'AlH2O2+'], ['AlOH2', 2, 'AlH2O 2+'], ['AlCl2OMe2', -1, 'C2H6AlCl2O2−']];
+    for (const [label, charge, formula] of typed) {
+      const { doc, id } = drawn(label);
+      if (charge) doc.edit('Charge', () => { doc.atoms.get(id)!.charge = charge; });
+      const a = doc.atoms.get(id)!;
+      expect(readMolfile(molfileToSave(doc, [id]).molblock)!.atoms.map((x) => [x.sym, x.charge]), label).toEqual([[label, charge || undefined]]);
+      expect(labelTip(label, labelTipBonds(doc, a), a.group, undefined, charge)?.formula, `${label} ${charge}`).toBe(formula);
+      expect(countElectrons(doc, id)[0].ligands.map((x) => `${x.name} ${x.count}`).length, label).toBeGreaterThan(0);
+    }
+  });
+
+  it('a thiosemicarbazide or an amidrazone is no diazo compound', () => {
+    // no source needed: H2N–NH–C(=S)–NH2 joined by its end nitrogen, as its formula writes it
+    for (const label of ['N2HC(S)NH2', 'N2HC(=S)NH2']) expect(saved(drawn(label, 1)), label).toBe(canonical('CNNC(N)=S'));
+    for (const label of ['N2HC(NH)NH2', 'N2HC(=NH)NH2', 'N2C(S)NH2']) expect(saved(drawn(label, 1)), label).not.toMatch(/\[N[-+]\]/);
+    expect(saved(drawn('N2HC(CO2Et)'))).toBe(canonical('CCOC(=O)C=[N+]=[N-]'));
+  });
+
   it('a second azo group and a stannyl after a diazo carbon are read, and germanium\'s sulfides flagged', () => {
     // no source needed: each group as its formula writes it
     expect(saved(drawn('EtO2CN2(CH2)2N2CO2Et'))).toBe(canonical('CCOC(=O)N=NCCN=NC(=O)OCC'));

@@ -10,4 +10,3 @@ Fixed: Files: With recovery copies switched off, a file reopened from one, saved
 Fixed: SI: Manuscript Check shows a yield typed as "94%" as 94%, not 94%%.
 Fixed: Files: AutoSave says when a picture was saved without its original.
 Fixed: Files: Exporting a drawing to ChemDraw format from the command line no longer says a picture was left out when it was written.
-Fixed: Canvas: The help of the diagram window says what Tab does in layouts without levels.

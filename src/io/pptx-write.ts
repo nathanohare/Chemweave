@@ -615,7 +615,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_FLAT_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -2174,6 +2174,11 @@ class Writer {
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(poster); } catch { return { poster }; }
+    // (a damaged one: a plain gray in its place, so the video stays, and PowerPoint has no picture it can't open)
+    if (brokenBitmap(still.mime, still.bytes)) {
+      this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
+      return { poster: dataUrl(placeholderPng(), 'image/png') };
+    }
     if (mediaExt(still) !== 'svg') return { poster };
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { poster };

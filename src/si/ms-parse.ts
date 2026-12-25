@@ -572,7 +572,10 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
   // (each half has a result of its own beside what both have: "Product, Yield, ee, Product, Yield, dr")
   const sharesMore = (a: Set<string>, b: Set<string>): boolean => [...a].filter((x) => b.has(x)).length > 1;
-  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
+  const results = (x: Set<string>): number => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].filter((f) => x.has(f)).length;
+  // (or each half starts with its product and has two results or more, which are that one's: "Product, Yield, ee, Product, Conversion, dr")
+  const ownResults = starts[0] === 0 && sets.every((x) => results(x) > 1);
+  return sets.every((x) => results(x) > 0 && (ownResults || within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
 }
 
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }

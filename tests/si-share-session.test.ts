@@ -390,8 +390,8 @@ describe('a shared SI project', () => {
     expect(c.open_[0].other).toContain('83');
   });
 
-  it('an older copy takes back nothing when a field was saved several times since, by one or by two', async () => {
-    for (const names of ['aaa', 'aba', 'abb']) for (const from of [0, 1, 2]) {
+  for (const names of ['aaa', 'aba', 'abb']) it(`an older copy takes back nothing when a field was saved several times since, by one or by two (${names})`, async () => {
+    for (const from of [0, 1, 2]) {
       const { cloud, a, b } = await two(), old: Files[] = [inFile(a.pc)];
       let v = 70;
       for (const n of names) { const u = n === 'a' ? a : b; await u.keep(); await u.yield(C, String(++v)).save(); settle(cloud); old.push(inFile(a.pc)); }

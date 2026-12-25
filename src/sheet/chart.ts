@@ -131,6 +131,9 @@ export function titleMarkup(runs: readonly TitleRun[]): string {
   return runs.map((r) => (r.text === '\n' ? ' ' : r.sub ? `_{${r.text}}` : r.sup ? `^{${r.text}}` : r.text.replace(/([\\_^])/g, '\\$1'))).join('');
 }
 
+/** A title without its markup (H2O for H_{2}O), for names and messages of plain text. */
+export const plainTitle = (title: string | undefined): string => (title ?? '').replace(/[_^]\{([^{}]*)\}/g, '$1').replace(/\\([\\_^])/g, '$1').trim();
+
 /**
  * The runs a title is drawn and saved with: its own (`runs`, read from a file) while the title is
  * still what they say; null once the title was changed here (it is then plain text with k_{obs}
@@ -549,6 +552,16 @@ function cellText(s: Sheet, row: number, col: number, v: Value, axisFmt?: string
 /** The categories of a series as they are drawn. */
 export const catTexts = (d: Pick<SeriesData, 'cats' | 'texts'>): string[] => d.texts ?? d.cats;
 
+/**
+ * The format of a pie's percentages from its Label Number Format: one with a percent sign as it is (not one typed as text beside
+ * the number, 0"%" or 0\\%), a plain number's (0.00) with one after it, as it would show a share as a fraction; undefined for any other.
+ */
+export function pieShareFormat(fmt: string | undefined): string | undefined {
+  if (!fmt) return undefined;
+  if (fmt.replace(/"[^"]*"|\\./g, '').includes('%')) return fmt;
+  return /^(?:#,#{0,2})?[#0]{1,20}(?:\.0{1,20})?$/.test(fmt) ? `${fmt}%` : undefined;
+}
+
 /** How a category at a level (a series) is drawn, by its label: the texts of the first cell with that label. */
 export function labelTexts(data: SeriesData[]): (level: number, label: string) => string {
   const maps: (Map<string, string> | null)[] = [];
@@ -918,13 +931,20 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (
   }
   // a pie and a histogram chart one column of numbers
   if (kind === 'pie' || kind === 'histogram') series.splice(1);
-  const xTitle = isXY(kind) && header && firstIsX ? String(sheet.value(r.r1, r.c1) ?? '') : undefined;
+  // (a title typed from a heading reads as its cell shows it, k_{obs} for a lowered obs: titles are markup)
+  const heading = (col: number): string => {
+    const said = String(sheet.value(r.r1, col) ?? ''), look = new Map<string, Piece[]>();
+    labelLooks(sheet.wb, ref(col, r.r1, r.r1), sheet, look, 1);
+    const drawn = look.get(said);
+    return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
+  };
+  const xTitle = isXY(kind) && header && firstIsX ? heading(r.c1) : undefined;
   const yCol = cols[0] ?? (firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1);
-  const yTitle = isXY(kind) && header && series.length === 1 ? String(sheet.value(r.r1, yCol) ?? '') : undefined;
+  const yTitle = isXY(kind) && header && series.length === 1 ? heading(yCol) : undefined;
   return {
     id: nextChartId++,
     kind,
-    ...(series.length === 1 && header && !isXY(kind) ? { title: String(sheet.value(r.r1, yCol) ?? '') } : {}),
+    ...(series.length === 1 && header && !isXY(kind) ? { title: heading(yCol) } : {}),
     series,
     // (across the values: a bar chart's run along its x axis)
     x: { ...(xTitle ? { title: xTitle } : {}), grid: kind === 'bar' },
