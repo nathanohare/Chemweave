@@ -373,7 +373,25 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     }
   }
   if (isotope) out.push(isotope);
+  if (pairToTwoMetals(doc, a)) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to two metals.`);
   return out;
+}
+
+/** Whether an uncharged N that already has its three bonds, a pyridine's or an amine's, is bonded to two metals or more, with one lone pair for them. */
+function pairToTwoMetals(doc: Doc, a: Atom): boolean {
+  if (a.charge || a.multi || a.attach || a.radical) return false;
+  let metals = 0, own = 0;
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (isMetalAtom(other)) { if (b.order === 1 && (b.display !== 'dative' || b.a1 === a.id)) metals++; } else if (!outsideValence(b)) own += b.order;
+  }
+  if (metals < 2) return false;
+  if (!a.label) return a.z === 7 && own >= 3;
+  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
+  // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
+  // (nor C5H10NH, which between two metals is a chain, joined by its carbon)
+  if (!g || n?.z !== 7 || (atomLabelGraph(a, metals)?.atoms[0].z ?? 7) !== 7 || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return false;
+  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) >= 3;
 }
 
 /**

@@ -615,7 +615,7 @@ function spellMetal(label: string): string {
   const ion = metalAfterLigands(t);
   // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
   const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
-  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5].replace(/Sn(?:Cl|Me|Et|Ph|Bu|n-?Bu)3$/, ''))) {
+  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5])) {
     return metalFormula(`${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)

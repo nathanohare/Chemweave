@@ -5432,6 +5432,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
   if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
+  // (the water of H2OPtCH2, joined at its CH2, in brackets, not an oxide and two hydrides)
+  const aqua = ext > 0 && !NICKNAMES[label] ? /^(?:H2O([A-Z][a-z]?)((?:CH2){1,4})|((?:CH2){1,4})([A-Z][a-z]?)OH2)$/.exec(label) : null, aquaGroup = aqua ? groupNumber(elementNumber(aqua[1] ?? aqua[4]) ?? 0) ?? 0 : 0;
+  if (aqua && aquaGroup >= 3 && aquaGroup <= 12) label = `${aqua[2] ?? aqua[3]}${aqua[1] ?? aqua[4]}(OH2)`;
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;
