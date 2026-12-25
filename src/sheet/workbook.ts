@@ -33,7 +33,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { dateToEdit, formatValue } from './numfmt';
+import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
@@ -200,6 +200,8 @@ export interface Cell {
    * formula in the cell makes it an ordinary one.
    */
   array?: { rows: number; cols: number };
+  /** A formula its Excel file marks as a dynamic array one, where nothing in its text says so here: saved as one again. Typing a new formula ends it. */
+  dynamic?: true;
   /**
    * A picture placed in the cell in an Excel file (or another of Excel's rich values): the cell's
    * pointer (vm) to it in the workbook's kept rich values, and what the cell held when read
@@ -396,7 +398,7 @@ function sameCell(a: Cell | undefined, b: Cell | undefined): boolean {
   if (!a || !b) return false;
   return (a.input || undefined) === (b.input || undefined) && a.structure === b.structure && a.link === b.link && a.compound === b.compound && sameStyle(a.style, b.style) && sameRuns(a.runs, b.runs)
     && a.subtotal === b.subtotal
-    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.rich === b.rich;
+    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.dynamic === b.dynamic && a.rich === b.rich;
 }
 
 /** Two styles merged, the second's settings winning. */
@@ -725,7 +727,8 @@ export class Sheet {
     if (!input) return input;
     const fmt = this.styleAt(row, col)?.numFmt;
     const date = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim()) ? dateToEdit(Number(input), fmt) : null;
-    return date ?? percentToEdit(input, fmt) ?? input;
+    // (a 0 is edited as 0% only where it isn't shown as a plain 0)
+    return date ?? (Number(input) === 0 && showsPlainZero(fmt) ? null : percentToEdit(input, fmt)) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
@@ -1763,8 +1766,14 @@ export class Sheet {
         else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
         else { if (col === r.c1) sides.left = b; if (col === r.c2) sides.right = b; }
         if (!Object.keys(sides).length) continue;
-        // (over the whole sheet the rows take all four sides, or none, themselves below, but not an outside border's left one)
+        // (over the whole sheet the rows take all four sides, or none, themselves below, but not an outside border's left and right ones)
         if (!wholeRows || (how === 'outside' && col === 0)) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
+        // (the right one is kept as a block of empty cells, so the sheet isn't in use as far as its last column)
+        else if (how === 'outside' && this.rowStyles.size) {
+          let r1 = MAX_ROWS, r2 = 0;
+          for (const row of this.rowStyles.keys()) { r1 = Math.min(r1, row); r2 = Math.max(r2, row); }
+          this.layRange({ r1, c1: col, r2, c2: col }, (st) => withSides(st, sides), false);
+        }
         this.put('colStyles', this.colStyles, col, this.lineLook(this.colStyles.get(col), (st) => withSides(st, sides)));
       }
     }
@@ -1772,6 +1781,8 @@ export class Sheet {
     // block's top and bottom edges)
     if (wholeRows) {
       const rows = this.wholeRowsIn(r);
+      // (the last of many rows too, for the block's bottom edge)
+      if (!wholeCols && how !== 'all' && how !== 'none' && how !== 'top' && r.r2 < MAX_ROWS && !rows.includes(r.r2)) rows.push(r.r2);
       // where formatted columns cross them, the cells take the borders on the column's look, as in
       // patchStyle (the first and last rows and columns of the block have sides of their own)
       if (!wholeCols) {
@@ -2321,7 +2332,7 @@ export class Sheet {
       const runs = same ? runsOf(src) : what === 'values' && !block.origin && !block.moved && input === src?.input ? raisedOnly(runsOf(src)) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
-      const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};
+      const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : what === 'all' && src?.dynamic && input?.startsWith('=') ? { dynamic: src.dynamic } : {};
       // a picture placed in the cell goes with it, as in Excel (within the workbook that holds the picture), with
       // Paste Values too, as a picture in a cell is its value (not a formula's, whose value is pasted in its place)
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
@@ -2567,7 +2578,7 @@ export class Sheet {
       // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
-      const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
+      const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.dynamic ? { dynamic: c.dynamic } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
       if (cell && !c?.input && this.defAt(row, col)) fromColumn.add(cell);
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
@@ -2758,7 +2769,7 @@ export class Sheet {
         // a cell copied as it is keeps its rich text and its Compound card
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
-        const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
+        const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : s.cell?.dynamic && input?.startsWith('=') ? { dynamic: s.cell.dynamic } : {};
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
         this.setCell(r, c, { input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
