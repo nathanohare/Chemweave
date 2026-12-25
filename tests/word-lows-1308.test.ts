@@ -144,7 +144,8 @@ describe('RTF writer: a table\'s notes are written at the notes\' scale (already
   it('writes the notes of a 12 pt table at 9.6 pt, \\fs19', async () => {
     const d = docOf('\n');
     const N = runStyleOf(d.styles.Normal);
-    const table: TableData = { cols: [60], head: 0, lines: 'grid', rows: [[{ runs: [{ text: 'A' }] }]], notes: [{ text: 'Marker' }] };
+    // (the table says its size: one that says none has the document's, not RTF's 12 pt)
+    const table: TableData = { cols: [60], head: 0, size: 12, lines: 'grid', rows: [[{ runs: [{ text: 'A' }] }]], notes: [{ text: 'Marker' }] };
     const out = bytesText(await writeRtf({ ...d, runs: [objectRun(1, N), { ...N, text: '\n' }], objects: { 1: { kind: 'table', table } } }));
     expect(out).toMatch(/\\fs19[^}]*Marker/);
   });
