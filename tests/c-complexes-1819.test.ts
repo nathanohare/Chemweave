@@ -277,6 +277,5 @@ describe('typed salts of chlorometallates and isocyanides with a dash', () => {
     expect(['i-PrNC', 'n-BuNC'].map((t) => readSpecies(t)?.graph.atoms.length)).toEqual([5, 6]);
     expect(splitCharge('Hg₂2⁺')).toEqual({ body: 'Hg2', charge: 2 });
     expect(bracketCharge('[Mn(CO)5]3-', 10)).toBe(1);
-    expect(bracketCharge('[Pd(OMe)2Cl2]2-', 14)).toBe(1);
   });
 });

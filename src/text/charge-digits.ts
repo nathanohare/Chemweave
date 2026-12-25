@@ -121,8 +121,8 @@ export function dimerUnit(formula: string): boolean {
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
   if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
-  // (those and alkoxides beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
-  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) + groups.filter((g) => /^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) : 0;
+  // (those beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
+  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
   return charges + acids + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
 }
 
