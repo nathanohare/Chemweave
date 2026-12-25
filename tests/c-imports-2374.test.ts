@@ -32,7 +32,10 @@ describe('an imported column of energies', () => {
   });
   it('is none beside a solvent or a letter for the solid state, where the unit is one of energy', () => {
     all(['ΔH° (s, kJ/mol)', 'ΔH (kJ/mol, DMSO)', 'ΔH (kcal mol−1, CDCl3)', 'ΔH (J/mol, m)', 'ΔH (J)', 'ΔH (M)', 'ΔH (T)', 'ΔcH° (kJ/mol)', 'ΔvapH', 'ΔH298 (kJ/mol)'], null);
-    all(['ΔH (dt, 2H)', 'ΔH (br s)', 'ΔH (d6-acetone)', 'ΔH (TFA-d)', 'ΔH (CDCl3, J/Hz)', 'ΔH (d, J / Hz)', 'ΔH (ddd)'], '1H');
+    all(['ΔHf° (s)', 'ΔHf° (DMSO)', 'ΔCp (s)', 'ΔH298 (DMSO)', 'ΔH298 (s)', 'ΔH (J, DMSO)', 'ΔH (DMSO)'], null);
+    // (a D or D3 is a density functional's dispersion correction, not deuterium)
+    all(['ΔH (ωB97X-D)', 'ΔH (DFT-D, 298 K)', 'ΔH (B3LYP/D3-BJ)', 'ΔH (B3LYP-D3)', 'ΔH (b3lyp-d3)'], null);
+    all(['ΔH (dt, 2H)', 'ΔH (br s)', 'ΔH (d6-acetone)', 'ΔH (TFA-d)', 'ΔH (CDCl3, J/Hz)', 'ΔH (d, J / Hz)', 'ΔH (ddd)', 'ΔH (CDCl3, apical)', 'ΔH (acetone-d6)', 'ΔH (DMSO-D6)', 'ΔH (nitrobenzene-d5)'], '1H');
   });
   it('stays one where the heading says shift, ppm or what else belongs to a spectrum', () => {
     all(['ΔH (ppm)', 'ΔH, mult (J in Hz)', 'ΔH (CDCl3)', 'ΔH (DMSO-d6)', 'ΔH (CD3OD, 25 °C)', 'ΔH (m, J)', 'ΔH, m', 'ΔH (s)', 'ΔH (d, J)', 'ΔH1', 'ΔHa', 'Δδ', 'Δδ (ppm)', 'Δ (ppm)'], '1H');

@@ -470,13 +470,19 @@ const IN_BRACKETS = /(\d{1,3}[A-Z][a-z]?) ?[[(](?:1H|13C|19F|31P)[\])]/g;
  */
 const DIFFERENCE = /^(?:(?:calc|exp)[a-z]{0,8}\.? )?[-−–]?(?:T ?)?Δ{1,2}[ _]?(?:[ABE-GI-Z]|D(?![2M])|Cp|H(?![-–]?\d|[a-z](?![a-z]))|p[A-Z]|(?:[rfc]|vap|sub|fus) ?[HGS]|H ?298|[λνε]|(?:mp|bp|ee|yield|mass|m|t)(?![A-Za-z]))/i;
 /** The same by its unit, whatever the symbol: "Δ (mDa)", "Δ (%)". */
-const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|cal\b|eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
-/** What says that a ΔH is a proton's shift: a deuterated solvent, a multiplicity's name, an integration or a coupling. */
-const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|DMSO|MeOD|-d\d|\bd\d{1,2}-|[a-z]-d\b/i;
+const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|\bk?cal\b|\bm?eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
+/** A plain ΔH or ΔC, which can be a shift's column; one with more to its symbol (ΔHf°, ΔH298, ΔCp) is a change of something else. */
+const PLAIN_SHIFT = /^Δ ?(?:H|Cq?)(?= ?[(,]|$)/;
+/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling or a deuterated solvent. */
+const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
+/** A solvent with its deuterium atoms counted, "d6-acetone", "nitrobenzene-d5", in small letters: a capital D is a dispersion correction's (B3LYP-D3, D3-BJ). */
+const DEUTERATED = /[a-z]-d\d{1,2}\b|\bd\d{1,2}-[A-Za-z]/;
+/** A method of calculation, whose ΔH is an enthalpy: "B3LYP-D3", "ωB97X-D", "DFT-D". */
+const COMPUTED = /\bDFT|LYP|B97|PBE|TPSS|\bM0[56]|\bBP86|\bMP2|CCSD|def2|\bD[34]-?(?:BJ|0)|\b6-31/i;
 /** The same by a multiplicity's letters or a count of protons, in the case they are written in: "(br s)", "(dt, 2H)", but no "(M)" or "(T)"; nor "(J)", joules as often. */
 const PROTON_LETTERS = /[(,] ?(?:br )?(?:[sm]|[dtq]{1,4}|\d{1,2}H)(?= ?[,)]|$)/;
 /** What says that it is an enthalpy after all: its standard-state or activation sign, or a unit of energy, "ΔH° (s, kJ/mol)", "ΔH (kJ/mol, DMSO)". */
-const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|cal\b|eV\b/;
+const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|\bk?cal\b|\bm?eV\b/;
 /** Whether a heading names a nucleus at all. */
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
@@ -494,7 +500,7 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
   const named = /shift|ppm|δ/i.test(h);
   if (named && startsOther(h)) return null;
-  if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(/^Δ ?[HC]/.test(h) && !ENTHALPY.test(h) && (PROTON_SPECTRUM.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;
+  if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;
   // (δC and δH before the experiment they were measured by, "δC (1H-13C HMBC)")
   const measured = /^δ[ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
   if (measured) return measured[1] === 'C' ? '13C' : '1H';
