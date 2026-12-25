@@ -19,6 +19,8 @@ export interface SparkHost {
   /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
   edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const KIND_NAMES: Record<SparkKind, string> = { line: 'Line', column: 'Column', winloss: 'Win/Loss' };
@@ -198,7 +200,7 @@ export class SheetSparklines {
     const n = Number(got.v);
     if (!got.v.trim() || !Number.isFinite(n)) { this.host.flash('Give a number.'); return; }
     // (deleted, or its cells cleared, while the window was open: nothing to change, so no step of Undo)
-    if (on?.sheet.wb.sheets.includes(on.sheet) && !on.sheet.sparklines.some((g) => g.id === h?.group.id)) { this.host.flash('Sparkline Axis was not done: the sparklines were deleted meanwhile.', 6000); return; }
+    if (on && (this.host.isOpen?.(on.sheet.wb) ?? true) && on.sheet.wb.sheets.includes(on.sheet) && !on.sheet.sparklines.some((g) => g.id === h?.group.id)) { this.host.flash('Sparkline Axis was not done: the sparklines were deleted meanwhile.', 6000); return; }
     this.setGroup('Sparkline Axis', { [which]: n }, h, on);
   }
 

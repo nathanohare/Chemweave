@@ -7,7 +7,8 @@ import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { whyAway } from './sheet-away';
 import { contentsIn } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
@@ -39,6 +40,8 @@ export interface DataUiHost {
   /** Undo and Redo, for the Find and Replace window after a Replace. */
   undo?(): void;
   redo?(): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -689,8 +692,12 @@ export class SheetData {
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
-      const outRange = textToColumnsRange(s, R, o, at);
-      if (outRange && !fitsOnSheet(outRange)) return 'The split columns do not fit on the sheet: choose a destination further up or to the left.';
+      const noRoom = (): string | undefined => {
+        const out = textToColumnsRange(s, R, o, at);
+        return out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.' : undefined;
+      };
+      const tooWide = noRoom();
+      if (tooWide) return tooWide;
       const go = () => {
         let n = 0;
         if (this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) })) === false) return;
@@ -698,10 +705,16 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
-      // (asked again when the cells were changed while the question was open)
-      const held = (): string => (outRange ? contentsIn(s, outRange) : '');
+      // (asked again when the cells it writes to now, which more text in the source makes wider, were changed while the question was open)
+      const held = (): string => { const out = textToColumnsRange(s, R, o, at); return out ? JSON.stringify([out, contentsIn(s, out)]) : ''; };
       const question = (): void => { const before = held(); void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
-        .then((c) => { if (c !== 'ok') return; if (held() === before) go(); else question(); }); };
+        .then((c) => {
+          if (c !== 'ok') return;
+          const gone = whyAway(this.host, s), full = gone ? undefined : noRoom();
+          if (gone || full) this.host.flash(gone ? `Text to Columns was not done: ${gone}.` : full!, 6000);
+          else if (held() === before || !textToColumnsOverwrites(s, R, o, at)) go();
+          else question();
+        }); };
       question();
       return undefined;
     });

@@ -319,9 +319,9 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    const hasSecond = (x: Chart): boolean => x.kind === 'combo' && x.series.some((s, i) => onSecondAxis(s, i)), second = hasSecond(c);
+    const onSecond = (x: Chart): boolean[] => (x.kind === 'combo' ? x.series.map((s, i) => onSecondAxis(s, i)) : []), second = onSecond(c).includes(true);
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, hasSecond(x)])) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, onSecond(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
