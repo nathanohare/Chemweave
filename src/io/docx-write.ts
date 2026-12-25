@@ -1263,16 +1263,16 @@ class DocxWriter {
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
-  private async paragraph(...[main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note]: Parameters<DocxWriter['paragraphXml']>): Promise<string> {
+  private async paragraph(...[main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note, endRev]: Parameters<DocxWriter['paragraphXml']>): Promise<string> {
     const xmls = new Map<TextRun, string>();
     if (this.t.kept?.chunks) for (const r of runs) {
       const x = r.obj !== undefined ? this.chunkXml(main, r.obj) : '';
       if (x) xmls.set(r, x);
     }
-    if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note);
+    if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note, endRev);
     // (deleted whole only where the embedded parts are too)
     const where = { at: index ?? -1, own: true, ...cmtAt };
-    if (!('gone' in where)) where.gone = goneWith(runs, where.at >= 0 ? this.markRev[where.at] : undefined);
+    if (!('gone' in where)) where.gone = goneWith(runs, endRev ?? (where.at >= 0 ? this.markRev[where.at] : undefined));
     const left = runs.filter((r) => !xmls.has(r));
     let chunks = [...xmls.values()].join('');
     // (the parts before any of the text, and those after its start)
@@ -1280,14 +1280,14 @@ class DocxWriter {
     const lead = runs.slice(0, Math.max(0, from)).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(Math.max(0, from)).map((r) => xmls.get(r) ?? '').join('');
     // (in a line joined to the paragraph before it: after that paragraph, before or after the line's text, where joined() puts them)
     // (its text first: a text box in it has lines of its own to join)
-    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, where, note); this.beforeJoined = lead; this.afterJoined += after; this.joinedBare = !left.some((r) => r.text); return line; }
+    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, where, note, endRev); this.beforeJoined = lead; this.afterJoined += after; this.joinedBare = !left.some((r) => r.text); return line; }
     if (left.some((r) => r.text)) {
       // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
       const brk = lead ? breakBefore(ps, index === 0) : '';
-      return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, where, note) + after;
+      return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, where, note, endRev) + after;
     }
     // (its bookmarks, index entries and marked citations are in a paragraph of their own before the parts: they can stand nowhere else)
-    if (ps.marks?.length || ps.xe?.length || ps.ta?.length) chunks = await this.paragraphXml(main, { ...ps, pageBreak: undefined, colBreak: undefined }, left, listNum, index, '', false, where, note) + chunks;
+    if (ps.marks?.length || ps.xe?.length || ps.ta?.length) chunks = await this.paragraphXml(main, { ...ps, pageBreak: undefined, colBreak: undefined }, left, listNum, index, '', false, where, note, endRev) + chunks;
     return `${breakBefore(ps, index === 0)}${chunks}${sectXml ? `<w:p><w:pPr>${sectXml}</w:pPr></w:p>` : ''}`;
   }
 
