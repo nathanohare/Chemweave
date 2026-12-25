@@ -8,7 +8,7 @@ import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import type { Cell, Sheet, Workbook } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
@@ -120,18 +120,23 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
 export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<string, number>): number | null {
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return null;
-  const { r1, c1, r2, c2 } = at.range, { cells } = at.sheet, block = `${rangeName(at.range)} ${at.sheet.name}`, had = known.get(block);
+  const { r1, c1, r2, c2 } = at.range, { cells, values } = at.sheet, block = `${rangeName(at.range)} ${at.sheet.name}`, had = known.get(block);
   if (had !== undefined) return had;
   let sum = Math.imul(r2 - r1, 31) + (c2 - c1);
   // (its rows and columns counted from its corner, as moved whole it is the same; added up, whatever order the cells were typed in)
-  const put = (r: number, c: number, cell: Cell | undefined) => {
-    // (a formula by its value, which cells elsewhere can change; a structure by its drawing)
-    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input?.startsWith('=') ? String(at.sheet.value(r, c)) : cell?.input;
+  const put = (r: number, c: number) => {
+    const cell = cells.get(keyOf(r, c)), value = at.sheet.value(r, c);
+    // (what was typed by its text; a structure by its drawing; a formula, an array's cell or a property column's by its value, which cells elsewhere can change)
+    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input && !cell.input.startsWith('=') ? `typed ${cell.input}` : value === null ? undefined : `${typeof value} ${String(value)}`;
     if (holds) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${holds}`).split(':')[1], 36)) | 0;
   };
-  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size) { for (const [k, cell] of cells) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k), cell); }
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size + values.size) {
+    for (const k of cells.keys()) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k));
+    // (cells with a value and nothing of their own: an array's past its first, a property column's)
+    for (const k of values.keys()) if (!cells.has(k) && inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k));
+  }
   // budget: no more cells than the sheet has
-  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c, cells.get(keyOf(r, c)));
+  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c);
   known.set(block, sum);
   return sum;
 }

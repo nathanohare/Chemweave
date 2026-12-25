@@ -13,6 +13,9 @@ const utf16 = (d: Uint8Array, from: number, to: number): string => {
   return end < 0 ? text : text.slice(0, end);
 };
 
+/** A file's name on a disk as an address: its % and # are its own. */
+const asFile = (name: string): string => name.replaceAll('%', '%25').replaceAll('#', '%23');
+
 /** Where the link of an HLINK record goes, as a cell's link has it, or null for one that is damaged or of a kind not known here. `ansi` reads text of the file's code page. */
 export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string): string | null {
   // (past the cells, 8 bytes, and the class id of a link, 16)
@@ -27,7 +30,10 @@ export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string)
     if (flags & 0x80) text(); // the frame it opens in
     let target = '';
     if (flags & 1) {
-      if (flags & 0x100) target = text();
+      if (flags & 0x100) {
+        target = text();
+        if (/^(?:\\\\|[a-z]:)/i.test(target)) target = asFile(target);
+      }
       else {
         const id = Array.from(d.subarray(take(16), i), (b) => b.toString(16).padStart(2, '0')).join('');
         if (id === URL_MONIKER) { const n = u32(d, take(4)), at = take(n); target = utf16(d, at, i - (n % 2)); }
@@ -37,11 +43,11 @@ export function linkOfRecord(d: Uint8Array, ansi: (bytes: Uint8Array) => string)
           const more = u32(d, take(4)), whole = more ? take(more) : 0;
           // (a file more folders up than a path can hold is from a damaged file)
           if (up > 255) return null;
-          const name = more > 6 ? utf16(d, whole + 6, i) : ansi(end < 0 ? short : short.subarray(0, end));
+          // (its long form: how many bytes it has, a number that is always 3, and the bytes; none where there are none)
+          const long = more > 6 ? Math.min(u32(d, whole), more - 6) : 0;
+          const name = long > 1 ? utf16(d, whole + 6, whole + 6 + long - (long % 2)) : ansi(end < 0 ? short : short.subarray(0, end));
           // budget: 255 folders up at most (above); a full path, or one that says them itself, has none before it
-          target = (/^(?:\.\.|[a-z]:|\\\\)/i.test(name) ? '' : '..\\'.repeat(up)) + name;
-          // (a name on a disk, not an address: its % and # are its own)
-          target = target.replaceAll('%', '%25').replaceAll('#', '%23');
+          target = asFile((/^(?:\.\.(?:[\\/]|$)|[a-z]:|\\\\)/i.test(name) ? '' : '..\\'.repeat(up)) + name);
         } else return null;
       }
     }

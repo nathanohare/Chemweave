@@ -23,8 +23,8 @@ describe('an old Excel file (.xls)', () => {
   const NAME = (name: string, itab: number, rgce: number[]) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(itab), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
   const LABEL = (r: number, text: string) => rec(0x0204, [...u16(r), ...u16(0), ...u16(0), ...u16(text.length), 0, ...latin(text)]);
   /** A workbook with one sheet, and these records before it and in it. */
-  const file = (names: number[], sheet: number[]) => {
-    const head = (at: number) => [...BOF(5), ...rec(0x0085, [...u32(at), 0, 0, 4, 0, ...latin('Data')]), ...names, ...EOF];
+  const file = (names: number[], sheet: number[], page: number[] = []) => {
+    const head = (at: number) => [...BOF(5), ...page, ...rec(0x0085, [...u32(at), 0, 0, 4, 0, ...latin('Data')]), ...names, ...EOF];
     return writeCfb([['Workbook', new Uint8Array([...head(head(0).length), ...BOF(0x10), ...sheet, ...EOF])]]);
   };
   // [MS-XLS] 2.4.140 HLink, and [MS-OSHARED] 2.3.7.1 Hyperlink Object with its strings (2.3.7.9), web address (2.3.7.6) and file (2.3.7.8)
@@ -43,6 +43,27 @@ describe('an old Excel file (.xls)', () => {
     expect(linksOf(HLINK(0, 0, 0x1, inFile(0, 'yield %41.pdf')), HLINK(1, 1, 0x1, inFile(1, 'x.pdf', '..\\\u0394.pdf')), HLINK(2, 2, 0x3, web('https://example.org/1')), HLINK(2, 2, 0x3, web('https://example.org/2'))).map((x) => x[1])).toEqual(['yield %41.pdf', '..\\\u0394.pdf', 'https://example.org/2']);
     // (a damaged one is none, and does the others no harm)
     expect(linksOf(HLINK(0, 0, 0x1, URL_ID, u32(0xffffffff)), HLINK(1, 1, 0x8, u32(0x7fffffff)), HLINK(2, 2, 0x3, web('https://example.org'))).map((x) => x[1])).toEqual([undefined, undefined, 'https://example.org']);
+  });
+
+  it('reads the names of files and folders in links as they are', () => {
+    // (a name that starts with two points and isn't a folder up; a network path in the string form, with a % and a # of its own)
+    expect(linksOf(HLINK(0, 0, 0x1, inFile(1, '..notes.pdf')), HLINK(1, 1, 0x103, text('\\\\lab\\share\\10%20 #1.pdf')), HLINK(2, 2, 0x103, text('https://example.org/a%20b#c'))).map((x) => x[1])).toEqual(['..\\..notes.pdf', '\\\\lab\\share\\10%20 #1.pdf', 'https://example.org/a%20b#c']);
+    // (a long form said to be of no bytes is none, and one ends where it says)
+    const long = (n: number) => { const b = inFile(0, 'short.pdf', 'long.pdfxx'), at = b.length - 26; return [...b.slice(0, at), ...u32(n), ...b.slice(at + 4)]; };
+    expect(linksOf(HLINK(0, 0, 0x1, long(0)), HLINK(1, 1, 0x1, long(16))).map((x) => x[1]).slice(0, 2)).toEqual(['short.pdf', 'long.pdf']);
+    // (a damaged second link of a cell doesn't take the first away)
+    expect(linksOf(HLINK(0, 0, 0x3, web('https://example.org')), HLINK(0, 0, 0x1, URL_ID, u32(0xffffffff)))[0][1]).toBe('https://example.org');
+    // (a short name in the workbook's code page, 1251: the byte 0xC4 is \u0414)
+    const { book } = readXls(file([], [...LABEL(0, 'x'), ...HLINK(0, 0, 0x1, inFile(0, '\u00c4.pdf'))], rec(0x0042, u16(1251))));
+    expect(book.sheet.cell(0, 0)?.link).toBe('\u0414.pdf');
+  });
+
+  it('stops a link on a whole sheet past the last cell in use, and says so', () => {
+    const all = rec(0x01b8, [...u16(0), ...u16(65535), ...u16(0), ...u16(255), ...HLINK(0, 0, 0x3, web('https://example.org')).slice(12)]);
+    const { book, warnings } = readXls(file([], [...LABEL(0, 'x'), ...all]));
+    expect(book.sheet.cells.size).toBe(100_000);
+    expect(book.sheet.cell(0, 0)?.link).toBe('https://example.org');
+    expect(warnings).toContain('Links on cells past the last one in use were left out.');
   });
 
   it('says which names it gave an underscore where only a later one of them could be read', () => {
@@ -86,6 +107,14 @@ describe('a PivotTable kept from an Excel file', () => {
     const formula = excelFile('<c r="B2"><f>D1*2</f><v>10</v></c>');
     expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(0, 3, '9')), formula)).toBe(true);
     expect(await refreshes((wb) => wb.edit('Insert', () => wb.sheet.insertRows(0, 1)), formula)).toBe(false);
+    // (the same characters as a number and as text, and nothing and an empty text)
+    const text = excelFile('<c r="B2" t="str"><f>IF(D1=1,5,"5")</f><v>5</v></c>'), empty = excelFile('<c r="B2" t="str"><f>IF(D1=1,"",A99)</f><v></v></c>');
+    expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(0, 3, '1')), text)).toBe(true);
+    expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(0, 3, '1')), empty)).toBe(true);
+    // (an array entered over both cells, whose second value only changes)
+    const array = excelFile('<c r="B2"><f t="array" ref="B2:B3">D1:D2*2</f><v>10</v></c>');
+    expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(1, 3, '9')), array)).toBe(true);
+    expect(await refreshes(() => undefined, array)).toBe(false);
   });
 });
 
@@ -101,6 +130,8 @@ describe('a damaged look of a rule in Chemweave\'s own part', () => {
     };
     expect(await rules('font', '<strike val="1"/>')).toEqual([1, false]);
     expect(await rules('border', '<border/>')).toEqual([1, false]);
-    for (const [key, xml] of [['border', '<fill/>'], ['font', '<x:script xmlns:x="http://www.w3.org/1999/xhtml">1</x:script>'], ['font', '<dxf/>'], ['other', '<other/>'], ['font', '<b/>text'], ['border', '<border/><border/>']]) expect(await rules(key, xml), xml).toEqual([0, true]);
+    expect(await rules('border', '<border><left style="thin"><color rgb="FF000000"/></left> <right/></border>')).toEqual([1, false]);
+    for (const [key, xml] of [['border', '<fill/>'], ['font', ''], ['font', '<rFont val="Arial"/>'], ['border', '<border><SCRIPT/></border>'], ['border', '<border><left><color><color/></color></left></border>'], ['border', '<border><left><x:a xmlns:x="urn:x"/></left></border>'],
+      ['border', '<border><!-- a --></border>'], ['border', '<border><?a b?></border>'], ['border', '<border xmlns:x="urn:x" x:a="1"/>'], ['font', `${'<b>'.repeat(3000)}${'</b>'.repeat(3000)}`], ['font', '<x:script xmlns:x="http://www.w3.org/1999/xhtml">1</x:script>'], ['font', '<dxf/>'], ['other', '<other/>'], ['font', '<b/>text'], ['border', '<border/><border/>']]) expect(await rules(key, xml), xml).toEqual([0, true]);
   });
 });

@@ -46,7 +46,7 @@ import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/work
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
-import { PartRefused, PartTooDeep, parseNoDoctype } from './xml';
+import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
@@ -3717,10 +3717,20 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // for that structure, it is that one's. A bigger one, or a second one there, is a picture of the person's)
           if (!m && el.localName === 'pic' && savedAs.size) {
             const from = kid(el.parentElement!, 'from'), to = kid(el.parentElement!, 'to'), a = from && anchorPos(from), b = to && anchorPos(to);
-            if (a && b && (a.row !== b.row || a.col !== b.col) && !s.merges.some((R) => R.r1 === a.row && R.c1 === a.col && b.row <= R.r2 && b.col <= R.c2)) return false;
-            const on = anchorPlace(el.parentElement!, colPx, rowPx, cells)?.from, blip = el.getElementsByTagNameNS(DML, 'blip')[0], image = blip && drawRels.get(rAttr(blip, 'embed') ?? '')?.target;
-            const k = on && keyOf(on.row, on.col), wrote = k === undefined ? undefined : raw.get(k);
-            if (k === undefined || over.has(k) || copiesOver.has(k) || unsure.has(k) || !image || typeof wrote !== 'string' || !s.cell(on!.row, on!.col)?.structure || !savedAs.has(`${pkg.hash(image)} ${wrote}`)) return false;
+            const box = anchorPlace(el.parentElement!, colPx, rowPx, cells), on = box?.from;
+            if (!box || !on) return false;
+            const own = s.merges.find((R) => R.r1 === on.row && R.c1 === on.col) ?? { r2: on.row, c2: on.col };
+            // (one that ends on the cell's own edge ends before the next cell; one with its size said, not its end, is measured)
+            if (a && b ? b.row - (b.rowOff > 0 ? 0 : 1) > own.r2 || b.col - (b.colOff > 0 ? 0 : 1) > own.c2 : (() => {
+              const at = cells.place(on), end = cells.place({ row: own.r2 + 1, rowOff: 0, col: own.c2 + 1, colOff: 0 });
+              return at.x + box.w > end.x + 1 || at.y + box.h > end.y + 1;
+            })()) return false;
+            const blip = el.getElementsByTagNameNS(DML, 'blip')[0], image = blip && drawRels.get(rAttr(blip, 'embed') ?? '')?.target;
+            const k = keyOf(on.row, on.col), wrote = raw.get(k), holds = s.cell(on.row, on.col)?.structure;
+            if (over.has(k) || copiesOver.has(k) || unsure.has(k) || !image || typeof wrote !== 'string' || !holds) return false;
+            // (the image of another structure with the same SMILES is a picture of that one)
+            const shown = savedAs.get(`${pkg.hash(image)} ${wrote}`)?.structure;
+            if (!shown || !sameMolecule(shown, holds.contents, wrote)) return false;
             copiesOver.add(k);
             return true;
           }
@@ -4254,13 +4264,25 @@ const soundRanges = (v: unknown): v is Range[] => Array.isArray(v) && v.length >
 const noneOr = (v: unknown, ...of: string[]) => v === undefined || of.includes(v as string);
 const noneOrText = (...all: unknown[]) => all.every((v) => v === undefined || typeof v === 'string');
 /** What a font of a conditional format can hold (CT_Font, ECMA-376 part 1, 18.8.22). */
-const RULE_FONT = ['name', ...RPR_PARTS];
+const RULE_FONT = ['name', ...[...RPR_PARTS].filter((n) => n !== 'rFont')];
+const BORDER_SIDES = ['start', 'end', 'left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal'];
+/** What the elements of a conditional format's look hold (CT_Fill and CT_Border, 18.8.20 and 18.8.4); the others hold nothing. */
+const LOOK_HOLDS = new Map<string, readonly string[]>([
+  ['fill', ['patternFill', 'gradientFill']], ['patternFill', ['fgColor', 'bgColor']], ['gradientFill', ['stop']], ['stop', ['color']],
+  ['border', BORDER_SIDES], ...BORDER_SIDES.map((side) => [side, ['color']] as const),
+]);
+const plainObject = (v: unknown): v is object => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Is a piece of a file's formatting, kept as its XML, the whole elements it should be (`names`)? It goes into a saved file as it is. */
 const soundXml = (v: unknown, names: readonly string[]): boolean => {
   if (v === undefined) return true;
-  if (typeof v !== 'string') return false;
-  const doc = new DOMParser().parseFromString(`<x xmlns="${MAIN}">${v}</x>`, 'application/xml');
-  return !doc.getElementsByTagName('parsererror').length && !doc.getElementsByTagNameNS('*', 'script').length && !doc.documentElement.textContent!.trim() && (doc.documentElement.children.length === 1 || names === RULE_FONT) && Array.from(doc.documentElement.children).every((el) => el.namespaceURI === MAIN && names.includes(el.localName));
+  // (a fill's color is five deep in it, the deepest there is)
+  if (typeof v !== 'string' || nestedDeeperThan(`<x>${v}</x>`, 6)) return false;
+  const root = new DOMParser().parseFromString(`<x xmlns="${MAIN}">${v}</x>`, 'application/xml').documentElement;
+  // (elements of a spreadsheet's look and the space between them: no text, comments, instructions, or anything of another program's)
+  const holds = (el: Element, inside: readonly string[]): boolean => Array.from(el.childNodes).every((n) => (n.nodeType === 3 && !n.textContent!.trim())
+    || (n.nodeType === 1 && (n as Element).namespaceURI === MAIN && inside.includes((n as Element).localName)
+      && Array.from((n as Element).attributes).every((a) => !a.namespaceURI || a.namespaceURI === 'http://www.w3.org/2000/xmlns/') && holds(n as Element, LOOK_HOLDS.get((n as Element).localName) ?? [])));
+  return root.namespaceURI === MAIN && root.localName === 'x' && (root.children.length === 1 || (names === RULE_FONT && root.children.length > 1)) && holds(root, names);
 };
 
 /** A data validation rule of our own part whose cells and kinds are ones there are. */
@@ -4294,8 +4316,8 @@ function soundCondFormat(x: unknown): boolean {
   }
   const look = r.look;
   if (!look || typeof look !== 'object' || !noneOrText(look.color, look.fill)) return false;
-  if (look.fileLook !== undefined && (!look.fileLook || typeof look.fileLook !== 'object' || !Object.entries(look.fileLook).every(([k, v]) => soundXml(v, k === 'font' ? RULE_FONT : ['numFmt', 'alignment', 'border', 'protection'].filter((n) => n === k))))) return false;
-  return look.fileFill === undefined || (!!look.fileFill && typeof look.fileFill === 'object' && look.fileFill.xml !== undefined && soundXml(look.fileFill.xml, ['fill']) && noneOrText(look.fileFill.fill));
+  if (look.fileLook !== undefined && (!plainObject(look.fileLook) || !Object.entries(look.fileLook).every(([k, v]) => soundXml(v, k === 'font' ? RULE_FONT : ['numFmt', 'alignment', 'border', 'protection'].filter((n) => n === k))))) return false;
+  return look.fileFill === undefined || (plainObject(look.fileFill) && look.fileFill.xml !== undefined && soundXml(look.fileFill.xml, ['fill']) && noneOrText(look.fileFill.fill));
 }
 
 /**

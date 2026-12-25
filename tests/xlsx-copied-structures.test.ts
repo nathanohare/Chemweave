@@ -417,6 +417,19 @@ describe('a copy whose picture Excel gave a name of its own', () => {
     copy(big, [1, 'A2'], [1, 'A5']);
     edit(big, drawingFile(1), (t) => { const x = rename(t, 'Scheme'), at = x.lastIndexOf('<xdr:to>'); return x.slice(0, at) + x.slice(at).replace('<xdr:row>4<', '<xdr:row>16<'); });
     expect((await open(big)).objects).toEqual([1]);
+    // (one that ends right on the cell's edges is in it; one with its size said instead of its end is measured)
+    const placed = async (change: (anchor: string) => string) => {
+      const h = await book([[ether(R1, R2)]]);
+      copy(h, [1, 'A2'], [1, 'A5']);
+      edit(h, drawingFile(1), (t) => { const x = rename(t, 'Picture 17'), last = anchors(x).at(-1)!; return x.replace(last, change(last)); });
+      return (await open(h)).objects;
+    };
+    expect(await placed((x) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, '<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'))).toEqual([0]);
+    const sized = (cx: number, cy: number) => (x: string) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, `<xdr:ext cx="${cx}" cy="${cy}"/>`).replace(/<xdr:twoCellAnchor[^>]*>/, '<xdr:oneCellAnchor>').replace('</xdr:twoCellAnchor>', '</xdr:oneCellAnchor>');
+    expect(await placed(sized(95250, 47625))).toEqual([0]);
+    expect(await placed(sized(9525000, 47625))).toEqual([1]);
+    expect(await placed(sized(95250, 9525000))).toEqual([1]);
+    expect(await placed((x) => sized(9525000, 9525000)(x).replaceAll('xdr:oneCellAnchor', 'xdr:absoluteAnchor').replace(/<xdr:from>.*?<\/xdr:from>/s, '<xdr:pos x="9525" y="1000000"/>'))).toEqual([1]);
     const twice = await book([[ether(R1, R2)]]);
     edit(twice, drawingFile(1), (t) => { const own = anchors(t)[0]; return t.replace(own, own + own.replace('name="Structure A2"', 'name="Picture 17"')); });
     expect((await open(twice)).objects).toEqual([1]);
