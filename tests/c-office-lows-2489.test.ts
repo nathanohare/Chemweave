@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+//
+// Small faults in Word, Excel and pasted files that the reviews of merged groups found (coordinators #2489): records of a citation
+// manager, equation fields of old .doc files, titles with link tags, powers of ten in a filter, e-mails sent on from Outlook,
+// PivotTable sources and formats, and text effects that are no sound XML. Every file is built here.
+
+import { describe, expect, it, vi } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { newDocument } from '../src/document/document';
+import { cslFromRef, refFromCsl } from '../src/document/live-cites';
+import { untagged } from '../src/document/references';
+import { readDoc } from '../src/io/doc-binary';
+import { writeDocx } from '../src/io/docx-write';
+import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { samePivot } from '../src/io/xlsx-pivot';
+import * as rt from '../src/richtext';
+import { filterValue } from '../src/sheet/filter-value';
+import { mapNameSheets } from '../src/sheet/formula';
+import { newPivotId, type PivotTable } from '../src/sheet/pivot';
+import { writePivot } from '../src/sheet/pivot-sheet';
+import { parseRange } from '../src/sheet/refs';
+import { newTable } from '../src/sheet/table-styles';
+import { Workbook } from '../src/sheet/workbook';
+import { htmlToRich } from '../src/text/html';
+import { makeDoc } from './doc-binary-maker';
+
+vi.setConfig({ testTimeout: 60000 });
+
+const R = (t: string) => parseRange(t)!;
+const xml = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
+const zotero = (item: object) => ({ live: { app: 'zotero', id: 1, item } });
+
+describe('a citation manager\'s record with spaces at its ends or two together', () => {
+  it('takes tags and codes typed in the title and the publisher', () => {
+    const item = { id: 1, type: 'book', title: ' A  B', publisher: 'Example  Press ' };
+    const made = (change: object) => cslFromRef({ ...refFromCsl(item), ...change, ...zotero(item) } as never);
+    expect(made({ title: 'A <i>B</i>' })).toMatchObject({ title: 'A <i>B</i>' });
+    expect(made({ publisher: 'Example &amp; Press' })).toMatchObject({ publisher: 'Example &amp; Press' });
+    // (and one not changed stays as the manager wrote it)
+    expect(made({})).toEqual(item);
+  });
+});
+
+describe('a thesis saved with the tags of its university', () => {
+  it('is not taken for changed', () => {
+    const item = { id: 1, type: 'thesis', title: 'A', authority: '<b>Example</b> University' };
+    expect(cslFromRef({ ...refFromCsl(item), publisher: '<b>Example</b> University', ...zotero(item) } as never)).toEqual(item);
+    expect(cslFromRef({ ...refFromCsl(item), publisher: 'Another University', ...zotero(item) } as never)).toEqual({ id: 1, type: 'thesis', title: 'A', publisher: 'Another University' });
+  });
+});
+
+/** An equation field with one of its characters put in with Insert ▸ Symbol ([MS-DOC] 2.6.1: sprmCFSpec 0x0855, sprmCSymbol 0x6A09 with the font and the character). */
+const field = (inst: string, mark: string, lo: number, hi = 0) => {
+  const at = 2 + inst.indexOf(mark), look = [0x55, 0x08, 1, 0x09, 0x6a, 1, 0, lo, hi];
+  // (sprmCRgFtc0, 0x4A4F: the rest is in the font table's third font, Symbol)
+  return rt.plainText(readDoc(makeDoc([{ text: `x\x13${inst.replace(mark, '(')}\x15y\r`, runs: [[at, at + 1, look], [at + 1, 2 + inst.length, [0x4f, 0x4a, 2, 0]]] }], [], undefined, {}, [], [], [], ['Times New Roman', 'Arial', 'Symbol'])).doc.runs);
+};
+
+describe('a character of Insert ▸ Symbol after a backslash in the quotes of an equation field', () => {
+  it('that shows nothing here does not keep the quotes open', () => {
+    // (a sign of a font of signs, and a control character)
+    expect(field(' EQ \\* "a\\#" \\o(b,c)', '#', 0x4a, 0xf0)).toBe('xβχy');
+    expect(field(' EQ \\* "a\\#" \\o(b,c)', '#', 0x03)).toBe('xβχy');
+  });
+});
+
+describe('a comma or bracket of Insert ▸ Symbol in an equation field', () => {
+  it('is shown, and parts or ends nothing', () => {
+    for (const c of [',', ';', '(', ')']) expect(field(' EQ \\o(a#,\\,)', '#', c.charCodeAt(0)), c).toBe(`xa${c},y`);
+  });
+});
+
+describe('a title with an unclosed <a> and </a + b> in its text', () => {
+  it('keeps both', () => {
+    expect(untagged('radius <a> and </a + b> in water')).toBe('radius <a> and </a + b> in water');
+    expect(untagged('<a>radius</a >')).toBe('radius');
+  });
+});
+
+describe('a power of ten with four digits in its exponent, in a filter', () => {
+  it('is text, as in a cell', () => {
+    const wb = new Workbook(['S']), s = wb.sheet;
+    wb.edit('Fill', () => { ['1', '2'].forEach((t, r) => s.setInput(r, 0, t)); s.patchStyle(R('A1:A2'), { numFmt: '0" widgets"' }); });
+    const rows = { r1: 0, r2: 1 };
+    expect(filterValue(s, rows, 0, '1e0001 widgets')).toBe('1e0001 widgets');
+    expect(filterValue(s, rows, 0, '1e001 widgets')).toBe(10);
+  });
+});
+
+describe('an e-mail sent on from Outlook whose generator is on two lines', () => {
+  it('is pasted with its buttons', () => {
+    const mail = (by: string) => rt.plainText(htmlToRich(`<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta name=Generator content="${by}"></head><body><p>a<a href="https://example.com" style="display:inline-block;mso-hide:all">b</a>c</p></body></html>`).runs).trim();
+    expect(mail('Microsoft Word 15\n(filtered medium)')).toBe('abc');
+    expect(mail('Microsoft Word 15 (filtered\n medium)')).toBe('abc');
+    expect(mail('Microsoft Word 15\n(filtered)')).toBe('ac');
+  });
+});
+
+describe('a PivotTable source that is one sheet\'s name with ? or \\ in it', () => {
+  const to = (new_: string | null) => (s: string) => (s.toLowerCase() === 'old data' || s === 'Old' ? new_ : undefined);
+  it('follows its sheet', () => {
+    expect(mapNameSheets("='Old data'!runs?", to('New'))).toBe('=New!runs?');
+    expect(mapNameSheets('=Old!\\runs', to("It's new"))).toBe("='It''s new'!\\runs");
+    expect(mapNameSheets('=Old!runs?', to(null))).toBe('=#REF!');
+    for (const other of ['=Another!runs?', "='[Book.xlsx]Old'!runs?", '=runs?']) expect(mapNameSheets(other, to('New')), other).toBe(other);
+  });
+  it('when the sheet is renamed or deleted', () => {
+    const wb = new Workbook(['Report', 'Old']), pt = { id: newPivotId(), name: 'P', source: '=Old!runs?', at: { row: 0, col: 0 }, rows: ['Run'], cols: [], values: [], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true } as unknown as PivotTable;
+    wb.edit('Report', () => wb.sheets[0].setPivots([pt]));
+    wb.edit('Rename', () => wb.sheets[1].rename('New'));
+    expect(wb.sheets[0].pivots![0].source).toBe('=New!runs?');
+    wb.edit('Delete', () => wb.removeSheet(wb.sheets[1]));
+    expect(wb.sheets[0].pivots![0].source).toBe('=#REF!');
+  });
+});
+
+const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
+/** Runs and yields in a table named Runs, with a PivotTable of it on the same sheet. */
+function book(source: string): Workbook {
+  const wb = new Workbook(['Sheet1']), s = wb.sheet;
+  wb.edit('Data', () => {
+    [['Run', 'Yield'], ['a', '5'], ['b', '7']].forEach((r, i) => r.forEach((v, c) => s.setInput(i, c, v)));
+    s.setTables([{ ...newTable(R('A1:B3'), []), name: 'Runs', columns: [{ name: 'Run' }, { name: 'Yield' }] } as never]);
+    s.setPivots([{ id: newPivotId(), name: 'P', source, at: { row: 6, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true }]);
+    writePivot(s, s.pivots[0]);
+  });
+  return wb;
+}
+
+describe('a PivotTable of a table, whose source another program gave a sheet', () => {
+  it('is still the one saved here', async () => {
+    const pt = (source: string) => book(source).sheet.pivots![0];
+    const table = (n: string) => n.toLowerCase() === 'runs';
+    expect(samePivot(pt('=Runs'), pt('=Sheet1!Runs'), '', undefined, undefined, table)).toBe(true);
+    expect(samePivot(pt('=Runs'), pt('=Sheet1!Runs'), '', undefined, undefined, () => false)).toBe(false);
+    // through a file: what only Chemweave's own copy says (its id) is still there
+    const wb = book('=Runs'), files = unzipSync(await writeXlsx(wb, pictures));
+    const part = Object.keys(files).find((n) => /pivotCacheDefinition\d+\.xml$/.test(n))!;
+    const was = strFromU8(files[part]), now = was.replace('<worksheetSource name="Runs"/>', '<worksheetSource name="Runs" sheet="Sheet1"/>');
+    expect(now).not.toBe(was);
+    files[part] = strToU8(now);
+    const back = (await readXlsx(zipSync(files))).book.sheets[0].pivots!;
+    expect(back.map((p) => [p.id, p.source])).toEqual([[wb.sheet.pivots![0].id, '=Runs']]);
+  });
+});
+
+describe('a PivotTable source written with a sheet before a table\'s name', () => {
+  it('is saved for Excel without the sheet, and one sheet\'s own name with it', async () => {
+    const wrote = async (wb: Workbook) => { const f = unzipSync(await writeXlsx(wb, pictures)); return /<worksheetSource[^>]*>/.exec(strFromU8(f[Object.keys(f).find((n) => /pivotCacheDefinition\d+\.xml$/.test(n))!]))![0]; };
+    expect(await wrote(book('=Sheet1!Runs'))).toBe('<worksheetSource name="Runs"/>');
+    const own = book('=Sheet1!Block');
+    own.edit('Name', () => { own.setNames([{ name: 'Block', formula: '=Sheet1!$A$1:$B$3', sheet: own.sheet }]); });
+    expect(await wrote(own)).toBe('<worksheetSource name="Block" sheet="Sheet1"/>');
+  });
+});
+
+describe('a PivotTable value in one of Excel\'s built-in currency formats', () => {
+  it('keeps it', async () => {
+    // (ECMA-376 part 1, 18.8.30 leaves 5 to 8 and 41 to 44 to the language of the program; these are U.S. English Excel's)
+    const wb = book('=Runs');
+    wb.edit('Format', () => { wb.sheet.pivots![0].values[0].numFmt = '0.00'; });
+    const files = unzipSync(await writeXlsx(wb, pictures)), part = Object.keys(files).find((n) => /pivotTable\d+\.xml$/.test(n))!, table = strFromU8(files[part]);
+    // as Excel's own file, with nothing of Chemweave's in it
+    for (const n of Object.keys(files)) if (/chemweave/i.test(n)) delete files[n];
+    const read = async (id: number) => (await readXlsx(zipSync({ ...files, [part]: strToU8(table.replace(/(<dataField [^>]*numFmtId=")\d+/, `$1${id}`)) }))).book.sheets[0].pivots![0].values[0].numFmt;
+    expect(await read(2)).toBe('0.00');
+    expect(await read(5)).toBe('"$"#,##0_);("$"#,##0)');
+    expect(await read(8)).toBe('"$"#,##0.00_);[Red]("$"#,##0.00)');
+    expect(await read(43)).toBe('_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)');
+    expect(await read(44)).toBe('_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)');
+  });
+});
+
+describe('a text effect kept in a document that is no sound XML', () => {
+  it('is not written to a Word file', async () => {
+    const file = async (wfx: string) => { const d = newDocument(); d.runs = [{ text: 'x', wfx }]; d.paras = [{}]; return strFromU8(unzipSync(await writeDocx(d, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } } as unknown as Parameters<typeof writeDocx>[1]))['word/document.xml']); };
+    const good = '<w14:ligatures w14:val="standard"/>';
+    expect(await file(good)).toContain(good);
+    // another namespace, a DOCTYPE inside, and what Chromium puts in XML it could not read to its end
+    for (const bad of ['<w14:ligatures xmlns:w14="urn:example" w14:val="standard"/>', '<w14:ligatures w14:val="standard"><!DOCTYPE x></w14:ligatures>', '<w14:ligatures w14:val="standard"><parsererror/></w14:ligatures>']) {
+      const got = await file(bad);
+      expect(got, bad).not.toMatch(/ligatures|DOCTYPE/);
+      expect(xml(got).getElementsByTagName('parsererror')).toHaveLength(0);
+    }
+  });
+});

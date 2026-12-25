@@ -574,7 +574,8 @@ function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>
   for (let was = '', n = 0; was !== bare && n < 20; n++) {
     was = bare;
     const starts = new Set<string>(), ends = new Set<string>();
-    for (const [t] of bare.matchAll(ANY_TAG)) (t.startsWith('</') ? ends : starts).add(tagName(t));
+    // (</a + b> ends nothing)
+    for (const [t] of bare.matchAll(ANY_TAG)) if (!t.startsWith('</')) starts.add(tagName(t)); else if (isTag(t)) ends.add(tagName(t));
     for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
     bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
   }

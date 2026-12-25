@@ -251,9 +251,7 @@ function soundEffects(xml: unknown): string | undefined {
   }
   const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name') ?? '')]);
   if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => { const ref = e.getAttribute('ref'); return !ref || !names.has(ref); })) return undefined;
-  // (containers in containers past what the writer of XML can go through, thousands deep, are no effect PowerPoint made)
-  let got = '';
-  try { got = list.childElementCount ? xmlOf(list) : ''; } catch (e) { if (!(e instanceof RangeError)) throw e; }
+  const got = list.childElementCount ? xmlOf(list) : '';
   return got && fits(got, RUN_XML.fx!) ? got : undefined;
 }
 
