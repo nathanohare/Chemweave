@@ -63,6 +63,25 @@ describe('Formula Style in an .xlsx file', () => {
   });
 });
 
+describe('Formula Style over text with colors of the theme', () => {
+  // (a run's theme color and tint: ECMA-376 Part 1, 18.3.1.15 color; lowered: 18.4.14 vertAlign)
+  const run = (t: string, more = '') => `<r><rPr>${more}<sz val="11"/><color theme="4" tint="-0.25"/><rFont val="Calibri"/><family val="2"/><scheme val="minor"/></rPr><t>${t}</t></r>`;
+  const LOW = '<vertAlign val="subscript"/>';
+  const opened = async (runs: string) => (await readXlsx(changed(excelFile('<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>', ['x']), (xml, name) => (name === 'xl/sharedStrings.xml' ? xml.replace('<t>x</t>', runs) : xml)))).book;
+  it('keeps them on every part when saved, and nothing lowered or slanted once it is off', async () => {
+    const book = await opened(run('σ') + run('m', '<i/>' + LOW) + run(' of H') + run('2', LOW) + run('O'));
+    expect(book.sheet.cell(0, 0)?.style?.chem).toBe(true);
+    const on = part(await writeXlsx(book, pictures), 'xl/sharedStrings.xml');
+    expect(on.match(/<color theme="4" tint="-0.25"\/>/g)?.length).toBe(on.match(/<r>/g)?.length);
+    expect(on.match(/<vertAlign val="subscript"\/>/g)).toHaveLength(2);
+    expect(on).toContain('<i/>');
+    book.edit('off', () => book.sheet.setCell(0, 0, { ...book.sheet.cell(0, 0)!, style: { chem: false } }));
+    const off = part(await writeXlsx(book, pictures), 'xl/sharedStrings.xml');
+    expect(off).toContain('theme="4"');
+    expect(off).not.toMatch(/vertAlign|<i\/>/);
+  });
+});
+
 describe('a filter whose rows changed in Excel', () => {
   const LIST = { A1: 'Ligand', A2: 'PPh3', A3: 'dppf', A4: 'XPhos' };
   const allowed = { kind: 'values' as const, allowed: ['PPh3'] };
@@ -80,6 +99,11 @@ describe('a filter whose rows changed in Excel', () => {
     const { book } = await readXlsx(longer(await writeXlsx(wb, pictures)));
     expect(book.sheet.tables[0].range.r2).toBe(5);
     expect(book.sheet.filter?.range.r2).toBe(5);
+  });
+  it('but not data below it that Excel was given with it', async () => {
+    const wb = filled({ ...LIST, C9: 'a note' });
+    wb.build(() => { wb.sheet.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 0 }, conditions: { 0: allowed } }); });
+    expect((await readXlsx(await writeXlsx(wb, pictures))).book.sheet.filter?.range.r2).toBe(3);
   });
   it.each([
     // (~* is a * itself, and a * alone any text: Excel's wildcards, ECMA-376 Part 1, 18.3.2.6 customFilter)
@@ -109,16 +133,27 @@ describe('cells of an .xlsx file', () => {
 describe('a dynamic array formula Chemweave can\'t read', () => {
   const FILE = excelFile('<sheetData><row r="1"><c r="A1" cm="1"><f t="array" ref="A1">SUM(Runs[a]*Runs[b])</f><v>4</v></c><c r="B1" cm="1"><f t="array" ref="B1">_xlfn.GROUPBY(C2:C3,D2:D3,SUM)</f><v>4</v></c><c r="C1"><f>SUM(Runs[a]*Runs[c])</f><v>4</v></c>' +
     '<c r="D1" cm="1"><f t="array" ref="D1">SUM(Runs[d]*2)</f><v>4</v></c><c r="E1"><f>SUM(Runs[d]*2)</f><v>4</v></c></row></sheetData>');
-  const cell = (xml: string, at: string) => new RegExp(`<c r="${at}"[^>]*>(?:<f[^>]*>)?`).exec(xml)![0]; // a cell's name, from this test
+  const cell = (xml: string, at: string) => xml.slice(xml.indexOf(`<c r="${at}"`)).split('</f>')[0];
   it('is saved as one, so Excel puts no @ in it', async () => {
     const { book } = await readXlsx(FILE);
     book.edit('bold', () => book.sheet.setCell(0, 0, { ...book.sheet.cell(0, 0)!, style: { bold: true } }));
     const xml = part(await writeXlsx(book, pictures), SHEET);
     for (const at of ['A1', 'B1']) { expect(cell(xml, at)).toContain('cm="1"'); expect(cell(xml, at)).toContain(`<f t="array" ref="${at}">`); }
   });
-  it('but not one that is an ordinary formula in the file, or in some of its cells', async () => {
+  it('but not an ordinary formula of the file, with the same text or another', async () => {
     const xml = part(await writeXlsx((await readXlsx(FILE)).book, pictures), SHEET);
-    for (const at of ['C1', 'D1', 'E1']) expect(cell(xml, at)).not.toContain('cm=');
+    expect(cell(xml, 'D1')).toContain('cm="1"');
+    for (const at of ['C1', 'E1']) expect(cell(xml, at)).not.toContain('cm=');
+  });
+  it('is one still after rows go in above it and where it is copied, but not where the same is typed', async () => {
+    const { book } = await readXlsx(FILE);
+    book.edit('rows', () => book.sheet.insertRows(0, 1));
+    book.edit('copy', () => book.sheet.paste({ row: 5, col: 1 }, book.sheet.copy({ r1: 1, c1: 1, r2: 1, c2: 1 })));
+    book.edit('type', () => book.sheet.setInput(5, 0, '=SUM(Runs[a]*Runs[b])'));
+    const xml = part(await writeXlsx(book, pictures), SHEET);
+    for (const at of ['A2', 'B2', 'B6']) expect(cell(xml, at)).toContain(`cm="1"`);
+    expect(cell(xml, 'B2')).toContain('GROUPBY(C3:C4,D3:D4,SUM)');
+    expect(cell(xml, 'A6')).not.toContain('cm=');
   });
 });
 
@@ -149,6 +184,11 @@ describe('chemistry formulas changed in Excel', () => {
     const got = await opened(f, 6, 1);
     expect(got.input).toBe('5');
     expect(got.said).toBe(true);
+    // (a block it reads is where the grid lists it, as before)
+    const block = filled({ A1: '3', A2: '4', B5: '=SUM(A1:A2)+SIGMA("Cl","meta")*0' });
+    const g = changed(await writeXlsx(block, pictures), (xml, name) => (name === 'xl/workbook.xml' ? xml.replace('Data!$5:$5', 'Data!#REF!') : name === SHEET
+      ? xml.replace(/<row r="5"[^>]*>(<c r="B5".*?<\/c>)<\/row>/, (_, c: string) => `<row r="7">${c.replace('B5', 'B7')}</row>`) : xml));
+    expect((await opened(g, 6, 1)).input).toBe('=SUM(A1:A2)+SIGMA("Cl","meta")*0');
   });
 });
 
@@ -174,6 +214,17 @@ describe('charts of an .xlsx file', () => {
     expect(axes(chart([false, true]))).toEqual([['101', '0'], ['102', '0'], ['103', '1'], ['104', '0']]);
     // (opened again, both are on the second axis still)
     expect(readChartXml(xmlOf(chartXml(chart([true, true]), data)), at, 400, 300, 1)!.chart.series.map((s, i) => s.secondary ?? i > 0)).toEqual([true, true]);
+  });
+});
+
+describe('a combo chart all on its second axis', () => {
+  it('keeps the first axis it was given for when it is opened again', async () => {
+    const wb = filled({ A1: '1', A2: '2', B1: '3', B2: '4' });
+    const series = [0, 1].map((i) => ({ name: `s${i}`, x: '=Data!$A$1:$A$2', y: '=Data!$B$1:$B$2', as: i ? 'line' : 'column', secondary: true }));
+    wb.build(() => wb.sheet.setCharts([{ id: 1, kind: 'combo', at: { row: 3, col: 3, dx: 0, dy: 0 }, w: 400, h: 300, legend: 'none', x: {}, y: { title: 'First', max: 50 }, y2: { title: 'Yield' }, series } as unknown as Chart]));
+    const [c] = (await readXlsx(await writeXlsx(wb, pictures))).book.sheet.charts;
+    expect(c.y).toMatchObject({ title: 'First', max: 50 });
+    expect(c.y2?.title).toBe('Yield');
   });
 });
 

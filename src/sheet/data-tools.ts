@@ -840,6 +840,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         ...(raised ? { runs: raised } : {}),
         ...(same && from?.compound ? { compound: from.compound } : {}),
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
+        ...(everything && !o.transpose && from?.dynamic && input?.startsWith('=') ? { dynamic: from.dynamic } : {}),
       };
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
       if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));

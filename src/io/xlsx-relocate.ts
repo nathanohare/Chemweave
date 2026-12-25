@@ -442,7 +442,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
     const relBlock = cells !== 'own' && here && !whole && !!r.b && (!r.a.absRow || !r.b.absRow);
     const relative = relBlock || (cells !== 'own' && here && !whole && !r.b && !r.a.absRow);
-    if (relative && went === 'unknown') { lost = true; return r; }
+    // ('gone': the formula's own row was taken out, so its single cells are not known, while a block's ends are as the grid lists them)
+    if (relative && (went === 'unknown' || (went === 'gone' && !r.b))) { lost = true; return r; }
     const stays = relative && went === 'stay';
     const listedEnds = (stays || (relBlock && went !== 'with')) && !!o.rowListed;
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
@@ -482,7 +483,7 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
 }
 
 /** How a formula's cell came to be elsewhere than the grid says, for its references with a relative row (moveFormula's `went`). */
-export type Went = 'with' | 'stay' | 'unknown';
+export type Went = 'with' | 'stay' | 'unknown' | 'gone';
 
 /** A row or column Excel took out (its place in a reference is #REF!, or shrinks a block). */
 const GONE = -1;
@@ -1367,7 +1368,7 @@ export function restoreSheet(
       const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
       // (its blocks' relative ends as the cells around it say how it got there, once its own row is known and it isn't there)
       // (its own row taken out, while its value is in another: cut and pasted there or sorted there first, which can't be told)
-      const went = own === null ? 'unknown' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
+      const went = own === null ? 'gone' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
