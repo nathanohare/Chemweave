@@ -38,6 +38,9 @@ describe('labels saved as another structure', () => {
     for (const [label, smiles] of [['KPtCl3(C2H4)', '[K+].Cl[Pt-](Cl)Cl.C=C'], ['Pt(C2H4)Cl2', 'Cl[Pt]Cl.C=C'], ['Pt(CH2=CH2)Cl2', 'Cl[Pt]Cl.C=C'], ['RhCl(C2H4)2', 'Cl[Rh].C=C.C=C'], ['Ni(C2H4)3', '[Ni].C=C.C=C.C=C'],
       ['(PPh3)2Pt(C2H4)', '[Pt].C=C.c1ccccc1P(c1ccccc1)c1ccccc1.c1ccccc1P(c1ccccc1)c1ccccc1'],
       ['(C2H4)PtCl2', 'Cl[Pt]Cl.C=C'], ['(C2H4)2RhCl', 'Cl[Rh].C=C.C=C'], ['Pt(H2C=CH2)Cl2', 'Cl[Pt]Cl.C=C']]) expectRead(label, smiles);
+    // (inside a dimer's brackets and on a lanthanide too, never as a chain; on a main-group metal it is not read)
+    for (const label of ['(PtCl2(C2H4))2', '(RhCl(C2H4)2)2', '(Ni(C2H4))', 'Cp*2Yb(C2H4)', 'K(PtCl3(C2H4))']) expect([label, read(label, 0).smiles.split('.').includes('C=C')]).toEqual([label, true]);
+    expect(read('Al(C2H4)', 0).flags).not.toBe('');
   });
   it('C2H4 in brackets between two atoms is a link of two CH2', () => {
     // no source needed: ethylenediamine, dppe and glycol ethers written out
@@ -60,6 +63,7 @@ describe('labels saved as another structure', () => {
     expect(read('MeP(O)(OH)2-', 0).flags).toBe('');
   });
   it('a cyanide or sulfinate with its alkali metal written last', () => {
+    expectRead('CNCu', '[Cu]C#N');
     // no source needed: lithium cyanide and sodium hydrogensulfinate, their ions written out
     for (const [label, smiles] of [['CNLi', '[Li+].[C-]#N'], ['CNNa', '[Na+].[C-]#N'], ['HSO2Na', '[Na+].O=[SH][O-]'], ['SO2HNa', '[Na+].O=[SH][O-]']]) expectRead(label, smiles);
     for (const label of ['CNLi', 'HSO2Na', 'SO2HNa', 'NaHSO2']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);

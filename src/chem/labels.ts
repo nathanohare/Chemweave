@@ -4994,17 +4994,20 @@ const ETHYLENE = 'C2H4';
 /** Whether two tokens are the C2 and H4 of C2H4, with no charge. */
 const plainC2H4 = (c: Token | undefined, h: Token | undefined): boolean => c?.kind === 'el' && c.text === 'C' && c.count === 2 && !c.charge && h?.kind === 'el' && h.text === 'H' && h.count === 4 && !h.charge;
 
-/** Whether these tokens have a transition metal outside brackets, for a ligand in brackets after it. */
-const plainMetal = (before: Token[]): boolean => {
-  let depth = 0, metal = false;
-  for (const t of before) {
-    if (t.kind === 'other') depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0;
+/** The metal a ligand in brackets after these tokens is on, in the brackets the ligand itself is in: 'd' for a transition metal, lanthanide or actinide, 'main' for any other, null for none. */
+const metalBeside = (before: Token[]): 'd' | 'main' | null => {
+  let depth = 0, found: 'd' | 'main' | null = null;
+  for (let k = before.length - 1; k >= 0; k--) {
+    const t = before[k];
+    // (not in the brackets around those, the (C2H4) of PtCl2(NH2(C2H4)NH2))
+    if (t.kind === 'other') { depth += t.text === ')' ? 1 : t.text === '(' ? -1 : 0; if (depth < 0) break; }
     const z = t.kind === 'el' && !depth ? elementNumber(t.text) ?? 0 : 0;
-    metal ||= (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 72 && z <= 80);
+    if ((z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 103)) return 'd';
+    if (isMetal(z)) found = 'main';
   }
-  // (not inside another ligand, the (C2H4) of PtCl2(NH2(C2H4)NH2))
-  return metal && !depth;
+  return found;
 };
+
 /** An abbreviation that joins by a carbon or silicon with single bonds only, Me, Ph or TMS, or an R or Ar; not Ac, Ts or Bpin. */
 function alkylOrAryl(t: Token): boolean {
   if (t.kind === 'generic' || t.text === 'Ar') return /^(?:R|Ar)/.test(t.text);
@@ -5131,8 +5134,14 @@ export function formulaGroups(written: Token[]): Token[] {
       const long = plainC2H4(n1, c1) && end(o2) ? 2
         : plainEl(n1, 'C') && h(c1, 2) && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5
           : h(n1, 2) && plainEl(c1, 'C') && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5 : 0;
-      if (long && plainMetal(out)) {
+      const on = long ? metalBeside(out) : null;
+      if (on === 'd') {
         out.push(o1, { kind: 'nick', text: ETHYLENE, count: 1, charge: '' });
+        i += long;
+        done = true;
+      } else if (on) {
+        // (on a main-group metal, Al(C2H4), it is neither: not read)
+        out.push(o1, { kind: 'other', text: '?', count: 1, charge: '' });
         i += long;
         done = true;
       }
@@ -5548,7 +5557,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
   if (!NICKNAMES[label]) {
     // (CNLi and SO2HNa, the cation written last: LiCN and NaHSO2)
-    const last = charge ? null : /^(CN|NC|HSO2|SO2H)(Li|Na|K|Rb|Cs)$/.exec(label);
+    const last = charge ? null : /^(?:(CN|NC|HSO2|SO2H)(Li|Na|K|Rb|Cs)|(CN)(Cu|Ag|Au|Tl))$/.exec(label)?.filter((x) => x !== undefined);
     // (whole salts, with no atom for a bond)
     if (ext && (last || /^(?:Li|Na|K|Rb|Cs)HSO2$/.test(label))) return r;
     if (last) return { ...readLabel(last[2] + (last[1].length === 2 ? 'CN' : 'HSO2'), ext, charge, mass, link), pos: undefined };
