@@ -208,9 +208,9 @@ export class SheetFormatting {
     return true;
   }
 
-  private async pickLook(values: Record<string, string>, s: Sheet): Promise<CfLook | null> {
+  private async pickLook(values: Record<string, string>, s?: Sheet): Promise<CfLook | null> {
     if (values.look !== 'custom') return { ...PRESET_LOOKS[Number(values.look)].look };
-    if (this.gone(s)) return null;
+    if (s && this.gone(s)) return null;
     const got = await ask('Custom Format', [
       { name: 'fill', label: 'Fill', type: 'color', value: '#ffeb9c' },
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
