@@ -62,6 +62,8 @@ export const COMPOUNDS_DIR = 'compounds';
 export const COMPOUND_FILE = 'compound.json';
 export const SCHEME_FILE = 'scheme.json';
 export const STRUCTURE_FILE = 'structure.mol';
+/** Whether a path is a compound's structure. */
+export const isStructureFile = (path: string): boolean => path.endsWith(`/${STRUCTURE_FILE}`);
 /** A compound's stored files and folders (Store additional files and folders: never printed). */
 export const PRIVATE_DIR = 'private';
 export const NOTES_FILE = 'notes.txt';
@@ -871,8 +873,8 @@ export class SiProject {
     const known = this.known.get(rel);
     if (known === undefined) return;
     const text = await this.folder.readText(rel);
-    // (gone: saved whole, as it is here)
-    if (text === null) return;
+    // (gone: saved whole, as it is here, and said)
+    if (text === null) { this.writtenAgain(rel); return; }
     const told = this.told.get(rel) ?? new Map<string, string>();
     let now: unknown;
     try { now = parsePyJson(text); } catch { /* (undefined) */ }
@@ -896,6 +898,11 @@ export class SiProject {
     for (const c of got.clashes) told.set(c.name, JSON.stringify(c.theirs) ?? '');
     this.told.set(rel, told);
     throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told));
+  }
+
+  /** A file of the project that another program deleted or moved is written again by a save: the person is told, as that program's change is undone by it. */
+  private writtenAgain(path: string): void {
+    this.leftUndone.push(`${path} was no longer in the project’s folder (another program deleted or moved it), so it was written again as it is here.`);
   }
 
   /** What a watched file holds made usable, as when the project is read. */
@@ -924,7 +931,8 @@ export class SiProject {
   /** Refuse to save over a text file that holds none of `was` (the texts its page knows it by: as read, and as saved from there since), unless that was agreed to. */
   private async checkText(path: string, text: string, was: readonly string[]): Promise<void> {
     const now = await this.folder.readText(path);
-    if (now === null || sameText(now, text) || was.some((x) => sameText(now, x)) || this.agreed.get(path) === now) return;
+    if (now === null) { if (was.some((x) => x)) this.writtenAgain(path); return; }
+    if (sameText(now, text) || was.some((x) => sameText(now, x)) || this.agreed.get(path) === now) return;
     // (a compound's texts are kept in memory)
     if (path.startsWith(`${SECTIONS_DIR}/`) && path.includes(`/${COMPOUNDS_DIR}/`)) { this.texts.set(path, now); this.present.add(path); }
     throw new ChangedOutsideError(path, `Another program changed this text in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
@@ -2814,12 +2822,20 @@ export class SiProject {
   }
   hasStructure(c: SiCompound): boolean { return this.present.has(join(c.folder, STRUCTURE_FILE)); }
 
-  /** Store a structure drawn here (a molfile, V2000 or, for what V2000 can't hold, V3000: the one written for files, molfileToKeep). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. */
-  async setStructure(c: SiCompound, molblock: string): Promise<void> {
+  /** Refuse to save over a structure file that isn't `was`, the structure the person had before them (another program changed it since), unless that was agreed to (keepMine). */
+  checkStructure(path: string, now: string | null, molblock: string, was: string): void {
+    if (now === null || sameText(now.trimEnd(), molblock.trimEnd()) || sameText(now, was) || this.agreed.get(path) === now) return;
+    throw new ChangedOutsideError(path, `Another program changed this structure in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
+  }
+
+  /** Store a structure drawn here (a molfile, V2000 or, for what V2000 can't hold, V3000: the one written for files, molfileToKeep). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. With `was`, only over that structure (checkStructure). */
+  async setStructure(c: SiCompound, molblock: string, was?: string): Promise<void> {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const values = valuesOf(c);
     const path = join(c.folder, STRUCTURE_FILE), drawn = await this.folder.readText(path);
+    if (was !== undefined) this.checkStructure(path, drawn, molblock, was);
+    if (was && drawn === null) this.writtenAgain(path);
     await this.folder.writeText(path, molblock.endsWith('\n') ? molblock : molblock + '\n');
     this.present.add(path);
     try {
@@ -2836,6 +2852,7 @@ export class SiProject {
       else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       throw e;
     }
+    this.agreed.delete(path);
   }
 
   /** Copy a file into the compound's folder (spectra/ or files/), under a name no file there has; gives the name used. */

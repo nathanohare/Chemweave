@@ -17,7 +17,7 @@ import { readSchemeLayout, schemeLayoutFields } from './si-scheme';
 import { askChoice } from './ask';
 import { addInfo } from './info-tip';
 import { DEFAULT_TOLERANCES, SOLVENT_NAMES, defaultImpurityTable, impurityRowFrom, impurityTolerances, projectImpurityTable, storeImpurityTable, storeImpurityTolerances, type ImpurityRow } from '../si/nmr';
-import { DICTIONARY_FILE } from '../si/dictionary';
+import { DICTIONARY_FILE, mergedDictionary } from '../si/dictionary';
 import { cleanLook, newProjectStyleLooks, readStyleLooks, readStyleLooksToChange, setNewProjectStyleLooks, SI_STYLE_LIST, SI_STYLES_FILE, styleDefault, styleLooksJson, type StyleLook, type StyleLooks } from '../si/si-styles';
 import { SALT_LABEL_KEY, saltLabelStyle } from '../si/checks';
 import { HRMS_FORMULA_KEY, HRMS_FORMULA_STYLES, HRMS_LINE_FORMATS, HRMS_LINE_KEY, hrmsFormulaStyle, hrmsLineFormat } from '../si/fields';
@@ -414,8 +414,23 @@ async function dictionary(p: SiProject, host: SiSettingsHost): Promise<void> {
   if (!got || p.readOnly) return;
   const next = trimEndNewlines(got.words.replace(/\r\n?/g, '\n'));
   if (next === trimEndNewlines(text.replace(/\r\n?/g, '\n'))) return;
-  await host.save(async () => { await p.folder.writeText(DICTIONARY_FILE, next ? next + '\n' : ''); });
+  await host.save(async () => {
+    // (words added or taken out by another program, or a co-author, while the window was open stay so)
+    const now = await p.folder.readText(DICTIONARY_FILE);
+    const all = now === null || now === text ? next : trimEndNewlines(mergedDictionary(text, next, now));
+    await p.folder.writeText(DICTIONARY_FILE, all ? all + '\n' : '');
+  });
   host.dictionaryChanged();
+}
+
+/** A style as the file has it now, with each property the window changed from `opened` to `look`. */
+function changedLook(now: StyleLook | undefined, opened: StyleLook = {}, look: StyleLook = {}): StyleLook {
+  const out = { ...now } as Record<string, unknown>, a = opened as Record<string, unknown>, b = look as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (a[k] === b[k]) continue;
+    if (b[k] === undefined) delete out[k]; else out[k] = b[k];
+  }
+  return out as StyleLook;
 }
 
 /** Project Settings ▸ Styles: the compiled SI's paragraph styles (Word's Modify Style), kept in chemweave-styles.json. */
@@ -534,6 +549,7 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     rows.push({ id, read, fill, follow });
   }
   const collect = (): StyleLooks => Object.fromEntries(rows.map((r) => [r.id, r.read()]).filter(([, l]) => Object.keys(l as StyleLook).length));
+  const opened = collect();
   const got = await ask('Styles', [], {
     ok: 'Save',
     body,
@@ -553,7 +569,12 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     // (styles this page doesn't list, set by hand in the file, are kept)
     const was = await readStyleLooksToChange(p.folder);
     const next: StyleLooks = { ...was };
-    for (const { id } of SI_STYLE_LIST) { if (looks[id]) next[id] = looks[id]; else delete next[id]; }
+    // (changed by another program while the window was open: only what was changed in the window goes over that)
+    const isOther = JSON.stringify(was) !== JSON.stringify(now);
+    for (const { id } of SI_STYLE_LIST) {
+      const look = isOther ? changedLook(was[id], opened[id], looks[id]) : looks[id];
+      if (look && Object.keys(look).length) next[id] = look; else delete next[id];
+    }
     await p.folder.writeText(SI_STYLES_FILE, styleLooksJson(next));
   });
 }

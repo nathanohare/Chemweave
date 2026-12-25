@@ -70,7 +70,7 @@ import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { ChangedOutsideError, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -1734,6 +1734,7 @@ export class SiMode {
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
       // (a scheme page's action as one named step of Undo, after the saves on their way)
       step: (label, f) => this.change(p, label, f),
+      whose: (e, mine) => this.whose(p, e, mine, () => {}, false),
       redraw: () => { for (const c of k.children) this.forgetStructure(c); this.shownKey = ''; this.refresh(); },
       renamed: () => { if (this.project === p) this.renderTree(); },
       openCompound: (id) => this.go({ kind: 'compound', id }),
@@ -3942,8 +3943,12 @@ export class SiMode {
       if (got.kind === 'text') {
         // (into the box it was given for, also when another has the keys by now)
         if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
-        if (!box.el.contains(document.activeElement)) { box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
+        const other = box.el.contains(document.activeElement) ? null : document.activeElement;
+        const at = other instanceof HTMLElement ? selectionIn(other) : null;
+        if (other) { box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
         typeInto(box.el, got.text, (m) => this.host.flash(m));
+        // (the person went on typing elsewhere meanwhile: the keys go back there)
+        if (other instanceof HTMLElement && other !== document.body && other.isConnected) { other.focus({ preventScroll: true }); if (at) selectIn(other, at); }
         return;
       }
       rel = await pics.fromPasted(got);
@@ -4419,9 +4424,13 @@ export class SiMode {
     out.append(card);
   }
 
+  /** The compounds whose page is, or was, shown → the structure it showed: a paste over another one, which another program saved since, is asked about. */
+  private shownMols = new WeakMap<SiCompound, string>();
+
   private async fillStructure(c: SiCompound, pic: HTMLElement, facts: HTMLElement): Promise<void> {
     const p = this.project!;
     const mol = await p.readStructure(c).catch(() => null);
+    if (mol !== null) this.shownMols.set(c, mol);
     if (mol === null) { pic.textContent = 'Structure'; facts.textContent = 'The structure file could not be read.'; return; }
     const shown = this.host.pictureOf(mol);
     if (shown) pic.innerHTML = shown; else pic.textContent = 'Structure';
@@ -6836,7 +6845,7 @@ export class SiMode {
         failed = true;
         p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
-        if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from)) {
+        if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
           k.stale = true;
           if (typed) this.whoseBox(p, e, typed());
           else {
@@ -6921,7 +6930,7 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops what you typed. ${cancel}`)).then((pick) => {
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
       this.isAsking = false;
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
@@ -8560,6 +8569,23 @@ export class SiMode {
     return { key, custom: { label, type: own.type } };
   }
 
+  /** Save a compound's structure drawn or pasted here over `was`, the one the person had before them (another program's by now: whose stays is asked, act), then say the `notes` on it. */
+  private async putStructure(p: SiProject, c: SiCompound, mol: string, was: string | undefined, notes: string[], label?: string): Promise<void> {
+    let isSaved = false, isLate = false;
+    const say = (): void => { if (notes.length) this.host.flash(notes.join(' '), 8000); };
+    await this.act(async () => {
+      this.stillIn(p, c);
+      await p.setStructure(c, mol, was);
+      this.forgetStructure(c);
+      this.shownMols.set(c, mol);
+      isSaved = true;
+      // (saved after the question whose stays: said by this run, as the first is over)
+      if (isLate) setTimeout(say);
+    }, true, undefined, undefined, label);
+    isLate = true;
+    if (isSaved) say();
+  }
+
   private editStructure(c: SiCompound): void {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
@@ -8571,8 +8597,7 @@ export class SiMode {
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        let saved = false;
-        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); saved = true; }).then(() => { if (saved && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
+        void this.putStructure(p, c, m.molblock, mol, m.notes ?? []);
       });
     });
   }
@@ -8743,10 +8768,7 @@ export class SiMode {
       if (go !== 'go') return;
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
-    const mol = molblock;
-    let saved = false;
-    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); saved = true; });
-    if (saved && molNotes.length) this.host.flash(molNotes.join(' '), 8000);
+    await this.putStructure(p, c, molblock, this.shownMols.get(c), molNotes);
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -8776,11 +8798,8 @@ export class SiMode {
       if (go !== 'go' || this.project !== p) return;
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
-    const mol = m.molblock;
-    let done = false;
-    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
-    if (done) this.nameNotes([...got.notes, ...(m.notes ?? [])]);
+    await this.putStructure(p, c, m.molblock, this.shownMols.get(c), [...got.notes, ...(m.notes ?? [])], 'Structure from Name');
   }
 
   private async addFiles(c: SiCompound, def: FieldDef): Promise<void> {

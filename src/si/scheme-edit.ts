@@ -264,17 +264,19 @@ async function freePath(p: SiProject, k: SiScheme, stem: string, ext: string): P
 /**
  * A structure drawn for a box (a MOL file). A box showing a compound changes the compound's
  * structure (one source of truth); otherwise the box's own structure is written, and a picture
- * pasted for it in SI Assistant goes to the Trash (it no longer matches).
+ * pasted for it in SI Assistant goes to the Trash (it no longer matches). With `was`, the
+ * structure as it was opened, one another program changed since is not written over.
  */
-export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, molblock: string): Promise<void> {
+export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, molblock: string, was?: string): Promise<void> {
   const f = findBox(k, id);
   if (!f) return;
   const c = boxCompound(k, f.box);
-  if (c) { await p.setStructure(c, molblock); return; }
+  if (c) { await p.setStructure(c, molblock, was); return; }
   const own = await ownFiles(p, k, f.box);
   // (the structure is written first: when it can't be, the box keeps its picture, on disk and here)
   const rel = own.structure.length ? text(f.box.structure) : await freePath(p, k, text(f.box.id), '.mol');
-  const was = { ...f.box }, earlier = await earlierFile(p, join(k.folder, rel));
+  if (was !== undefined && own.structure.length) p.checkStructure(join(k.folder, rel), await p.folder.readText(join(k.folder, rel)), molblock, was);
+  const had = { ...f.box }, earlier = await earlierFile(p, join(k.folder, rel));
   let entry: string | null = null;
   await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
   try {
@@ -289,7 +291,7 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   f.box.structure = rel;
   // (not saved: the box has its picture or its earlier drawing again, here and in the folder)
   await savedOr(p, k, async () => {
-    for (const key of ['structure', 'picture', ...PICTURE_KEYS]) if (key in was) f.box[key] = was[key]; else delete f.box[key];
+    for (const key of ['structure', 'picture', ...PICTURE_KEYS]) if (key in had) f.box[key] = had[key]; else delete f.box[key];
     if (entry) for (const x of own.picture) await p.untrash(entry, x);
     await earlier();
   });

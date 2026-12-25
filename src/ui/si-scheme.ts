@@ -44,6 +44,8 @@ export interface SiSchemeHost {
   chosen(page: SiSchemePage): void;
   /** Run `f` as one named step of Undo ("Undo Move Box"), after the saves on their way have landed. */
   step?<T>(label: string, f: () => Promise<T>): Promise<T>;
+  /** A structure drawn here was changed by another program too: ask whose stays (`mine`: save this one again). */
+  whose?(e: ChangedOutsideError, mine: () => void): void;
   /** The tree and the page are drawn again (the scheme's compounds changed). */
   redraw(): void;
   /** The scheme has another name: the tree shows it (the page stays, as a command may be about to act on it). */
@@ -458,7 +460,13 @@ export class SiSchemePage {
           if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-          void this.act('Draw Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!c).then((ok) => { if (ok && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
+          const put = (): void => void this.act('Draw Structure', async () => {
+            try { await E.setBoxStructure(p, k, str(b.id), m.molblock!, mol); } catch (e) {
+              if (e instanceof ChangedOutsideError && e.path.endsWith('.mol')) this.host.whose?.(e, put);
+              throw e;
+            }
+          }, !!c).then((ok) => { if (ok && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
+          put();
         });
         return;
       }
