@@ -121,8 +121,6 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   if (!g || !head || head.dummy) return false;
   const low = lowestValence(head.z, head.charge);
   if (low === undefined) return false;
-  // (a group written from its far end, the ethoxide CH3CH2O: joined by its last atom, which has a bond left)
-  if (!graph && !others && head.z === 6 && !head.aromatic && shortLater(g, buildLabel(label, 0).written)) return false;
   const orders = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
   // (PO3H2, read alone as P(=O)2, is a phosphonate's P with its bond: no lone pair)
   if (head.z === 15 && orders.filter((o) => o === 2).length > 1) return false;
@@ -274,6 +272,21 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
     // (or between two of its normal valences, as the S of CH3SO2 is with five bonds)
     return low !== undefined && (used < low || !!metalBondRoom(a.z, used, a.charge));
   });
+}
+
+/**
+ * Whether a ligand in a metal's label is a group written from its far end, the ethoxide CH3CH2O or the methylthiolate CH3S: its first
+ * carbon is whole, and a later atom has one bond left for the metal. Not where the bonds left over pair up, the C=C of propene written CH3CHCH2.
+ */
+export function joinsByLaterAtom(label: string): boolean {
+  const { g, written } = buildLabel(label, 0), head = g?.atoms[0];
+  if (!g || !written || !head || head.z !== 6 || head.aromatic || head.dummy) return false;
+  const left = g.atoms.reduce((t, a, k) => {
+    const low = lowestValence(a.z, a.charge);
+    if (!k || !written.has(k) || a.dummy || a.aromatic || low === undefined) return t;
+    return t + Math.max(0, low - valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), a.z) - (a.hCount ?? 0));
+  }, 0);
+  return left % 2 === 1;
 }
 
 /**

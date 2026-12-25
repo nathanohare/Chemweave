@@ -22,7 +22,7 @@ import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-ch
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, OXO_METALS, NITRIDO_METALS, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -245,7 +245,7 @@ const MAX_LABEL_LIGANDS = 24;
 /** The metal and the ligands before a sulfonate, carboxylate or aryloxide of its label: PdCl2, Pd(PPh3)2Cl, CuOH. */
 const BEFORE_ANION = /^[A-Z][a-z]?(?:(?:\([A-Za-z\d*-]{1,12}\)|OH|Cl|Br|I|F|COD|cod|NBD|nbd|COE|Cp\*?|bpy|bipy|phen|py|PPh3|PMe3|PCy3|dpp[mepbf]|TMEDA|tmeda|BINAP)\d?){0,6}/;
 /** A substituted sulfamate, SO3NHMe, SO3NiPr2 or SO3N(Me)2, to the end of its label or the next brackets. */
-const SULFAMATE = /^SO3N(?:H(?:(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\))|(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))(?:2|CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)2)(?=$|[([])/;
+const SULFAMATE = /^SO3N(?:H(?:(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\))|(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))(?:2|CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)2)(?=$|[([])/;
 /** An organic group, bare or in brackets, to the end of its label, the next brackets or the SO3 it is on. */
 const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|NO2|Cl|Br|F)?C6H4(?:Me|CH3|OMe|NO2|Cl|Br|F)?|C6[HF]5|C4F9|(?:[nist]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([)]|SO3)/y;
 /**
@@ -917,7 +917,7 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
   if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
-  if (labelDonates(label, others)) return { l: 1, x: 0 };
+  if (labelDonates(label, others) && (others || !joinsByLaterAtom(label))) return { l: 1, x: 0 };
   return { l: 0, x: order };
 }
 
@@ -965,7 +965,7 @@ function carbonateChain(doc: Doc, chain: readonly number[], chargeAt: (id: numbe
 
 /**
  * How many electrons a complex's O2 on a transition metal gives as an ion: 2 as a peroxide, as in [Cr(O2)4]3−, Cr(V); 1 as a superoxide where
- * one alone would give the metal more than 18 electrons as a peroxide and doesn't so, as in [Co(O2)(CN)5]3−, Co(III); 0 where neither fits the metal's highest state.
+ * one alone would give the metal more than 18 electrons as a peroxide, as in [Co(O2)(CN)5]3−, Co(III); 0 where neither fits the metal's highest state.
  * (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 14.2.1: dioxygen complexes are classed as superoxo or peroxo.)
  */
 function sideOnOxygen(z: number, ligands: string[], orders: number[], charge: number): 0 | 1 | 2 {
@@ -974,7 +974,7 @@ function sideOnOxygen(z: number, ligands: string[], orders: number[], charge: nu
   const rest = ligands.map((l, k) => (l === 'O2' ? { l: 0, x: 0 } : elementNumber(l) === 8 ? { l: 0, x: 2 } : labelClass(l, orders[k], 0)));
   const x = rest.reduce((t, c) => t + c.x, charge), electrons = g + rest.reduce((t, c) => t + 2 * c.l + c.x, 0) - charge;
   const highest = HIGHEST_STATE[SYMBOLS[z]] ?? g;
-  if (n === 1 && electrons + 2 > 18 && electrons + 1 <= 18) return 1;
+  if (n === 1 && electrons + 2 > 18) return 1;
   return x + 2 * n <= highest ? 2 : 0;
 }
 
@@ -1001,7 +1001,7 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
-  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 41 || z === 73);
+  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
   const nitrido = elementNumber(bare[0]) === 7 && bare.length === 1 && NITRIDO_METALS.has(SYMBOLS[z]);
   const xOf = (l: string) => SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
   const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : xOf(l)), 0);
@@ -1300,6 +1300,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       const peroxide = parts ? sideOnOxygen(z, parts.ligands, parts.orders, chargeAt(m)) : 2;
+      if (peroxide === 2 && chargeAt(m) && !peroxo && parts!.ligands.filter((l) => l === 'O2').length === 1) notes.get(m)!.push('O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.');
       if (peroxide === 1) notes.get(m)!.push('O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {

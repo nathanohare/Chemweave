@@ -8,4 +8,4 @@ Fixed: Canvas: PdSO3NH(Me) is read as a sulfamate on palladium, not as a sulfur 
 Fixed: Canvas: a methyl, phenyl or hydride before a porphyrin in brackets, MeFe(TPP), is read; before, the label could not be.
 Fixed: Canvas: a nitride in a metal's label, Mn(N)(TPP) or Os(N)Cl3, has a triple bond to the metal, and the ligands after it are on the metal, in Electron Count too.
 Fixed: Canvas: the minus of a complex like [V(O)Cl4]− is on the metal, not on its last chloride.
-Fixed: Check Structure: for a label like Bu3SnO on its own, the warning says that an atom has a bond left over, not that hydrogens are added.
+Fixed: Check Structure: for a label like Bu3SnO on its own, the warning says that its oxygen has a bond left over, not that it is given hydrogens.

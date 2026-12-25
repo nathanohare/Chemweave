@@ -54,6 +54,8 @@ describe('O2 on a complex with a charge', () => {
     // (the superoxo complexes of cobalt(III))
     expect(count('[(O2)Co(CN)5]3-')).toEqual([3, 18, '1 O2 X, 5 CN X']);
     expect(count('[Co(O2)(NH3)5]2+')).toEqual([3, 18, '1 O2 X, 5 NH3 L']);
+    // (a superoxide of copper(II))
+    expect(count('[Cu(O2)(en)2]+')).toEqual([2, 19, '1 O2 X, 2 en L2']);
     const d = label('[Co(O2)(NH3)5]2+', 0, false);
     expect(countElectrons(d.doc, d.id)[0].notes.join()).toMatch(/counted as a superoxide/);
   });
@@ -68,13 +70,17 @@ describe('A ligand written from its far end', () => {
     // (a whole molecule still gives its pair)
     expect(count('Ti(CH3CN)4')).toEqual([0, 12, '4 CH3CN L']);
     expect(count('PdCl2(CH3OH)2')).toEqual([2, 16, '2 Cl X, 2 CH3OH L']);
+    // (so does an alkene or alkyne written without its double bond)
+    expect(count('Fe(CH3CHCH2)(CO)4')).toEqual([0, 18, '1 CH3CHCH2 L, 4 CO L']);
+    expect(count('Pt(CH3CCCH3)(PPh3)2')).toEqual([0, 16, '1 CH3CCCH3 L, 2 PPh3 L']);
   });
 });
 
 describe('Labels of complexes without brackets, in Electron Count', () => {
   it('have their oxide and diketonates', () => {
-    for (const [a, b] of [['VOacac2', 'VO(acac)2'], ['TiOacac2', 'TiO(acac)2'], ['VOhfac2', 'VO(hfac)2']]) alike(a, b);
+    for (const [a, b] of [['VOacac2', 'VO(acac)2'], ['TiOacac2', 'TiO(acac)2'], ['VOhfac2', 'VO(hfac)2'], ['ZrOacac2', 'ZrO(acac)2']]) alike(a, b);
     expect(count('VOacac2')![0]).toBe(4);
+    expect(count('ZrOacac2')![0]).toBe(4);
   });
   it('have the group before the metal of a porphyrin', () => {
     for (const [a, b] of [['ClFeTPP', 'ClFe(TPP)'], ['MeFeTPP', 'MeFe(TPP)'], ['HCoTPP', 'HCo(TPP)'], ['ClInOEP', 'ClIn(OEP)']]) alike(a, b);
@@ -122,6 +128,8 @@ describe('The minus of a complex that ends with a halide', () => {
 
 describe('The warning on a label alone with an oxygen or sulfur left over', () => {
   it('says so, not that it is given hydrogens', () => {
-    for (const t of ['Bu3SnO', 'Cp2MoS2', 'Cp2TiS5']) expect(read(t, 0, false).warnings.join(), t).toMatch(/an atom on the metal has a bond left over/);
+    for (const t of ['Bu3SnO', 'Cp2MoS2', 'Cp2TiS5']) expect(read(t, 0, false).warnings.join(), t).toMatch(/an oxygen or sulfur on the metal has a bond left over/);
+    // (chromic acid is read as it is)
+    expect(read('H2CrO4', 0, false).warnings).toEqual([]);
   });
 });
