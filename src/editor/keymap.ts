@@ -154,6 +154,8 @@ function chordBefore(e: KeyPress, chord: string): string | null {
 const marksKey = (chord: string): boolean => /^(?:Ctrl\+|Alt\+).*[-+=,/[\]`]$/.test(chord);
 /** Whether `old` can be the name the key of `chord` had before: the same Ctrl and Alt with the mark of a US keyboard, or the 6 of a French - key. */
 const oldName = (old: string, chord: string): boolean => old.slice(0, -1) === chord.slice(0, -1) && (/[-=,./;'[\]`\\]$/.test(old) || (old.endsWith('6') && chord.endsWith('-')));
+/** Whether a shortcut of the person's is kept under a name the key of `chord` can have had before. */
+const underOldName = (ch: Record<string, string | null>, chord: string): boolean => marksKey(chord) && Object.keys(ch).some((o) => o !== chord && ch[o] && oldName(o, chord));
 
 function keyName(key: string): string {
   if (key === ' ') return 'Space';
@@ -572,7 +574,7 @@ export class Keymap {
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
     const was = e ? chordBefore(e, chord) : null;
-    if ((action ?? undefined) === def && !(was && ch[was])) delete ch[chord];
+    if ((action ?? undefined) === def && !(e ? was && ch[was] : underOldName(ch, chord))) delete ch[chord];
     else ch[chord] = action;
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -583,7 +585,7 @@ export class Keymap {
   /** Whether a key in a place is as ChemDraw has it. */
   isDefault(ctx: KeyContext, chord: string): boolean {
     const ch = this.changes[ctx];
-    return !ch || !(chord in ch) || ch[chord] === DEFAULT_KEYS[ctx][chord];
+    return !ch || !(chord in ch) || (ch[chord] ?? undefined) === DEFAULT_KEYS[ctx][chord];
   }
 
   /** Whether an action's keys are as ChemDraw has them. */
@@ -601,7 +603,7 @@ export class Keymap {
     for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) {
       // (a shortcut kept under the name such a key had before would do its work again on a German or French
       // keyboard, as in bind: the default is written down)
-      if (DEFAULT_KEYS[ctx][k] && Object.keys(ch).some((o) => o !== k && marksKey(k) && oldName(o, k))) ch[k] = DEFAULT_KEYS[ctx][k];
+      if (DEFAULT_KEYS[ctx][k] && underOldName(ch, k)) ch[k] = DEFAULT_KEYS[ctx][k];
       else delete ch[k];
     }
     if (!Object.keys(ch).length) delete this.changes[ctx];
@@ -628,7 +630,7 @@ export class Keymap {
       const ch: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(src)) {
         if (!k || keyReserved(ctx, k)) continue;
-        if (v === null) { if (k in DEFAULT_KEYS[ctx]) ch[k] = null; }
+        if (v === null) { if (k in DEFAULT_KEYS[ctx] || underOldName(src, k)) ch[k] = null; }
         else if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       }
       if (Object.keys(ch).length) this.changes[ctx] = ch;
