@@ -35,7 +35,7 @@ import { sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
-import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
+import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeLabel, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkFileName, inkSteps, pagePenField, penOfFileName } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
@@ -1294,10 +1294,23 @@ class OdtReader {
     // a numbered item the standard numbers otherwise than counting here would (a list that starts again
     // or goes on from another, an item with its own start value): its number is its start (Restart Numbering)
     const counter = into ? (into.counter ??= new ListCounter()) : this.counter;
-    if (list?.kind === 'number' && !list.cont && list.want !== undefined && counter.clone().step(ps).n !== list.want) {
-      ps.startAt = list.want;
-      // (the same start as the item before has does not count it again: checked, and restart set where it still isn't the number)
-      if (counter.clone().step(ps).n !== list.want) ps.restart = true;
+    if (list?.kind === 'number' && !list.cont && list.want !== undefined) {
+      const { want, level, run } = list;
+      const number = (): void => {
+        if (counter.clone().step(ps).n === want) return;
+        ps.startAt = want;
+        // (the same start as the item before has does not count it again: checked, and restart set where it still isn't the number)
+        if (counter.clone().step(ps).n !== want) ps.restart = true;
+      };
+      number();
+      // (counting here starts again after a paragraph outside the list or a table, and the numbers of the levels above would show as 1:
+      // where they are others, as the 2 of a heading 2.1 under some text, they are kept as words of the label)
+      const { levels } = schemeOf(ps.scheme);
+      if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, run.n)) {
+        const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, run.n)));
+        const kept = ownSchemeId(levels.map((l, i) => (i === level ? { ...l, text } : l)));
+        if (kept) { ps.scheme = kept; delete ps.startAt; delete ps.restart; number(); }
+      }
     }
     counter.step(ps);
     const base = overText(into?.bare ? {} : this.b.styleLook(ps), into?.bare ? look.own : look.text);

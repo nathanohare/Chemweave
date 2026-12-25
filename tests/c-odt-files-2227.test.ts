@@ -218,6 +218,15 @@ describe('ODT numbered headings', () => {
     expect(shown(readOdt(await writeOdt(doc)).doc)).toEqual(want);
   });
 
+  it('keep the numbers of the headings above them after text and tables, also after saving', async () => {
+    const t = '<table:table><table:table-column/><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>', p = '<text:p>words</text:p>';
+    const all = h(1, 'One') + h(1, 'Two') + p + h(2, 'Sub') + p + h(2, 'Next') + t + h(2, 'Last') + h(2, 'More') + h(1, 'Three') + h(2, 'New') + p + h(2, 'End');
+    const want = ['1. One', '2. Two', 'words', '2.1. Sub', 'words', '2.2. Next', '￼', '2.3. Last', '2.4. More', '3. Three', '3.1. New', 'words', '3.2. End'];
+    const { doc } = readOdt(odt(all, { styles: levels('1') }));
+    expect(shown(doc)).toEqual(want);
+    expect(shown(readOdt(await writeOdt(doc)).doc)).toEqual(want);
+  });
+
   it('count from one again under a heading whose level has no number, and leave that level out', () => {
     const some = '<text:outline-style style:name="Outline"><text:outline-level-style text:level="1" style:num-format="" style:num-suffix="."/><text:outline-level-style text:level="2" style:num-format="1" style:num-suffix="." text:display-levels="2"/></text:outline-style>';
     expect(shown(readOdt(odt(h(1, 'A') + h(2, 's') + h(2, 't') + h(1, 'B') + h(2, 'u'), { styles: some })).doc)).toEqual(['A', '1. s', '2. t', 'B', '1. u']);
