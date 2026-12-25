@@ -392,7 +392,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     label = label.slice(0, at);
     charged = true;
   }
+  // (a pyridine is named as the label has it, NC5H5, though the reading writes it (py))
+  const pyridine = /\((NC5H5|C5H5N)\)/.exec(label);
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
+  if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
   if (first) label = first[1] + first[0];
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
