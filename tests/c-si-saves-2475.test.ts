@@ -35,6 +35,7 @@ describe('a change that could not be saved is not saved with the next one', () =
     const off = fieldKeys(c).find((k) => k !== 'structure' && k !== 'notes' && k !== 'name')!;
     await p.removeField(c, off);
     const on = fieldKeys(c).find((k) => k !== 'structure' && k !== 'notes' && k !== 'name')!;
+    await p.dismissWarning(c, { key: 'old', fingerprint: 'f', message: 'm' });
     const bare = { key: 'custom_one', custom: { label: 'One', kind: 'text' } } as never;
     await leavesNothing(p, f, 'compound.json', {
       'add one taken off': () => p.addField(c, { key: off }),
@@ -44,14 +45,17 @@ describe('a change that could not be saved is not saved with the next one', () =
       'the default ones': async () => { s.data.default_fields = [...(s.data.default_fields as Json[] ?? []), { key: 'custom_one', custom: { label: 'One', kind: 'text' } }]; try { await p.applyDefaultFields(s.id, true); } finally { (s.data.default_fields as Json[]).pop(); } },
       'its ID': () => p.setIdOverride(c, '99z'),
       'a warning dismissed': () => p.dismissWarning(c, { key: 'k', fingerprint: 'f', message: 'm' }),
+      'one shown again': () => p.restoreWarning(c, 'old'),
     });
   });
   it('to a flag', async () => {
     const { p, f } = await openProject(), c = p.compounds[0], [open, done, free] = fieldKeys(c), at = (key: string): string => compoundAnchor(c.id, key);
     await p.setFlag(c, open, true, 'Check');
     await p.setFlag(c, done, true, 'Checked');
+    await p.replyToFlag(at(open), 'A reply');
+    await p.replyToFlag(at(done), 'Another');
     await p.resolveFlag(at(done), true);
-    const threads = (): string => JSON.stringify(p.allFlags().map((x) => [x.anchor, x.flag.comment, !!x.thread.resolved])), had = threads();
+    const threads = (): string => JSON.stringify(p.allFlags().map((x) => [x.anchor, x.flag.comment, x.thread.replies.map((r) => r.text), !!x.thread.resolved])), had = threads();
     const same = (change: () => Promise<unknown>) => async (): Promise<unknown> => { try { return await change(); } finally { expect(threads()).toBe(had); } };
     await leavesNothing(p, f, 'compound.json', {
       flag: same(() => p.setFlag(c, free, true, 'New')),
@@ -59,6 +63,12 @@ describe('a change that could not be saved is not saved with the next one', () =
       'change its text': same(() => p.setFlag(c, open, true, 'Other')),
       'take it off': same(() => p.setFlag(c, open, false)),
       resolve: same(() => p.resolveFlag(at(open), true)),
+      reopen: same(() => p.resolveFlag(at(done), false)),
+      delete: same(() => p.deleteFlag(at(open))),
+    });
+    // (the compound is saved, and the file with the replies is not)
+    await leavesNothing(p, f, 'chemweave-flags.json', {
+      'take it off': same(() => p.setFlag(c, open, false)),
       reopen: same(() => p.resolveFlag(at(done), false)),
       delete: same(() => p.deleteFlag(at(open))),
     });
@@ -71,10 +81,10 @@ describe('a change that could not be saved is not saved with the next one', () =
       'default fields': () => p.setDefaultFields(s.id, [{ key: 'name' }], [{ key: 'custom_one' }]),
       'the project’s default fields': () => p.setProjectDefaultFields([{ key: 'name' }], true),
     });
-    vi.spyOn(p, 'saveSettings').mockRejectedValueOnce(new Error(FULL));
-    const had = held(p);
-    await expect(p.setProjectDefaultFields([{ key: 'name' }], false, [{ key: 'custom_one' }])).rejects.toThrow(FULL);
-    expect(held(p)).toBe(had);
+    // (one of two sections saved, and the project's own settings not: that one is put back)
+    const two = await p.addSection('data', 'Second');
+    await leavesNothing(p, f, `${two.folder}/section.json`, { 'the default fields everywhere': () => p.setProjectDefaultFields([{ key: 'name' }], true) });
+    await leavesNothing(p, f, 'project.json', { 'the project’s own': () => p.setProjectDefaultFields([{ key: 'name' }], true, [{ key: 'custom_one' }]) });
   });
   it('to the general procedures', async () => {
     const { p, f } = await openProject(), s = p.dataSections[0];
@@ -107,5 +117,25 @@ describe('a change that could not be saved is not saved with the next one', () =
     await f.writeText(path, JSON.stringify({ ...d, id_override: '7x' }));
     await expect(p.setIdOverride(c, '2b')).rejects.toThrow('Another program');
     expect(c.data.id_override).toBe('7x');
+  });
+  it('nor when another program’s change beside it was taken in first', async () => {
+    const { p, f } = await openProject(), c = p.compounds[0], path = `${c.folder}/compound.json`, real = f.writeText.bind(f);
+    const read = (): Json => JSON.parse(new TextDecoder().decode(f.files.get(path)!)) as Json, entry = (message: string): Json => ({ fingerprint: 'f', message, reason: '', by: '', at: '' });
+    await p.dismissWarning(c, { key: 'a', fingerprint: 'f', message: 'a' });
+    const d = read();
+    await f.writeText(path, JSON.stringify({ ...d, dismissed: { ...(d.dismissed as Json), theirs: entry('theirs') } }));
+    const full = vi.spyOn(f, 'writeText').mockImplementation((rel: string, text: string) => (rel === path ? Promise.reject(new Error(FULL)) : real(rel, text)));
+    await expect(p.dismissWarning(c, { key: 'mine', fingerprint: 'f', message: 'mine' })).rejects.toThrow(FULL);
+    full.mockRestore();
+    await p.setIdOverride(c, '9');
+    expect(Object.keys(read().dismissed as Json).sort()).toEqual(['a', 'theirs']);
+  });
+  it('and a drawing that another program put there first is there again', async () => {
+    const { p, f } = await openProject(), c = await p.addCompound(p.dataSections[0].id), path = `${c.folder}/structure.mol`;
+    await f.writeText(path, 'theirs\n');
+    const folder = p.folder, real = folder.writeText.bind(folder), full = vi.spyOn(folder, 'writeText').mockImplementation((rel: string, text: string) => (rel.endsWith('compound.json') ? Promise.reject(new Error(FULL)) : real(rel, text)));
+    await expect(p.setStructure(c, 'mine\n')).rejects.toThrow(FULL);
+    full.mockRestore();
+    expect(await p.readStructure(c)).toBe('theirs\n');
   });
 });

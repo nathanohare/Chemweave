@@ -225,6 +225,14 @@ export const spareFieldsOf = (holder: Json): FieldEntry[] => {
   const own = holder.spare_fields;
   return Array.isArray(own) ? (cloneJson(own.filter((e) => isObj(e) && typeof e.key === 'string' && !!e.key && isObj(e.custom))) as FieldEntry[]) : [];
 };
+/** Give `o`'s `key` the value it had (`was`, empty for none), at its place in `order`, so the file is written as before. */
+function putBackKey(o: Json, key: string, was: readonly Json[string][], order: readonly string[]): void {
+  const gone = !Object.hasOwn(o, key);
+  if (!was.length) { delete o[key]; return; }
+  o[key] = was[0];
+  // (taken off and put on again, it would come last)
+  if (gone) for (const k of [...order.slice(order.indexOf(key) + 1).filter((x) => Object.hasOwn(o, x)), ...Object.keys(o).filter((x) => !order.includes(x))].filter((x) => x !== '__proto__')) { const v = o[k]; delete o[k]; o[k] = v; }
+}
 const storeSpare = (holder: Json, spare: FieldEntry[] | undefined): void => {
   if (!spare) return;
   if (spare.length) holder.spare_fields = cloneJson(spare); else delete holder.spare_fields;
@@ -1147,15 +1155,14 @@ export class SiProject {
   /**
    * Make a change in memory and save it. When it can't be saved, each `places` (an object and those
    * of its keys that change) is put back as it was, or the change would go in with the next save of
-   * something else. Not a key changed again since, nor anything after another program's change: what
-   * is in memory is then that program's.
+   * something else (what another program changed in it meanwhile is taken in again with that save).
+   * Not when it was refused over another program's change: what is in memory is then that program's.
    */
   private async savedOr<T>(places: readonly (readonly [object, readonly string[]])[], change: () => T, save: () => Promise<void>): Promise<T> {
-    const had = places.flatMap(([o, keys]) => keys.map((key) => ({ o: o as Json, key, was: Object.hasOwn(o, key) ? [cloneJson((o as Json)[key])] : [], now: '' })));
+    const had = places.flatMap(([o, keys]) => keys.map((key) => ({ o: o as Json, key, was: Object.hasOwn(o, key) ? [cloneJson((o as Json)[key])] : [], order: Object.keys(o) })));
     const out = change();
-    for (const h of had) h.now = JSON.stringify(h.o[h.key]) ?? '';
     try { await save(); } catch (e) {
-      if (!(e instanceof ChangedOutsideError)) for (const h of had) if ((JSON.stringify(h.o[h.key]) ?? '') === h.now) { if (h.was.length) h.o[h.key] = h.was[0]; else delete h.o[h.key]; }
+      if (!(e instanceof ChangedOutsideError)) for (const h of had) putBackKey(h.o, h.key, h.was, h.order);
       throw e;
     }
     return out;
@@ -1206,7 +1213,7 @@ export class SiProject {
     return k;
   }
 
-  /** Put a new page in its list at `index` (the end when not given) and save the list. One that can't be listed goes again, with its file. */
+  /** Put a new page in its list at `index` (the end when not given) and save the list. When the list can't be saved, the page is taken out of it and its file is removed. */
   private async addedTo<T extends SiCompound | SiScheme>(list: T[], index: number | undefined, item: T, save: () => Promise<void>): Promise<void> {
     list.splice(index === undefined ? list.length : Math.max(0, Math.min(index, list.length)), 0, item);
     try { await save(); } catch (e) {
@@ -1916,14 +1923,25 @@ export class SiProject {
 
   /**
    * The fields new Data sections start with; `everySection`: every Data section gets the list now
-   * as well (each still keeps its own list from then on). Saved together, as one change.
+   * as well (each still keeps its own list from then on). When one can't be saved, those saved before it are put back.
    */
   async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
-    await this.savedOr([[this.settings, ['default_fields', 'spare_fields']]], () => { this.settings.default_fields = cloneJson(entries); storeSpare(this.settings, spare); }, async () => {
-      if (everySection) for (const s of this.dataSections) await this.setDefaultFields(s.id, entries);
-      await this.saveSettings();
-    });
+    const done: { s: SiSection; was: Json[string] | undefined }[] = [];
+    try {
+      if (everySection) for (const s of this.dataSections) {
+        const was = cloneJson(s.data.default_fields);
+        await this.setDefaultFields(s.id, entries);
+        done.push({ s, was });
+      }
+      await this.savedOr([[this.settings, ['default_fields', 'spare_fields']]], () => { this.settings.default_fields = cloneJson(entries); storeSpare(this.settings, spare); }, () => this.saveSettings());
+    } catch (e) {
+      for (const { s, was } of done) {
+        if (was === undefined) delete s.data.default_fields; else s.data.default_fields = was;
+        await this.saveSection(s).catch(() => {});
+      }
+      throw e;
+    }
   }
 
   /** The general procedures of a Data section: {id, name, title, sentence}. */
@@ -2336,7 +2354,7 @@ export class SiProject {
    */
   async setFlag(c: SiCompound, key: string, flagged: boolean, comment = '', stamp?: { by: string; at: string }): Promise<void> {
     this.checkWritable();
-    const flags = flagsOf(c);
+    const flags = flagsOf(c), before = cloneJson(flags);
     const anchor = compoundAnchor(c.id, key);
     let unmade = async (): Promise<void> => {};
     if (flagged && !(key in flags) && this.flagFile.threads[anchor]) {
@@ -2352,7 +2370,7 @@ export class SiProject {
         flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
       } else delete flags[key];
     }, () => this.saveCompound(c)).catch(async (e: unknown) => { await unmade().catch(() => {}); throw e; });
-    if (!flagged && this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });
+    if (!flagged && this.flagFile.threads[anchor]) await this.flagFileOr(c, key, before, (f) => { delete f.threads[anchor]; });
   }
 
   // -------------------------------------------------------------- flag threads (flag-threads.ts)
@@ -2531,12 +2549,21 @@ export class SiProject {
     if (at.kind === 'compound') {
       const c = this.compoundById(at.id);
       if (!c) throw new SiProjectError('Its compound is gone, so the flag can’t be reopened.');
-      const flags = flagsOf(c);
+      const flags = flagsOf(c), before = cloneJson(flags);
       await this.savedOr([[flags, [at.field]]], () => { flags[at.field] = { comment: was.flag.comment, by: was.flag.by, at: was.flag.at }; }, () => this.saveCompound(c));
-      await this.changeFlagFile((f) => { delete threadOf(f, anchor).resolved; });
+      await this.flagFileOr(c, at.field, before, (f) => { delete threadOf(f, anchor).resolved; });
     } else {
       if (at.kind === 'section') this.section(at.id); else this.compound(at.id);
       await this.changeFlagFile((f) => { f.notes[anchor] = { ...was.flag }; delete threadOf(f, anchor).resolved; });
+    }
+  }
+
+  /** Change the flag file after the compound's own flag was saved; when that fails, the compound gets back the flag it had (`before`: all its flags then). */
+  private async flagFileOr(c: SiCompound, key: string, before: Record<string, Json>, f: (file: FlagFile) => void): Promise<void> {
+    try { await this.changeFlagFile(f); } catch (e) {
+      putBackKey(flagsOf(c), key, Object.hasOwn(before, key) ? [before[key]] : [], Object.keys(before));
+      await this.saveCompound(c).catch(() => {});
+      throw e;
     }
   }
 
@@ -2553,8 +2580,11 @@ export class SiProject {
     if (!at) return;
     if (at.kind === 'compound') {
       const c = this.compoundById(at.id);
-      if (c && isObj(c.data.flags) && at.field in c.data.flags) await this.takeFlagOff(c, at.field);
-      if (this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });
+      if (c && isObj(c.data.flags) && at.field in c.data.flags) {
+        const before = cloneJson(flagsOf(c));
+        await this.takeFlagOff(c, at.field);
+        if (this.flagFile.threads[anchor]) await this.flagFileOr(c, at.field, before, (f) => { delete f.threads[anchor]; });
+      } else if (this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });
       return;
     }
     await this.changeFlagFile((f) => { delete f.threads[anchor]; delete f.notes[anchor]; });
@@ -2631,7 +2661,7 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const values = valuesOf(c);
-    const path = join(c.folder, STRUCTURE_FILE), drawn = this.present.has(path) ? await this.folder.readText(path) : null;
+    const path = join(c.folder, STRUCTURE_FILE), drawn = await this.folder.readText(path);
     await this.folder.writeText(path, molblock.endsWith('\n') ? molblock : molblock + '\n');
     this.present.add(path);
     try {
