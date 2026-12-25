@@ -712,7 +712,9 @@ export class SheetFormulas {
       let replaced: DefinedName[] = [];
       if (taken.length) {
         const list = taken.map((n) => n.name).join(', ');
+        // (the names of the workbook they were asked for, still showing)
         const yes = await ask('Replace Names?', [], { ok: 'Replace', note: `${list} already ${taken.length === 1 ? 'names' : 'name'} cells in this workbook. Replace ${taken.length === 1 ? 'it' : 'them'}? Formulas that use ${taken.length === 1 ? 'it' : 'them'} will then read the new cells. Cancel keeps the names you have and makes only the others.` });
+        if (v.wb !== wb || !wb.sheets.includes(s)) { this.host.flash('Create Names was not done: its sheet was deleted or closed, or another workbook is showing now.', 6000); return; }
         if (yes) replaced = taken;
         else for (const n of taken) { made.splice(made.indexOf(n), 1); skipped.push(n.name); }
       }
