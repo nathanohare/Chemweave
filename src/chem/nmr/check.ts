@@ -371,8 +371,8 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
   body = withoutLaterLiterature(body);
   // (nor those in round brackets after a peak's own, "7.26 (d, 1H) (lit. 7.30 (d, J = 8.1 Hz))")
   body = body.replace(/(\)\s{0,3})\(\s{0,3}(?:cf\.?\s{0,3})?(?:lit|literature|reported)(?![A-Za-z])(?:[^()]|\((?:[^()]|\([^()]{0,40}\)){0,120}\)){0,300}\)/gi, '$1');
-  // (the temperature a shift was measured at, in square brackets as in round ones: "6.85 [298 K]")
-  if (nuc === '1H') body = body.replace(/((?:^|[^\w.])\d{1,2}\.\d{1,3}\s{0,3})\[(\s{0,3}[-−]?\d{1,3}(?:\.\d{1,2})?\s{0,3}(?:K|[°º˚]\s{0,2}C|℃)\s{0,3})\]/g, '$1($2)');
+  // (the temperature a shift was measured at, in square brackets as in round ones: "6.85 [298 K]"; not a J's or a retention time's)
+  if (nuc === '1H') body = body.replace(/((?:^|[,;)]|\sand)\s{0,3}\d{1,2}\.\d{1,3}\s{0,3})(?:ppm\s{0,3})?\[(\s{0,3}(?:ca\.?\s{0,3}|[~≈+])?(?:r\.?t\.?|[-−]?\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:K|[°º˚]\s{0,2}C|℃|C))(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3})\]/g, '$1($2)');
   const closes = bracketCloses(body), leftOut: string[] = [];
   if (nuc === '1H') {
     // (a multiplet's range may have no details, "7.26–7.20, 2.10 (s, 3H)"; a shift alone needs its bracket, and so does a range in what follows the list)

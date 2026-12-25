@@ -162,9 +162,19 @@ const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,
 const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
 /** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
 const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
-/** A lock written before its solvent as one after it, the way the readers here know: "lock: C6D6", "locked on C6D6", "lock solvent = C6D6",
- *  "locked to the CDCl3 signal" are "C6D6 lock"; not "lock: 25 °C". */
-export const lockLast = (text: string): string => text.replace(/(^|[^A-Za-z\d])lock(?:ed)?(?:\s{1,3}(?:solvent|signal))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3}(?:on|to|with)\s{1,3}(?:the\s{1,3})?)(?=[^\s,;()[\]]{0,19}\d)(?=[^\s,;()[\]]{0,19}[A-Za-z])([^\s,;()[\]]{1,20})(?:\s{1,3}(?:signal|resonance))?(?![^\s,;()[\].])/gi, '$1$2 lock');
+/** A lock written before its solvent, "lock: C6D6", "locked on C6D6", "lock solvent = C6D6", "locked to the CDCl3 signal", "lock: C6D6 in a
+ *  capillary"; [2] the word after it, a solvent or not ("lock: 25 °C"). */
+const LOCK_FIRST = /(^|[^A-Za-z\d])lock(?:ed)?(?:\s{1,3}(?:solvent|signal))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3}(?:on|to|with)\s{1,3}(?:the\s{1,3})?)([^\s,;()[\]]{1,20})(?:\s{1,3}(?:signal|resonance))?(?:\s{1,3}(?:in\s{1,3})?(?:an?\s{1,3})?(?:external|coaxial|capillary|insert|tube)){0,2}(?![^\s,;()[\].])/gi;
+/** What a reader of a report's solvent gives with each lock written before its solvent left out; where nothing else is named, with it
+ *  as one written after it, "C6D6 lock", which the readers know. */
+export function readWithoutLockFirst<T>(text: string, read: (text: string) => T | null, nameOf: (got: T) => string): T | null {
+  const locks: string[] = [];
+  const bare = text.replace(LOCK_FIRST, (all, before: string, solvent: string) => (isSolvent(solvent) ? `${before} ` : all));
+  if (bare === text) return read(text);
+  const got = read(bare) ?? read(text.replace(LOCK_FIRST, (all, before: string, solvent: string) => { if (!isSolvent(solvent)) return all; locks.push(preferredSolvent(solvent)?.name ?? solvent); return `${before}${solvent} lock`; }));
+  // (a sample in a solvent with no deuterium, "CH2Cl2, lock: C6D6", has none of those the readers give)
+  return got && locks.includes(nameOf(got)) && namesProtiated(bare.slice(0, preambleEnd(bare))) ? null : got;
+}
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
 const LOCK_PART = /^\s{0,3}[^\s,;()[\]]{1,20}(?:\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?(?:lock(?:ed)?|\(lock(?:ed)?\))\s{0,3}$/i;
 /** Whether text names a solvent, deuterated or not. */
@@ -278,8 +288,8 @@ function onlySolvents(part: string, protiated = false): boolean {
  *  preamble (after the last "NMR" label, before the first δ, shift or colon) that is a solvent's name on its own
  *  ("1H NMR, 400 MHz, acetone, δ …", "1H NMR (methanol-d) (400 MHz) δ …"); else a header after the shifts. null
  *  when it names none. */
-export function reportSolvent(text: string): HeaderSolvent | null {
-  text = lockLast(text);
+export const reportSolvent = (text: string): HeaderSolvent | null => readWithoutLockFirst(text, reportSolventRead, (got) => got.solvent);
+function reportSolventRead(text: string): HeaderSolvent | null {
   // (the D2O a sample was shaken with, "(400 MHz, DMSO, D2O exchange)", is the solvent only where nothing else is named)
   const own = withoutExchange(text);
   return (own === text ? null : solventRead(own)) ?? solventRead(text);
