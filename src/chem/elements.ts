@@ -489,8 +489,20 @@ export function metalFormula(label: string): string {
   }
   return t;
 }
-/** What may stand between a metal and a cyanide of its own: halides, alkyls, Cp, phosphines and groups in brackets, each whole. */
-const LIGANDS_BEFORE = /^(?:(?:Cl|Br|I|F)(?![a-z])\d?|\([^()]*(?:\([^()]*\)\d?[^()]*)*\)\d?|(?:Me|Et|Ph|Cp\*?)\d?|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)*$/;
+/** One ligand that may stand between a metal and a cyanide of its own: a halide, an alkyl, a Cp or a phosphine, whole. */
+const LIGAND_BEFORE = /(?:Cl|Br|I|F)(?![a-z])\d?|(?:Me|Et|Ph|Cp\*?)\d?|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3/y;
+/** Whether a text is nothing but such ligands and groups in brackets. */
+function ligandsOnly(text: string): boolean {
+  let at = 0;
+  while (at < text.length) { // bounded: each turn moves on by a ligand or a bracket
+    const end = text[at] === '(' ? closing(text, at) + 1 : 0;
+    LIGAND_BEFORE.lastIndex = at;
+    const m = end ? null : LIGAND_BEFORE.exec(text);
+    if (!end && !m) return false;
+    at = end ? end + (/\d/.test(text[end] ?? '') ? 1 : 0) : at + m![0].length;
+  }
+  return true;
+}
 /** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
 const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
@@ -507,7 +519,7 @@ function pseudohalidesBracketed(label: string): string {
   if (hydroxides) return `${label.slice(0, from)}(OH)${hydroxides[1]}${hydroxides[2]}`;
   // (on a metal that has oxo cyanides, VOCN2 is VO(CN)2, not a cyanate)
   const m = (OXO_METALS.has(metal[0]) ? /(SCN|NCS|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/ : /(SCN|NCS|OCN|NCO|CN)(?:([2-8])(?!\d)(?![+\-−=≡#])|(?=(?:Cl|Br|I|F)(?![a-z])\d?(?:$|[A-Z(])))/).exec(rest);
-  if (!m || !LIGANDS_BEFORE.test(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
+  if (!m || !ligandsOnly(rest.slice(0, m.index).replace(OXO_METALS.has(metal[0]) ? /^O2?(?=$|Cl|Br|F|I)/ : /^$/, '')) || (m[2] === '2' && !m.index && CYANAMIDES.has(metal[0]))) return label;
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
