@@ -5999,10 +5999,11 @@ function fullAcyl(label: string, ext: number, g: MiniGraph, b: LabelBuilder, mas
 const sameBonds = (g: MiniGraph, h: MiniGraph): boolean => g.bonds.length === h.bonds.length
   && g.bonds.every((b, i) => b.a === h.bonds[i].a && b.b === h.bonds[i].b && b.order === h.bonds[i].order);
 
-/** The − at the end of a complex whose last ligand is a halide, [Os(N)Cl4]− or [V(O)Cl4]−, put on its metal: a halide bonded to one has no charge of its own. */
+/** The − at the end of a complex with an oxide or a nitride whose last ligand is a halide, [Os(N)Cl4]− or [V(O)Cl4]−, put on its metal: a halide bonded to one has no charge of its own. */
 function halideCharge(g: MiniGraph): void {
+  const oxo = new Set(g.bonds.filter((b) => b.order > 1).flatMap((b) => [g.atoms[b.a], g.atoms[b.b]]));
   for (const b of g.bonds) for (const [x, m] of [[g.atoms[b.a], g.atoms[b.b]], [g.atoms[b.b], g.atoms[b.a]]]) {
-    if (x.charge < 0 && !x.dummy && oneBond(x.z) && x.z !== 1 && !m.dummy && !m.charge && isMetal(m.z)) { m.charge = x.charge; x.charge = 0; }
+    if (oxo.has(m) && x.charge < 0 && !x.dummy && oneBond(x.z) && x.z !== 1 && !m.dummy && !m.charge && isMetal(m.z)) { m.charge = x.charge; x.charge = 0; }
   }
 }
 
