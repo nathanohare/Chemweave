@@ -216,7 +216,7 @@ function literatureListEnd(text: string, at: number, measured: number[] = []): n
 /** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30",
  *  "lit. (CDCl3) 7.30", "literature 13C data (101 MHz, CDCl3) δ 170.6", "reported δ 7.30", or "lit. 7.30" with a decimal only, or a list of whole
  *  numbers, "lit. 171, 129", which may be references, or labels with their shifts in brackets, "lit. C1 (170.6)": [1] what is before it. */
-const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:(?:[Cc]f\.?\s{0,3})?(?:(?:[Ll]it|LIT)(?:\.:?|:|(?=\s))|(?:[Ll]iterature|LITERATURE)(?![A-Za-z.]):?)|[Rr]eported:?(?=\s{1,3}(?:values?:?\s{1,3}|shifts?:?\s{1,3})?(?:δ|𝛿)))\s{0,3}(?:(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?\s{1,3})?(?:values?|data|shifts?)(?::?\s{1,3}|\s{0,3}\([^()]{1,60}\)\s{0,3}[:,]?\s{0,3}))?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3}|\((?![^()]{0,20}\d\s{0,3}[Mm][Hh][Zz])[^()]{1,20}\)\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b)))|(?=\d{1,3}(?:,\s{0,3}\d{1,3}){0,20}\s{0,3}(?:[;)\n]|\.(?!\d)|$))|(?=[nist]?[A-Z][A-Za-z\d₂₃=-]{0,8}['′″]{0,2}\s{0,3}[([]\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?![\d.])))/gu;
+const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:(?:[Cc]f\.?\s{0,3})?(?:(?:[Ll]it|LIT)(?:\.:?|:|(?=\s))|(?:[Ll]iterature|LITERATURE)(?![A-Za-z.]):?)|[Rr]eported:?(?=\s{1,3}(?:values?:?\s{1,3}|shifts?:?\s{1,3})?(?:δ|𝛿)))\s{0,3}(?:(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?\s{1,3})?(?:values?|data|shifts?)(?::?\s{1,3}|\s{0,3}\([^()]{1,60}\)\s{0,3}[:,]?\s{0,3}))?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3}|\((?![^()]{0,20}\d\s{0,3}[Mm][Hh][Zz])[^()]{1,20}\)\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b)))|(?=\d{1,3}(?:,\s{0,3}\d{1,3}){0,20}\s{0,3}(?:[;)\n]|\.(?!\d)|$))|(?=(?:[nist]|[omp]-)?[A-Z][A-Za-z\d₂₃=-]{0,8}['′″]{0,2}\s{0,3}[([]\s{0,3}[-−]?\d{1,3}\.\d{1,3}(?![\d.])))/gu;
 /** A literature's shifts in square brackets or braces, "171.4 [lit. δ 171.5]", "[reported δ 7.30 (d, J = 8.1 Hz)]", "{lit. δ 171.5}". */
 export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|(?:[Ll]it(?:erature)?|LIT)(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]|\{\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|(?:[Ll]it(?:erature)?|LIT)(?![A-Za-z])|[Rr]eported\s{0,3}δ)[^{}]{0,400}\}/g;
 /** The first, the last, the lowest and the highest shift of a stretch of a list, its brackets read past but for a label's own shift, "C1 (170.5)", or null: a decimal, or a number after a δ. */
@@ -255,7 +255,7 @@ export function withoutLiteratureShifts(text: string): string {
     // ("reported δ" is the literature's only after a shift the report has given after a δ of its own, and after a comma or stop: not "referenced to 77.16
     // ppm and reported δ 170.5", nor another isomer's, "minor rotamer, reported δ 7.60")
     if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || ISOMER_BEFORE.test(before) || !/[δ𝛿][^]*\d/u.test(text.slice(at, start)))) continue;
-    const end = m.index + m[0].length, labeled = /^[a-z]?[A-Z]/.test(text.slice(end, end + 2)) ? /[([]\s{0,3}([-−]?\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 48)) : null, typed = labeled?.[1] ?? /[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))?.[0];
+    const end = m.index + m[0].length, labeled = /^(?:[a-z]-?)?[A-Z]/.test(text.slice(end, end + 3)) ? /[([]\s{0,3}([-−]?\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 48)) : null, typed = labeled?.[1] ?? /[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))?.[0];
     if (typed === undefined) continue;
     const value = Number(typed.replace('−', '-'));
     // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
@@ -317,6 +317,8 @@ const CARBON_WORD = /C[=≡\d]|(?:^|[^A-Za-z])(?:CO?|NHC|C?[Cc]arb(?:ene|yne|ony
  *  `last` are the shifts read so far, `whole` tells that it has no decimals. One reader for Check NMR Data and the SI Project. */
 export function largeShift(value: number, whole: boolean, gap: string, rest: string, first: number | undefined, last: number | undefined): 'shift' | 'skip' | 'end' {
   if (value <= 260 || first === undefined || last === undefined) return 'shift';
+  // (the kind of carbon glued to the shift before, "128.4Cq, 310.2", is no word of another datum)
+  gap = gap.replace(/^C(?:q|H[23]?)?(?=\s{0,3}[,;])/, '');
   if (MASS_NOTE.test(rest) || (OTHER_WORDS.test(gap) && !CARBON_WORD.test(gap))) return 'end';
   if (!whole || /^\s{0,3}\(/.test(rest)) return 'shift';
   const m = /^\s{0,3},\s{0,3}(\d{1,3})(?![\d.])/.exec(rest), next = m ? Number(m[1]) : null;

@@ -61,6 +61,12 @@ export function withRoundBrackets(text: string): string {
     (w: string, label: string, inside: string, at: number, all: string) => !outside(all, at) ? w : `${label}(${inside.replace(/^(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?)\(([^()]*)\)\s{0,3}(?=$|,)/, '$1, $2')})`);
 }
 
+/** Whether what follows a shift in its label's bracket has another shift, "d, 7.30, d", "2×C, 128.4": not a coupling, "J = 8.0, 1.5, 0.5 Hz", nor a literature value. */
+export function holdsAnotherShift(more: string): boolean {
+  const rest = more.replace(/J[^=(),;]{0,14}=\s{0,3}(?:\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:,|and|&)?\s{0,3}){1,8}/g, ' ').replace(/(?:\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:,|and|&)\s{0,3}){0,8}\d{1,3}(?:\.\d{1,3})?\s{0,3}Hz/g, ' ');
+  return /(?:^|[,;])\s{0,3}[−-]?\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$)/.test(rest);
+}
+
 /** What a peak list names in the same way that is no atom of the compound: a solvent, a standard, an impurity, another value; so is a whole word, "Water", "Grease". */
 const NO_ATOM = /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|H2O|HDO|HOD|TMS|DSS|TSP|Me4Si|SiMe4|DMF|DMA|DMSO|NMP|Et2O|DCM|DCE|EtOAc|AcOEt|PhMe|PhH|MeOH|EtOH|i-?PrOH|t-?BuOH|MeCN|MeNO2|THF|AcOH|TFA|MTBE|TBME|NEt3|Et3N|BHT|DME|C6H6|Me2CO|PPh3|Hex|Tol|Lit|Ref|Cf|Rf|pKa|Conc|MP)$/i;
 
@@ -70,7 +76,7 @@ const NO_ATOM = /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|H2O|HDO|HOD|TMS|DSS|TSP|Me4Si|SiMe
 export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
   const outside = outsideBrackets();
   const item = (w: string, pre: string, label: string, v: string, more: string | undefined, at: number, all: string): string => {
-    if (!outside(all, at) || NO_ATOM.test(label) || /[a-z]{4}/.test(label) || findSolvent(label)) return w;
+    if (!outside(all, at) || NO_ATOM.test(label) || /[a-z]{4}/.test(label) || findSolvent(label) || (more && holdsAnotherShift(more))) return w;
     if (element === 'H' && !(more && (/^\s{0,3}\d{1,2}\s?H(?![A-Za-z])|[,;]\s{0,3}\d{1,2}\s?H(?![A-Za-z])/.test(more) || peakMultiplicity(more)))) return w;
     return `${pre}${v}${more ? ` (${more.trim()})` : ''}`;
   };
@@ -166,13 +172,13 @@ const GROUP_BRACKET = /(^\s{0,3}|[,;:=]\s{0,3}(?:and\s{1,3})?|(?:[\d)\]]|ppm)\s{
 /** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)", "SiMe3 (-4.5, -4.8)". */
 const LOW_GROUP = /^(?:CH[3₃]|(?:[ONS]-?)?Me|OCH[3₃]|[ONS]?SiMe[23₂₃]?|Cp|[Mm]ethyl(?:\s.*)?|(?:[Mm]ajor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer).*)$/;
 /** Those next to an O or on a metal, whose carbons are all well above 5: "OMe (55.3, 3.80)" has a proton's. */
-const NO_LOW_CARBON = /^(?:O-?Me|OCH[3₃]|Cp)$/;
+const NO_LOW_CARBON = /^(?:O-?Me|MeO|OCH[3₃]|Cp)$/;
 /** An alkyl group whose carbons may be between 5 and 10 ppm, "CH2 (8.5, 7.0)", "Et (14.1, 8.5)": below 5, "CH2 (2.45, 2.31)", they are its protons'. */
 const LOW_ALKYL = /^(?:[Ee]thyl|[ONS]?CH[23₂₃]|[ONS]?(?:[nist]-?|tert-)?(?:Et|Pr|Bu))$/;
 /** The compound's own isomer before its shifts, one or more, "Major (169.5)", "Rotamer A (169.5, 60.4)". */
 const OWN_ISOMER = /^(?:major|rotamer|diastereomer|isomer|conformer)/i;
 /** A methyl or Cp, whose bracket may hold its carbon's shift and its proton's: "OMe (55.3, 3.80)", "methyl carbon (14.1, 0.90)". */
-const WITH_PROTON = /^(?:(?:[ONS]-?)?(?:Me|CH[3₃])|Cp|[Mm]eth(?:yl|oxy)(?:\s.*)?)$/;
+const WITH_PROTON = /^(?:(?:[ONS]-?)?(?:Me|CH[3₃])|MeO|Cp|[Mm]eth(?:yl|oxy)(?:\s.*)?)$/;
 /** A silyl group, whose carbons may be near or below 0: "SiMe3 (-1.1)", "TBS (25.9, 18.2, -4.5)". */
 const SILYL = /^(?:[ONS]?Si(?:Me|Et)[23₂₃]?|Me[3₃]Si|[ONS]?-?(?:TBS|TBDMS|TES|TIPS|TBDPS|SEM))$/;
 /** A group written as its formula, before its shift in a bracket: [1] what is before, [2] an ester's CO2, O, N or S, [3] its atom, [4] what the atom carries, [5] how many. */
@@ -196,10 +202,10 @@ function afterLiterature(before: string): boolean {
   return /(?:[,;.]|\bwith)\s{0,3}(?:the\s)?(?:[Ll]it|LIT|[Ll]iterature|[Rr]eported|cf)(?![A-Za-z])/.test(withoutDetails(before.slice(Math.max(heading, delta) + 1)));
 }
 /** Whether the numbers of a group's bracket are its carbons' shifts: all from 10 ppm, or lower ones where the group may have them. */
-function areCarbons(group: string, shifts: string): boolean {
+function areCarbons(group: string, shifts: string, /** Whether the bracket says how many carbons one is, "CH3 (2C, 28.3)". */ counted = false): boolean {
   if (!GROUPS.test(group)) return false;
   const low = /(?:^|[^\d.,])(?:[−-]\d{1,3}|\d)[.,]\d/.test(shifts);
-  if (!SEVERAL.test(shifts) && !low && !OWN_ISOMER.test(group)) return !/^(?:C|H)[A-Za-z\d=≡]{0,3}$/.test(group);
+  if (!SEVERAL.test(shifts) && !low && !OWN_ISOMER.test(group)) return counted || !/^(?:C|H)[A-Za-z\d=≡]{0,3}$/.test(group);
   // (two or more all from 0 to 5, "CH3 (1.25, 0.88)", are protons', and so is one of an OMe's)
   const numbers = [...shifts.replace(/\d\s?C(?![A-Za-z\d])/g, ' ').matchAll(/(?:^|[^\d.,])([−-]?)(\d{1,3})[.,]\d/g)], small = numbers.filter((m) => !m[1] && Number(m[2]) < 5).length;
   if (SEVERAL.test(shifts) && !SILYL.test(group) && small && (small === numbers.length || NO_LOW_CARBON.test(group))) return false;
@@ -210,8 +216,7 @@ function areCarbons(group: string, shifts: string): boolean {
 /** The shifts of a list before a place, without its header's bracket, "(100.6 MHz, CDCl3, 25.0 °C)", and its peaks' details. */
 function listBefore(before: string): string {
   const delta = before.lastIndexOf('δ'), heading = before.lastIndexOf('NMR');
-  if (delta > heading) return withoutDetails(before.slice(delta + 1));
-  return withoutDetails(before.slice(heading + 1).replace(/^([^()]{0,40})\((?:[^()]|\([^()]{0,40}\)){0,200}\)/, '$1 ')).replace(/\d{1,3}\.\d{1,3}\s{0,3}-?(?:[Mm][Hh][Zz]|[°%º˚℃]|(?:deg|K|C|T|m?M|[mµμ]?[gL]|mm|mmol|mol|h|s|min|equiv|scans?)(?![A-Za-z\d]))/g, ' ');
+  return withoutDetails(before.slice(Math.max(delta, heading) + 1).replace(delta > heading ? /^([\s:=]{0,3})\((?:[^()]|\([^()]{0,40}\)){0,200}\)/ : /^([^()]{0,40})\((?:[^()]|\([^()]{0,40}\)){0,200}\)/, '$1 ')).replace(/\d{1,3}\.\d{1,3}\s{0,3}-?(?:[Mm][Hh][Zz]|[°%º˚℃]|(?:deg|K|C|T|m?M|[mµμ]?[gL]|mm|mmol|mol|h|s|min|equiv|scans?)(?![A-Za-z\d]))/g, ' ');
 }
 /** The groups whose whole-number shifts are read out of their bracket: isomers, and a group known by its symbol. */
 const WHOLES_OF = /^(?:(?:[Mm]ajor|[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor).*|(?:CO[2₂]|[ONS])?(?:[CN](?:Me|Et)|Si(?:Me|Et)|CHEt)[23₂₃]|(?:CO[2₂]|[ONS]-?)?(?:tBu|iPr)|Boc)$/;
@@ -229,7 +234,7 @@ function shiftsIn(inside: string, points: boolean): { shifts: GroupShift[]; comm
   if (!commas && /\d\.\d/.test(inside) && /(?:^|[^\d.])\d{1,3},\d{1,2}(?![\d.])/.test(inside)) return null;
   let first = '';
   for (const typed of items) {
-    const item = typed.trim().replace(/^and\s{1,3}/, '').replace(/\s{0,3}ppm$/, ''), count = /^(\d{1,2})\s?C$/.exec(item);
+    const item = typed.trim().replace(/^and\s{1,3}/, '').replace(/\s{0,3}ppm$/, ''), count = /^(\d{1,2})\s?(?:[x×]\s?)?C$/.exec(item);
     // (a count belongs to the shift before it, or, first of all, to the only one after it)
     if (count) {
       if (!shifts.length && !first) first = count[1];
@@ -345,10 +350,14 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
     const from = at + pre.length, formula = FORMULA_NAME.test(group);
     if (!(formula || GROUPS.test(group)) || !inCarbonList(text, from, carbon)) return null;
     const before = text.slice(Math.max(0, from - 400), from), after = text.slice(at + w.length, at + w.length + 400);
-    const start = listBefore(before), around = `${start} ${after.split(/\.\s|\n|NMR/)[0]}`;
+    // (what follows it up to the list's end: a mass or a melting point after a semicolon has points of its own)
+    const start = listBefore(before), around = `${start} ${withoutDetails(after).split(/\.\s|\n|NMR|;/)[0]}`;
     const read = shiftsIn(inside, /\d\.\d/.test(start));
     if (!read) return null;
     const isWhole = read.shifts.every((x) => !x.decimals);
+    // (a ratio is none of its shifts, "rotamers (60/40)", "diastereomers (85, 15)", nor a share or a count, "major (60)", "rotamers (2)", "C(CH3)3 (9)")
+    const whole = read.shifts.filter((x) => !x.decimals), sum = read.shifts.reduce((t, x) => t + Number(`${x.whole}.${x.decimals || 0}`.replace('−', '-')), 0);
+    if ((inside.includes('/') && (whole.length > 0 || (OWN_ISOMER.test(group) && Math.abs(sum - 100) < 0.6))) || (isWhole && ((OWN_ISOMER.test(group) && Math.abs(sum - 100) < 1.5) || /^[Mm]ajor(?!\s\S*[①-⑳])/.test(group) || whole.some((x) => Number(x.whole) < 10)))) return null;
     // (whole numbers of a group that stand alone are read elsewhere, "C=O (170)", and may be a remark's, "C1 (15) was assigned")
     if (isWhole && (REMARK_AFTER.test(after) || !(formula || WHOLES_OF.test(group)))) return null;
     // (one shift with a comma, "tBu (28,3)", only in a list with decimals: in one of whole numbers it may be two)
@@ -356,12 +365,12 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
     // (of a carbon's shift and its proton's, "OMe (55.3, 3.80)" or "CH3 (1.25, 9.8)", the carbon's)
     let shifts = read.shifts;
     const protons = shifts.filter((x) => x.decimals && !/^[−-]/.test(x.whole) && Number(x.whole) < 5);
-    if (shifts.length === 2 && protons.length === 1 && WITH_PROTON.test(group)) shifts = shifts.filter((x) => x !== protons[0]);
+    if (shifts.length === 2 && protons.length === 1 && !whole.length && WITH_PROTON.test(group)) shifts = shifts.filter((x) => x !== protons[0]);
     // (a whole number gets a decimal: alone in a list it may be a count or a label)
     const pointed = shifts.map((x) => `${x.whole}.${x.decimals || '0'}`).join(', ');
-    if (!(shifts.length < read.shifts.length || (formula ? !/(?:^|[^\d.])[0-4]\.\d/.test(pointed) : areCarbons(group, pointed))) || afterLiterature(before)) return null;
+    if (!(shifts.length < read.shifts.length || (formula ? !/(?:^|[^\d.])[0-4]\.\d/.test(pointed) : areCarbons(group, pointed, shifts.some((x) => x.count)))) || afterLiterature(before)) return null;
     // (its decimals written as the list around it writes them)
-    const comma = !/\d\.\d/.test(around) && (read.commas || /(?:^|[^\d,])\d{1,3},\d{1,2}(?!\d|,\d)/.test(around));
+    const comma = !/\d\.\d/.test(around) && ((read.commas && !/\d/.test(around)) || /(?:^|[^\d,])\d{1,3},\d{1,2}(?!\d|,\d)/.test(around));
     return shifts.map((x) => `${x.whole}${comma ? ',' : '.'}${x.decimals || '0'}${x.count ? ` (${x.count}C)` : ''}`).join(', ');
   };
   let out = '', done = 0;

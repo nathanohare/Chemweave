@@ -146,7 +146,7 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   });
   it('whole shifts of a group or a numbered isomer are read, in a list with points or commas', () => {
     for (const [item, shifts] of [
-      ['Rotamer 1 (80, 79)', [80, 79]], ['Rotamer 1 (80, 3C)', [80]], ['Rotamer 1 (2C, 80)', [80]], ['Rotamer 1 (80, 14.1)', [80, 14.1]], ['Rotamer 1 (8)', [8]],
+      ['Rotamer 1 (80, 79)', [80, 79]], ['Rotamer 1 (80, 3C)', [80]], ['Rotamer 1 (2C, 80)', [80]], ['Rotamer 1 (80, 14.1)', [80, 14.1]],
       ['C(CH3)3 (28)', [28]], ['C(CH3)3 (28 ppm)', [28]], ['C(CH3)3 (28, 3C)', [28]], ['C(CH3)3 (28, 31)', [28, 31]], ['2 x C(CH3)3 (28.3)', [28.3]],
       ['NHC(CH3)3 (28.3)', [28.3]], ['Si(CH3)2(tBu) (25.9, 18.2, -4.5)', [25.9, 18.2, -4.5]], ['methyl (14.1, 8.5)', [14.1, 8.5]],
     ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
@@ -180,6 +180,23 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   });
   it('the literature’s shift after a long label stops nothing', () => {
     for (const gap of ['', ' ', '   ']) expect(() => both(`${C}170.0, 14.1; lit. nBu-methyl''${gap}(${gap}-128.456), 21.0.`)).not.toThrow();
+  });
+  it('a ratio, a share or a count of isomers is no shift', () => {
+    for (const item of ['rotamers (60/40)', 'diastereomers (85/15)', 'rotamers (85, 15)', 'rotamers (60.0/40.0)', 'rotamers (2)', 'C(CH3)3 (9)', 'major (60)', 'CH3 (3, 0.90)']) expect(both(`${C}170.0, ${item}, 14.1.`).si.shifts, item).toEqual([170, 14.1]);
+    read(`${C}170.0, Rotamers (80.1/79.5), 14.1.`, [170, 80.1, 79.5, 14.1]);
+  });
+  it('a dotted number of other data, a peak’s details or the header leaves a list its decimal commas', () => {
+    for (const text of [
+      `${C}170,0, Boc (28,3, 80,1), 14,1; HRMS calcd 299.1234.`, `${C}170,0 (d, J = 8.0 Hz), Boc (28,3, 80,1), 14,1.`, `${C}170,0, Boc (28,3, 80,1), 14,1 (d, J = 8.0 Hz).`,
+      '13C NMR δ (100.6 MHz, CDCl3): 170,0, Boc (28,3, 80,1), 14,1.',
+    ]) expect(both(text).si.shifts, text).toEqual([170, 28.3, 80.1, 14.1]);
+    read(`${C}170, 128, 120, 60, Boc (28,3, 80,1), 14.`, [170, 128, 120, 60, 28.3, 80.1, 14]);
+  });
+  it('a count first, a second shift later in a bracket and a glued label before a large shift lose nothing', () => {
+    for (const [item, shifts] of [['CH3 (2C, 28.3)', [28.3]], ['C=O (2C, 170.5)', [170.5]], ['ArC (140.2, 2×C, 128.4)', [140.2, 128.4]], ['MeO (55.3, 3.80)', [55.3]]] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+    for (const item of ['ArH (7.40, d, 7.30, d)', 'CH2 (2.45, 2H, 2.31)']) { const r = both(`${H}7.80 (s, 1H), ${item}, 2.10 (s, 3H)`); expect([r.check, r.si], item).toEqual([r.si, r.si]); expect(r.si.note, item).toContain(`${item} was not read`); }
+    read(`${H}7.80 (s, 1H), ArH (7.40, ddd, J = 8.0, 1.5, 0.5 Hz, 1H), 2.10 (s, 3H)`, [7.8, 7.4, 2.1]);
+    for (const glued of ['128.4Cq', '128.4CH', '128.4CH2']) read(`${C}170.0, ${glued}, 310.2, 14.1.`, [170, 128.4, 310.2, 14.1]);
   });
   it('spaces between the numbers of a bracket that never closes take no time', () => {
     const t = performance.now();
