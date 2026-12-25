@@ -375,6 +375,6 @@ describe('Expand Label at a label with two different groups', () => {
       return [ed.expandLabels(list, mols), ed.wedgesMadePlain];
     };
     expect([counted('CHMeEt', 1), counted('CMe(OH)', 2), counted('CMe(OH)CH2', 2)]).toEqual([[1, 1], [1, 1], [1, 1]]);
-    expect([counted('CMe(OH)CH2', 2, 'solid'), counted('CHMe', 2), counted('CHMeCH2', 2)]).toEqual([[1, 0], [1, 0], [1, 0]]);
+    expect([counted('CMe(OH)CH2', 2, 'solid'), counted('CMe2', 2), counted('CHMeCH2', 2)]).toEqual([[1, 0], [1, 0], [1, 0]]);
   });
 });
