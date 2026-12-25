@@ -115,6 +115,7 @@ export function soundView(v: unknown): v is CustomView {
   const row = whole(MAX_ROWS), col = whole(MAX_COLS);
   const list = (ok: (x: unknown) => boolean) => (x: unknown) => Array.isArray(x) && x.every(ok);
   const pair = (ok: (x: unknown) => boolean) => (x: unknown) => list(ok)(x) && (x as unknown[]).length === 2 && (x as number[])[0] <= (x as number[])[1];
+  // duplicate-ok: io/xlsx.ts asks this of an extract in a model; this one also holds each number inside the sheet, and views.ts can't import a file reader
   const range = (x: unknown) => thing(x) && row(x.r1) && row(x.r2) && col(x.c1) && col(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number);
   const words = (x: unknown) => thing(x) && Object.values(x).every((t) => t === undefined || typeof t === 'string');
   const page: Partial<Record<keyof PageSetup, (x: unknown) => boolean>> = {
