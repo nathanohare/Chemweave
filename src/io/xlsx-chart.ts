@@ -210,8 +210,8 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const markerShape = s.markerSize !== undefined && !(s.markerSize > 0) ? 'none' : s.marker ?? (scatter && !sticks ? 'circle' : 'none');
   const marker = lineLike ? `<c:marker>${v('symbol', MARKER_NAME[markerShape])}${markerShape !== 'none' ? `${v('size', Math.max(2, Math.min(72, Math.round((s.markerSize ?? 7) * 0.75))))}<c:spPr>${paint(color)}<a:ln w="9525">${paint(color)}</a:ln></c:spPr>` : ''}</c:marker>` : '';
   const showX = scatter && !!s.labelX;
-  // (a pie's percentages alone: with the percent sign they are drawn with)
-  const labelFmt = pie && !s.pieLabels ? pieShareFormat(s.labelFmt) ?? s.labelFmt : s.labelFmt;
+  // (a pie's percentages alone: with the percent sign they are drawn with, and none where they aren't drawn in that format, 0.0" mg")
+  const labelFmt = pie && !s.pieLabels ? pieShareFormat(s.labelFmt) : s.labelFmt;
   const lblFmt = labelFmt ? `<c:numFmt formatCode="${xml(labelFmt)}" sourceLinked="0"/>` : '';
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
