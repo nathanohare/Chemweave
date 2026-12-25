@@ -439,8 +439,8 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   const notMetal = (l: string): string => {
     // (an amine spelled with its groups before its N, (Me2NiPr)2, as the label reader reads it)
     const inner = /^\((.+)\)\d*$/.exec(l)?.[1] ?? l;
-    const amine = AMINE_FIRST.test(inner) ? l.replace(/N(?:iPr|iBu)/g, '') : l;
-    return amine.replace(/Pt-?Bu/g, '').replace(/(^|[([]|Si|[HCNOS])N(?:iPr|iBu)/g, (_all: string, before: string) => before);
+    const amine = AMINE_FIRST.test(inner) ? l.replace(/N(?:i-?Pr|i-?Bu)/g, '') : l;
+    return amine.replace(/Pt-?Bu/g, '').replace(/(^|[([]|Si|[HCNOS])N(?:i-?Pr|i-?Bu)/g, (_all: string, before: string) => before);
   };
   if (ligands.some((l) => (notMetal(l).match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
@@ -570,7 +570,8 @@ function spellMetal(label: string): string {
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
   // (groups before a metal, then its hydrogen and a halide, Me2SnHCl or Et2AlHCl: the metal first, as
   // Me2SnCl already is read, so the halide is the metal's and not the hydrogen's)
-  const hydride = /^((?:(?:Me|Et|Ph|Bn|Cy|Mes|[int]-?(?:Pr|Bu)|Pr|Bu|Oct|Vi|All)\d?)+)([A-Z][a-z]?)(H\d?(?:F|Cl|Br|I)\d?)$/.exec(t);
+  // (a count of 0 is no formula, Me2SnH0Cl: not read, rather than read with the atom left out)
+  const hydride = /^((?:(?:Me|Et|Ph|Bn|Cy|Mes|[int]-?(?:Pr|Bu)|Pr|Bu|Oct|Vi|All)[1-9]?)+)([A-Z][a-z]?)(H[1-9]?(?:F|Cl|Br|I)[1-9]?)$/.exec(t);
   const hz = hydride ? elementNumber(hydride[2]) ?? 0 : 0;
   // (silicon and germanium too: Me2SiHCl is read the same way)
   if (hydride && (isMetal(hz) || hz === 14 || hz === 32) && !GROUP_LIKE.has(hydride[2])) return metalFormula(`${hydride[2]}${hydride[1]}${hydride[3]}`);
@@ -697,6 +698,9 @@ export function isMetalLabel(label: string): boolean {
  * Null for a label whose square brackets say something else: an isotope, [13C], a group of its own, [NiPr2],
  * an element list, [Cl, Br, I] or [Rh], or an oxidation number, [Fe(III)(CN)6].
  */
+/** An amine or a phosphine spelled with its groups before its donor atom, Me2NiPr or Ph2PtBu: a name read only whole. */
+const groupsFirst = (text: string): boolean => AMINE_FIRST.test(text) || (/^(?:Me|Et|Ph|Cy|Bn|(?:[int]-?)?(?:Pr|Bu))\d?P/.test(text) && isPhosphine(text));
+
 export function boxedLabel(label: string): string | null {
   const t = label.trim();
   if (!t.includes('[') || !t.includes(']') || /\[\d+[A-Z]/.test(t) || startsAsGroup(t)) return null;
@@ -705,14 +709,27 @@ export function boxedLabel(label: string): string | null {
   if (list && list[1].split(',').every((x) => elementNumber(x.trim()) !== undefined)) return null;
   // (brackets round the whole label with a charge typed after them, [BF4]− or [(PPh3)2Pd]2+: the charge is the
   // complex's. Without one, [Co(NH3)6] or [Fe(CO)4], the brackets are the complex's own and it is read as before)
-  const whole = /^\[([^[\]]+)\](\d{0,2}[+\-−])$/.exec(t);
-  if (whole) return whole[1] + whole[2];
+  // (a charge of 0 or of ten and more is no charge: [Fe(CN)6]10− says nothing the reading can use)
+  const whole = /^\[([^[\]]+)\]([1-9]?[+\-−])$/.exec(t);
+  // (one symbol or one abbreviation in brackets, [Pr]³⁺, [Ar]⁺ or [Pd], is that element's ion or that group's,
+  // as it is read with its brackets: the brackets stay. So does an amine or a phosphine spelled with its
+  // groups first, [Me2NiPr]2+, whose name is read only whole)
+  // (a phosphine's name, [PtBu2Me]+, is read whole wherever it stands: without its brackets its letters would
+  // start with a metal's symbol, and the readers would not agree on it)
+  if (whole && (/^[A-Za-z][a-z]?$/.test(whole[1]) || groupsFirst(whole[1]) || isPhosphine(whole[1]))) return null;
+  // (a count of atoms at the end of the formula and a charge of more than one would run into each other,
+  // [Sn9]4− as Sn94−: a space keeps them apart, as the charge is written after a formula (chargeText))
+  if (whole) return /\d$/.test(whole[1]) && /^\d/.test(whole[2]) ? `${whole[1]} ${whole[2]}` : whole[1] + whole[2];
   if (/^\[[^[\]]+\]$/.test(t)) return null;
   // (a count after the brackets and more of the formula after it, [NH4]2SO4: they stand for round ones, as in
   // (NH4)2SO4. Brackets with anything else after them, H[AuCl4]Cl or [Ph3P]Br, are a salt's own and are read as
   // before; and a count with nothing after it, [NO]2, is a concentration's brackets or a count of drawn atoms)
   // bounded: one pass over the label's characters
-  return /\[[^[\]]+\]\d+(?=[A-Za-z(])/.test(t) ? t.replace(/\[/g, '(').replace(/\]/g, ')') : null;
+  // (only of a cation with no metal in it: [Cu(NH3)4]2SO4 would be read as two coppers bonded to the sulfur,
+  // which is no reading of the salt. [Me2NiPr]2+ is the amine, and keeps its brackets too)
+  const salt = /^\[([^[\]]+)\]\d+(?=[A-Za-z(])/.exec(t);
+  if (!salt || holdsMetal(salt[1]) || groupsFirst(salt[1])) return null;
+  return t.replace(/\[/g, '(').replace(/\]/g, ')');
 }
 
 /** The complex a whole label in round brackets is, the PdCl2 of (PdCl2); null for any other label ((PtBu3) is a phosphine). */

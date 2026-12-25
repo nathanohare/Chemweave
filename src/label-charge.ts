@@ -1,5 +1,5 @@
 // The charge an atom's typed label carries when the atom itself has none: CO2- is an anion, NH3+ a cation.
-import { tokenize } from './chem/labels';
+import { chargeOnTheLine, tokenize } from './chem/labels';
 
 /** The largest charge a molfile's atom can have (BIOVIA CTfile Formats, M  CHG: −15 to +15); a larger number typed is no charge. */
 export const MAX_CHARGE = 15;
@@ -7,7 +7,9 @@ export const MAX_CHARGE = 15;
 /** The net charge written at the end of a label ("CO2-" -1, "NH3+" +1, "Fe3+" +3, "S2-" -2); 0 when it writes none. */
 export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
-  const toks = tokenize(label);
+  // (a charge typed raised or with an en dash for its sign, (PPh3)2Pd²⁺ or (CO)4Fe2–, as the label is read:
+  // otherwise the label would seem to write none and the atom's own charge would be added to it)
+  const toks = tokenize(chargeOnTheLine(label));
   const text = toks[toks.length - 1]?.charge ?? '';
   const m = /^(\d*)([+\-−]+)$/.exec(text);
   if (!m) return 0;

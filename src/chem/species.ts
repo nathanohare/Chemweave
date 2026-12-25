@@ -14,6 +14,7 @@ import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { GROUP_LIKE, boxedLabel, elementNumber, holdsMetal, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalAfterLigands, metalFormula } from './elements';
+import { chargeText } from './formula';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -573,17 +574,24 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
+  // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
+  // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
+  // and on. A reading that doesn't change the text is no reading)
+  const reread = (now: string): Species | null => {
+    const text = now + (written ? chargeText(written) : '');
+    return text === raw || text === body ? null : readSpecies(text, opts);
+  };
   // (a geometry written before a complex, cis-(PPh3)2Pt2+ or trans-PdCl2(PPh3)2: the complex it names)
   // (only before a complex, as readLabel reads it: cis-CH=CH names a double bond's sides)
   const geo = holdsMetal(body) ? /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body) : null;
   if (geo) {
-    const own = readSpecies(raw.replace(body, body.slice(geo[0].length)), opts);
+    const own = reread(body.slice(geo[0].length));
     return own ? { ...own, body } : null;
   }
   // (square brackets where the reading knows round ones, [NH4]2SO4 or [(PPh3)2Pd]2+: as readLabel reads them)
   const boxed = boxedLabel(body);
   if (boxed && boxed !== body) {
-    const own = readSpecies(raw.replace(body, boxed), opts);
+    const own = reread(boxed);
     return own ? { ...own, body } : null;
   }
   // (Ac3+ is actinium's ion: the acetyl cation has one charge)

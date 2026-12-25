@@ -9,6 +9,7 @@ import { labelGraph, tokenize } from '../src/chem/labels';
 import { metalAfterLigands } from '../src/chem/elements';
 import { readSpecies, speciesFormula } from '../src/chem/species';
 import { countElectrons } from '../src/chem/electrons';
+import { labelCharge } from '../src/label-charge';
 
 /** A label on an atom, with a bond to a methyl on its right where `side` says so. */
 function label(text: string, side = 0): { doc: Doc; a: Atom } {
@@ -259,5 +260,65 @@ describe('a complex written in any of its spellings', () => {
     // (the bracketed Cp counts its two places, as the bare one does, so both spellings are left uncounted)
     expect(count('(Cp)2(CO)4Fe2+')).toBe(count('Cp2(CO)4Fe2+'));
     expect(count('(OAc)4(H2O)2Rh2+')).toBe(count('(OAc)4Rh2+'));
+  });
+});
+
+describe('what the outside review of this group found', () => {
+  function count(text: string): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('reads a label whose digits are typed as subscripts, and reads on no further', () => {
+    // (the text each is read as: the reading used to put the label back into the text it came from, which has
+    // none of these as it is typed, and read the same text again and again)
+    // (no source needed: each label is compared with the same label typed plainly, not with a value of its own)
+    expect(formula('[NH\u2084]\u2082SO\u2084')).toBe(formula('[NH4]2SO4'));
+    expect(formula('trans-PdCl\u2082(PPh\u2083)\u2082')).toBe(formula('trans-PdCl2(PPh3)2'));
+    expect(formula('cis-(PPh\u2083)\u2082Pt\u00b2\u207a')).toBe('C36H30P2Pt 2+');
+  });
+  it('leaves a cluster or a metal hydride in square brackets unread, as it is without them', () => {
+    for (const text of ['[Sn9]4-', '[ReH9]2-', '[C60]-', 'cis-Sn9\u2074\u207b'])
+      expect(warnings(text, 0).join(' '), text).toContain("can't be read as chemistry");
+    expect(labelGraph('[Sn9]4-', 0)).toBeNull();
+  });
+  it('counts a complex with ligands before the metal the same way, raised charge or not', () => {
+    expect(count('(OAc)4(H2O)2Rh\u00b2\u207a')).toBe(count('(OAc)4(H2O)2Rh2+'));
+    expect(count('(Cp)2(CO)4Fe\u00b2\u207a')).toBe(count('(Cp)2(CO)4Fe2+'));
+    // (and one metal's own ligands are still counted: tris(bipyridine)ruthenium(II))
+    expect(count('(bpy)3Ru\u00b2\u207a')).toBe(count('(bpy)3Ru2+'));
+    expect(count('(bpy)3Ru2+')).toBe('Ru 2 18 bpyx3');
+  });
+  it('leaves a charge typed raised after a closing bracket where it is typed', () => {
+    // (on the line its digit would count the ligands in the brackets before it)
+    expect(formula('Pd(PPh3)\u00b2\u207a')).toBe('C18H15PPd 2+');
+    expect(formula('[Fe(CN)5(H2O)]\u00b2\u207b')).toBe('C5H2FeN5O 2\u2212');
+  });
+  it('reads an amine written with a hyphen in its name, as it does without one', () => {
+    expect(count('(Me2Ni-Pr)2Pd2+')).toBe(count('(Me2NiPr)2Pd2+'));
+    expect(count('(Me2NiPr)2Pd2+')).toBe('Pd 2 12 N(iPr)Me2x2');
+  });
+  it('takes a label\u2019s own charge from a raised sign or an en dash, so it is not counted twice', () => {
+    expect(labelCharge('(PPh3)2Pd\u00b2\u207a')).toBe(2);
+    expect(labelCharge('(CO)4Fe2\u2013')).toBe(-2);
+    expect(labelCharge('NO3\u207b')).toBe(-1);
+  });
+  it('leaves a metal dimer, a salt with a metal in its cation and a phosphine in their brackets', () => {
+    // ([Rh(cod)Cl]2− is two units and one minus, not a charge of two (bracketCharge))
+    expect(labelGraph('[Rh(cod)Cl]2-', 0)).toBeNull();
+    // ([Cu(NH3)4]2SO4 in round brackets would be two coppers bonded to the sulfur)
+    expect(warnings('[Cu(NH3)4]2SO4', 0).join(' ')).toContain("can't be read as chemistry");
+    // (a phosphine's name read whole, as it is without the brackets: never platinum with butyls)
+    expect(formula('[PtBu2Me]+')).toBe('C9H21Pt+');
+    // (one symbol or one abbreviation in brackets is that element's ion or that group's)
+    expect(formula('[Pr]\u00b3\u207a')).toBe('Pr 3+');
+  });
+  it('reads a long label in the time its length takes', () => {
+    const many = 'PtBu'.repeat(20000);
+    const started = Date.now();
+    tokenize(many);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

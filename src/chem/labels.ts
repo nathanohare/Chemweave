@@ -18,6 +18,7 @@ import { isOniumSalt, leadingOnium } from './onium';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
+import { dimerUnit } from '../text/charge-digits';
 import { notAfter } from '../regex-behind';
 import { pushAll } from '../io/min-max';
 
@@ -666,17 +667,30 @@ export function digitsCountAtoms(el: string, tail: string): boolean {
 }
 
 /** What the innermost brackets around the character at `at` hold, or the whole label where none do. */
-function around(label: string, at: number): string {
-  let from = 0, to = label.length;
-  const open: number[] = [];
+interface BracketSpans {
+  /** For each place of the label, where the innermost brackets round it open, or −1 for none. */
+  open: Int32Array;
+  /** For each opening bracket, where its own closes, or −1 where it never does. */
+  close: Int32Array;
+}
+
+/** Where the brackets round each place of a label open and close, in one pass over it (so that a long label is read in the time its length takes, not its length squared). */
+function bracketSpans(label: string): BracketSpans {
+  const open = new Int32Array(label.length).fill(-1), close = new Int32Array(label.length).fill(-1);
+  const stack: number[] = [];
   for (let i = 0; i < label.length; i++) { // bounded: one turn per character of the label
-    if (label[i] === '(' || label[i] === '[') open.push(i);
-    else if (label[i] === ')' || label[i] === ']') {
-      const o = open.pop();
-      if (o !== undefined && o < at && i > at && i - o < to - from) { from = o + 1; to = i; }
-    }
+    const c = label[i];
+    if (c === ')' || c === ']') { const o = stack.pop(); if (o !== undefined) close[o] = i; }
+    open[i] = stack.length ? stack[stack.length - 1] : -1;
+    if (c === '(' || c === '[') stack.push(i);
   }
-  return label.slice(from, to);
+  return { open, close };
+}
+
+/** What stands in the innermost brackets round `at` (the whole label where none do), by the spans worked out once. */
+function around(label: string, at: number, spans: BracketSpans): string {
+  const o = at < spans.open.length ? spans.open[at] : -1;
+  return o >= 0 && spans.close[o] > at ? label.slice(o + 1, spans.close[o]) : label;
 }
 
 export function tokenize(label: string): Token[] {
@@ -694,6 +708,10 @@ export function tokenize(label: string): Token[] {
   // Found once, as a test of the rest of the label per sign was quadratic in a long run of signs)
   let signTail = label.length;
   while (signTail > 0 && '+-−'.includes(label[signTail - 1])) signTail--;
+  // (the label without the signs at its end, and its brackets, worked out once: a label of many PtBu would
+  // otherwise be copied and scanned again at each of them)
+  let tail: string | null = null, spans: BracketSpans | null = null;
+  const body = (): string => (tail ??= label.slice(0, signTail));
   // (whether the label has a metal symbol in it, for splitsAsFormula: worked out at most once, as a
   // scan of the whole label per name tried was quadratic in a long label)
   let metal: boolean | undefined;
@@ -749,12 +767,12 @@ export function tokenize(label: string): Token[] {
       // groups a phosphine's name writes beside them, never platinum with a butyl)
       const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:[23](?:Me|Et|Ph|Cy|H)?|(?:Me|Et|Ph|Cy|H)[23]?)(?![a-z\d])/.test(rest);
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
-      const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(label.slice(0, signTail)) : null;
+      const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(body()) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
-      const spelled = /^(?:Pt-?Bu|N(?:iPr|iBu))/.test(rest) ? around(label.slice(0, signTail), i) : '';
-      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const spelled = /^(?:Pt-?Bu|N(?:i-?Pr|i-?Bu))/.test(rest) ? around(body(), i, (spans ??= bracketSpans(body()))) : '';
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -762,7 +780,7 @@ export function tokenize(label: string): Token[] {
       // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
       // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
       // (and alone in brackets of its own, [NiPr2] or Pd(NiPr2)2, but not [NiBu2(PPh3)2], nickel)
-      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (AMINE_FIRST.test(spelled) || i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      const aminoN = /^N(?:i-?Pr|i-?Bu)(?![a-z])/.test(rest) && (AMINE_FIRST.test(spelled) || i === 0 || afterMain || bracketed || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       // (the O of a sec-butoxide, Al(OsBu)3, not osmium)
       const butoxide = /^Os-?Bu(?![a-z])/.test(rest);
       if (two.length === 2 && !butoxide && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
@@ -5145,11 +5163,15 @@ export function chargeOnTheLine(label: string): string {
   // (an element on its own with its charge typed raised, Na⁺ or Fe²⁺, is that element with that charge, which the
   // readers and the writers take from the text as it is typed (raisedIon): it is left as it is)
   if (/^[A-Z][a-z]?[⁰¹²³⁴-⁹]{0,2}[⁺⁻]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined) return label;
-  const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻])(\s*)$/.exec(label);
+  // (the sign typed on the line after raised digits, (CO)4Fe²– or SO4²−, as a file or a text box may have it)
+  const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻])(\s*)$/.exec(label) ?? /([⁰¹²³⁴-⁹]{1,3})([+\-−–])(\s*)$/.exec(label);
+  // (digits after a closing bracket, Pd(PPh3)²⁺ or [Fe(CN)5(H2O)]²⁻, would count the ligands in it or the
+  // brackets' own groups once they are on the line: the charge stays raised and is read where it is typed)
+  if (end && end[1] && /[)\]]\s*$/.test(label.slice(0, end.index))) return label;
   // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
   // writers and the formula read as it is typed: written on the line its digit would count groups)
   if (end && NICKNAMES[label.slice(0, end.index).trim()]) return label;
-  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' ? '+' : '-') + end[3];
+  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' || end[2] === '+' ? '+' : '-') + end[3];
   // (an en dash after the digit of a charge, (CO)4Fe2–: a minus. One after a group, Me– or MeO–, is a bond's line or a
   // hyphen the writing turned into a dash, and is left as it is)
   return label.replace(/(\d)–(\s*)$/, '$1-$2');
@@ -5468,7 +5490,10 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   }
   // (square brackets where the reading knows round ones, [(PPh3)2Pd]2+ or [NH4]2SO4. A charge beside the
   // label, from the Charge tool or a file, is placed on the complex as it was before: that reading is its own)
-  const boxed = NICKNAMES[label] || charge ? null : boxedLabel(label);
+  // (a metal dimer with its count and sign after the brackets, [Rh(cod)Cl]2−, says two units and one minus, not a
+  // charge of two (bracketCharge): the label keeps its brackets and is read as it was)
+  const dimer = /^\[([^[\]]+)\]\d[+\-−]$/.exec(label.trim());
+  const boxed = NICKNAMES[label] || charge || (dimer && dimerUnit(dimer[1])) ? null : boxedLabel(label);
   if (boxed) {
     const own = readLabel(boxed, ext, charge, mass, link);
     const shift = boxed.length === label.trim().length ? 0 : 1;
@@ -5907,7 +5932,17 @@ function overOxidized(name: string, ext: number, charge: number): boolean {
  * bonded or not: neither 94 atoms nor nine with hydrogens. And an ion typed so whose atoms would take
  * hydrogens it doesn't write (typedIonShort).
  */
-export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+export const unreadIon = (label: string, ext: number, charge: number, read = false): boolean => {
+  // (a geometry before a complex and square brackets the reading takes off, cis-Sn9⁴⁻ or [C60]−: what readLabel
+  // builds from is what says whether it can be read. The charge itself is left as it is typed: a sign raised on
+  // its own, Al13⁻, sets it apart from the digits before it)
+  if (!read) {
+    const t = label.trim();
+    const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
+    const body = geo ? t.slice(geo[0].length) : t;
+    const boxed = NICKNAMES[body] ? null : boxedLabel(chargeOnTheLine(body));
+    if (boxed || geo) return unreadIon(boxed ?? body, ext, charge, true);
+  }
   // (a charge typed raised, Sn9⁴⁻, is the charge written on the line, as the label is read; and an en dash is the sign)
   // (`raw` keeps a sign raised on its own, Al13⁻, which sets the charge apart from the digits before it: those count atoms)
   const raw = label.replace(/–/g, '−'), digits = /[⁰¹²³⁴-⁹][⁺⁻]\s*$/.test(label);

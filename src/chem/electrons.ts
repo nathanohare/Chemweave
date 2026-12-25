@@ -323,7 +323,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const ion = boxed ? null : metalAfterLigands(label);
   // (ligands that hold more places than one metal takes, (OAc)4(H2O)2Rh2+ or (Cp)2(CO)4Fe2+: two metals, which the
   // count can't read. Without this it would drop the ligands and count the metal alone, which is no reading of the label)
-  if (!boxed && !ion && /^[([]/.test(label) && /[+\-−]$/.test(label) && leadingMetal(label) === null) return null;
+  // (the charge may have been taken off the label already (plainLabel) or given beside it: `charged` says so)
+  if (!boxed && !ion && /^[([]/.test(label) && (charged || /[+\-−]$/.test(label)) && leadingMetal(label) === null) return null;
   if (boxed) { label = boxed.ion; q = boxed.charge ?? q; }
   else if (ion) {
     label = metalFormula(label).slice(0, -ion.signs.length);
@@ -404,6 +405,15 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
     counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
   };
+}
+
+/**
+ * Whether the ligands written before the metal hold more places than one such metal takes, (OAc)4(H2O)2Rh or
+ * (Cp)2(CO)4Fe: two metals, which the count can't read, so the label is left unread rather than counted as one.
+ */
+function tooManyForOne(label: string): boolean {
+  const t = label.trim();
+  return /^[([]/.test(t) && leadingMetal(t) === null && !metalAfterLigands(t) && !bracketedComplex(t);
 }
 
 /** What a metal's label is read as (metalLabelParts). */
@@ -634,6 +644,9 @@ function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
     return parts && { ...parts, charge: plain.charge };
   }
   label = plain.text;
+  // (ligands before the metal that hold more places than one takes, (OAc)4(H2O)2Rh with its charge typed raised or
+  // on the line: left unread here too, so that both spellings say the same)
+  if (tooManyForOne(label)) return null;
   // (a charge after the metal, Cl2Pd− or Cl4Pt−−, is the metal's, as in PdCl2−)
   const text = metalFormula(label.trim().replace(/([A-Za-z])(?:\+{1,4}|[\-−]{1,4})$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
