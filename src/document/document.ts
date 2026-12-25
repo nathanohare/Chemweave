@@ -1689,6 +1689,17 @@ function romanValue(text: string): number | null {
   return n;
 }
 
+/** The objects in the headers and footers (also in the tables and text boxes there), each with the paragraph its section starts at. */
+function hfObjects(t: Pick<DocText, 'objects'> & Partial<Pick<DocText, 'hf' | 'paras'>>, gone?: (r: TextRun) => boolean): [number, number][] {
+  const out: [number, number][] = [];
+  const take = (hf: HeaderFooter | undefined, para: number) => {
+    for (const b of Object.values(hf?.bodies ?? {})) if (b) for (const id of objectsInText(flatRuns({ runs: b.runs, objects: t.objects }, false, gone))) out.push([id, para]);
+  };
+  take(t.hf, 0);
+  t.paras?.forEach((p, i) => take(p?.section?.hf, i));
+  return out;
+}
+
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
@@ -1699,7 +1710,7 @@ function romanValue(text: string): number | null {
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1760,14 +1771,26 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
+    // (what the fields in the headers and footers show too, for a reference to a bookmark round one: the text's own, and theirs)
+    const all = new Map(shown), doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown: all };
+    const theirs = order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; }) ? hfObjects(t, gone).filter(([id]) => !all.has(id)) : [];
+    for (const [id] of theirs) {
+      const o = t.objects[id];
+      if (o?.kind === 'form') all.set(id, formShown(o));
+      else if (o?.kind === 'si') all.set(id, o.text || '??');
+      else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
+    }
     // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those)
     for (const words of [false, true]) {
-      const cache = {};
-      for (const id of order) {
+      const cache = {}, show = (id: number, para: number): string | undefined => {
         const o = t.objects[id];
-        if (o?.kind === 'field' && (o.code === 'ref') === words) shown.set(id, fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
-      }
+        if (o?.kind !== 'field' || (o.code === 'ref') !== words) return undefined;
+        const text = fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
+        all.set(id, text);
+        return text;
+      };
+      for (const [id, para] of theirs) show(id, para);
+      for (const id of order) { const text = show(id, at.get(id) ?? 0); if (text !== undefined) shown.set(id, text); }
     }
   }
   return shown;
