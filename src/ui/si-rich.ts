@@ -380,7 +380,7 @@ export class SiRichBox {
     el.addEventListener('contextmenu', (e) => { if (!spellingMenu(el, e)) this.objectMenu(e); });
     if (multiline && host.objectTitle) for (const ev of ['copy', 'cut'] as const) el.addEventListener(ev, (e) => this.copyFigures(e));
     el.addEventListener('keydown', (e) => this.key(e));
-    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); }
+    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); this.pickLine(); }
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
@@ -480,6 +480,29 @@ export class SiRichBox {
       addEventListener('pointerup', up);
       addEventListener('pointercancel', cancel);
       addEventListener('keydown', esc, true);
+    });
+  }
+
+  /**
+   * A triple-click takes its paragraph alone: the browser ends the selection at the start of the line
+   * after it, and with a figure's or table's tag there nothing could be typed over the paragraph.
+   */
+  private pickLine(): void {
+    this.el.addEventListener('mouseup', (e) => {
+      const sel = getSelection();
+      if (e.detail < 3 || !sel?.rangeCount || sel.isCollapsed) return;
+      const r = sel.getRangeAt(0), n = r.endContainer;
+      const tag = (n instanceof Element ? n : n.parentElement)?.closest('.si-object-line');
+      const line = tag?.previousSibling;
+      if (!tag || !line || r.endOffset || !this.el.contains(tag)) return;
+      // (the first line of a box can stand in no paragraph of its own)
+      const own = line.nodeName === 'DIV';
+      if (own && !line.contains(r.startContainer)) return;
+      const to = document.createRange();
+      to.setStart(r.startContainer, r.startOffset);
+      if (own) to.setEnd(line, line.childNodes.length); else to.setEndBefore(tag);
+      sel.removeAllRanges();
+      sel.addRange(to);
     });
   }
 
@@ -745,7 +768,7 @@ export class SiRichBox {
     render(this.el, ps, this.host, this.multiline);
   }
 
-  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it). */
+  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it); */
   load(text: Promise<string>): void {
     this.el.contentEditable = 'false';
     this.el.setAttribute('aria-busy', 'true');

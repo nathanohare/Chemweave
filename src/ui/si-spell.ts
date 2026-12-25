@@ -37,6 +37,25 @@ export interface SiDictionary {
 const ignored = leftAsWritten;
 let speller: Speller | null = null;
 let asked = false;
+let loadingSpeller: Promise<void> = Promise.resolve();
+/** Load the speller, unless it is loaded or on its way; the boxes are checked again once it is there. */
+function loadWords(): void {
+  if (speller || asked) return;
+  asked = true;
+  loadingSpeller = loadSpeller().then((got) => {
+    speller = got;
+    if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
+    spellerFailed = false;
+    recheckAll();
+  });
+}
+/** Done once the speller has loaded, or could not be (Home ▸ Spelling waits for it, not to say that there is nothing to correct). */
+export async function spellerReady(): Promise<void> { if (supported()) loadWords(); await loadingSpeller.catch(() => null); }
+/** Why Chemweave can't say whether the page has misspelled words ('' when it can). */
+export function siSpellingProblem(): string {
+  if (!supported()) return 'This window can’t mark misspelled words itself. The system’s own spelling check underlines them as you type.';
+  return !spellerFailed ? '' : 'The spelling word list could not be loaded, so misspelled words were not looked for.';
+}
 /** The speller could not be loaded: the browser's own check stays on for the boxes. */
 let spellerFailed = false;
 let project: SiDictionary | null = null;
@@ -119,6 +138,8 @@ function blocksOf(box: HTMLElement): Block[] {
   const out: Block[] = [];
   let before: Node | null = null, open = false;
   for (const n of kids) {
+    // (a figure's or table's tag is no text of the box: it can't be typed in)
+    if (own(n) && (n as HTMLElement).classList.contains('si-object-line')) { before = n; open = false; continue; }
     if (own(n)) { out.push({ nodes: () => [n], top: () => n }); before = n; open = false; continue; }
     if (open) continue;
     open = true;
@@ -201,15 +222,7 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
   if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
     paintSoon();
-    if (!asked) {
-      asked = true;
-      void loadSpeller().then((got) => {
-        speller = got;
-        if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
-        spellerFailed = false;
-        recheckAll();
-      });
-    }
+    loadWords();
     return;
   }
   // (the lists are replaced, never added to, when a word is added: joined for each box, a long dictionary took longer than the checks)
