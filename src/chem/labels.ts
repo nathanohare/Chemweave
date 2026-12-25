@@ -4707,13 +4707,14 @@ export function chargeOnTheLine(label: string): string {
 /**
  * A label written as the label reader reads it: its charge on the line where it is typed raised, a geometry before a
  * complex taken off, and square brackets the reading knows written as round ones. For the readers that take the label
- * as text, the electron count and isMetalLabel, so that they read it as readLabel and readSpecies do.
+ * as text, the electron count and isMetalLabel, so that they read it as readLabel and readSpecies do. `boxed` false
+ * keeps the square brackets for a reader that has its own rules for them, as the electron count has.
  */
-export function labelAsRead(label: string): string {
+export function labelAsRead(label: string, boxed = true): string {
   const t = chargeOnTheLine(label).trim();
   const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
   const body = geo ? t.slice(geo[0].length) : t;
-  return boxedLabel(body) ?? body;
+  return (boxed ? boxedLabel(body) : null) ?? body;
 }
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
