@@ -91,6 +91,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, foldedSpans, FOLDED_ANY } from '../sheet/outline';
+import { trimEndChars } from '../text/space-runs';
 import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
@@ -4709,7 +4710,7 @@ function readFilterColumn(fc: Element): Condition | null {
       const op = OP_BACK[el.getAttribute('operator') ?? 'equal'] ?? '=';
       const raw = el.getAttribute('val') ?? '';
       // (not one whose last * is escaped, *foo~*: text that ends with foo*)
-      const m = /^\*([\s\S]*)\*$/.exec(raw), marks = m ? /~*$/.exec(m[1])![0].length : 0;
+      const m = /^\*([\s\S]*)\*$/.exec(raw), marks = m ? m[1].length - trimEndChars(m[1], '~').length : 0;
       const plain = m && op === '=' && marks % 2 === 0 ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
       // (only spaces are not the number 0)
