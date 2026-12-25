@@ -690,7 +690,7 @@ export function tokenize(label: string): Token[] {
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
       const spelled = /^(?:Pt-?Bu|N(?:iPr|iBu))/.test(rest) ? around(label.slice(0, signTail), i) : '';
-      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -4704,6 +4704,18 @@ export function chargeOnTheLine(label: string): string {
   return label.replace(/(\d)–(\s*)$/, '$1-$2');
 }
 
+/**
+ * A label written as the label reader reads it: its charge on the line where it is typed raised, a geometry before a
+ * complex taken off, and square brackets the reading knows written as round ones. For the readers that take the label
+ * as text, the electron count and isMetalLabel, so that they read it as readLabel and readSpecies do.
+ */
+export function labelAsRead(label: string): string {
+  const t = chargeOnTheLine(label).trim();
+  const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
+  const body = geo ? t.slice(geo[0].length) : t;
+  return boxedLabel(body) ?? body;
+}
+
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
@@ -5350,15 +5362,17 @@ function overOxidized(name: string, ext: number, charge: number): boolean {
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
   // (a charge typed raised, Sn9⁴⁻, is the charge written on the line, as the label is read; and an en dash is the sign)
+  // (`raw` keeps a sign raised on its own, Al13⁻, which sets the charge apart from the digits before it: those count atoms)
+  const raw = label.replace(/–/g, '−'), digits = /[⁰¹²³⁴-⁹][⁺⁻]\s*$/.test(label);
   label = chargeOnTheLine(label).replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
-  const set = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(label.trim());
+  const set = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
   if (set && (!set[1] || isMetal(elementNumber(set[1]) ?? 0))) return true;
-  const count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(label.trim());
-  if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
+  const many = (digits ? label : raw).trim(), count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(many);
+  if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(many) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)

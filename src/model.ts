@@ -21,7 +21,7 @@ import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
-import { atomLabelGraph, labelGraph, labelJoinAt, NICKNAMES, type MiniGraph } from './chem/labels';
+import { atomLabelGraph, labelAsRead, labelGraph, labelJoinAt, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
@@ -463,7 +463,7 @@ function metalLabel(label: string): boolean {
   // a symbol that also names a group (Am, Pm, Bk, No) is the group; NiPr2 and PtBu2 are N and P
   if (GROUP_LIKE.has(label.trim()) || startsAsGroup(label)) return false;
   const g = labelGraph(label, 1), head = g?.atoms[0];
-  if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(label);
+  if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(labelAsRead(label));
   if (isMetal(head.z)) return true;
   // the metal written first, read into the group though bonded by another atom: L2PdCl2, Cs2CO3, LiNMe2
   const lead = leadingMetal(label);

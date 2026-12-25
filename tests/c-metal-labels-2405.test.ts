@@ -8,6 +8,7 @@ import { atomWarnings } from '../src/chem/warnings';
 import { labelGraph, tokenize } from '../src/chem/labels';
 import { metalAfterLigands } from '../src/chem/elements';
 import { readSpecies, speciesFormula } from '../src/chem/species';
+import { countElectrons } from '../src/chem/electrons';
 
 /** A label on an atom, with a bond to a methyl on its right where `side` says so. */
 function label(text: string, side = 0): { doc: Doc; a: Atom } {
@@ -108,6 +109,11 @@ describe('a metal with more ligands than one takes', () => {
       expect(metalAfterLigands(text), text).toMatchObject({ metal: 'Pd' });
     expect(formula('(Ph2PtBu)2Pd2+')).toBe('C32H38P2Pd 2+');
     expect(formula('Ph2PtBu')).toBe('C16H19P');
+    // (the amine is on the metal by its nitrogen, as the same ligand written nitrogen first is)
+    expect(formula('(Me2NiPr)2Pd2+')).toBe('C10H26N2Pd 2+');
+    expect(formula('Me2NiPr')).toBe('C5H13N');
+    // (a phosphine written P first in its own brackets stays platinum, as it was read before)
+    expect(formula('[PtBu2Me]+')).toBe('C9H21Pt+');
     // (the P of PtBu3 and the N of NiPr2 at the start of their ligand are no metals either)
     expect(metalAfterLigands('(PtBu3)2Pd2+')).toMatchObject({ metal: 'Pd' });
     expect(metalAfterLigands('(NiPr2)2Pd2+')).toMatchObject({ metal: 'Pd' });
@@ -228,5 +234,32 @@ describe('a chalcogen drawn as an atom', () => {
   it('says the same of a dimethyl sulfide label on one bond', () => {
     expect(warnings('SMe2', 1).join(' ')).toContain('S in “SMe2” has 3 bonds (max 2)');
     expect(warnings('SMe2', 0)).toEqual([]);
+  });
+});
+
+describe('a complex written in any of its spellings', () => {
+  /** The metal, charge, electron count and ligands the Analysis panel counts for a label on its own. */
+  function count(text: string): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('is counted as the plain spelling is', () => {
+    // (the charge typed raised, the complex in square brackets, the geometry before it and the en dash for the sign)
+    expect(count('(PPh3)2Pd\u00b2\u207a')).toBe(count('(PPh3)2Pd2+'));
+    expect(count('[(PPh3)2Pd]2+')).toBe(count('(PPh3)2Pd2+'));
+    expect(count('cis-(PPh3)2Pt2+')).toBe(count('(PPh3)2Pt2+'));
+    expect(count('(CO)4Fe2\u2013')).toBe(count('(CO)4Fe2-'));
+    expect(count('(CO)4Fe2\u207b')).toBe(count('(CO)4Fe2-'));
+    // (a count of its own, so that the comparisons above are of a reading and not of two refusals)
+    expect(count('(PPh3)2Pd2+')).toBe('Pd 2 12 PPh3x2');
+    expect(count('(CO)4Fe2-')).toBe('Fe -2 18 COx4');
+  });
+  it('is counted as two metals, or not at all, where its ligands fill more places than one takes', () => {
+    // (the bracketed Cp counts its two places, as the bare one does, so both spellings are left uncounted)
+    expect(count('(Cp)2(CO)4Fe2+')).toBe(count('Cp2(CO)4Fe2+'));
+    expect(count('(OAc)4(H2O)2Rh2+')).toBe(count('(OAc)4Rh2+'));
   });
 });
