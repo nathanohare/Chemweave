@@ -1,14 +1,16 @@
+// @vitest-environment jsdom
+//
 // What a change to an SI project leaves behind when it can't all be saved: files of a figure or table, what is said of the
 // Trash, and the step of Undo. The project is the hand-written fixture and the texts are made up; no chemistry values are checked.
 import { describe, expect, it, vi } from 'vitest';
-import type { MemoryFolder } from '../src/si/folder';
+import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
-import { MemoryFolder as Folder } from '../src/si/folder';
-import type { SiProject, SiSection } from '../src/si/project';
+import type { Json, SiProject, SiSection } from '../src/si/project';
 import { projectWarnings } from '../src/si/project-warnings';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { failing } from './c-si-helpers';
-import { decode, openProject } from './review-batch06-helpers';
+import './doc-mode-harness';
+import { decode, flashes, makeMode, openProject, show, tabOf } from './review-batch06-helpers';
 
 const FULL = 'The disk is full.';
 const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -72,6 +74,82 @@ describe('a figure or table', () => {
     await p.deleteTextObject(s, 'figure', figure);
     expect((await listTrash(p)).map((e) => e.kind)).toEqual(['figure']);
   });
+  it('that could not be deleted stays in the Trash when its place in the text can’t be put back', async () => {
+    const { p, f, s, figure } = await withObjects(), folder = p.folder;
+    // (the text is saved without it, and nothing can be written from then on)
+    const text = failing(p, 'section.json'), full = vi.spyOn(folder, 'writeBytes').mockRejectedValue(new Error(FULL));
+    const said = await p.deleteTextObject(s, 'figure', figure).then(() => '', (e: Error) => e.message);
+    text(); full.mockRestore();
+    expect(said).toBe(`${FULL} The figure is in the Trash: restore it from there.`);
+    const [entry] = await listTrash(p);
+    expect(decode(f, `${s.folder}/content.txt`)).not.toContain('!figure');
+    await restoreFromTrash(p, entry.id);
+    expect(decode(f, `${s.folder}/content.txt`)).toContain('!figure');
+  });
+  it('whose file could not come back out of the Trash is named so', async () => {
+    const { p, f, s, table } = await withObjects(), had = decode(f, `${s.folder}/content.txt`), full = failing(p, 'content.txt'), folder = p.folder, real = folder.move.bind(folder);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (from.startsWith('trash/') ? Promise.reject(new Error('It is open.')) : real(from, to)));
+    const said = await p.deleteTextObject(s, 'table', table).then(() => '', (e: Error) => e.message);
+    full(); open.mockRestore();
+    expect(said).toBe(`${FULL} The table’s file could not be put back and is still in the Trash.`);
+    expect(decode(f, `${s.folder}/content.txt`)).toBe(had);
+  });
+  it('not deleted leaves a text with Windows line ends as it was', async () => {
+    const { p, f, s, figure } = await withObjects(), path = `${s.folder}/content.txt`;
+    f.files.set(path, bytes(decode(f, path).split('\n').join('\r\n')));
+    await leavesNothing(p, f, `${s.folder}/section.json`, s, () => p.deleteTextObject(s, 'figure', figure));
+  });
+  it('that was cropped comes back whole, or not at all', async () => {
+    const { p, f, s, figure } = await withObjects(), figs = s.data.figures as Record<string, Json>;
+    const original = String(figs[figure].file), copy = await p.addSectionPicture(s, 'edited.png', bytes('edited'));
+    await p.setFigureEntry(s, figure, (now) => ({ ...now, file: copy, chemweave_picture: { original, copy, rotate: 90, flip: false, crop: [0, 0, 1, 1] } }));
+    await p.deleteTextObject(s, 'figure', figure);
+    const [entry] = await listTrash(p);
+    await leavesNothing(p, f, `${s.folder}/section.json`, s, () => restoreFromTrash(p, entry.id));
+    await restoreFromTrash(p, entry.id);
+    expect([...f.files.keys()].filter((x) => x.startsWith(`${s.folder}/images/`))).toHaveLength(3);
+  });
+  it('a restored table does not take the place of one there', async () => {
+    const { p, f, s, table } = await withObjects(), path = `${s.folder}/tables/${table}.json`;
+    await p.deleteTextObject(s, 'table', table);
+    f.files.set(path, bytes('{"id": "new"}'));
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    expect(decode(f, path)).toBe('{"id": "new"}');
+    expect([...f.files.keys()].filter((x) => x.startsWith(`${s.folder}/tables/`))).toHaveLength(2);
+  });
+});
+
+describe('put in a text that could not be saved', () => {
+  type Mode = Record<string, (...a: unknown[]) => Promise<void>>;
+  const png = { name: 'x.png', bytes: bytes('x') };
+  it('a new figure or table leaves nothing', async () => {
+    const { p, f, s } = await withObjects(), mode = makeMode({ pickFiles: async () => [png] });
+    show(mode, tabOf(p));
+    const run = mode as unknown as Mode, count = (): number => Object.keys(s.data.figures as Json).length;
+    for (const insert of [() => run.newFigure(s, 'picture'), () => run.newTable(s)]) {
+      const had = files(f), figures = count(), full = failing(p, 'content.txt');
+      flashes.length = 0;
+      await insert();
+      full();
+      expect(flashes.join()).toContain(FULL);
+      expect(files(f)).toEqual(had);
+      expect(count()).toBe(figures);
+      await insert();
+    }
+    expect(count()).toBe(2);
+    expect((await p.readSectionText(s)).split('\n')).toHaveLength(5);
+  });
+  it('the first figure of a section leaves its file as it was, and can be put in again', async () => {
+    const { p, f } = await openProject(), s = await p.addSection('text', 'Empty');
+    await p.saveSection(s);
+    const add = (): Promise<void> => p.addObjects(s, ['f-1'], async (made) => {
+      await p.setFigureEntry(s, 'f-1', { file: await p.addSectionPicture(s, 'x.png', bytes('x'), {}, made), label: '' });
+      await p.writeSectionText(s, '!figure{f-1}');
+    });
+    await leavesNothing(p, f, 'content.txt', s, add);
+    await add();
+    expect(f.files.has(`${s.folder}/images/x.png`)).toBe(true);
+  });
 });
 
 it('a picture that could not be added or copied leaves no file', async () => {
@@ -98,9 +176,28 @@ it('the message names what stayed in the Trash', async () => {
   expect(said).not.toContain('“Outer”');
 });
 
+it('what stayed in the Trash can be restored into the section or scheme page that came back', async () => {
+  const { p } = await openProject(), outer = await p.addSection('text', 'Outer'), inner = await p.addSection('text', 'Inner', 0, outer.id);
+  const page = p.schemes.find((k) => k.children.length)!, child = page.children[0], order = p.dataSections.map((s) => s.items.map((i) => i.id));
+  const folder = p.folder, real = folder.move.bind(folder);
+  for (const [end, stuck, name, run] of [['project.json', inner.folder, 'Inner', () => p.deleteSection(outer.id)], ['section.json', child.folder, '', () => p.deleteScheme(page.id)]] as const) {
+    const full = failing(p, end);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (from.startsWith('trash/') && to === stuck ? Promise.reject(new Error('It is open.')) : real(from, to)));
+    const said = await run().then(() => '', (e: Error) => e.message);
+    full(); open.mockRestore();
+    expect(said).toContain(`${name}” could not be put back and is still in the Trash: restore it from there.`);
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    expect(await folder.exists(stuck)).toBe(true);
+    expect(await listTrash(p)).toEqual([]);
+  }
+  expect(p.top.filter((x) => x.name === 'Outer').map((x) => x.children.map((c) => c.name))).toEqual([['Inner']]);
+  expect(JSON.stringify(JSON.parse(await folder.readText('project.json') ?? '')).split(outer.id)).toHaveLength(2);
+  expect(p.dataSections.map((s) => s.items.map((i) => i.id))).toEqual(order);
+});
+
 describe('Undo', () => {
   const made = async (): Promise<{ f: MemoryFolder; j: JournalFolder }> => {
-    const f = new Folder('Example');
+    const f = new MemoryFolder('Example');
     await f.writeText('notes/a.txt', 'one');
     const j = new JournalFolder(f);
     await j.step('First', () => j.writeText('notes/a.txt', 'two'));
@@ -138,6 +235,33 @@ describe('Undo', () => {
       expect(await j.undo()).toBe(name);
       expect(files(f)).toEqual(had);
     }
+  });
+  it('names the step it takes back, not a change that came to nothing', async () => {
+    const { j } = await made();
+    await j.writeText('notes/b.txt', 'b');
+    await j.remove('notes/b.txt');
+    expect(j.history(false)).toBe('First');
+  });
+  it('and Redo work for a step with a deletion that failed in it', async () => {
+    const { p, f, j, s, figure, table } = await withObjects();
+    j.settle();
+    await j.step('Both', async () => {
+      const full = failing(p, 'content.txt');
+      await p.deleteTextObject(s, 'figure', figure).catch(() => {});
+      full();
+      await p.deleteTextObject(s, 'table', table);
+    });
+    const after = files(f);
+    await j.undo();
+    await j.redo();
+    expect(files(f)).toEqual(after);
+  });
+  it('keeps what was in a Trash folder the step described and took away', async () => {
+    const { f, j } = await made();
+    await f.writeText('trash/x/old.txt', 'old');
+    await j.step('Take away', async () => { await j.writeText('trash/x/entry.json', '{}'); await j.removeTrash('trash/x'); });
+    await j.undo();
+    expect(decode(f, 'trash/x/old.txt')).toBe('old');
   });
   it('has none for a section that could not be deleted', async () => {
     const { p, j, s } = await withObjects();

@@ -242,15 +242,17 @@ const RESTORE: Record<string, Restore> = {
     const s = p.dataSections.find((x) => x.id === str(e.info.section_id));
     if (!s) throw new SiProjectError(`The Data section “${str(e.info.section_name) || '?'}” this scheme belonged to no longer exists. Restore that section first.`);
     const base = join(s.folder, COMPOUNDS_DIR);
-    const moving = [item];
+    // (the page itself may be back already, when only some of its compounds stayed in the Trash)
+    const back = !(await p.folder.exists(join(folder, item))) && s.items.some((x) => x.kind === 'scheme' && x.folder === join(base, item));
+    const moving = back ? [] : [item];
     for (const n of names(e.info, 'children')) if (await p.folder.exists(join(folder, n))) moving.push(n);
     for (const n of moving) if (await p.folder.exists(join(base, n))) throw new SiProjectError(`Can't restore: ${n} is already there.`);
-    const data = await readTrashedJson(p, join(folder, item, SCHEME_FILE));
+    const data = await readTrashedJson(p, join(back ? base : folder, item, SCHEME_FILE));
     const kid = str(data.id) || str(e.info.scheme_id) || item.split('_')[0];
     for (const n of moving) await p.folder.move(join(folder, n), join(base, n));
-    const order = s.items.map((x) => x.id).filter((x) => x !== kid);
+    const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
-    order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
+    if (!back) order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
     await orBack(p, moving.map((n) => [join(folder, n), join(base, n)] as const), () => p.saveOrder(s, order));
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
@@ -437,7 +439,8 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
   const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
-  if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
+  // (nor one whose table's file is there, though no text shows it: it would be written over)
+  if (!refill && (!id || used.has(id) || hasFile)) id = newId(kind === 'figure' ? 'f' : 't');
   const restored = [item], made: string[] = [];
   const align = str(e.info.align);
   const body = trimEndNewlines(text);
@@ -472,10 +475,8 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
       table.id = id;
       // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
       if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
-      // (a file there already, damaged or not listed, is not this one's to take away)
-      const file = await tableFile(p.folder, s.folder, id), there = await p.folder.exists(file);
       await p.writeTable(s, table);
-      if (!there) made.push(file);
+      made.push(await tableFile(p.folder, s.folder, id));
     }
     if (!refill) await p.writeSectionText(s, withIt);
     if (entry) await p.setFigureEntry(s, id, entry);

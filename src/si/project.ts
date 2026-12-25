@@ -1099,7 +1099,10 @@ export class SiProject {
       else note = ' Its parent section no longer exists, so it was put at the top level.';
     }
     const at = note || index === null ? list.length : Math.max(0, Math.min(index, list.length));
-    list.splice(at, 0, node);
+    // (it may be there already, when only some of its sub-sections stayed in the Trash: they go back in it)
+    const there = find(tree, str(node.id));
+    if (there) there.children = [...((there.children as Json[] | undefined) ?? []), ...((node.children as Json[] | undefined) ?? []).filter((n) => !find(tree, str(n.id)))];
+    else list.splice(at, 0, node);
     await this.writeSettings(tree);
     await this.reloadNow();
     return note;
@@ -1137,11 +1140,29 @@ export class SiProject {
     else { if (to) s.data.anchored = false; this.top.push(s); }
   }
 
-  private async saveSectionFigures(s: SiSection, figures: Json): Promise<void> {
-    const data = { ...s.data, figures };
+  private async saveSectionFigures(s: SiSection, figures: Json | null): Promise<void> {
+    const data: Json = { ...s.data, figures };
+    if (!figures) delete data.figures;
     copyFloats(s.data, data);
     await this.saveSection(s, data);
-    s.data.figures = data.figures;
+    if (figures) s.data.figures = data.figures; else delete s.data.figures;
+  }
+
+  /**
+   * New figures or tables of a section's text (`ids`) and the text that shows them, put in by `add`, which adds the files it
+   * makes to `made`. When it fails, those put in already go again with their files: no text would show them.
+   */
+  async addObjects(s: SiSection, ids: readonly string[], add: (made: string[]) => Promise<void>): Promise<void> {
+    const made: string[] = [], had = isObj(s.data.figures) ? new Set(Object.keys(s.data.figures)) : null;
+    try { await add(made); } catch (e) {
+      const now = isObj(s.data.figures) ? s.data.figures : {}, next = cloneJson(now);
+      for (const id of ids) if (!had?.has(id)) delete next[id];
+      // (their entries can't be taken out either: the files they name stay)
+      const out = Object.keys(next).length === Object.keys(now).length
+        || await this.exclusive(() => this.saveSectionFigures(s, had || Object.keys(next).length ? next : null)).then(() => true, () => false);
+      if (out) await this.removeMade(made);
+      throw e;
+    }
   }
 
   async saveCompound(c: SiCompound): Promise<void> {
@@ -1497,7 +1518,7 @@ export class SiProject {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
         await this.backFromTrash(pages, e);
-      }
+      } else this.stillInTrash([s.name], e);
       throw e;
     }
     // X-ray structures under the compounds of a deleted Data section stay in the project, in the tree
@@ -1532,9 +1553,14 @@ export class SiProject {
     for (const x of pages) {
       if (await this.folder.exists(x.folder)) this.gone.delete(x);
       // (one with a folder of its own beside the main one's: a compound inside a section's stayed with it)
-      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push(`“${'type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme'}”`);
+      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push('type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme');
     }
-    if (left.length && e instanceof Error) e.message += ` ${left.join(', ')} could not be put back and ${left.length === 1 ? 'is' : 'are'} still in the Trash: restore ${left.length === 1 ? 'it' : 'them'} from there.`;
+    this.stillInTrash(left, e);
+  }
+
+  /** The error of a deletion that could not finish says what could not be put back either. */
+  private stillInTrash(left: readonly string[], e: unknown): void {
+    if (left.length && e instanceof Error) e.message += ` ${left.map((x) => `“${x}”`).join(', ')} could not be put back and ${left.length === 1 ? 'is' : 'are'} still in the Trash: restore ${left.length === 1 ? 'it' : 'them'} from there.`;
   }
 
   /** A section's pages as they were (`was`, and the order it was read or saved with), after a save of others failed; another program's order, taken in meanwhile, is followed. */
@@ -1568,7 +1594,7 @@ export class SiProject {
       if (!entry || await this.untrash(entry, k.folder, folders)) {
         this.pagesBack(s, had, order, e);
         await this.backFromTrash([k, ...k.children], e);
-      }
+      } else this.stillInTrash([str(k.data.name) || 'Scheme'], e);
       throw e;
     }
     await this.freeAnchored(k.children.map((c) => c.id), s);
@@ -1956,7 +1982,7 @@ export class SiProject {
    * number (a label typed over the number stays with the one copied) and its own picture file.
    * `caption` is what its copied line showed, for one that keeps no caption (an older project's).
    */
-  async copyTextFigure(from: SiSection, id: string, to: SiSection, newFig: string, caption = ''): Promise<void> {
+  async copyTextFigure(from: SiSection, id: string, to: SiSection, newFig: string, caption = '', kept: string[] = []): Promise<void> {
     this.checkWritable();
     this.checkThere(to, to.name);
     const figs = isObj(from.data.figures) ? from.data.figures : {};
@@ -1985,6 +2011,7 @@ export class SiProject {
       await this.removeMade(made);
       throw e;
     }
+    pushAll(kept, made);
     const place = ownPlacement(this.settings, figureKey(id));
     if (Object.keys(place).length) await this.changeSettings([PLACEMENT_KEY], () => storeOwnPlacement(this.settings, figureKey(newFig), place));
   }
@@ -2173,6 +2200,7 @@ export class SiProject {
     // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
     let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [];
     const made: string[] = [];
+    const content = join(s.folder, TEXT_CONTENT_FILE), raw = await this.folder.readBytes(content);
     // (when the text or the figures can't be saved after the files went, all of it is as it was)
     try {
       if (kind === 'figure' && file && (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(file)) || lines.some((l) => parseMarkup(l)[0].image === file))) {
@@ -2220,8 +2248,10 @@ export class SiProject {
       }
     } catch (e) {
       const left = lines.filter((l) => !placesObject(l, kind, id)).join('\n');
-      if (left !== text && (await this.readSectionText(s).catch(() => null)) === left) await this.writeSectionText(s, text).catch(() => {});
-      if (trashed) await this.untrash(trashed, gone[0], gone.slice(1));
+      // (as it was to the byte; one that can't be written back doesn't show it any more, and it stays in the Trash)
+      const shown = left === text || !raw || (await this.readSectionText(s).catch(() => null)) !== left || await this.folder.writeBytes(content, raw).then(() => true, () => false);
+      const back = !trashed || (shown && await this.untrash(trashed, gone[0], gone.slice(1)));
+      if (!back && e instanceof Error) e.message += shown ? ` The ${kind}’s file could not be put back and is still in the Trash.` : ` The ${kind} is in the Trash: restore it from there.`;
       await this.removeMade(made);
       throw e;
     }

@@ -97,7 +97,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable } from '../si/tables';
+import { newTable, tableFile } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -3912,12 +3912,12 @@ export class SiMode {
     } catch (e) { this.host.flash(`The picture could not be added: ${e instanceof Error ? e.message : String(e)}`); return; }
     if (!rel) return;
     const id = newId('f');
-    await this.act(async () => {
-      const file = await pics.writePending(rel);
+    await this.act(() => p.addObjects(s, [id], async (made) => {
+      const file = await pics.writePending(rel, made);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
-    }, true, undefined, undefined, 'Insert Figure');
+    }), true, undefined, undefined, 'Insert Figure');
     this.focusTable = labelKey('figure', id);
     // (the name reader's notes once the figure is in)
     if (notes.length && (s.data.figures as Json | undefined)?.[id]) this.nameNotes(notes);
@@ -3960,11 +3960,13 @@ export class SiMode {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
       await p.checkSectionText(s, t, was);
-      if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
-        const file = await pics.writePending(rel!);
-        await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-      }
-      await p.writeSectionText(s, t);
+      await p.addObjects(s, [id], async (made) => {
+        if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
+          const file = await pics.writePending(rel!, made);
+          await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
+        }
+        await p.writeSectionText(s, t);
+      });
       if (box.withPasted === save) box.withPasted = null;
     }, true, undefined, () => box);
     box.withPasted = save;
@@ -4007,14 +4009,16 @@ export class SiMode {
       await p.liftSectionCaptions(s, keepInline);
       await p.checkSectionText(s, t, was);
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
-      for (const c of copies) {
-        // (taken out of the text again before it was saved, or saved already)
-        if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
-        const from = this.figureSection(s, c.from);
-        if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
-        await p.copyTextFigure(from, c.from, s, c.id, c.caption);
-      }
-      await p.writeSectionText(s, t);
+      await p.addObjects(s, copies.map((c) => c.id), async (made) => {
+        for (const c of copies) {
+          // (taken out of the text again before it was saved, or saved already)
+          if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
+          const from = this.figureSection(s, c.from);
+          if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
+          await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
+        }
+        await p.writeSectionText(s, t);
+      });
       if (box().withPasted === save) box().withPasted = null;
     }, true, undefined, box, 'Paste');
     box().withPasted = save;
@@ -4132,11 +4136,12 @@ export class SiMode {
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
     const id = newId('t');
-    await this.act(async () => {
+    await this.act(() => p.addObjects(s, [id], async (made) => {
       await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
+      made.push(await tableFile(p.folder, s.folder, id));
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
-    });
+    }));
     this.focusTable = labelKey('table', id);
   }
   /** A table or figure just made, by kind and id (labelKey): its editor is picked once it shows. */
