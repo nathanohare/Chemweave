@@ -5136,10 +5136,10 @@ export function formulaGroups(written: Token[]): Token[] {
   const holdsEnd = (i: number) => (toks[i]?.text === 'H' && toks[i].count <= 1 && /^[NP]$/.test(toks[i - 1]?.text ?? '') && toks[i - 1].count <= 1) || (/^[ONPS]$/.test(toks[i]?.text ?? '') ? toks[i].count <= 1 : toks[i]?.kind === 'nick' && toks[i].count === 2 && /^[NP]$/.test(toks[i - 1]?.text ?? ''));
   const goesOn = (i: number, turns = 6): boolean => {
     if (turns < 1 || toks[i]?.text !== ')' || toks[i].count > 1 || !holdsEnd(i - 4)) return false;
+    // (not from the O of a metal that takes it as its oxo, VO(C2H4)OMe: an ethylene beside it)
+    if (toks[i - 4].text === 'O' && /^(?:V|Nb|Ta|Cr|Mo|W|Re|Os|U)$/.test(toks[i - 5]?.text ?? '')) return false;
     const shut = toks.findIndex((t, k) => k > i && t.kind === 'other');
     // (one after another, O(C2H4)O(C2H4)OMe, and an alkoxide in brackets of its own, O(i-Pr))
-    // (not on a metal that takes an oxo there, VO(C2H4)O(i-Pr))
-    if (shut === i + 2 && toks[shut].text === '(' && toks.some((t) => /^(?:V|Nb|Ta|Cr|Mo|W|Re|Os|U)$/.test(t.text) && t.kind === 'el')) return false;
     if (shut === i + 2 && toks[shut].text === '(') return /^C2H4$/.test(toks.slice(shut + 1, shut + 3).map((t) => t.text + t.count).join('')) ? goesOn(shut + 3, turns - 1) : /^[OS]$/.test(toks[i + 1].text) && /^(?:Me|Et|Ph|Bn|[inst]?-?(?:Pr|Bu))$/.test(toks[shut + 1]?.text ?? '') && toks[shut + 2]?.text === ')' && toks[shut + 2].count <= 1;
     return CHAIN_END.test(toks.slice(i + 1, shut < 0 || shut > i + 8 ? i + 9 : shut).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   };

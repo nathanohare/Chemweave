@@ -52,7 +52,7 @@ describe('a nitrate, triflate or perchlorate at the end of a complex with its gr
 describe('the counterion of a half-sandwich cation with a halide, DMSO or a phosphite', () => {
   it('is beside the complex', async () => {
     // no source needed: each is the salt its label with square brackets is
-    await same([['Cp*Rh(bpy)ClOTf', '[Cp*Rh(bpy)Cl]OTf'], ['Cp(CO)2Fe(DMSO)PF6', '[Cp(CO)2Fe(DMSO)]PF6'], ['CpFe(CO)2(P(OMe)3)PF6', '[CpFe(CO)2(P(OMe)3)]PF6'], ['Cp2Fe(I3)', '[Cp2Fe]I3'], ['(Cp)2FeI3', '[Cp2Fe]I3'], ['Cp2(CO)FeI3', '[Cp2Fe(CO)]I3'], ['Cp(CO)2Fe(NCH)PF6', '[Cp(CO)2Fe(HCN)]PF6']]);
+    await same([['Cp*Rh(bpy)ClOTf', '[Cp*Rh(bpy)Cl]OTf'], ['Cp(CO)2Fe(DMSO)PF6', '[Cp(CO)2Fe(DMSO)]PF6'], ['CpFe(CO)2(P(OMe)3)PF6', '[CpFe(CO)2(P(OMe)3)]PF6'], ['Cp2Fe(I3)', '[Cp2Fe]I3'], ['Rh(Cp*)(PPh2(C2H4)PPh2)ClOTf', '[Rh(Cp*)(dppe)Cl]OTf'], ['(Cp)2FeI3', '[Cp2Fe]I3'], ['Cp2(CO)FeI3', '[Cp2Fe(CO)]I3'], ['Cp(CO)2Fe(NCH)PF6', '[Cp(CO)2Fe(HCN)]PF6']]);
     expect(await read('Cp*Rh(bpy)ClOTf')).toContain('[Rh+]');
     // (a triflate stays on a metal with two halides or two phosphines and one)
     for (const label of ['Cp*Ir(PPh3)Cl2OTf', 'CpRu(PPh3)2ClOTf']) expect(await read(label), label).not.toMatch(/\+\]|\[O-\]/);
@@ -84,7 +84,7 @@ describe('(C2H4) between an oxygen or an N–H and another donor', () => {
       ['HO(C2H4)2OH', 'HO(CH2)4OH'], ['NC(C2H4)CN', 'NCCH2CH2CN']]);
     expect(counted('PdO(C2H4)OSiMe3')).toBe('1X OCH2CH2OSiMe3');
     // (a neutral ligand on the second oxygen ends no chain, and none starts on a vanadyl; the count is none where the drawing is one ligand)
-    expect(await read('VO(C2H4)O(i-Pr)')).toMatch(/^C=C\./);
+    for (const label of ['VO(C2H4)O(i-Pr)', 'VO(C2H4)OMe', 'VO(C2H4)OSiMe3', 'MoO(C2H4)OCH2CH3']) expect(await read(label), label).toMatch(/^C=C\./);
     for (const label of ['PdCl2(PPh3)O(C2H4)O(i-Pr)', 'PdCl2OPPh2(C2H4)PPh2']) expect(counted(label), label).toBe('');
     // (an ethylene beside an oxo)
     await same([['RuO(C2H4)PPh3', 'Ru(O)(C2H4)(PPh3)'], ['RuO(C2H4)O2CMe', 'Ru(O)(C2H4)(OAc)']]);
@@ -107,6 +107,8 @@ describe('Electron Count: the N of a halomethoxy or silyloxy amide, and a longer
     for (const label of ['PdNOCH2Br', 'PdNOCHCl2', 'PdNOCCl3', 'PdNOSi(t-Bu)Me2', 'PdNOSi(OiPr)3']) expect(counted(label), label).toBe('');
     expect(counted('PdCl2PPh2(C3H6)PPh2')).toBe(counted('PdCl2(dppp)'));
     expect(counted('PdCl2(dppp)')).toContain('dppp');
+    // (also in a cation whose counterion has no brackets)
+    expect(counted('Rh(Cp*)(PPh2(C2H4)PPh2)ClOTf')).toBe(counted('[Rh(Cp*)(dppe)Cl]OTf'));
     expect(counted('Pd(NO)Cl')).toContain('NO');
   });
 });

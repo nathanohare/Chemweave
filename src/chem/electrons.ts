@@ -358,12 +358,12 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     const parts = metalLabelParts(plain.text, true, ext, plain.charge);
     return parts && { ...parts, charge: plain.charge };
   }
-  // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
-  label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
   // (hydrogen cyanide written from its N)
-  label = label.replace(/\(NCH\)/g, '(HCN)');
+  label = plain.text.replace(/\(NCH\)/g, '(HCN)');
   // (a diphosphine written out, PPh2(C2H4)PPh2, is one ligand)
   label = label.replace(/\(PPh2\(C([234])H([468])\)PPh2\)|PPh2\(C([234])H([468])\)PPh2(?=$|[()[\]+\-−\s])/g, (all, a: string | undefined, b: string, c: string, d: string, at: number, text: string) => (!(c && /[CNOPS]/.test(text[at - 1] ?? '')) && Number(b ?? d) === 2 * Number(a ?? c) ? `(dpp${'epb'[Number(a ?? c) - 2]})` : all));
+  // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
+  label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(label) || label;
   // (and an alkoxide with a CH2CH2 in it, TiO(C2H4)OMe)
   if (/O\(C2H4\)/.test(label)) label = metalFormula(label);
   // (a CH2CH2 between two other donors, PdCl2NH(C2H4)NH2 or VO(C2H4)OMe, is part of one ligand, not an ethylene: not counted)
