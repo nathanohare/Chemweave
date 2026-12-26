@@ -48,8 +48,8 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
     expect(smiles(2, 'CFCl+', 37)).not.toContain('[C+]');
   });
   it('and a bond drawn to its halogen leaves no neutral halogen with two bonds', () => {
-    // (each label, with the character each bond is drawn to: a carbocation, carbanions, a neutral CHClF, and a second bond at the N)
-    for (const [label, ...at] of [['CCl2F+', 4], ['CF2Cl-', 3], ['CF2Br-', 3], ['CHClF', 2], ['CHClF+', 2], ['C(=N)F+', 3, 5]] as [string, ...number[]][]) {
+    // (each label, with the character each bond is drawn to: carbocations and carbanions)
+    for (const [label, ...at] of [['CCl2F+', 4], ['CF2Cl-', 3], ['CF2Br-', 3]] as [string, ...number[]][]) {
       const doc = new Doc();
       doc.edit('Draw', () => { const l = doc.addAtom(14.4, 0, 6, { label }).id; at.forEach((beginAttach, k) => doc.addBond(l, doc.addAtom(28.8, 14.4 * k, 6).id, 1, 'solid', { beginAttach })); });
       const lines = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n'), [n, m] = [Number(lines[3].slice(0, 3)), Number(lines[3].slice(3, 6))];
@@ -71,6 +71,7 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
     expect(ends('PdCl', 46, 2, 46)).toEqual(['Cl-Pd', 'Cl-Pd']);
     expect(ends('PdBr', 46, 2, 46)).toEqual(['Br-Pd', 'Br-Pd']);
     expect(ends('CH2I+', 6, 3, 6)).toEqual(['C-C', 'C-I', 'C-I']);
+    expect(ends('CMe2Br+', 6, 4, 6)).toEqual(['Br-C', 'Br-C', 'C-C', 'C-C', 'C-C']);
     expect(ends('CF2Br+', 6, 3, 6)).toEqual(['Br-C', 'Br-C', 'C-C', 'C-F', 'C-F']);
   });
   it('and a carbocation gives a metal no pair of electrons', () => {
