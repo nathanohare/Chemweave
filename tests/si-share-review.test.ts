@@ -1,7 +1,7 @@
 // Deciding about others' changes in a shared SI project (Session.review): conflicts, updates put
 // back, Reopen and Undo, with several people's programs on one synchronized folder.
 import { describe, expect, it } from 'vitest';
-import { Reviewer, undoSteps } from '../src/si/share/review';
+import { markSeen, Reviewer, undoSteps } from '../src/si/share/review';
 import { C, C2, S } from './si-merge-helpers';
 import { settle } from './si-share-cloud';
 import { type Program, two } from './si-share-program';
@@ -35,6 +35,29 @@ describe('review of others’ changes', () => {
     expect([me.get(C), open(me).length]).toEqual([by === 'a' ? '94' : '91', 1]);
     await round(t);
     expect([...yields(t.a, t.b), open(t.a).length, open(t.b).length]).toEqual(['94', '91', 1, 1]);
+  });
+
+  it('shows what was on this person’s page as the old version of someone else’s decision', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page and B's decision put 91 there: the card says 94 was there, not what both were made from)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
+  it('shows what was on this person’s page as the old version when two decisions of someone else’s chain', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    // (B settles it, takes that back and settles it again: two decisions, neither of them seen here)
+    const got = await b.live.review([{ decide: c.id, choice: 'reject' }]);
+    expect((await b.live.review(undoSteps(got.made), true)).isIn).toBe(true);
+    await b.live.review([{ decide: open(b)[0].id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page before any of it: the card says 94 was there, not the version the first decision left)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
   });
 
   it('puts back what someone changed, and Undo has it again', async () => {
@@ -105,6 +128,74 @@ describe('review of others’ changes', () => {
     const now = yields(t.a, t.b), n = t.a.live.session.state.entries.length;
     expect(await t.a.live.review([{ decide: c.id, choice: 'accept' }])).toMatchObject({ isIn: false, left: [{ decide: c.id }] });
     expect([yields(t.a, t.b), t.a.live.session.state.entries.length]).toEqual([now, n]);
+  });
+
+  /** Both wrote the same line of a compound's notes differently, so one conflict waits about the paragraph. */
+  async function wrote() {
+    const t = await two(), { a, b, cloud } = t, at = `${a.project.compound(C).folder}/notes.txt`;
+    await a.folder.writeText(at, 'Start.\nA line.\nEnd.\n');
+    for (let i = 0; i < 2; i++) for (const p of [a, b]) { await p.live.save(); settle(cloud); }
+    const was = { base: {}, cards: {} };
+    await a.folder.writeText(at, 'Start.\nA line from A.\nEnd.\n');
+    await b.folder.writeText(at, 'Start.\nA line from B.\nEnd.\n');
+    for (let i = 0; i < 2; i++) for (const p of [b, a]) { await p.live.save(); settle(cloud); }
+    return { ...t, at, was };
+  }
+
+  it('lets a decided conflict about a paragraph be commented on, and has that comment for everyone on that card alone', async () => {
+    const t = await wrote(), { a, b, was } = t;
+    const [c] = cards(a).open(was).filter((x) => x.type === 'conflict');
+    await a.live.review([{ decide: c.id, choice: 'accept' }]);
+    const [card] = cards(a).done(was).filter((x) => x.of === 'conflict');
+    // (a conflict about a paragraph says which registers it is of, so there is something to put the comment on)
+    expect(card.about?.length).toBeGreaterThan(0);
+    await a.live.review([{ note: { text: 'Mine was the measured one', about: card.about!, on: card.id } }]);
+    await round(t);
+    const theirs = cards(b).done(was);
+    expect(theirs.filter((x) => x.id === card.id).map((x) => x.remarks.map((r) => r.text))).toEqual([['Mine was the measured one']]);
+    // (and nowhere else: no card of its own under Updates, and none of the other cards of that field)
+    const says = (l: { remarks: { text: string }[] }[]): number => l.filter((x) => x.remarks.some((r) => r.text === 'Mine was the measured one')).length;
+    expect([says(theirs), says(cards(b).open(was))]).toEqual([1, 0]);
+  });
+
+  it('keeps a comment on the card it was written on when the same field has another card under Reviewed', async () => {
+    const t = await wrote(), { a, b, cloud, at, was } = t;
+    const [c] = cards(a).open(was).filter((x) => x.type === 'conflict');
+    await a.live.review([{ decide: c.id, choice: 'accept' }]);
+    const [card] = cards(a).done(was).filter((x) => x.of === 'conflict');
+    await a.live.review([{ note: { text: 'Measured twice', about: card.about!, on: card.id } }]);
+    // (the other one writes in those notes again, and this one puts that back: a second card of the same field)
+    await a.live.save(); settle(cloud); await b.live.sync();
+    await b.folder.writeText(at, `${(await b.folder.readText(at)) ?? ''}More from B.\n`);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    for (const u of cards(a).open(was).filter((x) => x.type === 'update')) await a.live.review(u.reject);
+    const done = cards(a).done(was);
+    expect(done.length).toBeGreaterThan(1);
+    expect(done.filter((x) => x.remarks.some((r) => r.text === 'Measured twice')).map((x) => x.id)).toEqual([card.id]);
+  });
+
+  it('shows a comment written on a change that was seen to whoever still has that change to look at', async () => {
+    const t = await two(), { cloud, a, b } = t;
+    await b.set(C2, '82'); await b.live.save(); settle(cloud); await a.live.sync();
+    const seen = { base: {}, cards: {} }, [u] = cards(a).updates(() => true);
+    markSeen(seen, u);
+    // (written on the card it is under Reviewed, which says the change it was written on)
+    await a.live.review([{ note: { text: 'Checked against the log', about: u.about, on: u.entries.at(-1)! } }]);
+    expect(cards(a).done(seen).map((c) => c.remarks.map((r) => r.text))).toEqual([['Checked against the log']]);
+    // (and for someone who has not seen that change, on the card they have of it)
+    await round(t);
+    expect(cards(a).updates(() => true).map((c) => c.remarks.map((r) => r.text))).toEqual([['Checked against the log']]);
+  });
+
+  it('keeps a comment on a conflict when the conflict is opened again', async () => {
+    const t = await wrote(), { a, was } = t;
+    const [c] = cards(a).open(was).filter((x) => x.type === 'conflict');
+    const got = await a.live.review([{ decide: c.id, choice: 'accept' }]);
+    const [card] = cards(a).done(was).filter((x) => x.of === 'conflict');
+    await a.live.review([{ note: { text: 'From the second run', about: card.about!, on: card.id } }]);
+    expect((await a.live.review(undoSteps(got.made), true)).isIn).toBe(true);
+    const open_ = cards(a).open(was).filter((x) => x.type === 'conflict');
+    expect(open_.map((x) => x.remarks.map((r) => r.text))).toEqual([['From the second run']]);
   });
 
   it('has one card again for a compound that was added, taken out and put back, which takes it out again', async () => {

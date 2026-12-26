@@ -578,6 +578,32 @@ describe('the chart pane', () => {
     const grip = () => pane().querySelector<HTMLElement>('.cpane-grip')!;
     const drag = (x: number, type = 'pointermove') => grip().dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX: x }), { pointerId: 1 }));
 
+    it('and the arrow keys move the edge as well, with Home for the usual width', () => {
+      const p = page(newChartBox('column'));
+      openChartPane(p.b, () => {});
+      run();
+      const g = grip();
+      expect([g.tabIndex, g.getAttribute('role'), g.getAttribute('aria-valuemin')]).toEqual([0, 'separator', '300']);
+      pane().getBoundingClientRect = () => new DOMRect(600, 0, 400, 500);
+      const press = (key: string): void => { g.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); };
+      press('ArrowLeft');
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('416px');
+      press('PageDown');
+      expect(pane().style.getPropertyValue('--cpane-w')).toBe('352px');
+      press('Home');
+      expect([pane().style.getPropertyValue('--cpane-w'), localStorage.getItem('chart.paneWidth')]).toEqual(['', '']);
+      // (a key that moves nothing, such as Tab onto the edge, keeps nothing: it would write the width
+      // this window holds the pane to over the wider one this computer remembers)
+      localStorage.setItem('chart.paneWidth', '520px');
+      g.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+      expect(localStorage.getItem('chart.paneWidth')).toBe('520px');
+      press('ArrowLeft');
+      g.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+      expect(localStorage.getItem('chart.paneWidth')).toBe('416px');
+      // (what the keys told the toolboxes is let out before the next test counts)
+      run();
+    });
+
     it('during the drag (a frame at a time) and when it lets go', () => {
       const p = page(newChartBox('column'));
       openChartPane(p.b, () => {});

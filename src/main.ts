@@ -524,6 +524,7 @@ const pickTemplate = later(() => import('./ui/template-gallery'), 'pickTemplate'
 const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
+import { paneEdge } from './ui/pane-edge';
 import { withoutBom } from './text/bom';
 import { trimEndChars } from './text/space-runs';
 
@@ -17536,7 +17537,9 @@ applySplitWidth();
 
 // ---------------------------------------------------------------- Slides: the slide list's width and the speaker notes (drag their edges)
 
-const slidePanes = { width: 160, notes: true, notesH: 32 };
+/** The slide list's usual width, which a double-click on its edge gives it again. */
+const SLIDE_PANE_DEFAULT = 160;
+const slidePanes = { width: SLIDE_PANE_DEFAULT, notes: true, notesH: 32 };
 /** The width of this system's scroll bar (0 where scroll bars float over the content, as on a Mac). */
 const SCROLLBAR_W = (() => {
   const probe = document.createElement('div');
@@ -17557,6 +17560,8 @@ function applySlidePanes(): void {
     b.setAttribute(b.getAttribute('role') === 'menuitemcheckbox' ? 'aria-checked' : 'aria-pressed', String(slidePanes.notes));
   }
   if (slideList.thumbW !== thumbFor(slidePanes.width)) slideList.setThumbW(thumbFor(slidePanes.width), true);
+  // (the width it was given from the settings, not from its own edge: the edge says the new one)
+  listEdgeRefresh?.();
 }
 
 /** Drag a pane's edge: `at` turns the pointer's place into the new size; the size is kept in settings when you let go. */
@@ -17592,14 +17597,26 @@ function dragEdge(h: HTMLElement, at: (ev: PointerEvent) => void, done: () => vo
     e.preventDefault();
   });
 }
+/** The slide list's edge, for the width it reads out when the settings give the list another one. */
+let listEdgeRefresh: (() => void) | null = null;
 const listHandle = $<HTMLElement>('#slide-list-handle');
-dragEdge(listHandle, (ev) => {
-  const left = $('#slide-list').getBoundingClientRect().left;
-  slidePanes.width = Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, ev.clientX - left)));
-  workEl.style.setProperty('--slide-pane-w', `${slidePanes.width}px`);
-  slideList.setThumbW(thumbFor(slidePanes.width));
-}, () => slideList.setThumbW(thumbFor(slidePanes.width), true));
-listHandle.addEventListener('dblclick', () => { slidePanes.width = 160; applySlidePanes(); storeSettings(); });
+// (the same edge as the Reviewing Pane's and the Chart Data pane's: dragged, or moved with the keys)
+({ refresh: listEdgeRefresh } = paneEdge({
+  grip: listHandle, pane: $('#slide-list'), side: 'left', name: 'slide list',
+  width: () => slidePanes.width,
+  shown: () => $('#slide-list').getBoundingClientRect().width || slidePanes.width,
+  held: (px) => Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, px))),
+  set: (px, how) => {
+    slidePanes.width = px ?? SLIDE_PANE_DEFAULT;
+    workEl.style.setProperty('--slide-pane-w', `${slidePanes.width}px`);
+    slideList.setThumbW(thumbFor(slidePanes.width), how !== 'moving');
+    listHandle.classList.toggle('dragging', how === 'moving');
+    if (how === 'moving') return;
+    // (a drag the browser called off keeps the size it had: nothing is saved)
+    if (how === 'ended') storeSettings();
+    mainResized();
+  },
+}));
 const notesHandle = $<HTMLElement>('#notes-handle');
 dragEdge(notesHandle, (ev) => {
   const bottom = $('#notes-pane').getBoundingClientRect().bottom;

@@ -1,0 +1,4 @@
+Fixed: SI Project ▸ Review: An update that is someone else's decision about a conflict shows the version that was on your page as the old one, instead of what both versions were made from.
+Added: SI Project: The edge of the Reviewing Pane and of the Live Preview can be moved with the arrow keys, Page Up and Page Down as well as by dragging, with Home for the usual width and End for the widest it goes, and a double-click on either gives it the usual width again.
+Added: Charts: The Chart Data pane's edge can be moved with the arrow keys, Page Up and Page Down as well as by dragging, with Home for the usual width and End for the widest it goes.
+Fixed: Dragging the edge of the Reviewing Pane, of the Live Preview or of the Chart Data pane on a touch screen moves the edge instead of scrolling the page.
