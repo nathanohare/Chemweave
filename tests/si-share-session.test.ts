@@ -550,6 +550,40 @@ describe('a shared SI project', () => {
     expect(a.percent(C2)).toBe('83');
   });
 
+  it('looks again at a project file it could not read while the step it tried in is on', async () => {
+    const cloud = new Cloud(), one = new Computer(cloud, 'LAPTOP'), other = new Computer(cloud, 'DESKTOP-2');
+    one.put('P.chemsi', fixture()); settle(cloud);
+    let ms = 0;
+    const a = new User(one, 'A');
+    a.now = () => new Date(Date.UTC(2026, 0, 1) + ms);
+    await a.open();
+    const b = await new User(other, 'B').open();
+    // (a disk that keeps file times in steps of 2 seconds: a file written now is stamped with the step it falls in)
+    const inStep = (): string => `${(Date.UTC(2026, 0, 1) + Math.floor(ms / 2000) * 2000) * 1e6}:1`;
+    const stamp = a.pc.stamp.bind(a.pc), project = a.pc.project.bind(a.pc), at = new Map<string, string>();
+    const stampOf = (x: string | null): string | null => { if (x === null) return null; const was = at.get(x); if (was) return was; at.set(x, inStep()); return at.get(x)!; };
+    const asIs = async () => { const got = await project(); return got && { ...got, stamp: stampOf(got.stamp)! }; };
+    a.pc.stamp = async () => stampOf(await stamp());
+    a.pc.project = asIs;
+    const only = async (): Promise<void> => { for (const { name } of await b.pc.changeFiles()) await b.pc.removeChange(name); settle(cloud); };
+    await b.yield(C2, '82').save(); await only();
+    ms = 100;
+    await a.keep();
+    expect(a.percent(C2)).toBe('82');
+    // (saved again six seconds later, and this time the file can't be read)
+    ms = 6000;
+    await b.yield(C2, '83').save(); await only();
+    ms = 6050;
+    a.pc.project = async () => { throw new Error('half written'); };
+    expect((await a.keep()).problems.map((p) => p.what)).toContain('damaged');
+    a.pc.project = asIs;
+    // (the stamp it had then is of the step it was tried in, so another save could be hiding in it: looked at again)
+    ms = 6100;
+    expect(await a.session.isCurrent()).toBe(false);
+    await a.keep();
+    expect(a.percent(C2)).toBe('83');
+  });
+
   it('leaves a change file that keeps breaking alone for a while, instead of reading it at every look', async () => {
     const cloud = new Cloud(), one = new Computer(cloud, 'LAPTOP'), other = new Computer(cloud, 'DESKTOP-2');
     one.put('P.chemsi', fixture()); settle(cloud);
