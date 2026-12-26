@@ -165,12 +165,33 @@ describe('a change that could not be saved is not saved with the next one', () =
       expect(all).toContainEqual(['Theirs', 0, false]);
       expect(all).toContainEqual(['Old', 1, true]);
     });
+    it('and a flag that another program resolved while it could not be here', async () => {
+      const { p, f } = await openProject(), c = p.compounds[0], key = fieldKeys(c)[0], at = compoundAnchor(c.id, key), real = f.writeText.bind(f), resolver = async (): Promise<unknown> => {
+        for (const [k, b] of f.files) if (k.endsWith('chemweave-flags.json')) return ((JSON.parse(new TextDecoder().decode(b)) as { threads: Record<string, { resolved?: { by: string } }> }).threads[at]?.resolved)?.by;
+      };
+      await p.setFlag(c, key, true, 'Old');
+      let theirs = false;
+      const full = vi.spyOn(f, 'writeText').mockImplementation(async (rel: string, t: string) => {
+        if (!rel.endsWith('compound.json')) return real(rel, t);
+        if (theirs) await elsewhere(f, 'chemweave-flags.json', (d) => { ((d.threads as Json)[at] as Json).resolved = { by: 'B', at: '', flag: { comment: 'Old', by: 'B', at: '' } }; });
+        throw new Error(FULL);
+      });
+      await expect(p.resolveFlag(at, true)).rejects.toThrow(FULL);
+      expect(await resolver()).toBeUndefined();
+      theirs = true;
+      await expect(p.resolveFlag(at, true)).rejects.toThrow(FULL);
+      full.mockRestore();
+      expect(await resolver()).toBe('B');
+    });
     it('a drawing written after ours; and the earlier one is put back byte for byte', async () => {
       const { p, f } = await openProject(), c = await p.addCompound(p.dataSections[0].id), path = `${c.folder}/structure.mol`, real = f.writeText.bind(f), text = () => new TextDecoder().decode(f.files.get(path)!);
       await f.writeText(path, 'one\r\ntwo\r\n');
       let theirs = false;
       vi.spyOn(f, 'writeText').mockImplementation(async (rel: string, t: string) => { if (!rel.endsWith('compound.json')) return real(rel, t); if (theirs) await real(path, 'theirs\n'); throw new Error(FULL); });
       await expect(p.setStructure(c, 'mine\n')).rejects.toThrow(FULL);
+      expect(text()).toBe('one\r\ntwo\r\n');
+      // (whatever the line ends of the one that was to be stored)
+      await expect(p.setStructure(c, 'mine\r\ntoo\r\n')).rejects.toThrow(FULL);
       expect(text()).toBe('one\r\ntwo\r\n');
       theirs = true;
       await expect(p.setStructure(c, 'mine\n')).rejects.toThrow(FULL);

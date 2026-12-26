@@ -2567,10 +2567,12 @@ export class SiProject {
       if (at.kind === 'compound') {
         const c = this.compoundById(at.id)!;
         // (the flag file first: a failed write leaves the flag open, never lost)
-        await this.changeFlagFile((f) => { threadOf(f, anchor).resolved = { ...stamp(), flag: open }; });
+        const resolved = { ...stamp(), flag: open };
+        await this.changeFlagFile((f) => { threadOf(f, anchor).resolved = resolved; });
         // (still on the compound: open, so not said to be resolved either)
         try { await this.takeFlagOff(c, at.field); } catch (e) {
-          if (at.field in flagsOf(c)) await this.changeFlagFile((f) => { delete f.threads[anchor]?.resolved; }).catch(() => {});
+          // (one that another program resolved meanwhile stays resolved)
+          if (at.field in flagsOf(c)) await this.changeFlagFile((f) => { const t = f.threads[anchor]; if (t && same(t.resolved, resolved)) delete t.resolved; }).catch(() => {});
           throw e;
         }
       } else await this.changeFlagFile((f) => { threadOf(f, anchor).resolved = { ...stamp(), flag: open }; delete f.notes[anchor]; });
@@ -2707,7 +2709,8 @@ export class SiProject {
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
       // (byte for byte; one that another program drew meanwhile stays)
-      if ((await this.folder.readText(path).catch(() => null)) === now) {
+      // (a text file is read with "\n" at its line ends, whatever it was written with)
+      if ((await this.folder.readText(path).catch(() => null)) === now.replace(/\r\n/g, '\n')) {
         if (drawn !== null) await this.folder.writeBytes(path, drawn).catch(() => {});
         else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       }

@@ -2357,7 +2357,7 @@ export class SiMode {
     const copy = document.createElement('div');
     let inner: HTMLElement = copy;
     const round: HTMLElement[] = [];
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n))) round.unshift(n);
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n) || n.style.fontStyle)) round.unshift(n);
     for (const x of round) { const c = x.cloneNode(false) as HTMLElement; inner.append(c); inner = c; }
     inner.append(r.cloneContents());
     return inner;

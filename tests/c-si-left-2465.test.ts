@@ -95,6 +95,8 @@ describe('formulas in a text box', () => {
       ['<u>in <span class="x" style="text-decoration: none">CaSO4</span></u>', false, false, false],
       ['<span class="x" style="font-weight: 700; font-style: italic">CaSO4</span>', true, true, false],
       ['<b>in <u><i class="x">CaSO4</i></u></b>', true, true, true],
+      // (Hammett's σp: an italic p, IUPAC Gold Book, "Hammett equation")
+      ['<i>in <span class="x" style="font-style: normal">σp</span></i>', false, true, false],
     ] as const) {
       const b = box(`<div>${html}</div>`);
       getSelection()!.selectAllChildren(b.querySelector('.x')!);
