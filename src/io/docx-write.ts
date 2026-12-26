@@ -289,7 +289,9 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   const pruned = pruneObjects(t), pages = deps.pages?.(t), pageCount = deps.pageCount?.(t), inner = deps.innerPages?.(t);
   const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
   const from = apart.from;
-  return new DocxWriter(marksOnce(apart.t), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
+  // (a paragraph that starts a new page starts at its first column here, also with Start a New Column on: Word would take its text to the second)
+  const one = apart.t.paras.some((p) => p?.pageBreak && p.colBreak) ? { ...apart.t, paras: apart.t.paras.map((p) => (p?.pageBreak && p.colBreak ? { ...p, colBreak: undefined } : p)) } : apart.t;
+  return new DocxWriter(marksOnce(one), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 
 /**
@@ -938,7 +940,7 @@ class DocxWriter {
         // the paragraph's index entries and marked citations go with its first part
         let own = ps;
         // (deleted whole only where the lists in it are too)
-        const gone = markedWith(runs, markRev[p]);
+        const gone = markedWith(runs, markRev[p], markRev[p - 1]);
         // (break-only comments: those carried here go at the first part's text, the paragraph's own after its last part's; cmtAt)
         const partPara = async (last: boolean) => { const x = await this.paragraph(main, own, part, listNum, -1, '', false, { at: p, own: last, gone }); own = { ...ps, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
         for (const r of runs) {
@@ -965,11 +967,11 @@ class DocxWriter {
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !parted(p) && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {
-        out[plain.at] = this.joined(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true, { at: p, own: true, gone: markedWith(runs, markRev[p]) }), ps, this.breakAt(markRev, runsOf, p, ps));
+        out[plain.at] = this.joined(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true, { at: p, own: true, gone: markedWith(runs, markRev[p], markRev[p - 1]) }), ps, this.breakAt(markRev, runsOf, p, ps));
         plain = { p, at: plain.at };
         if (runs.some((r) => r.text)) lastContent = { at: plain.at, table: false };
       } else {
-        out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml, false, { at: p, own: true, gone: markedWith(runs, markRev[p]) }));
+        out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml, false, { at: p, own: true, gone: markedWith(runs, markRev[p], markRev[p - 1]) }));
         plain = sectXml || !out[out.length - 1].endsWith('</w:p>') ? null : { p, at: out.length - 1 };
         if (runs.some((r) => r.text)) lastContent = { at: out.length - 1, table: false };
       }
@@ -1073,8 +1075,8 @@ class DocxWriter {
   }
 
   /** Where a line of a cell, text box, note or header stands: whether its index entries went with the line deleted whole, its own break too. */
-  private lineAt(runs: TextRun[], rev: string | undefined): ParaPlace {
-    return { at: -1, own: true, gone: markedWith(runs, rev) };
+  private lineAt(runs: TextRun[], rev: string | undefined, before: string | undefined): ParaPlace {
+    return { at: -1, own: true, gone: markedWith(runs, rev, before) };
   }
 
   /** Text split into paragraphs, with the ranges round each stretch of moved text (which may run over paragraphs) worked out. */
@@ -1789,13 +1791,13 @@ class DocxWriter {
           blockTo(paras[i].cc, (runsOf[i] ?? []).map((r) => r.obj));
           this.shownN = lists[i].n;
           if (i > 0 && xmls.length === before && joins(paras[i - 1], paras[i])) {
-            xmls[xmls.length - 1] = this.joined(xmls[xmls.length - 1], await this.paragraph(part, paras[i], runs, lists[i].num, -1, '', true, this.lineAt(runs, revs[i]), { st: nst, lead: '' }), paras[i], this.breakAt(revs, runsOf, i, paras[i]));
+            xmls[xmls.length - 1] = this.joined(xmls[xmls.length - 1], await this.paragraph(part, paras[i], runs, lists[i].num, -1, '', true, this.lineAt(runs, revs[i], revs[i - 1]), { st: nst, lead: '' }), paras[i], this.breakAt(revs, runsOf, i, paras[i]));
             continue;
           }
           // the note's number, and the space after it (or what the note had there in Word)
           const lead = i === 0 ? `<w:r><w:rPr><w:rStyle w:val="${ref}"/></w:rPr>${o.mark ? `<w:t xml:space="preserve">${xml(o.mark)}</w:t>` : `<w:${tag}Ref/>`}</w:r>${run('', o.lead ?? ' ')}` : '';
           // (no page, column or section starts in a note)
-          xmls.push(await this.paragraph(part, { ...paras[i], pageBreak: undefined, colBreak: undefined }, runs, lists[i].num, -1, '', false, this.lineAt(runs, revs[i]), { st: nst, lead }, ends[i]));
+          xmls.push(await this.paragraph(part, { ...paras[i], pageBreak: undefined, colBreak: undefined }, runs, lists[i].num, -1, '', false, this.lineAt(runs, revs[i], revs[i - 1]), { st: nst, lead }, ends[i]));
         }
         this.shownN = undefined;
         blockTo(undefined);
@@ -2102,8 +2104,8 @@ class DocxWriter {
         lastTable = true;
         continue;
       }
-      if (p > 0 && !lastTable && ps.length === before && !parted(p) && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true, this.lineAt(runs, revs[p])), paras[p], this.breakAt(revs, runsOf, p, paras[p]));
-      else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p]), undefined, ends[p]));
+      if (p > 0 && !lastTable && ps.length === before && !parted(p) && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true, this.lineAt(runs, revs[p], revs[p - 1])), paras[p], this.breakAt(revs, runsOf, p, paras[p]));
+      else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p], revs[p - 1]), undefined, ends[p]));
       lastTable = false;
     }
     blockTo(undefined);
@@ -2826,8 +2828,8 @@ class DocxWriter {
           const cps: ParaStyle = { ...ps[i], align: ps[i]?.align ?? ca, ...(as.page && !tab.title?.length && r === 0 && c === 0 && i === 0 ? { pageBreak: true } : {}) };
           cellList = this.numberedList(cps, shownHere[i], itemBeforeCell(i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length === before && paras.length && !parted(i) && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true, this.lineAt(pr, revs[i])), cps, this.breakAt(revs, parts, i, cps));
-          else paras.push(await this.paragraph(main, cps, pr, cellList, -1, '', false, this.lineAt(pr, revs[i]), undefined, ends[i]));
+          if (i > 0 && !lastTable && paras.length === before && paras.length && !parted(i) && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true, this.lineAt(pr, revs[i], revs[i - 1])), cps, this.breakAt(revs, parts, i, cps));
+          else paras.push(await this.paragraph(main, cps, pr, cellList, -1, '', false, this.lineAt(pr, revs[i], revs[i - 1]), undefined, ends[i]));
           lastTable = false;
         }
         this.shownN = outer;
@@ -3055,8 +3057,8 @@ class DocxWriter {
       }
       lastTable = false;
       const joined = p > 0 && out.length && !parted(p) && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
-      if (joined) out[out.length - 1] = this.joined(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true, this.lineAt(runs, revs[p])), ps[p], this.breakAt(revs, runsOf, p, ps[p]));
-      else out.push(await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p]), undefined, ends[p]));
+      if (joined) out[out.length - 1] = this.joined(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true, this.lineAt(runs, revs[p], revs[p - 1])), ps[p], this.breakAt(revs, runsOf, p, ps[p]));
+      else out.push(await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p], revs[p - 1]), undefined, ends[p]));
     }
     blockTo(undefined);
     this.shownN = outer;

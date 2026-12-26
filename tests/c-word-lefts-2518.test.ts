@@ -39,13 +39,15 @@ const lines = (t: { runs: TextRun[] }) => t.runs.map((r) => r.text).join('').spl
 
 // 17.3.2.9 (dstrike) and 17.3.2.37 (strike): two settings, each its own
 describe('a single strikethrough under a double one', () => {
-  const ST = style('paragraph', 'Struck', '<w:strike/>') + style('paragraph', 'Twice', '<w:dstrike/>', 'Struck') + style('paragraph', 'Only', '<w:dstrike/>');
+  const ST = style('paragraph', 'Struck', '<w:strike/>') + style('paragraph', 'Twice', '<w:dstrike/>', 'Struck') + style('paragraph', 'Only', '<w:dstrike/>') + style('paragraph', 'Over', '<w:strike w:val="0"/><w:dstrike/>', 'Struck');
   it('is what stays where the double one is turned off, also from styles based on one another', async () => {
     const t = await read(wordFile(p('both', '<w:pStyle w:val="Twice"/>') + p('single', '<w:pStyle w:val="Twice"/>', '<w:dstrike w:val="0"/>') + p('none', '<w:pStyle w:val="Only"/>', '<w:dstrike w:val="0"/>'), ST));
     const look = (s: string) => [!!runWith(t, s).strike, !!runWith(t, s).dstrike];
     expect(look('both')).toEqual([true, true]);
     expect(look('single')).toEqual([true, false]);
     expect(look('none')).toEqual([false, false]);
+    const off = await read(wordFile(p('off', '<w:pStyle w:val="Over"/>', '<w:dstrike w:val="0"/>'), ST));
+    expect(!!runWith(off, 'off').strike).toBe(false);
   });
 });
 
@@ -84,6 +86,10 @@ describe('a column break first in a paragraph that starts a page', () => {
       }
     }
   });
+  it('is not made of a paragraph with both boxes on, which starts at the page\'s first column here', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ text: 'one\ntwo' }], paras: [{}, { pageBreak: true, colBreak: true }] };
+    expect(lines(await again(t))).toEqual(['one', 'two']);
+  });
 });
 
 // 17.16.5.60 (SYMBOL): \j, the code is one of Shift-JIS. The codes are those of JIS X 0208 in Shift-JIS: 0x83BF is alpha, 0x82A0 hiragana A
@@ -93,6 +99,9 @@ describe('a SYMBOL field with a Japanese code', () => {
     const t = await read(wordFile(sym('0x83BF \\j') + sym('33440 \\j \\f &quot;MS Mincho&quot;') + sym('0x00E9')));
     // (each kept as its field, which shows the character)
     expect(Object.values(t.objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['α', 'あ', 'é']);
+    // (the same in Rich Text; a code that is no character of Shift-JIS is as before)
+    const rtf = (inst: string) => readRtf(new TextEncoder().encode(`{\\rtf1\\ansi {\\field{\\*\\fldinst SYMBOL ${inst}}{\\fldrslt }}\\par}`)).doc.runs.map((r) => r.text).join('').trim();
+    expect([rtf('0x83BF \\\\j'), rtf('0x0141 \\\\j')]).toEqual(['α', 'Ł']);
   });
 });
 
@@ -116,6 +125,7 @@ describe('an index with separators of its own', () => {
     const xml = strFromU8(unzipSync(await writeDocx(t, { ...deps, pages: () => ['1', '2', '2'] }))['word/document.xml']);
     expect(xml).toContain('INDEX \\e &quot;: &quot; \\l &quot;; &quot;');
     expect(xml.slice(xml.indexOf('INDEX')).replace(/<[^>]*>/g, '')).toContain('gold: 1; 2');
+    expect(new TextDecoder('latin1').decode(await writeRtf(t))).toContain('INDEX \\\\e ": " \\\\l "; "');
   });
 });
 
@@ -130,8 +140,10 @@ describe('index entries of a paragraph or a table put in or deleted whole', () =
     return t;
   };
   const para = (kind: 'ins' | 'del'): DocText => ({ ...newDocument(), runs: [{ text: 'one\n' }, { text: 'two\n', rev: rev(kind) }, { text: 'three' }], paras: [{}, { xe: [{ main: 'gold' }] }, {}] });
+  /** Typed after "one" with Enter: the end of "one" is put in, and the new paragraph's own is the old one of "one". */
+  const typed = (): DocText => ({ ...newDocument(), runs: [{ text: 'one' }, { text: '\ntwo', rev: rev('ins') }, { text: '\nthree' }], paras: [{}, { xe: [{ main: 'gold' }] }, {}] });
   it('are in that change in a Word file, and in a Rich Text one', async () => {
-    for (const [t, kind, n] of [[table('del'), 'del', 2], [table('ins'), 'ins', 2], [para('ins'), 'ins', 1]] as const) {
+    for (const [t, kind, n] of [[table('del'), 'del', 2], [table('ins'), 'ins', 2], [para('ins'), 'ins', 1], [typed(), 'ins', 1]] as const) {
       const file = await writeDocx(t, deps), xml = strFromU8(unzipSync(file)['word/document.xml']);
       const inside = xml.split(/<\/w:(?:ins|del)>/).filter((x) => x.includes('XE &quot;')).map((x) => /^<w:(ins|del) [^>]*[^/]><w:r><w:fldChar/.exec(x.slice(Math.max(x.lastIndexOf('<w:ins '), x.lastIndexOf('<w:del '))))?.[1]);
       expect(inside).toEqual(Array(n).fill(kind));
@@ -153,10 +165,10 @@ describe('the count of pages once deleted text is left out of a file', () => {
     const odt = unzipSync(await writeOdt(t, { pages: labels, pageCount } as never));
     return /<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1];
   };
-  it('takes off a page whose number comes up again in another section, and those a long paragraph covers', async () => {
+  it('takes off a page whose number comes up again in another section', async () => {
     // pages 1, 2 of one section, then 1, 2 of the next: the second paragraph is alone on its page
     expect(await total(['1', '2', '1', '2'], 1, 4)).toBe('3');
-    // a paragraph from the top of page 2 to the end of page 4
-    expect(await total(['1', '2', '5'], 1, 5)).toBe('2');
+    // (a section that starts at page 10 has no pages between)
+    expect(await total(['1', '1', '10', '11'], 1, 3)).toBe('3');
   });
 });

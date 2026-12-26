@@ -3880,7 +3880,7 @@ class RtfWriter {
    * bullet (in its list, with the typed marker and the old-style marking for programs that read
    * neither), then its runs.
    */
-  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = '', end?: string): Promise<string> {
+  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = '', end?: string, before?: string): Promise<string> {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no);
@@ -3889,7 +3889,7 @@ class RtfWriter {
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
     const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
-    return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /**
@@ -4235,13 +4235,13 @@ class RtfWriter {
     const [first, own] = withOwn(g[0]);
     const last = paras[g[g.length - 1]];
     const ps = g.length > 1 ? { ...first, spaceAfter: last.spaceAfter } : first;
-    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start, ends[g[0]]);
+    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start, ends[g[0]], ends[g[0] - 1]);
     for (const q of g.slice(1)) {
       at(q);
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
       // (each line's own index entries and marked citations too, as paragraph() writes the first's)
-      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs, markedWith(runsOf[q] ?? [], ends[q])) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs, markedWith(runsOf[q] ?? [], ends[q], ends[q - 1])) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

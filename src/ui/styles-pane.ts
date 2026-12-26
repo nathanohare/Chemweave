@@ -142,7 +142,7 @@ export class StylesPane {
         if (look.bold) n.style.fontWeight = '700';
         if (look.italic) n.style.fontStyle = 'italic';
         if (look.color) n.style.color = look.color;
-        if (look.underline || look.strike) n.style.textDecoration = [look.underline ? 'underline' : '', look.strike ? 'line-through' : '', look.strike && look.dstrike ? 'double' : ''].join(' ').trim();
+        if (look.underline || look.strike) n.style.textDecoration = [look.underline ? 'underline' : '', look.strike ? 'line-through' : '', look.strike && look.dstrike && !look.underline ? 'double' : ''].join(' ').trim();
         if (look.smallCaps) n.style.fontVariant = 'small-caps';
         if (look.allCaps) n.style.textTransform = 'uppercase';
       }

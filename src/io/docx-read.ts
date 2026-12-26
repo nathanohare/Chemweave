@@ -380,7 +380,7 @@ function themeAttrs(el: Element, ns: string, names: string[]): string {
   return names.map((n) => { const v = el.getAttributeNS(ns, n); return v === null ? '' : ` w:${n}="${v.replace(/[&"<]/g, (ch) => (ch === '&' ? '&amp;' : ch === '"' ? '&quot;' : '&lt;'))}"`; }).join('');
 }
 
-interface RProps { /** The toggles (bold, italic, capitals...) a run's character style turns on, not set on the run itself: one the text under it has too is off (mergeR). */ tog?: Toggle[]; /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; /** A single strikethrough is under the double one, from another style: it is what stays with the double one turned off. */ under?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
+interface RProps { /** The toggles (bold, italic, capitals...) a run's character style turns on, not set on the run itself: one the text under it has too is off (mergeR). */ tog?: Toggle[]; /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; /** A single strikethrough is under the double one, from another style: it is what stays with the double one turned off (false: none, as the style with the double one turns it off itself). */ under?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
 /** Paragraph formatting as a file gives it, in points. */
 interface PProps {
   align?: Justify; before?: number; after?: number; line?: { v: number; rule: string };
@@ -503,7 +503,7 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
     delete out.tog;
     for (const k of off ?? []) out[k] = false;
     if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
-    if (!out.dstrike) delete out.under; else if (single) out.under = true;
+    if (!out.dstrike) delete out.under; else if (single && x.under === undefined) out.under = true;
   }
   return out;
 }
@@ -1117,7 +1117,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
