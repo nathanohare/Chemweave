@@ -1181,7 +1181,7 @@ export function loneIonAsFiled(label: string, charge: number): MiniGraph | null 
 /** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
 function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
   // (a name the person has defined is that group, DBUH too)
-  if (isOwnName(label.trim()) || isOwnName(label.trim().replace(/[-+–−⁻⁺]+$/, ''))) return null;
+  if (isOwnName(label.trim()) || isOwnName(trimEndChars(label.trim(), '-+–−⁻⁺'))) return null;
   // (a charge typed raised, NO3⁻ or SO4²⁻, written as the label is read; and an en dash for the sign, SO42– or SO4––)
   if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
