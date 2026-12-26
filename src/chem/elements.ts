@@ -867,9 +867,6 @@ function metalLigand(g: string): string {
   const thioether = THIOETHER.exec(g.slice(1, -1));
   if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
   if (g === '(Me2O)') return '(OMe2)';
-  // (methoxide or ethoxide written from its far end)
-  if (g === '(CH3O)') return '(OMe)';
-  if (g === '(CH3CH2O)' || g === '(C2H5O)') return '(OEt)';
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
   const mixed = /^\((?:3,5-)?[A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
   if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;

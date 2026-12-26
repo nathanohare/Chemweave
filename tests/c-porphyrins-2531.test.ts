@@ -29,6 +29,8 @@ describe('Electron Count: such a porphyrin after its ligands or beside a cation'
   it('is unread, as it is right after its metal', () => {
     for (const label of ['(PPh3)2ClFeTTPP', '(CO)2FeTPPF20', '(NH4)2[ZnTPPS4]', 'FeTTPP']) expect(ligands(label), label).toBe('');
     expect(ligands('(PPh3)2ClFeTPP')).toContain('TPP');
+    // (a known one's carboxylate is still read there)
+    expect(ligands('(CO)RuTPPO2CMe')).toContain('TPP');
   });
 });
 
@@ -44,6 +46,8 @@ describe('Electron Count: a metal of one letter before acac, bpy or en', () => {
   it('has them as its ligands', () => {
     // no source needed: the same compounds as with brackets
     for (const [label, same] of [['Vacac3', 'V(acac)3'], ['Yacac3', 'Y(acac)3'], ['Wacac3', 'W(acac)3'], ['VbpyCl3', 'V(bpy)Cl3'], ['Ven3', 'V(en)3'], ['VOacac2', 'VO(acac)2']]) expect(counted(label), label).toBe(counted(same));
+    // (Yb and pyridine, as it is drawn, not yttrium and bipyridine)
+    expect(ligands('Ybpy3')).not.toContain('bpy');
     // vanadyl acetylacetonate is vanadium(IV), V(acac)3 vanadium(III): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 22.3
     expect(['VOacac2', 'Vacac3'].map((l) => counted(l).split(':')[0])).toEqual(['4', '3']);
   });
@@ -52,7 +56,7 @@ describe('Electron Count: a metal of one letter before acac, bpy or en', () => {
 describe('Electron Count: the alkoxide of a dioxo vanadium, niobium or tantalum', () => {
   it('is an alkoxide of the metal in its state V', () => {
     // no source needed: two oxides and one alkoxide or siloxide, 2 × 2 + 1
-    for (const label of ['VO3sBu', 'VO3SiMe3', 'VO3(CH2CF3)', 'VO3(CH2CH3)', 'NbO3Me', 'TaO3Me', 'VO3Me']) expect(counted(label).split(':')[0], label).toBe('5');
+    for (const label of ['VO3sBu', 'VO3SiMe3', 'VO3(CH2CF3)', 'VO3(CH2CH3)', 'VO3CH2Ph', 'NbO3Me', 'TaO3Me', 'VO3Me']) expect(counted(label).split(':')[0], label).toBe('5');
   });
 });
 
@@ -61,5 +65,7 @@ describe('Electron Count: methoxide and ethoxide written from their far end', ()
     // no source needed: the same compounds as Ti(OEt)4 and Al(OEt)3
     for (const [label, same] of [['Ti(CH3CH2O)4', 'Ti(OEt)4'], ['Al(C2H5O)3', 'Al(OEt)3'], ['Fe(CH3O)3', 'Fe(OMe)3']]) expect(counted(label), label).toBe(counted(same));
     expect(ligands('Ti(CH3CH2O)4')).toContain('4X');
+    // (before the metal too)
+    expect(ligands('(C2H5O)4Ti')).toContain('4X');
   });
 });
