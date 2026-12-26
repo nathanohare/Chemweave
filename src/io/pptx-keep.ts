@@ -12,6 +12,7 @@
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf, MAX_COORD } from './ooxml';
+import { TextAnswers } from './repeat-cache';
 import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
@@ -189,8 +190,8 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   return Object.keys(k).some((x) => x !== 'cs') || k.cs ? k : null;
 }
 
-/** Texts checked by `fits`, so a deck's many runs with the same fonts are checked once (emptied when it grows long). */
-const checked = new Map<string, boolean>();
+/** Texts checked by `fits`, so a deck's many runs with the same fonts or the same effect are checked once. */
+const checked = new TextAnswers<boolean>();
 
 /**
  * Whether XML kept in one of our tags (which a damaged or changed file may hold anything in) can be written back:
@@ -204,18 +205,17 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   if (/<!(?:doctype|entity)/i.test(text)) return false;
   const attrs = 'not' in want;
   const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
-  const had = checked.get(key);
-  if (had !== undefined) return had;
+  return checked.get(key, () => fitting(text, want));
+}
+
+function fitting(text: string, want: Parameters<typeof fits>[1]): boolean {
+  const attrs = 'not' in want;
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
     ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
     : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim()))
     // (each once, as the schema has them)
     && new Set(kids(root).map((n) => n.localName)).size === kids(root).length);
-  // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
-  if (key.length > 4000) return ok;
-  if (checked.size > 2000) checked.clear();
-  checked.set(key, ok);
   return ok;
 }
 
@@ -290,14 +290,27 @@ export function finishRunKept(r: TextRun): TextRun {
   return { ...r, pfx: JSON.stringify(k) };
 }
 
+/** What runs kept, by the text it was kept as: many runs have the same, and a long or damaged effect takes long to look through. */
+const keptRuns = new TextAnswers<RunKept | null>((k) => Object.values(k ?? {}).reduce((n: number, v) => n + (typeof v === 'string' ? v.length : 0), 0));
+/** Effects mended, by their text: runs that differ in their color or font have the same one. */
+const mended = new TextAnswers<string | undefined>((fx) => fx?.length ?? 0);
+
 export function runKept(r: TextRun): RunKept | null {
-  if (!r.pfx) return null;
+  const pfx = r.pfx;
+  if (!pfx) return null;
+  const k = keptRuns.get(pfx, () => readKept(pfx));
+  return k && { ...k };
+}
+
+function readKept(pfx: string): RunKept | null {
   try {
-    const k = JSON.parse(r.pfx) as RunKept | null;
+    const k = JSON.parse(pfx) as RunKept | null;
     if (!k || typeof k !== 'object') return null;
     if (typeof k.c !== 'string') k.c = null;
+    // (a run keeps texts, numbers and yes or no: anything else in a damaged file is no part of it)
+    for (const f of Object.keys(k) as (keyof RunKept)[]) if (typeof k[f] === 'object' && k[f] !== null) delete k[f];
     const out = onlyFitting(k, RUN_XML);
-    if (k.fx !== undefined && out.fx === undefined) { const fx = soundEffects(k.fx); if (fx) out.fx = fx; }
+    if (k.fx !== undefined && out.fx === undefined) { const fx = typeof k.fx === 'string' ? mended.get(k.fx, () => soundEffects(k.fx)) : undefined; if (fx) out.fx = fx; }
     return out;
   } catch { return null; }
 }

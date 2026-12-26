@@ -6119,7 +6119,7 @@ async function expandLabel(full = false): Promise<void> {
   } else if (!list.length) { flash(WHY.expand, 6000); return; }
   const failed: string[] = [];
   // (what a label is now, to tell one retyped, recharged or bonded anew while the engine worked: it is left as it is)
-  const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
+  const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, a.radical, (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1); return [bid, b.order, b.display, b.a1, n?.z, n?.label]; })]) : null; };
   // (why the engine was not ready when a label was asked about: it may be by the end)
   let down = '';
   let n = 0, changed = 0, madePlain = 0;

@@ -371,7 +371,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     load(defaultImpurityTable());
     for (const [name, v] of [['tolH', DEFAULT_TOLERANCES[0]], ['tolC', DEFAULT_TOLERANCES[1]]] as const) {
       const el = body.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${name}"] input`);
-      if (el) el.value = String(v);
+      if (el) el.value = v.toFixed(3);
     }
     // (the Settings window compares the page with what was saved again, and so turns Apply on)
     body.dispatchEvent(new Event('change', { bubbles: true }));
@@ -484,7 +484,8 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     // it is the same as the default's now (and so stay when the default moves).
     const touched = new Set<string>();
     const fill = (look: StyleLook, keepTouched = false): void => {
-      if (!keepTouched) touched.clear();
+      // (what was set for this style before stays its own, also while Normal passes the same value)
+      if (!keepTouched) { touched.clear(); for (const k of Object.keys(look)) touched.add(k); }
       const def = defOf();
       const v = { ...def, ...look };
       font.value = v.font; size.value = String(v.size); bold.checked = !!v.bold; italic.checked = !!v.italic;

@@ -3,6 +3,7 @@
 // nothing else: fonts, colors, sizes, links and the like are left behind. Text copied from
 // another SI text box keeps its mentions and citations (@2b, [3]) as the links they are.
 
+import { cssLook } from './si-look';
 import { CITE, MENTION, STRUCT, isWritableRef } from '../si/markup';
 import { NOT_TEXT, dropHidden } from '../text/html';
 
@@ -62,20 +63,15 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
       out.push({ k: 'ref', ref, cls: ref.startsWith(CITE) ? 'si-cite' : ref.startsWith(STRUCT) ? 'si-inline-struct' : 'si-mention', label: (node.textContent ?? '').trim() || '?', look });
       return;
     }
-    const st = (node as HTMLElement).style;
+    const css = cssLook(node as HTMLElement);
     const next: Look = { ...look };
-    if (tag === 'B' || tag === 'STRONG' || /^(bold|[6-9]00)$/.test(st?.fontWeight ?? '')) next.b = true;
-    if (st?.fontWeight === 'normal' || st?.fontWeight === '400') next.b = false;
-    if (tag === 'I' || tag === 'EM' || st?.fontStyle === 'italic') next.i = true;
-    if (st?.fontStyle === 'normal') next.i = false;
-    // (a link's own underline is its look, not the text's)
-    const deco = `${st?.textDecoration ?? ''} ${st?.textDecorationLine ?? ''}`;
-    if (tag === 'U' || (tag !== 'A' && /underline/.test(deco))) next.u = true;
-    else if (/\bnone\b/.test(deco)) next.u = false;
-    const va = st?.verticalAlign ?? '';
-    if (tag === 'SUB' || va === 'sub') next.pos = 'sub';
-    else if (tag === 'SUP' || va === 'super') next.pos = 'sup';
-    else if (va === 'baseline') next.pos = '';
+    if (tag === 'B' || tag === 'STRONG') next.b = true;
+    if (tag === 'I' || tag === 'EM') next.i = true;
+    if (tag === 'U') next.u = true;
+    if (tag === 'SUB' || tag === 'SUP') next.pos = tag === 'SUB' ? 'sub' : 'sup';
+    // (what its style says goes before what the tag is)
+    next.b = css.bold ?? next.b; next.i = css.italic ?? next.i; next.u = css.underline ?? next.u;
+    if (css.valign) next.pos = css.valign === 'super' ? 'sup' : 'sub';
     // (one break between blocks, not one for each that starts: a list item holding a paragraph is one line;
     // the cells of a table row are kept apart by a tab with `cells`, else by a space)
     // (a block that starts right inside the one that just started adds none: <li><p>, or Word's <td><p>;

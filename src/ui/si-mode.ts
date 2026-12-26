@@ -78,6 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
+import { putHtml } from './si-insert';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -130,7 +131,7 @@ import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
-import { allBoxes } from '../si/scheme-edit';
+import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
 import { trimEndWhere } from '../text/space-runs';
@@ -957,7 +958,7 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
     if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
     let size = [...words[0].data][0].length, end: [Text, number] = at;
-    for (const n of words.slice(0, other)) {
+    for (const [i, n] of words.slice(0, other).entries()) {
       while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
       const from = place();
       if (from) end = [from[0], from[1] + size];
@@ -967,17 +968,17 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
       // (what is then empty goes, or the browser would put a blank paragraph in for it)
       let x: Node = n;
       while (x.parentNode && x.parentNode !== copy && x.parentNode !== line && x.parentNode.childNodes.length === 1) x = x.parentNode; // bounded: up to the paragraph
-      const next = x.nextSibling;
+      const breaks = breaksBetween(n, words[i + 1], copy).length;
       x.parentNode?.removeChild(x);
       size = 0;
-      if (next?.nodeName === 'BR') break;
+      if (breaks) break;
     }
     const left = textIn(copy)[0], to = place();
     if (!left || !to) return true;
     if (lineAt(left, copy) === line) {
-      // (a line break right after it is put back with the rest)
-      const begins = (line ?? copy).firstChild?.nodeName === 'BR' ? end : to;
-      r.setStart(begins[0], begins[1]);
+      // (a line break right after it stays with it: put back at the start of a paragraph, the browser makes two of it)
+      const [stay] = breaksBetween(end[0], to[0], r.commonAncestorContainer);
+      if (stay) { breaksBetween(null, left, copy)[0]?.remove(); r.setStartAfter(stay); } else r.setStart(to[0], to[1]);
       return true;
     }
     let top: Node = left;
@@ -985,6 +986,19 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     while (top.previousSibling) top.previousSibling.remove(); // bounded: each turn takes one away
     r.setStart(to[0], to[1]);
   }
+}
+
+/** The line breaks in `root` after `from` (its start when null) and before `to`. */
+function breaksBetween(from: Node | null, to: Node, root: Node): HTMLElement[] {
+  const is = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return root instanceof HTMLElement ? [...root.querySelectorAll('br')].filter((x) => (!from || is(from, x)) && is(x, to)) : [];
+}
+
+/** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
+function isPageNumber(typed: string, v: { number_prefix: string; number_style: string }): boolean {
+  const w = typed.toLowerCase(), prefix = v.number_prefix.trim().toLowerCase();
+  const num = prefix && w.startsWith(prefix) ? w.slice(prefix.length).trim() : w.replace(/^s(?=\d)/, '');
+  return /^\d+$/.test(num) || (v.number_style !== '1' && !!num && /^m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/.test(num));
 }
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
@@ -2374,8 +2388,7 @@ export class SiMode {
     // (in the bold, italic and underline round it, which the browser leaves out)
     const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
     const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
-    const put = (): boolean => document.execCommand('insertHTML', false, html);
-    const done = box ? changeSelected(box, put) : put();
+    const done = box ? changeSelected(box, () => putHtml(box, html)) : document.execCommand('insertHTML', false, html);
     // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
     box?.querySelectorAll<HTMLElement>('span[style]').forEach((x) => { x.style.fontSize = ''; });
     if (box && done) caretPast(box);
@@ -6791,23 +6804,28 @@ export class SiMode {
      */
     const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
       const list = cloneJson(reports()) as Json[];
-      const i = list[at] && JSON.stringify(list[at]) === was.now ? at : list.findIndex((x) => JSON.stringify(x) === was.now);
+      // (one that had no id can have got one since, from another program or as it was read again, with a label from the live
+      // link and its parts in another order: it is known by the rest of it)
+      const then = JSON.parse(was.now) as Json;
+      const isIt = (x: Json): boolean => JSON.stringify(x) === was.now;
+      const bare = (x: Json): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || partText(then.label))).sort().map((k) => [k, x[k]]));
+      const isNamed = (x: Json): boolean => !partText(then.id) && !!partText(x.id) && bare(x) === bare(then);
+      const i = [isIt, isNamed].reduce((got, is) => (got >= 0 ? got : list[at] && is(list[at]) ? at : list.findIndex(is)), -1);
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
     // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
-    const lines: { now: string }[] = [];
+    const lines: { now: string; isGone: boolean }[] = [];
     reports().forEach((r, at) => {
-      let gone = false;
-      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '' };
+      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
       lines.push(shown);
       const nucleus = (json: string): string => partText((JSON.parse(json) as Json).nucleus);
       // (typed in a line and the line then removed: its box, saved as the page goes, has no report to change)
-      const edit = (part: Json): Promise<void> => (gone ? Promise.resolve() : change(at, shown, (list, i) => {
+      const edit = (part: Json): Promise<void> => (shown.isGone ? Promise.resolve() : change(at, shown, (list, i) => {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
-        // none there, or one another line shows, it is a new one)
+        // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list[at] && !(id && partText(list[at].id)) && partText(list[at].nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: '' }, part);
         if (!to) list.push(next);
@@ -6827,7 +6845,7 @@ export class SiMode {
       rm.type = 'button';
       rm.title = 'Remove this report';
       // (a second click before the page is drawn again finds the report gone: it removes nothing, not the last one)
-      rm.addEventListener('click', () => void this.act(() => { if (gone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { gone = true; }); }));
+      rm.addEventListener('click', () => void this.act(() => { if (shown.isGone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { shown.isGone = true; }); }));
       line.append(sel, box.el, rm);
       body.append(line);
     });
@@ -7536,7 +7554,7 @@ export class SiMode {
     const got = await ask(k ? 'Rename Scheme Page' : 'Rename Section', [{ name: 'name', label: 'Name', value: now }], { ok: 'Rename' });
     if (!got || !got.name.trim() || got.name.trim() === now) return;
     await this.act(async () => {
-      if (k) { k.data.name = got.name.trim(); await p.saveScheme(k); } else await p.renameSection(sec!.id, got.name);
+      if (k) await renameScheme(p, k, got.name); else await p.renameSection(sec!.id, got.name);
     });
     this.shownKey = '';
     this.refresh();
@@ -8555,7 +8573,7 @@ export class SiMode {
     }
     if (c) { this.go({ kind: 'compound', id: c.id }); return; }
     if (pv && page >= 0) { pv.goToPage(page); return; }
-    if (!pv && /^S?\d+$/i.test(w)) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
+    if (!pv && isPageNumber(w, pageSettings(p.settings))) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
     this.host.flash(`No compound has the ID “${w}”${pv ? ', and no page is numbered that' : ''}.`);
   }
 
@@ -9002,7 +9020,8 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
+  const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**
