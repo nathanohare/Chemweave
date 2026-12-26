@@ -39,40 +39,11 @@ const formula = (text: string) => { const s = readSpecies(text); return s ? spec
 const state = (text: string) => { const d = label(text, 0, false); return countElectrons(d.doc, d.id).map((c) => [c.oxidation, c.notes]); };
 const doubt = 'may be read wrongly';
 
-describe('An acid anion on a metal', () => {
-  it('is one ligand with its hydrogen at the end or a group after it', () => {
-    same('CuSO4H', '[Cu]OS(=O)(=O)O');
-    same('CuCO3H', '[Cu]OC(=O)O');
-    same('CuSO4Me', '[Cu]OS(=O)(=O)OC');
-    same('CuCO3Me', '[Cu]OC(=O)OC');
-    same('PdSO3NH2', '[Pd]OS(=O)(=O)N');
-    same('CuSO4H', 'C[Cu]OS(=O)(=O)O', true);
-    // (as with the H first)
-    for (const [a, b] of [['CuSO4H', 'CuHSO4'], ['CuCO3H', 'CuHCO3'], ['CuSO3H', 'CuHSO3']]) expect(read(a, 0, false), a).toEqual(read(b, 0, false));
-  });
-  it('is not taken from the end of a chain or a ring on the metal', () => {
-    same('Cu(CH2)3SO3H', '[Cu]CCCS(=O)(=O)O');
-    same('PdC6H4SO3H', '[Pd]c1ccc(S(=O)(=O)O)cc1');
-    same('Cu(CH2)3SO3Me', '[Cu]CCCS(=O)(=O)OC');
-    same('Pd(C6H4)SO3Me', '[Pd]c1ccc(S(=O)(=O)OC)cc1');
-  });
+describe('An SO3 on a metal', () => {
   it('is a sulfite after COD or Cp, not a sulfur and three oxygens', () => {
     expect(formula('PdCODSO3')).toBe('C8H12O3PdS');
     expect(formula('RuCpSO3')).toBe('C5H5O3RuS');
     same('RuCpSO3', '[Ru]1(C2C=CC=C2)OS(=O)O1');
-  });
-  it('is joined by its O in brackets and after an oxide too', () => {
-    same('Cu(CO3Me)2', 'COC(=O)O[Cu]OC(=O)OC');
-    same('Cu(CO3H)2', 'OC(=O)O[Cu]OC(=O)O');
-    same('CuSO4(Me)', '[Cu]OS(=O)(=O)OC');
-    same('VOCO3H', 'O=[V]OC(=O)O');
-    same('VOSO4Me', 'O=[V]OS(=O)(=O)OC');
-  });
-  it('is a sulfamate only with two groups on its nitrogen', () => {
-    same('PdSO3NiPr2', '[Pd]OS(=O)(=O)N(C(C)C)C(C)C');
-    same('PdSO3N(Me)2', '[Pd]OS(=O)(=O)N(C)C');
-    same('PdSO3NHtBu', '[Pd]OS(=O)(=O)NC(C)(C)C');
-    for (const text of ['PdSO3NO', 'PdSO3N', 'PdSO3NC', 'PdSO3N(PPh3)2']) expect(read(text, 0, false).warnings.join(' '), text).toContain(doubt);
   });
 });
 
@@ -126,12 +97,6 @@ describe('Groups in brackets written from their far end', () => {
   });
 });
 
-describe('A sulfate, sulfonate or carbonate after a ligand or an oxide', () => {
-  it('is on the metal by its O, with its group in brackets or not', () => {
-    for (const [a, b] of [['PdCODSO4(Me)', 'Pd(COD)(SO4Me)'], ['PdCODSO3(CF3)', 'Pd(COD)(OTf)'], ['RuCpSO4(Me)', 'RuCp(SO4Me)'], ['RuCpCO3(Me)', 'RuCp(CO3Me)'], ['VOSO4(Me)', 'VO(SO4Me)'], ['VOSO3Me', 'VO(OMs)'], ['VOSO3N(Me)2', 'VO(SO3NMe2)'], ['PdSO3NH(Me)', 'Pd(SO3NHMe)'], ['VOSO3NH(tBu)', 'VO(SO3NHtBu)'], ['PdSO3N(Me)(Et)', 'Pd(SO3NMeEt)']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
-  });
-});
-
 describe('A porphyrin on a metal without brackets', () => {
   it('is the porphyrin, not tritium and phosphorus', () => {
     for (const [a, b] of [['ZnTPP', 'Zn(TPP)'], ['CuTPP', 'Cu(TPP)'], ['FeTPPCl', 'Fe(TPP)Cl'], ['ZnOEP', 'Zn(OEP)'], ['VOTPP', 'VO(TPP)'], ['FeClTPP', 'FeCl(TPP)'], ['(O2)Ti(TPP)', 'Ti(O2)(TPP)']]) {
@@ -140,10 +105,10 @@ describe('A porphyrin on a metal without brackets', () => {
     }
     // (a sulfonated one, or the phosphine TPPTS, is not)
     // (nor another porphyrin, tetratolyl or fluorinated: none of them is read as one with other atoms on the metal)
-    for (const text of ['ZnTPPS', 'ZnTPPS4', 'PdTPPMS', 'ZnTTPP', 'ZnTOEP', 'FeTPPF20', 'MnNTPP']) expect(formula(text), text).toBeNull();
+    for (const text of ['ZnTPPS', 'ZnTPPS4', 'PdTPPMS', 'ZnTTPP', 'ZnTOEP', 'FeTPPF20', 'MnNTPP', 'ZnTPPSO3H', 'FeTPPOCl']) expect(formula(text), text).toBeNull();
     for (const [a, b] of [['NiTPPTS', 'Ni(TPPTS)'], ['ZnTPPpy', 'Zn(TPP)(py)'], ['FeTPPF', 'Fe(TPP)F']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
     // (nor is triphenylphosphine oxide; its acetate, MnTPPOAc, is the porphyrin's)
-    for (const [a, b] of [['PdCl2TPPO', 'PdCl2(TPPO)'], ['RuCl2(PPh3)2TPPO', 'RuCl2(PPh3)2(TPPO)'], ['PdCl2TPPO2', 'PdCl2(TPPO)2'], ['RuCl2TPPO2', 'RuCl2(TPPO)2'], ['PdTPPOCl2', 'PdCl2(TPPO)'], ['UO2(NO3)2TPPO2', 'UO2(NO3)2(TPPO)2'], ['RuCl2TPPOPPh3', 'RuCl2(TPPO)(PPh3)'], ['FeTPPO2', 'Fe(TPP)O2'], ['FeC6F5TPPO2', 'Fe(C6F5)(TPP)O2'], ['Ru(PPh3)2Cl2TPPO2', 'Ru(PPh3)2Cl2(TPPO)2'], ['Pd(O2CMe)2TPPO2', 'Pd(OAc)2(TPPO)2'], ['Cu(acac)2TPPO2', 'Cu(acac)2(TPPO)2'], ['Cu(CN)2TPPO2', 'Cu(CN)2(TPPO)2'], ['W(CO)4TPPO2', 'W(CO)4(TPPO)2'], ['PdMe2TPPO2', 'PdMe2(TPPO)2'], ['PdTPPO2Cl2', 'PdCl2(TPPO)2'], ['FeClTPPO2', 'FeCl(TPP)O2'], ['MnTPPOAc', 'Mn(TPP)(OAc)']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
+    for (const [a, b] of [['PdCl2TPPO', 'PdCl2(TPPO)'], ['RuCl2(PPh3)2TPPO', 'RuCl2(PPh3)2(TPPO)'], ['PdCl2TPPO2', 'PdCl2(TPPO)2'], ['RuCl2TPPO2', 'RuCl2(TPPO)2'], ['PdTPPOCl2', 'PdCl2(TPPO)'], ['UO2(NO3)2TPPO2', 'UO2(NO3)2(TPPO)2'], ['RuCl2TPPOPPh3', 'RuCl2(TPPO)(PPh3)'], ['FeTPPO2', 'Fe(TPP)O2'], ['FeC6F5TPPO2', 'Fe(C6F5)(TPP)O2'], ['Ru(PPh3)2Cl2TPPO2', 'Ru(PPh3)2Cl2(TPPO)2'], ['Pd(O2CMe)2TPPO2', 'Pd(OAc)2(TPPO)2'], ['Cu(acac)2TPPO2', 'Cu(acac)2(TPPO)2'], ['Cu(CN)2TPPO2', 'Cu(CN)2(TPPO)2'], ['W(CO)4TPPO2', 'W(CO)4(TPPO)2'], ['PdMe2TPPO2', 'PdMe2(TPPO)2'], ['PdTPPO2Cl2', 'PdCl2(TPPO)2'], ['FeClTPPO2', 'FeCl(TPPO)2'], ['CoTPPO2(TMEDA)', 'Co(TPPO)2(TMEDA)'], ['FeTPPSCN', 'Fe(TPP)SCN'], ['FeTPPSPh', 'Fe(TPP)SPh'], ['FeHTPP', 'FeH(TPP)'], ['PdClTPPOCl', 'PdCl2(TPPO)'], ['MnTPPOAc', 'Mn(TPP)(OAc)']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
     // (no source needed, summed from the names: porphyrin, C20H14N4, with four phenyls in place of H is C44H30N4, with eight ethyls C36H46N4; each gives up two H)
     expect(formula('ZnTPP')).toBe('C44H28N4Zn');
     expect(formula('ZnOEP')).toBe('C36H44N4Zn');
@@ -151,10 +116,8 @@ describe('A porphyrin on a metal without brackets', () => {
 });
 
 describe('Electron Count', () => {
-  it('reads an alkoxide of vanadium(V), a sulfamate and an alkyl sulfate as what they are', () => {
+  it('reads an alkoxide of vanadium(V) as one', () => {
     expect(state('VO3Me')).toEqual([[5, []]]);
-    expect(state('PdSO3NH2')).toEqual([[1, []]]);
-    for (const text of ['CuSO4Me', 'CuSO4Et', 'CuCO3Ph', 'PdSO3NMe2', 'PdSO4tBu']) expect(state(text), text).toEqual([[1, []]]);
     for (const text of ['VO3CH3', 'VO3Ph']) expect(state(text), text).toEqual([[5, []]]);
     // (methyltrioxorhenium has its methyl on the metal)
     expect(state('ReO3Me')).toEqual([[7, []]]);
@@ -168,29 +131,14 @@ describe('Electron Count', () => {
     // (vanadium(IV): an oxide, 2−, and a porphyrin, 2−)
     expect(state('VOTPP')).toEqual([[4, []]]);
   });
-  it('counts a sulfonate, a sulfamate or an alkyl sulfate or carbonate as one ligand of charge 1−', () => {
-    for (const text of ['PdCODSO3Me', 'PdCODSO4Me', 'PdSO3NiPr2', 'PdSO3NHBn', 'PdSO3NHtBu', 'PdSO3N(Me)2', 'Cu(SO4Me)', 'Pd(CO3Me)(PPh3)2', 'PdSO3NMeEt', 'PdSO3NHC2H5', 'PdSO3NH(Me)', 'PdSO3N(Me)(Et)', 'PdSO3N(C6H5)2', 'CuSO4C4H9', 'CuSO4cHx', 'CuSO3C2F5']) expect(state(text), text).toEqual([[1, []]]);
-    for (const text of ['RuCpSO3Me', 'RuCpCO3Et', 'Cu(SO4Me)2', 'Cu(CO3Me)2', 'Cu(SO4Tol)2', 'Cu(SO4s-Bu)2', 'Cu(SO4p-Tol)2', 'Cu(SO4(Me))2', 'PdSO3N(Me)2Cl', 'Ru(Cp*)SO3Me']) expect(state(text), text).toEqual([[2, []]]);
-    for (const text of ['VO3Me(py)', 'VO3Me(H2O)']) expect(state(text), text).toEqual([[5, []]]);
-    for (const text of ['VOSO4Me', 'VOSO3Me', 'VOSO3NMe2', 'VOSO3(CF3)', 'OsOSO4Me', 'OsOCO3Me', 'VOSO3NH(tBu)']) expect(state(text), text).toEqual([[3, []]]);
-  });
   it('reads a ligand in small letters straight after the metal', () => {
     for (const [a, b] of [['PdbpySO3', 'Pd(bpy)SO3'], ['PdphenSO3', 'Pd(phen)SO3'], ['PdbpyCl2', 'Pd(bpy)Cl2'], ['Feacac3', 'Fe(acac)3']]) expect(state(a), a).toEqual(state(b));
     expect(state('PdbpyCl2')).toEqual([[2, []]]);
-    // (a word is not)
-    expect(state('Copy')[0][1]).not.toEqual([]);
+    // (a word is not, nor a label whose sulfonate would be counted atom by atom)
+    for (const text of ['Copy', 'Been', 'PdenSO3Me', 'PdacacSO3Me']) expect(state(text)[0]?.[1], text).not.toEqual([]);
+    expect(state('Pdpy2Cl2')).toEqual([[2, []]]);
     // (nor is a free porphyrin in brackets taken apart)
     expect(state('Zn(H2TPP)Cl2')).toEqual([[2, []]]);
-  });
-  it('reads the anions of acids for Electron Count as the label itself is read, whatever group they have', () => {
-    // (no source needed: each is one sulfonate, sulfamate, sulfate or carbonate of charge 1−, so the metal's state is their number and the halides')
-    for (const [text, ox] of [['Pd(SO3(CF3))2', 2], ['Cu(SO3(Me))2', 2], ['Cu(SO4(Me))2', 2], ['PdSO3NH(p-Tol)', 1], ['PdSO3NHC6F5', 1], ['PdSO3N(C4H9)2', 1], ['PdSO3NMe2Cl', 2], ['PdSO3NH2Cl', 2], ['PdSO3MeCl', 2], ['PdSO3CF3Cl', 2], ['PdOSO3Me', 1], ['PdenSO3Me', 1], ['PdPPh3SO3Me', 1], ['Cu(CH2)3SO3Me', 1], ['NaSO3NMe2', 1], ['VOSO3Me', 3]] as const) expect(state(text), text).toEqual([[ox, []]]);
-    expect(state('PdacacSO3Me')).toEqual([[2, []]]);
-    // (an SO3 or CO3 of its own is still a sulfite or carbonate, and a ring's sulfonate is the ring's)
-    for (const [text, ox] of [['PdSO3(PPh3)2', 2], ['Pd(SO3)(PPh3)2', 2], ['CuCO3', 2], ['PdOC6H4SO3Me', 1]] as const) expect(state(text), text).toEqual([[ox, []]]);
-  });
-  it('builds an alkyl sulfonate or sulfate with brackets of its own, before a halide or from its O by an O', () => {
-    for (const [text, smiles] of [['Pd(SO3(CF3))2', 'FC(F)(F)S(=O)(=O)O[Pd]OS(=O)(=O)C(F)(F)F'], ['Cu(SO4(Me))2', 'COS(=O)(=O)O[Cu]OS(=O)(=O)OC'], ['PdSO3MeCl', 'CS(=O)(=O)O[Pd]Cl'], ['PdSO3NMe2Cl', 'CN(C)S(=O)(=O)O[Pd]Cl'], ['PdOSO3Me', 'COS(=O)(=O)O[Pd]'], ['VOSO3Me', 'CS(=O)(=O)O[V]=O']] as const) expect(read(text, 0, false).smiles, text).toBe(canon(smiles));
   });
   it('TPPO2 is the porphyrin with an O2 only on a metal that takes one, with no other ligand of two places', () => {
     // (Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139: the dioxygen complexes of metal porphyrins; triphenylphosphine oxide is a ligand of one place)

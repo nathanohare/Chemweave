@@ -545,48 +545,17 @@ function ligandsOnly(text: string): boolean {
   return true;
 }
 /** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
-/** One ligand of a metal's label and how many: in brackets, by name or by formula. */
-const ONE_LIGAND = /(?:C6[HF]5|C6H4[A-Z][a-z]?\d?|C[HF]3|C2[HF]5|SO4|CO3|C2O4|ClO4|BF4|PF6|NO3|NO2|NH3|SCN|NCS|CN|CO(?![a-z])|H2O|[ONS](?:Ac|H|Tf|Ts|Ms|Me|Et|Ph|Bn|Bz|[nit]?-?(?:Pr|Bu))|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3|acac|hfac|bpy|bipy|phen|dpp[a-z]|en|py|[A-Z][a-z]*\*?)(\d?)/y;
-/** Ligands that take two places on a metal, or both charges of one with no room for a porphyrin besides. */
-const TWO_PLACES = /^\(?(?:SO4|CO3|C2O4|acac|hfac|bpy|bipy|phen|dpp[a-z]|en|COD|cod|NBD|nbd)\)?$/;
-/** How many places the ligands in this part of a metal's label take, 4 for (py)2Cl2 or (SO4)2. A text that can't be read takes many. */
-function placesTaken(text: string): number {
-  let at = 0, n = 0;
-  while (at < text.length) { // bounded: each turn moves on by a ligand or a bracket
-    let end = text[at] === '(' ? closing(text, at) + 1 : 0, count = '';
-    if (end) count = /^\d?/.exec(text.slice(end, end + 1))![0];
-    else {
-      ONE_LIGAND.lastIndex = at;
-      const m = ONE_LIGAND.exec(text);
-      if (!m) return 24;
-      count = m[1];
-      end = at + m[0].length - count.length;
-    }
-    n += Number(count || 1) * (TWO_PLACES.test(text.slice(at, end)) ? 2 : 1);
-    at = end + count.length;
-  }
-  return n;
-}
 /** Metals whose porphyrins take an O2, as dioxygen (Cr, Mn, Fe, Co, Ru, Rh: Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139) or as a peroxide or two oxides. */
 const DIOXYGEN_METALS: ReadonlySet<string> = new Set(['Ti', 'Cr', 'Mn', 'Fe', 'Co', 'Nb', 'Mo', 'W', 'Ru', 'Os', 'Rh', 'Ir']);
-/** Ligands in brackets that take one place. */
-const ONE_PLACE = /^\((?:py|(?:\d-?)?(?:Me)?Im|NH3|H3N|H2O|OH2?|CO|CN|NO|O2|MeCN|NCMe|THF|thf|DMSO|dmso|P(?:Ph|Me|Et|Cy)3|PR3|O(?:Me|Et|Ph|H|R)|S(?:Me|Et|Ph|H|R)|Cl|Br|I|F|H|Me|Et|Ph|C6[HF]5|C[HF]3)\)$/;
+/** The end of a label after a porphyrin's O2: nothing, or one ligand of one place in brackets, and the complex's charge. */
+const AFTER_O2 = /^(?:\((?:py|(?:\d-?)?(?:Me)?Im|NH3|H3N|H2O|OH2?|CO|CN|NO|MeCN|NCMe|THF|thf|DMSO|dmso|P(?:Ph|Me|Et|Cy)3|PR3)\))?(?:$|[\].·•\s]|\d?[+\-−⁺⁻]$)/;
 /**
- * Whether triphenylphosphine oxides counted without brackets stand between this start of a label and this end, PdCl2 of PdCl2TPPO2,
- * Co(ClO4)2 of Co(ClO4)2TPPO2 or Pd and Cl2 of PdTPPO2Cl2: a porphyrin leaves two places on its metal, one of them for the dioxygen
- * that O2 would be, so with two or more other ligands there is none, nor with one of two places or one not known to take one between the
- * metal and the TPP, Co(TMEDA)TPPO2, nor on a metal whose porphyrin takes no dioxygen, ZnTPPO2. Not with one, FeC6F5TPPO2 or FeTPPO2(1-MeIm).
+ * Whether a porphyrin can stand after this start of a label with an O of its own ligand after it, the O2 of CoTPPO2: right after a metal that takes a dioxygen,
+ * or with one aryl or methyl between them, FeC6F5TPPO2. After any other ligand, PdCl2TPPO2, or on another metal, ZnTPPO2, it is triphenylphosphine oxide.
  */
-export function phosphineOxidesAfter(start: string, end = ''): boolean {
-  const s = start.slice(start.lastIndexOf('[') + 1).replace(/^(?:Li|Na|K|Rb|Cs)\d?(?=[A-Z(])/, '');
-  for (const m of s.matchAll(/[A-Z][a-z]?/g)) {
-    // (the metal, not one in a ligand's brackets)
-    if (!isMetal(elementNumber(m[0]) ?? 0) || s.slice(0, m.index).split('(').length !== s.slice(0, m.index).split(')').length) continue;
-    const after = s.slice(m.index + m[0].length);
-    if (!DIOXYGEN_METALS.has(m[0]) || /^\d/.test(after) || (/^\([^()]*(?:\([^()]*\)[^()]*)*\)$/.test(after) && !ONE_PLACE.test(after))) return true;
-    return placesTaken(s.slice(0, m.index)) + placesTaken(after) + placesTaken(end.replace(/[\].·•\s].*$|\d?[+\-−⁺⁻]$/, '')) > 1;
-  }
-  return false;
+function porphyrinWithO(start: string): boolean {
+  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
+  return !!m && DIOXYGEN_METALS.has(m[1]);
 }
 /**
  * The ligand that TPP, OEP or TPPO without brackets is after this start of a metal's label, and before this rest: "TPPO" for the
@@ -596,13 +565,20 @@ export function phosphineOxidesAfter(start: string, end = ''): boolean {
 export function porphyrinAt(start: string, rest: string): string | null {
   if (!/^(?:TPP|OEP)/.test(rest)) return null;
   if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
-  if (!/[a-z\d)\]OVWUYFIS]$/.test(start) || /^(?:TPP|OEP)(?:M?S(?![a-z])|(?:F|Cl|Br)(?:[4-9]|\d\d))/.test(rest)) return '';
-  if (rest.startsWith('TPPO') && (!/[A-Za-z\d]/.test(rest[4] ?? '') || /^TPPO(?:Cl|Br|I|F)[2-4]/.test(rest)
-    || /^TPPO[3-6]/.test(rest) || (/^TPPO2/.test(rest) && phosphineOxidesAfter(start, rest.slice(5))) || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
+  // (the S of a thiolate or thiocyanate, FeTPPSPh and FeTPPSCN, is a ligand's)
+  if (!(/[a-z\d)\]OVWUYFIS]$/.test(start) || /^\[?(?:K|[A-Z][a-z]H)$/.test(start)) || /^(?:TPP|OEP)(?:M?S(?![A-Za-z]|O3)|M?SO3|MS|(?:F|Cl|Br)(?:[4-9]|\d\d))/.test(rest)) return '';
+  if (rest.startsWith('TPPO')) {
+    const next = rest.slice(4), own = porphyrinWithO(start);
+    if (!/^[A-Za-z\d]/.test(next) || /^(?:[3-6]|(?:Cl|Br|I|F)[2-4])/.test(next) || (next[0] === '2' && !(own && AFTER_O2.test(next.slice(1))))) return 'TPPO';
+    // (a chloride and the phosphine oxide, or a hypochlorite and the porphyrin: which can't be told)
+    if (own && /^(?:Cl|Br|I|F)(?![a-z])/.test(next)) return '';
+    // (an alkoxide's or a carboxylate's O, MnTPPOAc, is no phosphine oxide's)
+    if (next[0] !== '2' && !own && !/^(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|C[\dH]|[nit]?-?(?:Pr|Bu))/.test(next)) return 'TPPO';
+  }
   return /^...(?=[a-z])(?!py(?![a-z]))/.test(rest) ? null : rest.slice(0, 3);
 }
 
-export const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
+const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
 export const CYANAMIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Pb']);
 /**

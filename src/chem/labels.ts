@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, OXO_METALS, porphyrinAt } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, porphyrinAt } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -2316,9 +2316,9 @@ type Item = { tok: Token } | GroupItem | BondItem;
  * halogen moved in front of the atom it is on). `rev`: a group of a label read backwards ((MeO)3Si
  * read as Si(MeO)3), so it is joined by the end written next to the atom, its last atom with a
  * bond free (the O of MeO), not its first. `order`: the bond written first in its brackets, the = of C(=O)OMe
- * and C(=NH)NH2, to the atom before. `acid`: the anion of an acid of S or C that metalAnions reads, and the items it was written as, the last left out.
+ * and C(=NH)NH2, to the atom before.
  */
-interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean; rev?: boolean; order?: number; acid?: { from: number; to: number } }
+interface GroupItem { group: Item[]; count: number; charge: string; hang?: boolean; rev?: boolean; order?: number }
 interface BondItem { bond: number }
 
 const isH = (it: Item) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'H';
@@ -2421,7 +2421,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     const { tok } = items[2];
     return [m, { group: [items[1], { tok: { ...tok, count: 1, charge: '' } }], count: tok.count, charge: tok.charge }, ...items.slice(3)];
   }
-  if (metal.count > 1) return items.map((it) => { const own = !isBond(it) && 'group' in it && !it.rev && !it.hang ? acidAnion(it.group) ?? acidAnionBack(it.group) ?? sulfonateAnion(it.group) : null; return own ? { ...it, group: own } as Item : it; });
+  if (metal.count > 1) return items.map((it) => { const own = !isBond(it) && 'group' in it && !it.rev && !it.hang ? acidAnion(it.group) ?? sulfonateAnion(it.group) : null; return own ? { ...it, group: own } as Item : it; });
   const out: Item[] = [m];
   // (whether a ligand starts at an item: straight after the metal, brackets, a halide or a hydroxide, not after a C, N or S its O would be on, PdCOMe)
   // (and after alkoxides or thiolates counted without brackets, TiOMe2OEt2)
@@ -2434,25 +2434,16 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   for (let i = 1; i < items.length; i++) {
     const it = items[i];
     if (!isBond(it) && 'group' in it && !it.rev && !it.hang) {
-      // (the group of a sulfonate or alkyl sulfate in brackets of its own, Pd(SO3(CF3))2)
-      const end = it.group[it.group.length - 1], flat = it.group.length === 3 && end && !isBond(end) && 'group' in end && end.count <= 1 && !end.charge && !end.rev && !end.hang && organyl(end.group, 0) === end.group.length ? [...it.group.slice(0, 2), ...end.group] : it.group;
-      const own = acidAnion(flat) ?? acidAnionBack(flat) ?? sulfonateAnion(flat);
-      out.push(own ? { ...it, group: own, acid: { from: i, to: i + 1 } } : it);
+      const own = acidAnion(it.group) ?? sulfonateAnion(it.group);
+      out.push(own ? { ...it, group: own } : it);
       continue;
     }
     const rest = items.slice(i), last = rest.findIndex((x) => !isBond(x) && 'group' in x), run = last < 0 ? rest : rest.slice(0, last);
-    const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
-    // (and after a bare oxo, VOSO4H, VOCO3Me or VOSO3Me, no alkoxide's O; after a phosphine, PdPPh3SO3Me)
-    const opens = starts(i) || ligandNick(before) || (plainItem(items[i - 2], 'P', 1) && before && 'tok' in before && before.tok.kind === 'nick' && before.tok.count === 3) || (i === 2 && plainItem(before, 'O', 1) && (plainItem(next, 'O', 4) || plainItem(it, 'C', 1) && plainItem(next, 'O', 3) || ext < 2 && OXO_METALS.has(metal.text) && plainItem(it, 'S', 1) && plainItem(next, 'O', 3)));
-    // (a sulfonate, alkyl sulfate or carbonate with its group in brackets, CuSO3(CF3), CuSO4(Me); an SO3 before a ligand, PdSO3(PPh3)2, is a sulfite)
-    const on = items[i + 2], split = opens && !isLinker(before) && run.length === 2 && on && !isBond(on) && 'group' in on && on.count <= 1 && !on.charge && organyl(on.group, 0) === on.group.length ? (plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 3) ? sulfonateAnion : acidAnionBack)([...run, ...on.group]) : null;
-    if (split) { out.push({ group: split, count: 1, charge: '', acid: { from: i, to: i + 3 } }); i += 2; continue; }
-    // (a sulfamate with its groups in brackets, PdSO3N(Me)2, PdSO3NH(Me) or PdSO3N(Me)(Et))
-    const nh = run.length === 4 && plainItem(items[i + 3], 'H', 1), inBrackets = items[i + run.length], second = items[i + 4];
-    const both = run.length === 3 && inBrackets && !isBond(inBrackets) && 'group' in inBrackets && inBrackets.count <= 1 && second && !isBond(second) && 'group' in second && second.count <= 1 ? [inBrackets, second] : [inBrackets];
-    const amide = opens && !isLinker(before) && (run.length === 3 || nh) && plainItem(items[i + 2], 'N', 1) && inBrackets ? sulfonateAnion([...run, ...both]) : null;
-    if (amide) { out.push({ group: amide, count: 1, charge: '', acid: { from: i, to: i + run.length + both.length } }); i += run.length - 1 + both.length; continue; }
+    // (a sulfonate with its group in brackets, CuSO3(CF3); an SO3 before a ligand, PdSO3(PPh3)2, is a sulfite)
+    const on = items[i + 2], split = starts(i) && run.length === 2 && plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 3) && on && !isBond(on) && 'group' in on && on.count <= 1 && !on.charge && organyl(on.group, 0) === on.group.length ? sulfonateAnion([...run, ...on.group]) : null;
+    if (split) { out.push({ group: split, count: 1, charge: '' }); i += 2; continue; }
     // (the anion and what is written to the end or the next brackets: SO4, HSO4, SO3Me, MeSO3)
+    const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
     // (methyltrioxorhenium, ReO3Me or ReO3CH3: the methyl on the metal, not on an oxo; but VO3Me is a methoxide)
     if (!ext && i === 1 && ORGANYL_TRIOXO.has(metal.text) && plainItem(it, 'O', 3) && (carbonNick(next) || (next && !isBond(next) && 'group' in next && next.count <= 1 && !next.charge && organyl(next.group, 0) === next.group.length) ? items.length === 3 : plainItem(next, 'C', 1) && plainItem(items[3], 'H', 3) && items.length === 4)) {
       out.push({ group: items.slice(2), count: 1, charge: '' }, it);
@@ -2473,13 +2464,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       i++;
       continue;
     }
-    const read = (part: Item[]): Item[] | null => (hydroxide ? null : acidAnion(part) ?? (opens && !isLinker(before) ? acidAnionBack(part) : null)) ?? (!(opens || carbonNick(it) || plainItem(it, 'C')) || isLinker(before) ? null : sulfonateAnion(part));
-    // (an alkyl sulfate from its O, PdOSO3Me; but on a metal with an oxo, VOSO3Me, that and a sulfonate)
-    const s4 = plainItem(it, 'O', 1) && starts(i) && plainItem(next, 'S', 1) && plainItem(items[i + 2], 'O', 3) && !OXO_METALS.has(metal.text) ? acidAnionBack([next, { tok: { ...(items[i + 2] as { tok: Token }).tok, count: 4 } }, ...run.slice(3)]) : null;
-    if (s4) { out.push({ group: s4, count: 1, charge: '', acid: { from: i, to: i + run.length } }); i += run.length - 1; continue; }
-    // (before a halide on the metal, PdSO3MeCl and PdSO3NMe2Cl: the anion and then the halide, where the two aren't one, SO3CF3)
-    let acid = read(run), taken = run.length;
-    for (let k = run.length - 1; k > 2 && !acid; k--) if (['F', 'Cl', 'Br', 'I'].some((x) => plainItem(run[k], x))) { acid = read(run.slice(0, k)); taken = k; }
+    const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
     // (two of them without brackets, PdPPh3OAc2 or PdOAc2, or one with the complex's charge, PdOAc-: each an acetate, no oxo with two acetyls)
     if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && (/^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) || (next.tok.text === 'Ph' && next.tok.count <= 1)) && (next.tok.count > 1 || next.tok.charge) && next.tok.count < 5) {
@@ -2495,7 +2480,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       i++;
       continue;
     }
-    if (acid) { out.push({ group: acid, count: 1, charge: '', acid: { from: i, to: i + taken } }); i += taken - 1; continue; }
+    if (acid || sulfonate) { out.push({ group: (acid ?? sulfonate)!, count: 1, charge: '' }); i += run.length - 1; continue; }
     const name = run.map(itemText).join('');
     // (not HSO4, whose H is the anion's, but the OH of FeOHSO4; an SO3 not after an organic group, whose sulfonate it is)
     // (nor an SO3 at the end of a chain on the metal, the CH2 of Cu(CH2)3SO3: a sulfonic acid)
@@ -2623,44 +2608,6 @@ export function countedInBrackets(label: string, ext = 0, charge = 0): string {
   return out + label.slice(from);
 }
 
-/**
- * A metal's label with each sulfonate, sulfamate, alkyl sulfate, hydrogen sulfate or carbonate that the label is read to have written as one −1 ligand,
- * (OMs) or (OAc), for the electron count, which goes by the text: PdSO3NMe2 and CuSO4Me. One in brackets, Cu(MeSO3)2, or with its hydrogen, CuHSO4,
- * keeps its own text where `known` says that text is one −1 ligand to the count; so does a chain with one at its end, Cu(CH2)3SO3Me.
- * The label itself where it has none. `ext`: as countedInBrackets.
- */
-export function acidsInBrackets(label: string, known: (text: string) => boolean, ext = 0, charge = 0): string {
-  if (!/SO[34]|O3S|CO3/.test(label)) return label;
-  const items = groupItems(formulaGroups(tokenize(label))), lead = items?.[0];
-  // (an alkali metal's, NaSO3Me, are a salt to the reader and one ligand each to the count: read as silver's)
-  const salt = lead && 'tok' in lead && ALKALI.has(lead.tok.text);
-  const read = items && metalAnions(salt ? [{ tok: { ...lead.tok, text: 'Ag' } }, ...items.slice(1)] : items, ext, charge);
-  if (!items || !read) return label;
-  /** Where an item starts in the text; -1 where that can't be told. */
-  const start = (i: number): number => {
-    const it = items[i];
-    if (!it) return label.length;
-    if (isBond(it)) return -1;
-    if ('tok' in it) return it.tok.at ?? -1;
-    const first = it.group[0], at = first && !isBond(first) && 'tok' in first ? first.tok.at ?? 0 : 0;
-    return label[at - 1] === '(' ? at - 1 : -1;
-  };
-  const chain = start(1);
-  if (chain > 0 && /^\([CO]/.test(label.slice(chain)) && isLinker(items[1]) && /SO[34]|CO3/.test(label.slice(start(2))) && known(label.slice(chain))) return `${label.slice(0, chain)}(${label.slice(chain)})`;
-  let out = '', from = 0;
-  for (const it of read) {
-    // (nor one on a ring, PdOC6H4SO3Me)
-    if (isBond(it) || !('group' in it) || !it.acid || /^C6H4$/.test(itemText(items[it.acid.from - 1]))) continue;
-    const at = start(it.acid.from), end = start(it.acid.to), acid = it.group[1], boxed = label[at] === '(' && it.acid.to === it.acid.from + 1;
-    const text = boxed ? label.slice(at + 1, label.lastIndexOf(')', end - 1)) : label.slice(at, end);
-    if (at < from || end < 0 || it.charge || !(plainItem(acid, 'S') || plainItem(acid, 'C'))) return label;
-    const name = (boxed || /^HO?[SC]|O\d?H$|^SO3NH2$/.test(text)) && known(text) ? text : acid.tok.text === 'S' ? 'OMs' : 'OAc';
-    out += `${label.slice(from, at)}(${name})${it.count > 1 ? it.count : ''}`;
-    from = end;
-  }
-  return out + label.slice(from);
-}
-
 /** Metals whose oxides RMO3 have the organic group on the metal: methyltrioxorhenium and its technetium and manganese kin. */
 const ORGANYL_TRIOXO: ReadonlySet<string> = new Set(['Re', 'Tc', 'Mn']);
 /** Whether an item is one abbreviation joined by an atom of element `z`, not a ligand that bonds a metal some other way (Cp, COD, IPr, salen). */
@@ -2714,15 +2661,6 @@ function groupsBack(items: Item[]): Item[] { // bounded: a group's own items are
 
 /** An abbreviation of a neutral ligand, a diketonate or a Cp, after which a new ligand of the metal starts: the COD of PdCODSO3. */
 const ligandNick = (it: Item | undefined): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && (/^(?:Cp|acac|hfac|tfac|dbm)/.test(it.tok.text) || L_LIGANDS.has(it.tok.text) || L_LIGAND_NAMES.has(it.tok.text));
-
-/** The same anions with the H at the end, CuSO4H, CuSO3H and CuCO3H, and an alkyl sulfate or carbonate, CuSO4Me: on the metal by an O, not S and O atoms each on it. */
-function acidAnionBack(items: Item[]): Item[] | null {
-  const [c, o, h] = items;
-  if (items.length === 3 && plainItem(h, 'H', 1)) return acidAnion([h, c, o]);
-  if (!(plainItem(c, 'S', 1) && plainItem(o, 'O', 4)) && !(plainItem(c, 'C', 1) && plainItem(o, 'O', 3))) return null;
-  const n = organyl(items, 2), one: Item = { tok: { ...o.tok, count: 1, explicit: false } };
-  return n && items.length === 2 + n ? [one, c, { tok: { ...o.tok, count: o.tok.count - 2 } }, one, ...items.slice(2)] : null;
-}
 
 /**
  * A sulfinate, sulfonate, phosphinate, carboxylate, dithiocarbamate or xanthate with no bond to a structure, however it is written
@@ -2886,29 +2824,6 @@ function chargedOxyanion(items: Item[], charge: number): Item[] | null {
   return out && first && 'tok' in first ? [{ tok: { ...first.tok, charge: q } }, ...out.slice(1)] : null;
 }
 
-/** Whether the items after an N are the two groups of an amide: H2, HMe, Me2, (iPr)2, MePh. */
-function twoOnNitrogen(items: Item[]): boolean {
-  let n = 0;
-  // bounded: each step takes an item, and there are three or more groups too many
-  for (let i = 0; i < items.length && n < 3;) {
-    const it = items[i];
-    if (isBond(it)) return false;
-    if (isH(it)) { n += 'tok' in it ? Math.max(1, it.tok.count) : 1; i++; continue; }
-    if ('group' in it) {
-      if (it.charge || organyl(it.group, 0) !== it.group.length) return false;
-      n += Math.max(1, it.count);
-      i++;
-      continue;
-    }
-    if (it.tok.kind === 'nick' && carbonNick({ tok: { ...it.tok, count: 1 } })) { n += Math.max(1, it.tok.count); i++; continue; }
-    const used = organyl(items, i);
-    if (!used) return false;
-    n++;
-    i += used;
-  }
-  return n === 2;
-}
-
 /** A sulfonate as a metal's ligand, SO3Me, O3SMe, MeSO3 or CF3SO3, joined by one of its O as OSO2Me is; null for any other items. */
 function sulfonateAnion(items: Item[]): Item[] | null {
   const n = items.length;
@@ -2923,8 +2838,7 @@ function sulfonateAnion(items: Item[]): Item[] | null {
   // (not the sulfonic acid of a phenylene on the metal, PdC6H4SO3)
   if (n < 3 || itemText(items[0]) === 'C6H4') return null;
   const [a, b] = items, [y, z] = items.slice(-2);
-  // (a sulfamate too, SO3NH2, with the two groups of its nitrogen: not SO3NO or SO3N(PPh3)2)
-  if (plainItem(a, 'S', 1) && plainItem(b, 'O', 3) && (carbon(items[2]) || (plainItem(items[2], 'N', 1) && twoOnNitrogen(items.slice(3))))) return made(b, a, items.slice(2));
+  if (plainItem(a, 'S', 1) && plainItem(b, 'O', 3) && carbon(items[2])) return made(b, a, items.slice(2));
   if (plainItem(a, 'O', 3) && plainItem(b, 'S', 1) && carbon(items[2])) return made(a, b, items.slice(2));
   if (plainItem(y, 'S', 1) && plainItem(z, 'O', 3) && (carbon(a) || (n > 3 && terminal(a) && isPhenylene(items[n - 3])))) {
     const on = acylBefore(items.slice(0, -2));
