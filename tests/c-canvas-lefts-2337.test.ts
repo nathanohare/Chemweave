@@ -49,7 +49,7 @@ describe('labels with a mass number', () => {
     expect(smilesOf(onMethyl('¹³CH₂CH₃').doc)).toBe(canonical('C[13CH2]C'));
     // (a number before a group's name is no mass number, and H2 on an O with a mass number is a whole water)
     // (nor is it read where the label joins by another atom, or where it would stand for several)
-    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O', '¹³CH₃CO', '¹³CH₃CH₂', '¹³CF₃C(O)', '¹³C₆H₅', '¹³C₂H₅', '²OMe', '¹⁴¹Pr³⁺', '¹⁴¹Pr⁺', '¹⁴¹PrH', '¹⁸O₂⁻', '¹⁵N₃⁻', '⁵⁷Fe₂³⁺', '¹³CH₃²⁻']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
+    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O', '¹³CH₃CO', '¹³CH₃CH₂', '¹³CF₃C(O)', '¹³C₆H₅', '¹³C₂H₅', '²OMe', '¹⁴¹Pr³⁺', '¹⁴¹Pr⁺', '¹⁴¹PrH', '¹⁸O₂⁻', '¹⁵N₃⁻', '⁵⁷Fe₂³⁺', '¹³CH₃²⁻', '¹⁸O2⁻', '¹⁵N3-', '¹⁵N2+', '¹²⁷I3-', '¹³CH32-', '¹³CH5']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
   });
 
   it('is read on an ion whose raised charge would mean something else on the line', () => {
@@ -68,6 +68,8 @@ describe('labels with a mass number', () => {
     const type = (ed as unknown as { applyTypedLabel(id: number, text: string, marks?: string): void });
     doc.edit('Label', () => { type.applyTypedLabel(id, '¹³CF₃', '../..'); });
     expect(doc.atoms.get(id)).toMatchObject({ isotope: 13, label: 'CF3', labelMarks: '/..' });
+    doc.edit('Label', () => { type.applyTypedLabel(id, '⁰¹³CF₃', '.../..'); });
+    expect(doc.atoms.get(id)!.labelMarks).toBe('/..');
   });
 
   it('is read by the Text tool at the end of a bond', () => {
@@ -159,6 +161,26 @@ describe('Expand Label at a stereocenter', () => {
       expect(smilesOf(doc), name).toBe(before);
     }
   });
+  it('is so where several wedges say the same, and makes none up where they contradict each other', () => {
+    for (const [ways, marks, stereo] of [[[70, 190, 310], ['wedge', 'wedge', 'solid'], true], [[0, 90, 200], ['hash', 'solid', 'hash'], null], [[70, 190, 310], ['wedge', 'hash', 'solid'], false], [[0, 90, 200], ['wedge', 'hash', 'solid'], null], [[0, 90, 180], ['wedge', 'wedge', 'solid'], null], [[10, 80, 190], ['wedge', 'solid', 'wedge'], null]] as const) {
+      const doc = new Doc();
+      let id = 0;
+      doc.edit('Draw', () => {
+        id = doc.addAtom(0, 0, 6, { label: 'COH' }).id;
+        ways.forEach((w, i) => {
+          const t = (w * Math.PI) / 180, near = doc.addAtom(14.4 * Math.cos(t), 14.4 * Math.sin(t), 6).id;
+          doc.addBond(id, near, 1, marks[i]);
+          doc.addBond(near, doc.addAtom(28.8 * Math.cos(t), 28.8 * Math.sin(t), [7, 17, 16][i]).id, 1);
+        });
+      });
+      const before = smilesOf(doc)!, name = `${ways.join('/')} ${marks.join()}`;
+      if (stereo !== null) expect(before.includes('@'), name).toBe(stereo);
+      const m = RDKit.get_mol(expandSmiles(doc, id, inPlaceSmiles(doc, doc.atoms.get(id)!)!))!, block = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => { expandInPlace(doc, id, block); });
+      expect(smilesOf(doc), name).toBe(before);
+    }
+  });
 });
 
 describe('two groups', () => {
@@ -194,6 +216,8 @@ describe('a lane typed in the Diagram window', () => {
     expect(note.hidden).toBe(false);
     expect(note.textContent).toMatch(/colon/);
     type('Synthesis');
+    expect(note.hidden).toBe(true);
+    type(`${'x'.repeat(20)}    ${'y'.repeat(18)}`);
     expect(note.hidden).toBe(true);
     type('x'.repeat(45));
     expect(box.value).toBe('x'.repeat(40));

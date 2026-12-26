@@ -160,7 +160,8 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, labelJoinAt, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { severalAtoms } from '../chem/typed-charge';
+import { tokenize, labelJoinAt, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, digitsCountAtoms, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -481,7 +482,12 @@ function massAndLabel(text: string): { mass: number; label: string; z: number } 
   if (own && label !== SYMBOLS[own] && NICKNAMES[SYMBOLS[own]]) return null;
   // (a charge of more than one that is read otherwise on the line, N3- as azide, stays raised; on one atom only: ¹³CH₃²⁻ is no group)
   if (/[²³⁴-⁹][⁺⁻]$/.test(m[3]) && plainFormula(m[3]) === m[3]) return own && /^[A-Z][a-z]?[²³⁴-⁹]/.test(m[3]) ? { mass, label: m[3], z: own } : null;
-  if (/^[A-Z][a-z]?(?:H[2-9]?(?:D[2-9]?)?|D[2-9]?(?:H[2-9]?)?)?(?:[2-9]?[+\-−])?$/.test(label)) return own ? { mass, label, z: own } : null;
+  if (/^[A-Z][a-z]?(?:H[2-9]?(?:D[2-9]?)?|D[2-9]?(?:H[2-9]?)?)?(?:[2-9]?[+\-−])?$/.test(label)) {
+    // (the digit before a sign counts the atoms of ¹⁸O2⁻, ¹⁵N3- and ¹²⁷I3-, and after a hydrogen it is no charge: ¹³CH32-)
+    const digit = /[2-9][+\-−]$/.test(label) ? /[2-9][+\-−⁺⁻]$/.exec(m[3]) : null, el = SYMBOLS[own ?? 0];
+    if ((digit && (severalAtoms(m[3]) || digitsCountAtoms(el, digit[0]))) || /[HD](?:\d[2-9][+\-−]|[²³⁴-⁹][⁺⁻])$/.test(m[3]) || labelOverValent(label, 0).length) return null;
+    return own ? { mass, label, z: own } : null;
+  }
   const toks = tokenize(label), first = toks[0], head = (labelGraph(label, 1) ?? labelGraph(label))?.atoms[0];
   if (first?.kind !== 'el' || first.count !== 1 || !head || head.dummy || first.text !== SYMBOLS[head.z] || labelOverValent(label, 1).length) return null;
   // (the letters don't always tell which atom joins, as in CF3 and CO2Me: it is the one written first where no other atom of its element is written)
@@ -492,8 +498,8 @@ function massAndLabel(text: string): { mass: number; label: string; z: number } 
 function marksPastMass(text: string, marks: string): string {
   const found = massAndLabel(text);
   if (!found || !isotopeOk(found.z, found.mass)) return marks;
-  const from = text.search(/[⁰¹²³⁴-⁹]/);
-  return marks.slice(0, from) + marks.slice(from + String(found.mass).length);
+  const digits = /[⁰¹²³⁴-⁹]+/.exec(text)!;
+  return marks.slice(0, digits.index) + marks.slice(digits.index + digits[0].length);
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**

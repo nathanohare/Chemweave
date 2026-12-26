@@ -19,7 +19,7 @@ import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pai
 import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
-import { groupSide, shownValence, sideBonds } from './molfile';
+import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
@@ -990,7 +990,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   let angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
   // (a wedge from the label says the R or S of its one group, the OH of CHOH, by the side of the bonds it is on, which stays: between the same two
   // bonds as in a file of the label.)
-  const sided = groups.length === 1 && doc.degree(a.id) > 1 ? sideBonds(doc, a.id).filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === a.id) : [];
+  const unkept = groups.length === 1 ? extraMarks(doc, a.id) : [];
+  const sided = groups.length === 1 && doc.degree(a.id) > 1 ? sideBonds(doc, a.id).filter((bid) => !unkept.includes(bid) && wedgeEnd(doc, doc.bonds.get(bid)!)?.at === a.id) : [];
   if (sided.length) {
     const side = groupSide(doc, a.id);
     if (side) {
@@ -1080,6 +1081,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
+  // (of two wedges that say the same, or that contradict each other, a file of the label keeps one or none: with the group drawn they would be read otherwise)
+  for (const bid of unkept) doc.updateBond(bid, { display: 'solid' });
   plainWedges(doc, a.id);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};

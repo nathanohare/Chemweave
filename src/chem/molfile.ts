@@ -2165,6 +2165,11 @@ export function groupSide(doc: Doc, id: number): { x: number; y: number } | null
   }
   return (ends.length > 2 ? besideWedge(doc, id) : null) ?? (Math.hypot(x, y) > 1e-6 ? { x, y } : null);
 }
+/** The wedges from a label with three bonds that a file of it leaves out: all but the one kept of several that agree (keptMark), and all that contradict each other. */
+export function extraMarks(doc: Doc, id: number): number[] {
+  const lines = sideBonds(doc, id).every((bid) => doc.bonds.get(bid)!.order === 1) ? marksAround(doc, id) : null, kept = lines && keptMark(lines);
+  return (lines ?? []).filter((l) => l.up && l.bid !== kept).map((l) => l.bid);
+}
 /** The bonds of an atom that take a side round it: not a hydrogen or ionic one. */
 export const sideBonds = (doc: Doc, id: number): number[] => (doc.adj.get(id) ?? []).filter((bid) => !['hydrogen', 'ionic'].includes(doc.bonds.get(bid)!.display ?? ''));
 

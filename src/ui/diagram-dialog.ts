@@ -713,16 +713,17 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           const typed = (e: Event): void => {
             // (a lane's name can't have a colon, which ends it in the drawing, and is short: said when what is typed or pasted is cut;
             // words an input method is still composing are left alone until they are done)
-            const cut = key === 'lane' && !(e as InputEvent).isComposing && (box.value.includes(':') || box.value.trim().length > LANE_LETTERS);
+            const cut = key === 'lane' && !(e as InputEvent).isComposing && (box.value.includes(':') || box.value.replace(/\s+/g, ' ').trim().length > LANE_LETTERS), colon = box.value.includes(':');
             if (cut) {
-              const at = laneName(box.value.slice(0, box.selectionStart ?? box.value.length)).length;
+              const before = box.value.slice(0, box.selectionStart ?? box.value.length), space = /[\s:]$/.test(before) && laneName(before) ? 1 : 0;
+              const at = laneName(before).length + space;
               box.value = laneName(box.value);
               box.setSelectionRange(at, at);
             }
             rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
             if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
             edited();
-            if (cut) setStructError(LANE_CUT);
+            if (cut) setStructError(colon ? LANE_COLON : LANE_CUT);
           };
           box.addEventListener('input', typed);
           box.addEventListener('compositionend', typed);
@@ -887,10 +888,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     // (a note on a change refused, that it would lose a structure, goes once something else is changed)
     const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
-    const LANE_CUT = `A lane’s name can’t have a colon and has ${LANE_LETTERS} characters at most, so the rest was left out.`;
+    const LANE_CUT = `A lane’s name has ${LANE_LETTERS} characters at most, so the rest was left out.`;
+    const LANE_COLON = `A lane’s name can’t have a colon, so it was taken out. It has ${LANE_LETTERS} characters at most.`;
     const edited = (): void => {
       sample = false;
-      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN || structNote.textContent === LANE_CUT) setStructError(null);
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN || structNote.textContent === LANE_CUT || structNote.textContent === LANE_COLON) setStructError(null);
       later();
     };
 
