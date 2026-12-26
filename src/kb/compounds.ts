@@ -5,8 +5,8 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees } from '../chem/source-values';
+import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, nearNormal, pressureAtStart, pressureBefore, withoutLengths, withoutVaporAfter } from '../chem/boiling-point';
+import { AGAINST_GAS, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, unitsJoined, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -112,11 +112,11 @@ function pressureAfter(rest: string, ranged = false, c = NaN): { mmHg: number; l
   const m = PRESSURE.exec(rest);
   if (!m) {
     // (the other units the Analysis panel reads: "at 10 cm Hg", "at 100 microns", "at 2 inHg"; one it can't take is left to PRESSURE_UNREAD)
-    const at = /^\s{0,3}[)\]]?\s{0,3}(?:at|@|under|,|\/|\((?:\s{0,3}(?:at|under)\b)?)\s{0,3}/i.exec(rest), other = at && pressureAtStart(rest.slice(at[0].length), ranged);
+    const at = /^\s{0,3}[)\]]?\s{0,3}(?:,?\s{0,3}[([](?:\s{0,3}(?:at|@|under)\b)?|at|@|under|,|\/)\s{0,3}/i.exec(rest), other = at && pressureAtStart(rest.slice(at[0].length), ranged);
     // (after a comma only, "100 °C, 5 mm pressure", where no other temperature comes that it could be of: "100 °C, 10 mm Hg: 120 °C")
     // (nor after a bracket, "78 °C (172 °F), 44 mm Hg (vapor pressure)"; the same temperature in another unit is no other, "100 °C, 10 mm Hg (212 °F)")
     const past = at && other ? rest.slice(at[0].length + other.length).replace(ANY_TEMP, (m, v: string, u1?: string, u2?: string, u3?: string) => (Math.abs(toCelsius(v, (u1 ?? u2 ?? u3)!.toUpperCase()) - c) <= 1.5 ? '' : m)) : '';
-    if (at && /,$/.test(at[0].trim()) && other && (/^ ?,? ?\(?(?:sat(?:urated|\.)? )?vapou?r/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
+    if (at && /,\s{0,3}[([]?$/.test(at[0].trim()) && other && (/^ ?,? ?\(?(?:sat(?:urated|\.)? )?vapou?r/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   // (a gauge pressure, "at 1 atm gauge", isn't the one it boiled at)
@@ -198,7 +198,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
-  const p = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
+  const p = unitsJoined(own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '));
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
@@ -240,7 +240,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (a pressure given but not read: before any vapor pressure the same text gives, and before the
     // next reading, whose pressure is its own; or a vacuum said before this reading, since the last
     // one or the last ";"; outside review of #1078)
-    const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
+    const own = boiling ? ownPart(withoutVaporAfter(seg).split(/;|vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(withoutLengths(own)) || VACUUM_BEFORE.test(since));
     hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
   }

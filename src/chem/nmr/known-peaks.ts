@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference, withoutReferenceShift } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -642,10 +642,11 @@ function onlyReference(before: string, after: string): boolean {
 }
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
- * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
+ * without one after a δ of its own, "ref. δ 77.16; δ 170.5", and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
  * Check NMR Data and the SI Project.
  */
-export function withoutEarlyReference(text: string): string {
+export function withoutEarlyReference(report: string): string {
+  const text = withoutReferenceShift(report);
   const head = reportHeader(text);
   if (!head || head.late) return text;
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));

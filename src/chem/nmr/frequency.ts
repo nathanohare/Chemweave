@@ -836,8 +836,22 @@ export function isCited(text: string, at: number): boolean {
   if (!m[1] && falling && Number(falling[1]) >= Number(falling[2]) && Number(falling[2]) >= Number(falling[3]) && Number(falling[1]) > Number(falling[3]) && /(?:^\s{0,3}|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
-/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", which are no shifts (as many characters). */
-export const withoutDelays = (text: string): string => text.replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}m?s(?:ec)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length));
+/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", which are no shifts (as many characters). */
+export const withoutDelays = (text: string): string => text
+  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}m?s(?:ec)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
+  .replace(/(^|[^\w.])\d{1,4}(?:\.\d{1,3})?\s{0,3}-?m?s(?:ec)?\s{1,3}(?:(?:relaxation|recycle|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
+/** A reference's own shift after its δ, "ref. δ 77.16", "reference: CDCl3 δ 77.16"; [1] the words, [2] the shift. */
+const REFERENCE_DELTA = /((?:^|[^A-Za-z\d-])(?:[Rr]ef(?:erence[d]?)?)\.?(?:\s{0,3}(?:to|at|is|[:=,])){0,2}\s{0,3}(?:[A-Z][A-Za-z\d]{1,9}(?:-d\d)?\s{0,3}[,:=]?\s{0,3})?)(δ\s{0,3}[CH]?\s{0,3}[=:]?\s{0,3}\d{1,3}(?:\.\d{1,3})?(?:\s{0,3}ppm)?)(?![\d.]\d|\s{0,3}\()/g;
+/**
+ * A report without the shift of what it was referenced to, "ref. δ 77.16; δ 170.5, 21.0" or "referenced to TMS (0.00)" (as many
+ * characters). Only where the report's own shifts stand before it or start after it: "TMS as reference: δ 170.5, 21.0" is the list.
+ */
+export const withoutReferenceShift = (text: string): string => text
+  .replace(REFERENCE_DELTA, (m, words: string, shift: string, at: number) => {
+    const before = text.slice(Math.max(0, at - 2000), at), own = before.slice(before.lastIndexOf('NMR') + 1);
+    return /^\s{0,3}(?:,?\s{0,3}δ|[;:]\s{0,3}(?:δ|\d{1,3}\.\d))/.test(text.slice(at + m.length, at + m.length + 14)) || /δ[^\d()]{0,10}\d/.test(own) ? words + ' '.repeat(shift.length) : m;
+  })
+  .replace(/((?:TMS|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,2}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
 export function shiftsAfter(text: string): boolean {
@@ -1174,7 +1188,7 @@ export const lastNumberEnd = (text: string): number => scan(text).lastNumber;
  *  shift in brackets ("C1 (170.5)"). Not a year, "2019, 2020", nor a number with a unit
  *  ("25 °C, 170.5": the separator follows the number at once), nor a name's locants, "1,2-dichloroethane", "2,2'-bipyridine"; a semicolon
  *  may stand before the list, "(101 MHz, CDCl3); 170, 128.4" (outside review of PR #1282). (sticky, every gap bounded) */
-const LIST_START = /[\s,;]{0,6}(?:(?:[A-Z][A-Za-z0-9=]{0,5}|Product|Compound)\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3})?(?:,[^()]{1,40})?\)/y;
+const LIST_START = /[\s,;]{0,6}(?:(?:[A-Z][A-Za-z0-9=]{0,5}|[Pp]roduct|[Cc]ompound)\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3})?(?:,[^()]{1,40})?\)/y;
 export function listStartsAt(text: string, at: number): boolean {
   LIST_START.lastIndex = at;
   let m = LIST_START.exec(text);
@@ -1186,7 +1200,7 @@ export function listStartsAt(text: string, at: number): boolean {
   }
   if (!m) return false;
   // (nor a compound's number, "Compound 1, 2.5 mg")
-  const named = /^[\s,;]{0,6}(?:Product|Compound)\s{1,3}/.exec(text.slice(at, at + 20));
+  const named = /^[\s,;]{0,6}(?:[Pp]roduct|[Cc]ompound)\s{1,3}/.exec(text.slice(at, at + 20));
   if (named && isCited(text, at + named[0].length)) return false;
   return !m[1] || !/^[-−]?(?:19|20)\d\d$/.test(m[1]);
 }
