@@ -203,7 +203,7 @@ export class Session {
   historyFiles(): Files { return historyFiles(this.history, this.blobs, this.who); }
 
   /** Open the shared project: `files` are what the working copy starts with. Null when there is no project file. */
-  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date }): Promise<{ session: Session; files: Files; got: Got } | null> {
+  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date }): Promise<{ session: Session; files: Files; /** The project file's own, before what others changed. */ base: Files; got: Got } | null> {
     const at = await store.project();
     if (!at) return null;
     const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
@@ -214,7 +214,7 @@ export class Session {
     if (from) await s.fetch(history.state.entries);
     const got = await s.takeIn(false);
     if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(its); }
-    return { session: s, files: s.files, got };
+    return { session: s, files: s.files, base: its, got };
   }
 
   /** Go on with a working copy that was left by a crash: `history` is what it had kept (`remember`), and `who` it was. What was changed in it since then is this person's. */
@@ -300,7 +300,7 @@ export class Session {
     return this.inTurn(async () => {
       if (!(await this.record(isOff)) || isOff?.()) return null;
       await this.writeOwn(isOff);
-      return isOff?.() ? null : this.takeIn(true);
+      return isOff?.() ? null : this.takeIn(true, isOff);
     });
   }
 
@@ -313,7 +313,7 @@ export class Session {
     if (!(await this.record(isOff)) || isOff?.()) return null;
     await this.writeOwn(isOff);
     if (isOff?.()) return null;
-    let got = await this.takeIn(true);
+    let got = await this.takeIn(true, isOff);
     // (what was wrong with the project file, or had not arrived, is so until it is read again)
     const add = (more: Got, isRead: boolean): void => {
       const where = new Set(more.problems.map((p) => p.where).filter(Boolean));
@@ -322,7 +322,7 @@ export class Session {
     for (let i = 0; i < TRIES; i++) {
       if (isOff?.()) return null;
       const now = await this.store.stamp();
-      if (now !== this.stamp) add(await this.takeIn(true), true);
+      if (now !== this.stamp) add(await this.takeIn(true, isOff), true);
       const copies = await this.takeCopies();
       if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
@@ -368,11 +368,14 @@ export class Session {
   /** Save As: the project and its history in another project file, which then goes its own way. `isPlain`: without its history, as it is shown here. False when something else was written there meanwhile. */
   saveTo(store: Store, isPlain = false): Promise<boolean> {
     return this.inTurn(async () => {
-      await this.record();
+      // (without the history, the copy is read only: this project's own history gets nothing new by it)
+      const plain = isPlain ? await this.copy.read() : null;
+      if (!plain) await this.record();
       // (a hidden file taken out of the project since it was opened is not put back)
-      if (this.copy.hasFile) for (const p of [...this.rest.keys()]) if (!(await this.copy.hasFile(p))) this.rest.delete(p);
+      const { copy } = this;
+      if (copy.hasFile) await Promise.all([...this.rest.keys()].map(async (p) => { if (!(await copy.hasFile!(p))) this.rest.delete(p); }));
       const over = await store.stamp();
-      if (isPlain) return (await store.writeProject(plainFiles(filesOf(this.state.view(this.who).items, this.blobs, new Map([...this.rest, ...this.files])).files), over)) !== null;
+      if (plain) return (await store.writeProject(plainFiles(new Map([...this.rest, ...plain])), over)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
       const id = copyId(this.history.id);
       return (await store.writeProject(this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null), over)) !== null;
@@ -380,10 +383,10 @@ export class Session {
   }
 
   /** Put in what the project file and the change files have that is not here. */
-  private async takeIn(isOpen: boolean): Promise<Got> {
+  private async takeIn(isOpen: boolean, isOff?: () => boolean): Promise<Got> {
     const { id } = this.history, had = this.shared, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
     // (also when something is not in the project file any more: it may have left the change file long ago)
-    if (this.history.id !== id || [...had].some((x) => !this.shared.has(x))) await this.writeOwn();
+    if (this.history.id !== id || [...had].some((x) => !this.shared.has(x))) await this.writeOwn(isOff);
     return got;
   }
 

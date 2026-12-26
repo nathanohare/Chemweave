@@ -1243,7 +1243,8 @@ export function toldBy(s: State, id: string): string[] {
 /** Whether data was entered with this structure there, or the structure drawn with that data there. */
 function matches(s: State, m: Ver, d: Ver): boolean {
   if (m.entry === d.entry) return true;
-  if (!d.on && TOLD_LATER.includes(pathOf(d.key)[1])) return true;
+  // (but not one entered apart from the structure, by an older version of Chemweave that doesn't note it)
+  if (!d.on && TOLD_LATER.includes(pathOf(d.key)[1]) && !apart(m.entry, d.entry)) return true;
   const same = (id: string, key: string, v: Ver): boolean => { const x = s.version(key, id); return x === v || (!!x && x.value === v.value); };
   if (d.on ? d.on.some((id) => same(id, m.key, m)) : !d.entry && !m.entry) return true;
   return (m.on ?? []).some((x) => { const i = x.lastIndexOf(' '); return x.slice(0, i) === d.key && same(x.slice(i + 1), d.key, d); });

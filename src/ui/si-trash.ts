@@ -8,7 +8,7 @@ import { addInfo } from './info-tip';
 import { askChoice } from './ask';
 import { journalOf } from '../si/journal';
 import { deleteFromTrash, emptyTrash, KIND_NAMES, listTrash, restoreFromTrash, RESTORABLE, type TrashEntry } from '../si/trash';
-import { HISTORY_FILE } from '../si/merge/items';
+import { isHistory } from '../si/merge/history';
 import type { SiProject } from '../si/project';
 import { isTauri } from '@tauri-apps/api/core';
 
@@ -112,7 +112,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
     reveal();
   };
   // (deleted for good from the Trash, it is still in what a shared project keeps of its earlier versions)
-  const isKept = p.isShared || await p.folder.exists(HISTORY_FILE).catch(() => false);
+  const isKept = p.isShared || await p.folder.entries('').then((l) => l.some((e) => isHistory(e.name)), () => false);
   const inHistory = (n: number): string => (isKept ? ` The project’s history, which goes with the project file, still holds earlier versions of ${n === 1 ? 'it' : 'them'}: to send the project without its history, use Project ▸ Save a Copy Without History${isTauri() ? '' : ' in the desktop app'}.` : '');
   // (each thing done here is one step of Undo, named as its button; `sure` asks first, before the step begins, so nothing saved while the question is open joins it)
   // (one at a time: a double-click or a held Enter on a row doesn't start a second Restore of what the first is putting back)

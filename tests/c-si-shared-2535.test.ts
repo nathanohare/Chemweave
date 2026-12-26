@@ -6,10 +6,10 @@ import ts from 'typescript';
 import { LiveProject, WHOLE_EVERY } from '../src/si/share/live';
 import { DiskStore } from '../src/si/share/disk';
 import { HISTORY_DIR, HISTORY_FILE, type Files } from '../src/si/merge/items';
-import { isEarlier } from '../src/si/merge/history';
-import { MemoryFolder } from '../src/si/folder';
+import { isEarlier, isHistory } from '../src/si/merge/history';
+import { MemoryFolder, type SiFolder } from '../src/si/folder';
 import { packMemoryInTurns, unpackToMemory } from '../src/si/unpack-memory';
-import { lowerFormat } from '../src/ui/si-share';
+import * as share from '../src/ui/si-share';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
 import { Program, two } from './si-share-program';
@@ -29,7 +29,7 @@ describe('Save As of a shared project', () => {
     await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();
     await a.set(C, '71');
     expect(await a.live.saveTo(other)).toBe(true);
-    const saved = { files: a.live.filesThen, changes: 0 };
+    const saved = { files: a.live.filesThen, changes: 0, who: a.live.session.who };
     await a.set(C, '72');
     const next = await goOn(a, other, saved);
     expect([a.get(C), a.get(C2)]).toEqual(['72', '83']);
@@ -47,18 +47,47 @@ describe('Save As of a shared project', () => {
     await b.live.save(); settle(cloud); await a.live.save(); settle(cloud);
     expect(open(a.live)).toBe(1);
     expect(await a.live.saveTo(other)).toBe(true);
-    const plain = await goOn(a, other, undefined), without = a.get(C);
+    const plain = await goOn(a, other, undefined);
     expect(open(plain)).toBe(1);
     const again = await two(), x = again.a, y = again.b, there = new Computer(new Cloud(), 'LAPTOP');
     await x.set(C, '71'); await y.set(C, '72');
     await y.live.save(); settle(again.cloud); await x.live.save();
     expect(await x.live.saveTo(there)).toBe(true);
-    const saved = { files: x.live.filesThen, changes: 0 }, c = x.project.compound(C);
+    const saved = { files: x.live.filesThen, changes: 0, who: x.live.session.who }, c = x.project.compound(C);
     c.data.name = 'Example'; await x.project.saveCompound(c);
     const next = await goOn(x, there, saved);
-    expect([x.get(C), x.project.compound(C).data.name]).toEqual([without, 'Example']);
+    expect([x.get(C), x.project.compound(C).data.name]).toEqual(['71', 'Example']);
     expect((await next.save()).saved).toBe(true);
-    expect([open(next), x.get(C)]).toEqual([1, without]);
+    // (their own value is shown as before, and the other's is still to be decided about)
+    expect([open(next), x.get(C)]).toEqual([1, '71']);
+  });
+
+  it('with two structures to decide between, counts a rotation typed meanwhile with the one shown', async () => {
+    const { cloud, a, b } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), folder = a.project.compound(C).folder;
+    const draw = async (u: Program, note: string): Promise<string> => { const p = [...u.disk.files.keys()].find((x) => x.startsWith(`${folder}/structure`))!; await u.folder.writeBytes(p, enc(text(u.disk.files.get(p)) + note)); return p; };
+    const p = await draw(a, '\n'); await draw(b, '\n\n');
+    await b.live.save(); settle(cloud); await a.live.save();
+    const shown = text(a.disk.files.get(p));
+    expect(await a.live.saveTo(other)).toBe(true);
+    const saved = { files: a.live.filesThen, changes: 0, who: a.live.session.who };
+    const c = a.project.compound(C); (c.data.values as Record<string, unknown>).rotation = { value: '+23.5' }; await a.project.saveCompound(c);
+    const next = await goOn(a, other, saved);
+    // (the page shows what it showed)
+    expect(text(a.disk.files.get(p))).toBe(shown);
+    expect((await next.save()).saved).toBe(true);
+    const typed = next.session.state.entries.at(-1)!, change = typed.changes.find((x) => x.key.includes('rotation')) as unknown as { on: string[] };
+    // (what it is noted to go with is what this person drew, not the other's)
+    const mine = next.session.state.entries.find((e) => e.who === a.live.session.who && e.changes.some((x) => x.key.includes('structure')))!;
+    expect([typed.who, change.on]).toEqual([a.live.session.who, [mine.id]]);
+  });
+
+  it('of a project never shared before reads its new file once', async () => {
+    const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), project = other.project.bind(other);
+    other.put('P.chemsi', new Map([...a.disk.files].filter(([p]) => !p.startsWith('build/'))));
+    let n = 0; other.project = async () => { n++; return project(); };
+    await a.set(C, '72');
+    await goOn(a, other, { files: null, changes: 0 });
+    expect([n, a.get(C)]).toEqual([1, '72']);
   });
 
   it('of a project never shared before keeps it too', async () => {
@@ -146,10 +175,27 @@ describe('A shared project file', () => {
     expect(checks(opened)).toBe(0);
   });
 
+  it('asks about a rotation an older version of Chemweave entered apart from a new structure', async () => {
+    const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/structure`;
+    const c = b.project.compound(C); (c.data.values as Record<string, unknown>).rotation = { value: '+23.5' }; await b.project.saveCompound(c);
+    await b.live.save();
+    for (const p of [...a.disk.files.keys()].filter((x) => x.startsWith(at))) await a.folder.writeBytes(p, enc(text(a.disk.files.get(p)) + '\n'));
+    await a.live.save(); settle(cloud); await a.live.save(); settle(cloud);
+    const files = new Map(a.pc.here.get('P.chemsi')!.value as Files), history = JSON.parse(text(files.get(HISTORY_FILE))) as { entries: { changes: { key: string; on?: string[] }[] }[] };
+    for (const e of history.entries) for (const x of e.changes) { if (x.key.includes('rotation')) delete x.on; else x.on = x.on?.filter((k) => !k.includes('rotation')); }
+    files.set(HISTORY_FILE, enc(JSON.stringify(history)));
+    const pc = new Computer(new Cloud(), 'LAPTOP');
+    pc.put('P.chemsi', files);
+    expect(checks(await new Program(pc, 'A').open())).toBe(1);
+  });
+
   it('is saved as a copy without its history, as it is shown', async () => {
     const { cloud, a, b } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
     await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync(); await a.set(C, '71');
+    const had = a.live.session.state.entries.length;
     expect(await a.live.saveTo(other, true)).toBe(true);
+    // (the project's own history is as it was: what is not saved yet is not in it)
+    expect(a.live.session.state.entries.length).toBe(had);
     const files = (await other.project())!.files, folder = a.project.compound(C).folder;
     expect([...files.keys()].filter((p) => p === HISTORY_FILE || p.startsWith(`${HISTORY_DIR}/`))).toEqual([]);
     expect([text(files.get(`${folder}/compound.json`)).includes('"71"'), JSON.parse(text(files.get('project.json'))).format_version]).toEqual([true, 1]);
@@ -161,41 +207,72 @@ describe('Save a Copy Without History', () => {
   const command = (o: Record<string, unknown>) => {
     const main = readFileSync('src/main.ts', 'utf8'), cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
     const js = ts.transpileModule((cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-    const said: string[] = [], packed: string[][] = [], st = { counter: { entries: async () => ['project.json', 'Chemweave-History.json', 'chemweave-history', 'snapshots'].map((name) => ({ name })) }, working: { root: '/w' }, saving: null }, tab = { name: 'Example SI.zip' };
+    const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
+    const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {
       siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
       baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siCall: async () => null,
-      saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; },
-      siFiles: async () => ({ pack: async (_root: string, _file: string, skips: string[]) => { packed.push(skips); } }),
-      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier } : m.endsWith('si/packed') ? { packSkips: () => ['build'] } : { saveSharedTo: async () => true, hasChangesBeside: async () => false, lowerFormat: async () => {} }),
+      saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
+      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,
     };
     const run = new Function(...Object.keys(deps), `${js}; return saveSiWithoutHistory;`)(...Object.values(deps)) as (p: unknown) => Promise<void>;
-    return { said, packed, run: (file: string | null, has = true) => run({ file, folder: { exists: async () => has } }) };
+    return { said, packed, run: (file: string | null, names = ['project.json', 'Chemweave-History.json']) => run({ file, folder: { exists: async () => false, entries: async () => names.map((name) => ({ name })) } }) };
   };
   it('saves a zipped shared project, which has no file yet, without its history and snapshots', async () => {
     const it = command({});
     await it.run(null);
     expect(it.said).toEqual(['Example SI (no history).chemsi', 'Saved a copy without its history as Copy.chemsi.']);
-    expect(it.packed).toEqual([['build', 'Chemweave-History.json', 'chemweave-history', 'snapshots']]);
-    await it.run(null, false);
+    expect(it.packed).toEqual(['/d/Copy.chemsi']);
+    await it.run(null, ['project.json']);
     expect(it.said.at(-1)).toContain('keeps no history');
   });
   it('doesn’t write over the project by a link, nor beside changes that would bring the history back', async () => {
     const link = command({ siCall: async () => '10:20' });
     await link.run('/d/Example SI.chemsi');
     expect([link.said.at(-1), link.packed]).toEqual([expect.stringContaining('is the project itself'), []]);
-    const beside = command({ load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : { hasChangesBeside: async () => true }) });
+    const beside = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => true }) });
     await beside.run('/d/Example SI.chemsi');
     expect([beside.said.at(-1), beside.packed]).toEqual([expect.stringContaining('has a folder of changes beside it'), []]);
+    // (nor where it can't be told)
+    const unread = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => { throw new Error('no'); } }) });
+    await unread.run('/d/Example SI.chemsi');
+    expect([unread.said.at(-1), unread.packed]).toEqual([expect.stringContaining('could not be read'), []]);
   });
-  it('gives a copy of a project that is open by itself the format of one that isn’t shared', async () => {
-    const file = new Map([['project.json', enc('{"format_version": 2}')], ['notes.txt', enc('x')]]), folder = new MemoryFolder('P');
-    folder.files = file;
-    const zip = await packMemoryInTurns(folder), sent: Uint8Array[] = [];
-    const call = (async (cmd: string, args: unknown) => (cmd === 'si_share_stamp' ? '1:1' : cmd === 'si_share_project' ? new Uint8Array([1, ...zip]).buffer : (sent.push(args as Uint8Array), '1:2'))) as Parameters<typeof lowerFormat>[1];
-    await lowerFormat('/d/Copy.chemsi', call);
-    expect(JSON.parse(text(unpackToMemory(sent[0], 'Copy.chemsi').files.get('project.json')))).toEqual({ format_version: 1 });
+  /** A project open by itself, its working copy at /w/x, saved as /d/Copy.chemsi: what is written where. */
+  const alone = async (own: Record<string, string>, o: { isTaken?: boolean } = {}) => {
+    const folder = new MemoryFolder('P'), packs: string[] = [], sent: { at?: string; bytes: Uint8Array }[] = [];
+    folder.files = new Map(Object.entries(own).map(([p, x]) => [p, enc(x)]));
+    let zip = new Uint8Array();
+    const call = (async (cmd: string, args: unknown, opts?: { headers: Record<string, string> }) => {
+      if (cmd === 'si_share_stamp') return '1:1';
+      if (cmd === 'si_share_project') return new Uint8Array([1, ...zip]).buffer;
+      if (cmd === 'si_share_replace') { sent.push({ at: opts?.headers.project, bytes: args as Uint8Array }); return o.isTaken ? null : '1:2'; }
+      return null;
+    }) as Parameters<typeof share.savePlainTo>[3];
+    const pack = async (_root: string, file: string, skip: string[]): Promise<void> => {
+      packs.push(file);
+      const left = new MemoryFolder('P'); left.files = new Map([...folder.files].filter(([p]) => !skip.includes(p.split('/')[0])));
+      zip = new Uint8Array(await packMemoryInTurns(left));
+    };
+    const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack);
+    return { done, packs, sent: sent.length, files: unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files };
+  };
+  it('gives a copy of a project that is open by itself the format of one that isn’t shared, in one write', async () => {
+    const at = await alone({ 'project.json': '{"format_version": 2}', 'notes.txt': 'x', [HISTORY_FILE]: '{}', 'snapshots/a.zip': 'x' });
+    expect([at.done, at.packs, at.sent]).toEqual([true, ['/w/x/without-history.chemsi'], 1]);
+    expect([[...at.files.keys()].sort(), JSON.parse(text(at.files.get('project.json')))]).toEqual([['notes.txt', 'project.json'], { format_version: 1 }]);
+    expect((await alone({ 'project.json': '{"format_version": 2}' }, { isTaken: true })).done).toBe(false);
+    // (one with that format already is packed as any other is)
+    expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' })).packs).toEqual(['/d/Copy.chemsi']);
+  });
+  it('writes nothing for a project of a newer format', async () => {
+    await expect(alone({ 'project.json': '{"format_version": 3}' })).rejects.toThrow('newer version');
+  });
+  it('keeps a person’s own Snapshots folder, without the snapshots in it', async () => {
+    const at = await alone({ 'project.json': '{"format_version": 1}', 'Snapshots/gel.png': 'x', 'Snapshots/2026-01-01_120000.zip': 'x' });
+    expect([...at.files.keys()].sort()).toEqual(['Snapshots/gel.png', 'project.json']);
+    expect(['Snapshots/gel.png', 'Snapshots/2026-01-01_120000.zip', 'snapshots/x', 'Chemweave-History.json'].map(isEarlier)).toEqual([false, true, true, true]);
   });
   it('leaves out a hidden file deleted since, and the snapshots of a project that was a folder', async () => {
     const { cloud, a } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), files = new Map(a.pc.here.get('P.chemsi')!.value as Files);

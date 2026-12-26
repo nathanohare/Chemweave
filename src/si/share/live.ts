@@ -70,14 +70,14 @@ export class LiveProject {
   }
 
   /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file (or, with `isThere`, when what others changed can't go in now). */
-  static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean; /** With `isThere`: the folder's files as they were saved, and `changes` then. What was changed in it since stays, and is still to be saved. */ saved?: { files: Files | null; changes: number } } = {}): Promise<LiveProject | null> {
-    const it: { live: LiveProject | null } = { live: null }, who = newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
+  static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean; /** With `isThere`: the folder's files as they were saved, and `changes` then. What was changed in it since stays, and is still to be saved. `who`: whose copy it was in the project it was saved from (Save As): it goes on as the same one, so that a conflict still shows it what it showed, and what was typed counts with that. */ saved?: { files: Files | null; changes: number; who?: string } } = {}): Promise<LiveProject | null> {
+    const it: { live: LiveProject | null } = { live: null }, who = o.saved?.who ?? newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
     const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
     const got = await Session.open(at.store, copy, at.me, { who, now: at.now });
     if (!got) return null;
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
-      const { saved } = o, was = saved && (saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map()));
+      const { saved } = o, was = saved && (saved.files ?? withoutHistory(got.base));
       let isIn = false;
       // (something typed while the copy is read or backed up: read again)
       for (let i = 0; i < 3 && !isIn; i++) {
@@ -169,6 +169,9 @@ export class LiveProject {
 
   /** Save As: the project and its history in another project file. */
   saveTo(store: Store, isPlain = false): Promise<boolean> { return this.session.saveTo(store, isPlain); }
+
+  /** Whose copy this is, in the history. */
+  get who(): string { return this.session.who; }
 
   /** The working copy's files as the last save had them (for `open` with `isThere`). */
   get filesThen(): Files { return this.session.filesThen; }

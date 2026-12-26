@@ -5,8 +5,9 @@
 // The Review tab (si-review.ts) shows conflicts and who changed what. To look into a problem without
 // sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
 
-import { DiskFolder } from '../si/folder';
-import { ChangeCounter, type SiWorking } from '../si/packed';
+import { DiskFolder, type SiFolder } from '../si/folder';
+import { isEarlier, plainFiles } from '../si/merge/history';
+import { ChangeCounter, packSkips, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
 import { CHANGE_FILE_EXT } from '../si/share/change-file';
@@ -45,7 +46,7 @@ export async function recoverShared(path: string, w: SiWorking, call: Call, devi
   return live ? { live, counter, renamed: [], renamedRoot: '' } : 'alone';
 }
 /** Share a project that was just saved to `path` from this working copy. */
-export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The copy's files as they were saved (null: as the file has them) and the counter then: what was changed since stays. */ saved: { files: Files | null; changes: number }): Promise<LiveProject | null> {
+export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The copy's files as they were saved (null: as the file has them) and the counter then: what was changed since stays. */ saved: { files: Files | null; changes: number; who?: string }): Promise<LiveProject | null> {
   return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true, saved });
 }
 /** Save As: the project and its history to another file (`isPlain`: without the history). False when something else was written there meanwhile. */
@@ -60,14 +61,26 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
   const at = new DiskStore(path, call);
   return (await at.changeFiles()).length > 0 || (await at.files()).length > 0;
 }
-/** A project file saved without its history keeps no format only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared. */
-export async function lowerFormat(path: string, call: Call): Promise<void> {
-  const at = new DiskStore(path, call), got = await at.project();
-  if (!got) return;
-  const files = lowered(got.files);
-  if (files === got.files) return;
-  got.accept();
-  if (await at.writeProject(files, got.stamp) === null) throw new Error('another program changed it just now');
+/**
+ * Save a copy without its history of a project that is open by itself (a .zip of a shared one, say). False when
+ * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format
+ * only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared.
+ */
+export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>): Promise<boolean> {
+  const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
+  const own = await folder.readBytes('project.json'), was: Files = new Map(own ? [['project.json', own]] : []);
+  // (as it is: nothing in it has to be written another way)
+  if (lowered(was) === was && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
+  const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = await to.stamp();
+  try {
+    await pack(w.root, from.path, skip);
+    const got = await from.project();
+    if (!got) throw new Error('it could not be read again');
+    got.accept();
+    to.hidden = from.hidden;
+    return await to.writeProject(plainFiles(lowered(got.files)), over) !== null;
+    // (emptied: it goes with the working copy when the project closes)
+  } finally { await beside.writeBytes(name, new Uint8Array()).catch(() => {}); }
 }
 
 /**
