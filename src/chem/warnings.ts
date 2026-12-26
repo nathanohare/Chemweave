@@ -357,14 +357,15 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const haptic = hapticReading(doc, a.id);
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
-        // (or a dative bond from it to boron, H3N→BH3)
-        const gives = !toMetal && (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.display === 'dative' && b.a1 === a.id && !b.beginAttach && !isOxideBond(doc, b); });
+        // (or a dative bond that several of its atoms could give the pair for)
+        const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? ((toMetal || gives) && !headExt && !metalEnds(doc, a.id).size && (givesFromCarbon(a.label) || (gives && arylBefore(a.label))) ? 'carbon' : undefined)
+        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
           ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? `${gives ? 'the dative bond is from' : 'the metal is joined to'} an atom that has no bond or lone pair to give` : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
+        else if (say.several) out.push(`The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
+        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {
@@ -384,12 +385,6 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   const shared = pairToMetals(doc, a);
   if (shared) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than two metals' : 'two metals'}.`);
   return out;
-}
-
-/** Whether a label starts at the carbon of an aryl ring, with an N, O, P or S later in it that could give a pair instead (PhCH2SCH2CH2NH2). */
-function arylBefore(label: string): boolean {
-  const atoms = labelGraph(label, 0)?.atoms;
-  return !!atoms && atoms[0].z === 6 && atoms[0].aromatic && atoms.some((x) => [7, 8, 15, 16].includes(x.z) && !x.aromatic);
 }
 
 /** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more; else 0. */

@@ -66,6 +66,9 @@ export const laterKept = (doc: Doc, id: number, label: string, own: number, take
     return takes <= was || !labelJoinAt(label, own - takes + was, ch, was, toMetal).k || !!labelJoinAt(label, own, ch, takes, toMetal).k;
   });
 
+/** Is this atom, or a label such as BF3 or Ph3B, a boron that takes a pair? */
+const isBoron = (doc: Doc, id: number): boolean => { const a = doc.atoms.get(id)!; return a.label ? !!labelGraph(a.label, 0)?.atoms.some((x) => x.z === 5) : a.z === 5; };
+
 /** A label's bonds as the elements and order of each, to tell two readings of it apart (HSO4 as a sulfate or as a chain of O). */
 const skeleton = (g: MiniGraph): string =>
   g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();
@@ -85,7 +88,7 @@ const skeleton = (g: MiniGraph): string =>
  *   is drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give. A group with a
  *   bond of its own to make (CH3CO2, PhCO, HOCH2C#C) keeps it.
  */
-export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives: boolean }> {
+export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair, and none is chosen. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
   if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
@@ -116,28 +119,34 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+    // (hydrogens written or not: CH3 and Me)
+    const hydrogens = (k: number) => g.atoms[k].hCount ?? Math.max(0, (lowestValence(g.atoms[k].z) ?? 0) - filled(g, k));
     /** What is round an atom, up to so many bonds away, in words: two atoms of one kind have the same. */
-    const around = (k: number, from: number, deep: number): string => (deep ? bondsOf(k).filter((x) => x.to !== from).map((x) => `${x.order}${g.atoms[x.to].z}/${g.atoms[x.to].hCount ?? 0}/${g.atoms[x.to].charge}(${around(x.to, k, deep - 1)})`).sort().join() : '');
+    const around = (k: number, from: number, deep: number): string => (deep ? bondsOf(k).filter((x) => x.to !== from).map((x) => `${x.order}${g.atoms[x.to].z}/${hydrogens(x.to)}/${g.atoms[x.to].charge}(${around(x.to, k, deep - 1)})`).sort().join() : '');
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
     // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. Boron takes none, so a dative bond to it drawn at no letter is from the N or O of an allyl group)
-    if ((at || otherIsMetal(doc, lines[0], id)) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
+    const toBoron = !otherIsMetal(doc, lines[0], id) && isBoron(doc, metal(lines[0]));
+    if ((at || !toBoron) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
     const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
     // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
     const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
     const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
-    // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
-    const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && !(x.z === 8 && x.hCount) && best.every((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
+    // (its own mass number or unpaired electron is on its first atom: read as before)
+    const marked = !!a.isotope || !!a.radical;
     // (several that are the same, the oxygens of a sulfone or a diether: the first. Several that differ are for the person to tell: Check Structure asks)
     // (CO2, CS2 or SO3 on a metal is bound by its C or S, or a C=O, which nobody can tell from the label: Miessler, Inorganic Chemistry, 5th ed., ch. 14)
     if (!at && g.bonds.length > 1 && g.bonds.every((b) => b.order === 2 && (b.a === 0 || b.b === 0))) return out;
-    const kind = (b: number) => `${g.atoms[b].z} ${around(b, -1, 3)}`, isOneKind = best.length > 0 && best.every((b) => kind(b) === kind(best[0]))
+    const kind = (b: number) => `${g.atoms[b].z} ${around(b, -1, 3)}`, isOneKind = best.length > 0 && best.every((b) => kind(b) === kind(best[0])) && (best.length === 1 || !marked)
       // (a plain line from a sulfone, whose O is a poor donor, may be a bond of its carbon)
       && (given || best.length === 1 || !bondsOf(best[0]).some((x) => x.order === 2 && g.atoms[x.to].z === 16));
+    // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
+    const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
+    if (say && given && k === undefined && best.length > 1) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;

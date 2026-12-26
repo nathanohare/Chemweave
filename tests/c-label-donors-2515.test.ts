@@ -34,6 +34,7 @@ describe('A dative bond drawn at no letter of a label', () => {
     is('CH3SO2CH3', 'B<-O=S(C)(C)=O');
     is('MeSO2Me', 'B<-O=S(C)(C)=O');
     is('CH3OCH2CH2OCH3', 'B<-O(C)CCOC');
+    is('CH3OCH2CH2OMe', 'B<-O(C)CCOC');
   });
   it('to boron is from the N, O or P of an allyl or propargyl group', () => {
     // (boron takes the pair of an amine or an alcohol: H. C. Brown, Organic Syntheses via Boranes, 1975)
@@ -51,6 +52,20 @@ describe('A dative bond drawn at no letter of a label', () => {
     is('MeNHC(=O)Me', 'B<-O=C(C)NC');
     is('Me2NC(=O)H', 'B<-O=CN(C)C');
     is('MeSC(=O)Me', 'B<-O=C(C)SC');
+    // (a thioacid drawn by its SH is as drawn, as an acid by its OH is)
+    is('HSC(=O)Me', 'B<-SC(C)=O');
+  });
+  it('is to the boron of a label at its other end', () => {
+    // (BF3 and BPh3 take the pair at boron: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 6)
+    // (RDKit refuses a boron with four neighbors and no charge, so the bond is read from the V3000 text: type 9, from the donor to the boron)
+    for (const [from, to, ends] of [['MeOC(=O)Me', 'BF3', 'O B'], ['CH2=CHCH2NH2', 'BF3', 'N B'], ['EtOAc', 'BPh3', 'O B'], ['EtOAc', 'B(C6F5)3', 'O B']]) {
+      const doc = new Doc();
+      doc.edit('b', () => { const l = doc.addAtom(0, 0, 6, { label: from }), m = doc.addAtom(L, 0, 6, { label: to }); doc.addBond(l.id, m.id, 1, 'dative', {}); });
+      const text = molfileToSave(doc, [...doc.atoms.keys()]).molblock;
+      const element = new Map([...text.matchAll(/^M {2}V30 (\d+) ([A-Z][a-z]?) /gm)].map((m) => [m[1], m[2]]));
+      const dative = [...text.matchAll(/^M {2}V30 \d+ 9 (\d+) (\d+)/gm)].map((m) => `${element.get(m[1])} ${element.get(m[2])}`);
+      expect(dative, `${from} to ${to}`).toEqual([ends]);
+    }
   });
   it('is as before from an amine, an amino alcohol, an acid and a sulfonamide drawn by its N', () => {
     // (no source needed: each is joined by the atom written first)
@@ -61,7 +76,9 @@ describe('A dative bond drawn at no letter of a label', () => {
     is('Ph2PC(=O)Me', 'B<-P(C(C)=O)(c1ccccc1)c1ccccc1');
   });
   it('from a label with different atoms that could give it, none of them first, is flagged', () => {
-    for (const label of ['O2NC6H4S(O)Me', 'O2NCH2CH2SSMe', 'PhCH2SCH2CH2NH2']) for (const z of [5, 78]) expect(draw(label, z).warnings, label).toEqual([`“${label}” may be read wrongly: the dative bond is from an atom that has no bond or lone pair to give. Check its structure, or draw it.`]);
+    for (const label of ['O2NC6H4S(O)Me', 'O2NCH2CH2SSMe', 'PhCH2SCH2CH2NH2']) for (const z of [5, 78]) expect(draw(label, z).warnings, label).toEqual([`The dative bond from “${label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`]);
+    // (not one whose own charge says where the pair is, a carbon donor, or a label with a line to each of two atoms)
+    for (const label of ['CH2=PPh3', 'CO2', 'SO3', 'CH3OCH2CH2OMe']) expect(draw(label, 5).warnings, label).toEqual([]);
   });
   it('and a plain line, from CO2 or SO3 to a metal stay at the C or S', () => {
     // (Miessler, Inorganic Chemistry, 5th ed., ch. 14)
