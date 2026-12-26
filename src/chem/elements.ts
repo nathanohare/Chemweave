@@ -587,6 +587,8 @@ function porphyrinWithO(start: string): boolean {
   const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
   return !!m && DIOXYGEN_METALS.has(m[1]);
 }
+/** What a porphyrin named with no brackets may stand after: a metal or a ligand before it, not the T of TTPP. */
+const BEFORE_PORPHYRIN = /[a-z\d)\]OVWUYFIS]$|^\[?(?:K|[A-Z][a-z]H)$/;
 /**
  * The ligand that TPP, OEP or TPPO without brackets is after this start of a metal's label, and before this rest: "TPPO" for the
  * phosphine oxide of RuCl2(PPh3)2TPPO and PdCl2TPPO2, the porphyrin of ZnTPP, VOTPP and MnTPPOAc, and "TPPTS" for that
@@ -595,7 +597,7 @@ function porphyrinWithO(start: string): boolean {
 export function porphyrinAt(start: string, rest: string): string | null {
   if (!/^(?:TPP|OEP)/.test(rest)) return null;
   // (the S of a thiolate or thiocyanate, FeTPPSPh and FeTPPSCN, is a ligand's)
-  if (!(/[a-z\d)\]OVWUYFIS]$/.test(start) || /^\[?(?:K|[A-Z][a-z]H)$/.test(start)) || /^(?:TPP|OEP)(?:M?S(?![A-Za-z]|O3)|M?SO3|MS|(?:F|Cl|Br)(?:[4-9]|\d\d)|S(?:Cl|Br|F|I)(?![a-z]))/.test(rest)) return '';
+  if (!BEFORE_PORPHYRIN.test(start) || /^(?:TPP|OEP)(?:M?S(?![A-Za-z]|O3)|M?SO3|MS|(?:F|Cl|Br)(?:[4-9]|\d\d)|S(?:Cl|Br|F|I)(?![a-z]))/.test(rest)) return '';
   if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
   if (rest.startsWith('TPPO')) {
     const next = rest.slice(4), own = porphyrinWithO(start);
@@ -681,7 +683,7 @@ export function peroxideAfter(label: string): string {
   // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
   const acid = p ? /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/.exec(after) : null;
   const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
-  if (p && acid && metal && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
+  if (p && acid && metal && BEFORE_PORPHYRIN.test(start) && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
   if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})(O2)${after}`;
   return label.replace(/(^|\[)\(O2\)([A-Z][a-z]?)(?=[([A-Z])/, (all, open: string, m: string, at: number) =>
     (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));
@@ -865,6 +867,9 @@ function metalLigand(g: string): string {
   const thioether = THIOETHER.exec(g.slice(1, -1));
   if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
   if (g === '(Me2O)') return '(OMe2)';
+  // (methoxide or ethoxide written from its far end)
+  if (g === '(CH3O)') return '(OMe)';
+  if (g === '(CH3CH2O)' || g === '(C2H5O)') return '(OEt)';
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
   const mixed = /^\((?:3,5-)?[A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
   if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;
