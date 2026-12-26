@@ -11,7 +11,7 @@ import { maxOf } from '../io/min-max';
 import { fieldText, pageNumberAs, type FieldObj } from './fields';
 import { parseRev } from './revisions';
 import type { PageOf } from './inner-objects';
-import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
+import { styleOf, withHfFields, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
 
 export const HF_KEYS: HfKey[] = ['header', 'footer', 'firstHeader', 'firstFooter', 'evenHeader', 'evenFooter'];
 
@@ -166,11 +166,14 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
-export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects' | 'hf'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
+export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects' | 'hf'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string>; shown?: Map<number, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
   if (o.code === 'page') return pageNumberAs(o, num);
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
+  const doc = { runs: t.runs, paras: t.paras, objects: t.objects, hf: t.hf, props: t.props, shown, gone }, at = pageOf ?? (() => num);
+  // (one that points at a bookmark: the words of one in a header or footer are what the fields there show too)
+  if (o.target !== undefined && t.hf && t.objects) { const all = cache?.shown ?? withHfFields(doc, at, pages, true); if (cache) cache.shown = all; doc.shown = all; }
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
-  return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, hf: t.hf, props: t.props, shown, gone }, para, pageOf ?? (() => num), pages, cache);
+  return fieldText(o, doc, para, at, pages, cache);
 }
 
 /**

@@ -421,7 +421,7 @@ interface CellLook { p: PProps; r: RProps }
 interface WStyle { id: string; type: string; name: string; basedOn?: string; next?: string; isDefault: boolean; p: PProps; r: RProps; el: Element }
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** Its number's or bullet's font, bold and italic (w:lvl/w:rPr). */ font?: string; r?: { bold?: boolean; italic?: boolean } }
-interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
+interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** The tracked change of the break before it. */ rev?: string; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
 /**
  * A table of contents that may list more than headings 1 to 3: which it is (counted from 0), its levels here, whether it lists a part of the
@@ -2708,8 +2708,8 @@ class DocxReader {
       if (pc.ta) q.ta = pc.ta;
       if (this.ccBlock) q.cc = this.ccBlock;
       q = cleanPara(q);
-      // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark)
-      const mr = i === ctx.pieces.length - 1 ? markRevOf : undefined;
+      // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark; on another the break after it)
+      const mr = i === ctx.pieces.length - 1 ? markRevOf : ctx.pieces[i + 1].rev;
       const num = i === 0 && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
       const indEl = num ? kid(pPr, 'ind') : null;
       this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
@@ -3235,13 +3235,13 @@ class DocxReader {
     // (after text: the rest of the paragraph carries on after the break, on the next page, as
     // after a line break, and is saved back in the same Word paragraph; a second break straight
     // after the first: the page or column between them is empty)
-    else ctx.pieces.push({ runs: [], pageBreak: !column, soft: pc.runs.length > 0, colBreak: column || undefined });
+    else ctx.pieces.push({ runs: [], pageBreak: !column, soft: pc.runs.length > 0, colBreak: column || undefined, ...(this.rev ? { rev: this.rev } : {}) });
   }
 
   private lineBreak(ctx: Ctx): void {
     this.endSeq = null;
-    if (ctx.cell) { this.piece(ctx).runs.push({ ...this.runStyle(ctx.base), text: '\n' }); return; }
-    ctx.pieces.push({ runs: [], pageBreak: false, soft: true });
+    if (ctx.cell) { this.piece(ctx).runs.push({ ...this.runStyle(ctx.base), ...(this.rev ? { rev: this.rev } : {}), text: '\n' }); return; }
+    ctx.pieces.push({ runs: [], pageBreak: false, soft: true, ...(this.rev ? { rev: this.rev } : {}) });
   }
 
   /** What sits in a paragraph: runs and the things round them. */
