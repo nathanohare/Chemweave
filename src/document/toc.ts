@@ -12,6 +12,7 @@ import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagrap
 import { COMPOUND, fieldTexts, ownParagraph, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { outsideQuotes } from './index-toa';
+import { mathParts, mathText } from './math';
 import { parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
@@ -37,8 +38,8 @@ export type EntryRun = { text: string; sub?: true; sup?: true };
 export const entryRuns = <L extends object>(e: Pick<TocEntry, 'text' | 'num' | 'runs'>, look: L): (L & EntryRun)[] =>
   [...(e.num ? [{ ...look, text: `${e.num}\t` }] : []), ...(e.runs ?? [{ text: e.text }]).map((r) => ({ ...look, ...r }))];
 
-/** Pieces of text as one line's: a space for each stretch of white space, none at its ends, and pieces with the same place joined. `shown`: what a run shows. */
-function lineRuns(runs: TextRun[], shown: (r: TextRun) => string): { text: string; runs?: EntryRun[] } {
+/** Pieces of text as one line's: a space for each stretch of white space, none at its ends, and pieces with the same place joined. `shown`: what a run shows; an equation in `objects` shows its text, its subscripts and superscripts too. */
+function lineRuns(runs: TextRun[], objects: DocText['objects'], shown: (r: TextRun) => string): { text: string; runs?: EntryRun[] } {
   const out: EntryRun[] = [];
   let space = true;
   const add = (s: string, at: 'sub' | 'sup' | null) => {
@@ -51,7 +52,9 @@ function lineRuns(runs: TextRun[], shown: (r: TextRun) => string): { text: strin
     else out.push({ text, ...(at ? { [at]: true } : {}) });
   };
   for (const r of runs) {
-    if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of rt.formulaPartsIn(runs, r)) add(p.text, p.pos === 'base' ? null : p.pos);
+    const o = r.obj === undefined ? undefined : objects[r.obj];
+    if (o?.kind === 'math') for (const p of mathParts(o.tex)) add(p.text, p.pos ?? (r.sub ? 'sub' : r.sup ? 'sup' : null));
+    else if (r.obj === undefined && r.formula && !r.sub && !r.sup) for (const p of rt.formulaPartsIn(runs, r)) add(p.text, p.pos === 'base' ? null : p.pos);
     else add(shown(r), r.sub ? 'sub' : r.sup ? 'sup' : null);
   }
   const last = out[out.length - 1];
@@ -72,9 +75,12 @@ export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs th
 /** Is there anything to see in this text? Not when it is only spaces and format characters (zero width spaces and joiners, a word joiner, a soft hyphen, direction marks). */
 const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== '';
 
-/** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, and a hidden caption number is nothing. */
-export const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string =>
-  (t.objects[r.obj!]?.kind === 'note' || (r.sup && t.objects[r.obj!]?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
+/** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, an equation is its text, and a hidden caption number is nothing. */
+export const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string => {
+  const o = t.objects[r.obj!];
+  if (o?.kind === 'math') return mathText(o.tex);
+  return (o?.kind === 'note' || (r.sup && o?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
+};
 
 /** The headings down to `levels` (1 to 3) deep, in order, as plain text. `shown`: what each field shows, worked out here when a heading has one and it isn't given. */
 export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>): TocEntry[] {
@@ -92,7 +98,7 @@ export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>):
     // fields in a heading (a compound's number) show what they show in the text; figures, note
     // marks and raised citations are left out, and so is text marked deleted (the heading as it will read, as Word's
     // update has it); a line break is a space
-    const line = lineRuns((runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del'), (r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t))));
+    const line = lineRuns((runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del'), t.objects, (r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t))));
     if (!anythingShown(line.text)) return;
     const last = out[out.length - 1];
     if (head[p] !== p && last?.para === head[p]) { joined(last, line); return; }
@@ -330,7 +336,7 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
       const pr = lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k])).filter((r) => parseRev(r.rev)?.kind !== 'del');
       if (pr.some((r) => r.obj !== undefined && caption(t.objects[r.obj]))) {
         // fields show what they show in the text; figures in the paragraph are left out
-        const line = lineRuns(pr, (r) => (r.obj === undefined ? r.text : (texts.get(r.obj) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
+        const line = lineRuns(pr, t.objects, (r) => (r.obj === undefined ? r.text : (texts.get(r.obj) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
         // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
         if (anythingShown(line.text)) out.push({ level: 1, ...line, para: at?.para ?? lines[0], ...(at ? { at: at.inner } : {}) });
       }

@@ -123,9 +123,13 @@ export class DocArrangeUI {
     const others = groupOf(f.t, id).filter((x) => x !== id);
     const boxes = (placed ? [id, ...others] : [id]).flatMap((x) => {
       const at = where(x);
-      if (!at || at.page !== placed?.page) return [];
+      if (!at || !placed) return [];
       const [l, t, r, b] = lookExtent(lookOf(f.t.objects[x]));
-      return [{ id: x, x1: at.x - l, y1: at.y - t, x2: at.x + at.w + r, y2: at.y + at.h + b }];
+      // (one on another page than the figure picked: at its place there, on that figure's page, where it goes with it)
+      const pages = f.layout().pages, own = pages[at.page], to = pages[placed.page];
+      if (at.page !== placed.page && (!own || !to)) return [];
+      const dx = at.page === placed.page ? 0 : to.x - own.x, dy = at.page === placed.page ? 0 : to.top - own.top;
+      return [{ id: x, x1: at.x - l + dx, y1: at.y - t + dy, x2: at.x + at.w + r + dx, y2: at.y + at.h + b + dy }];
     });
     const one = boxes.length < 2;
     const x1 = Math.min(...boxes.map((b) => b.x1)), y1 = Math.min(...boxes.map((b) => b.y1));

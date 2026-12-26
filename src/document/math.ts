@@ -1166,7 +1166,12 @@ function texElAt(e: Element, marks: boolean): string {
 }
 
 /** An equation's text as it reads (for finding text, and for places that only take plain text). */
-export function mathText(src: string): string {
+export function mathText(src: string): string { return mathParts(src, false).map((p) => p.text).join('').replace(/\s+/g, ' ').trim(); }
+
+/** A piece of an equation's text on its line, or below or above it. */
+export interface MathPart { text: string; pos?: 'sub' | 'sup' }
+/** An equation's text in the pieces a line of plain text can show, for the contents: the scripts of K_a and x² below and above the line (`raised`), the rest as mathText writes it. */
+export function mathParts(src: string, raised = true): MathPart[] {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
   const term = (n: MathNode): string => {
     const s = flat(n).replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
@@ -1205,7 +1210,13 @@ export function mathText(src: string): string {
       case 'matrix': return `[${n.rows.map((r) => r.map((c) => flat(c).trim()).join(', ')).join('; ')}]`;
     }
   };
-  return flat(parseMath(src)).replace(/\s+/g, ' ').trim();
+  const root = parseMath(src), out: MathPart[] = [];
+  for (const n of root.t === 'row' ? root.kids : [root]) {
+    if (!raised || n.t !== 'scr') { out.push({ text: flat(n) }); continue; }
+    out.push({ text: flat(n.base) });
+    for (const [at, pos] of [[n.sub, 'sub'], [n.sup, 'sup']] as const) if (at) out.push({ text: flat(at).replace(/\s+/g, ' ').trim(), pos });
+  }
+  return out;
 }
 
 /**
