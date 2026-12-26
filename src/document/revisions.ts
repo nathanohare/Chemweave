@@ -64,10 +64,14 @@ export const goneWith = (runs: readonly TextRun[], end: string | undefined): str
 
 /**
  * The change index entries and citations of a paragraph are in: its own, where it is deleted (goneWith) or put in whole. One put in
- * has its text and its end put in, or the end of the paragraph before it (`before`), as when it is typed after that one.
+ * has its text and its end put in, or some text and the end of the paragraph before it (`before`), as when it is typed after that one: then
+ * the change is its text's. An empty paragraph after one put in can be an old one.
  */
-export const markedWith = (runs: readonly TextRun[], end: string | undefined, before?: string): string | undefined =>
-  goneWith(runs, end) ?? (runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'ins') ? [end, before].find((x) => parseRev(x)?.kind === 'ins') : undefined);
+export const markedWith = (runs: readonly TextRun[], end: string | undefined, before?: string): string | undefined => {
+  const gone = goneWith(runs, end), isIn = (x: string | undefined) => parseRev(x)?.kind === 'ins';
+  if (gone || !runs.every((r) => !r.text || isIn(r.rev))) return gone;
+  return isIn(end) ? end : isIn(before) ? runs.find((r) => r.text)?.rev : undefined;
+};
 
 /** Something with text in runs and a style for each paragraph (a document, or a part of one). */
 export interface Revisable { runs: TextRun[]; paras: ParaStyle[] }

@@ -423,6 +423,11 @@ export function withTableMarks(paras: ParaStyle[], of: Pick<ParaStyle, 'xe' | 't
   return [first, ...paras.slice(1)];
 }
 
+/** Keep the change the entries and citations of a table's own paragraph are in: its table's (`cut`), not the one of the cell they are written in. Those of a table round this one, which come to it with its first cell, have theirs. */
+export function noteTableEntries(kept: Map<object, string | undefined>, of: Pick<ParaStyle, 'xe' | 'ta'> | undefined, cut: string | undefined): void {
+  for (const m of [...(of?.xe ?? []), ...(of?.ta ?? [])]) if (!kept.has(m)) kept.set(m, cut);
+}
+
 /** An index entry as Word's XE field instruction. */
 export function xeInstr(m: IndexMark): string {
   const entry = m.main.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') + (m.sub ? ':' + m.sub.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') : '');

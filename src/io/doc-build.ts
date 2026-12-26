@@ -2,6 +2,7 @@
 // text added piece by piece in its look, paragraphs ended with their formatting, and objects
 // (tables, pictures, notes) put in the text, then the whole made into a document.
 
+import { outsideQuotes } from '../document/index-toa';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
@@ -41,7 +42,7 @@ export function symbolSign(inst: string, font: string): { ch: string; font?: str
   // (a character of a font of signs can be given from U+F020 too, as Word keeps it)
   if (code >= 0xf020 && code <= 0xf0ff && (SIGN_FONT.test(used) || rt.isSymbolFont(used))) code -= 0xf000;
   const sign = SIGN_FONT.test(used) && code <= 0xff;
-  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(inst) ? shiftJis(code) : '';
+  const kana = code > 0x7f && !sign && !rt.isSymbolFont(used) && /\\j\b/i.test(outsideQuotes(inst)) ? shiftJis(code) : '';
   if (kana) return { ch: kana, ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign: false };
   const own = code > 0xff || rt.isSymbolFont(used) || /\\u\b/i.test(inst);
   return { ch: sign ? String.fromCharCode(0xf000 + code) : own ? String.fromCodePoint(code) : fromCp1252(code), ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign };

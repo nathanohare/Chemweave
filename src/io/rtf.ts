@@ -40,7 +40,7 @@ import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
@@ -3916,12 +3916,15 @@ class RtfWriter {
 
   /** The tracked change of the table being written, where it is deleted or put in whole. */
   private cutTable: string | undefined;
+  /** The index entries and citations of tables' own paragraphs, each with its table's tracked change, if any (docx-write.ts has the same). */
+  private tableEntries = new Map<object, string | undefined>();
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
   private markFields(ps: ParaStyle, cut = this.cutTable): string {
     // (those of a paragraph or a table deleted or put in whole are part of the change: Word would list them again)
-    const fields = [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
-    return cut && fields ? `{${this.revWords(cut)}${fields}}` : fields;
+    // (and those of a table's own paragraph, in its first cell, are in the table's change, not in that of the cell's text)
+    const field = (m: object, instr: string) => { const by = this.tableEntries.has(m) ? this.tableEntries.get(m) : cut, f = this.field(instr, ''); return by ? `{${this.revWords(by)}${f}}` : f; };
+    return [...(ps.xe ?? []).map((m) => field(m, xeInstr(m))), ...(ps.ta ?? []).map((m) => field(m, taInstr(m)))].join('');
   }
 
   /** A paragraph's bookmarks to write: each name once in the file (but movedMarks); an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
@@ -3984,6 +3987,7 @@ class RtfWriter {
 
   /** A table; `pageBreak` when it starts a new page (its first paragraph's \\pagebb: its title's, else its first cell's, as Word has it); `of`: the paragraph it stands in; `rev`: its tracked change, on its text and each row's end, where Word keeps the mark of a row deleted or inserted. */
   private async table(tb: TableData, pageBreak = false, of?: ParaStyle, rev?: string): Promise<string> {
+    noteTableEntries(this.tableEntries, of, rev ?? this.cutTable);
     // its lines, shading and text as its style, its cells' own and its lines (grid, ACS, none) draw them
     const res = resolveTable(tb, this.t.tableStyles);
     const rowMark = this.revWords(rev);

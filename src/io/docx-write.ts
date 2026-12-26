@@ -52,7 +52,7 @@ import { bibliography, piecesText, type Reference } from '../document/references
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
 import { TOC_INDENT, captionSwitch, entryRuns, headingLinkPara, tocEntries, tocMark, tocMarkPara, tofEntries, type TocEntry } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, pageSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, pageSep, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { allTexts, markedWith, innerMapped, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
@@ -1480,8 +1480,9 @@ class DocxWriter {
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     // (those of a paragraph deleted or put in whole, its mark too, or of a table that is, are part of the change: Word would list them again)
     const cut = ('gone' in cmtAt ? cmtAt.gone : markedWith(runs, endRev)) ?? this.cutTable;
-    for (const m of ps.xe ?? []) out.push(this.tracked(cut, markField(xeInstr(m))));
-    for (const m of ps.ta ?? []) out.push(this.tracked(cut, markField(taInstr(m))));
+    const cutOf = (m: object) => (this.tableEntries.has(m) ? this.tableEntries.get(m) : cut);
+    for (const m of ps.xe ?? []) out.push(this.tracked(cutOf(m), markField(xeInstr(m))));
+    for (const m of ps.ta ?? []) out.push(this.tracked(cutOf(m), markField(taInstr(m))));
     // links: each stretch of text with one link is a Word link round its runs
     let linked: string | undefined;
     const linkTo = (l: string | undefined) => {
@@ -2734,11 +2735,14 @@ class DocxWriter {
     const was = this.inside, cut = this.cutTable;
     this.inside = true;
     this.cutTable = tableRev(r.rev) ?? cut;
+    noteTableEntries(this.tableEntries, ps, this.cutTable);
     try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; this.cutTable = cut; }
   }
 
   /** The tracked change of the table being written, where it is deleted or put in whole. */
   private cutTable: string | undefined;
+  /** The index entries and citations of tables' own paragraphs, written in their first cells, each with its table's tracked change, if any: not the cell's text's. */
+  private tableEntries = new Map<object, string | undefined>();
 
   /**
    * A table typed into in the text, as a Word table: its cells' paragraphs written as the

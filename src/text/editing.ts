@@ -400,7 +400,10 @@ export class TextEditing {
     const style = this.typingStyle();
     const before = this.t;
     // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
-    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
+    // (and so does Enter after words put in before its own with Track Changes on: those words are the new paragraph)
+    const isNew = (r: TextRun) => !r.text || (r.rev !== undefined && parseRev(r.rev)?.kind === 'ins');
+    const marked = !soft && this.collapsed && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
+    const down = marked && (this.start <= this.pastAnchors(range.start, 1) || (!!this.track?.() && rt.sliceRuns(this.t.runs, range.start, this.start).every(isNew) && !rt.sliceRuns(this.t.runs, this.start, range.end).every(isNew)));
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     if (down) {

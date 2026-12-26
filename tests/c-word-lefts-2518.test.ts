@@ -10,7 +10,8 @@ import { readRtf, writeRtf } from '../src/io/rtf';
 import { writeOdt } from '../src/io/odt';
 import { charStylesOf, modifyCharStyle, newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
 import { indexInstr, parseIndex } from '../src/document/index-toa';
-import { revText } from '../src/document/revisions';
+import { markedWith, revText } from '../src/document/revisions';
+import { TextEditing } from '../src/text/editing';
 import type { TextRun } from '../src/model';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -101,6 +102,8 @@ describe('a SYMBOL field with a Japanese code', () => {
     expect(Object.values(t.objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['α', 'あ', 'é']);
     // (the same in Rich Text; a code that is no character of Shift-JIS is as before)
     const rtf = (inst: string) => readRtf(new TextEncoder().encode(`{\\rtf1\\ansi {\\field{\\*\\fldinst SYMBOL ${inst}}{\\fldrslt }}\\par}`)).doc.runs.map((r) => r.text).join('').trim();
+    // (a \j in a font's name is no switch: 0x83BF is then a character of its own)
+    expect(rtf('0x83BF \\\\f "Arial\\\\j"')).toBe('\u83bf');
     expect([rtf('0x83BF \\\\j'), rtf('0x0141 \\\\j')]).toEqual(['α', 'Ł']);
   });
 });
@@ -152,6 +155,26 @@ describe('index entries of a paragraph or a table put in or deleted whole', () =
       // (and are still there when either file is read)
       for (const d of [await read(file), readRtf(rtf).doc]) expect(JSON.stringify([d.paras, d.objects])).toContain('"main":"gold"');
     }
+  });
+  it('are not in the change of text typed in the first cell, or before the paragraph', async () => {
+    const t = table('ins'), cell = (t.objects as never as Record<number, { table: { rows: { runs: { text: string; rev?: string }[]; paras: object[] }[][] } }>)[5].table.rows[0][0];
+    t.runs = t.runs.map((r) => ({ ...r, rev: undefined }));
+    cell.runs = [{ text: 'a', rev: rev('ins') }, { text: '\n', rev: rev('ins') }, { text: 'b' }];
+    cell.paras = [{}, {}];
+    const xml = strFromU8(unzipSync(await writeDocx(t, deps))['word/document.xml']);
+    expect(xml).toContain('XE &quot;gold');
+    expect(/<w:ins [^>]*[^/]>(?:(?!<\/w:ins>).)*XE &quot;gold/.test(xml)).toBe(false);
+    expect(new TextDecoder('latin1').decode(await writeRtf(t))).not.toMatch(/\{\\revised[^{}]*\{\\field\{\\\*\\fldinst\{ XE "gold"/);
+    // (an empty paragraph after one put in can be an old one)
+    expect(markedWith([], undefined, rev('ins'))).toBe(undefined);
+    expect(markedWith([], rev('ins'))).toBe(rev('ins'));
+    // (words and Enter typed before a paragraph's own: they are the new paragraph, and the entry stays with the old one)
+    const e = new TextEditing({ runs: [{ text: 'one\ntwo' }], paras: [{}, { xe: [{ main: 'gold' }] }], justify: 'left' }, {}, (x) => x.length, 10);
+    e.track = () => ({ author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+    e.select(4, 4);
+    e.type('new');
+    e.enter(false, true);
+    expect(e.t.paras.map((p) => p?.xe?.[0].main)).toEqual([undefined, undefined, 'gold']);
   });
 });
 
