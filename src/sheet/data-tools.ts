@@ -992,8 +992,7 @@ export function textToColumns(s: Sheet, R: Range, o: SplitOptions, dest: { row: 
 }
 
 /** The block of cells Text to Columns would write to (null when nothing is split). */
-export function textToColumnsRange(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): Range | null {
-  const lines = splitLines(s, R, o);
+export function textToColumnsRange(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }, lines: SplitLine[] = splitLines(s, R, o)): Range | null {
   if (!lines.length) return null;
   let maxRow = dest.row, widest = 0;
   for (const { r, parts } of lines) {
@@ -1006,10 +1005,12 @@ export function textToColumnsRange(s: Sheet, R: Range, o: SplitOptions, dest: { 
   return { r1: dest.row, c1: dest.col, r2: maxRow, c2: dest.col + widest - 1 };
 }
 
+/** A cell split by Text to Columns: its row and its pieces. */
+export interface SplitLine { r: number; parts: string[] }
 /** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
-function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: string[] }[] {
+export function splitLines(s: Sheet, R: Range, o: SplitOptions): SplitLine[] {
   const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
-  const lines: { r: number; parts: string[] }[] = [];
+  const lines: SplitLine[] = [];
   for (let r = R.r1; r <= end; r++) {
     const cell = s.cell(r, R.c1);
     if (cell?.structure || cell?.input?.startsWith('=')) continue;
@@ -1026,9 +1027,9 @@ function splitLines(s: Sheet, R: Range, o: SplitOptions): { r: number; parts: st
  * structure, a property column's or a spilled array's result), other than what is typed in the cells
  * being split: Excel asks before replacing them.
  */
-export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }): number {
+export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number } = { row: R.r1, col: R.c1 }, lines: SplitLine[] = splitLines(s, R, o)): number {
   let n = 0;
-  for (const { r, parts } of splitLines(s, R, o)) {
+  for (const { r, parts } of lines) {
     const row = dest.row + (r - R.r1);
     let col = dest.col;
     parts.forEach((_, i) => {
@@ -1040,6 +1041,14 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
     });
   }
   return n;
+}
+
+/** A merged block that would hide a piece of a Text to Columns: only its top-left cell shows, so one written elsewhere in it couldn't be seen. */
+export function textToColumnsMerge(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number }, lines: SplitLine[] = splitLines(s, R, o)): Range | null {
+  const out = textToColumnsRange(s, R, o, dest, lines);
+  if (!out) return null;
+  const pieces = new Map(lines.map(({ r, parts }) => [r - R.r1, parts.filter((_, i) => (o.formats?.[i] ?? 'general') !== 'skip')]));
+  return coveredMerges(s, out, (i, j) => !!pieces.get(i)?.[j])[0] ?? null;
 }
 
 // ---------------------------------------------------------------- Remove Duplicates
