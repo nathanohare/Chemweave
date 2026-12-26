@@ -92,8 +92,7 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
   return { box, value: () => ([...inputs].find(([, r]) => r.checked)?.[0] ?? picked), set: (v) => { const r = inputs.get(v); if (r) r.checked = true; }, inputs };
 }
 
-/** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
-/** A window with its button and Cancel. `away` says why its sheet is not the one showing any more: its answer is then not carried out there, and the window says so. */
+/** A window with a title, a form, a line for problems, its button and Cancel. `away` says why its sheet is not the one showing any more: its answer is then not carried out there, and the window says so. */
 function windowOf(title: string, cls: string, okLabel = 'Apply', away?: () => string | null): {
   d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; /** What the button does: a problem to show, false to keep the window open (a question is showing), or nothing to close it. */ onOk: (fn: () => string | false | void) => void; close: () => void;
 } {
