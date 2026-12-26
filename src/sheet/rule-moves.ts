@@ -7,11 +7,12 @@
 import { pushAll } from '../io/min-max';
 import { adjustRef, formulaRefs, mapRefs, nameRefAt, qualifyRefs, nameFormulaAt, shiftFormula, shiftRef, type RefToken, type SheetChange } from './formula';
 import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type CellRef, type Range } from './refs';
+import { qualifyNames } from './names';
 import { newCondFormatId, type CondFormat } from './conditional';
 import { newValidationId, type Validation } from './validation';
 
-/** A block of a sheet moved by Cut and Paste, `dr` rows down and `dc` columns across (`to`: onto the sheet of that name). */
-export interface BlockMove { sheet: string; from: Range; dr: number; dc: number; to?: string }
+/** A block of a sheet moved by Cut and Paste, `dr` rows down and `dc` columns across (`to`: onto the sheet of that name, where the names `names` says yes to mean something else). */
+export interface BlockMove { sheet: string; from: Range; dr: number; dc: number; to?: string; names?: (name: string) => boolean }
 
 type Place = { row: number; col: number };
 
@@ -157,7 +158,7 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
     if (carry?.onto) stay = stay.flatMap((x) => ruleOutside(kind, x, carry.onto!) ?? []);
     for (const p of followParts(refs, on, home, leaving, mv)) {
       let moved = part(p);
-      if (mv.to !== undefined) moved = kind.map(moved, (f) => qualifyRefs(f, mv.sheet));
+      if (mv.to !== undefined) moved = kind.map(moved, (f) => qualifyNames(qualifyRefs(f, mv.sheet), mv.sheet, mv.names ?? (() => false)));
       moved = { ...moved, ranges: moved.ranges.map((r) => ({ r1: r.r1 + mv.dr, c1: r.c1 + mv.dc, r2: r.r2 + mv.dr, c2: r.c2 + mv.dc })) };
       if (mv.to !== undefined) { gone.push(kind.fresh(moved)); continue; }
       // (one rule still, when its cells in their new place read it as the others do)

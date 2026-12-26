@@ -179,8 +179,8 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
         timer = setTimeout(stop, budgetMs * (slower - 1) + 1000);
       }, ms);
       const stop = (): void => {
-        if (current >= 0) { results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; why = `stopped: ${variants[current].name} was still running`; }
-        else why = 'the worker did not start within 30 s';
+        if (current >= 0 && results[current].result === 'not run') { results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; why = `stopped: ${variants[current].name} was still running`; }
+        else why = current >= 0 ? `the worker stopped after ${variants[current].name}` : 'the worker did not start within 30 s';
         finish();
       };
     };
@@ -191,7 +191,11 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
       if (m.i === -2) return finish();
       if (m.i === -1) { results.forEach((r) => { r.result = m.result!; }); return finish(); }
       if (m.start) { current = m.i; arm(); return; }
-      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs && m.ms! > budgetMs * Math.max(slower, slowness()) ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
+      // (how slow the machine is now is measured only when what was known does not settle it)
+      const over = m.ms! > budgetMs * slower && (slower >= MOST_SLOWER || m.ms! > budgetMs * Math.max(slower, slowness()));
+      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: over ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
+      // (the next one says when it starts: until then the time is the worker's, not a reader's)
+      arm(30_000);
     });
     w.on('error', (e) => {
       const msg = String((e as Error)?.message ?? e).slice(0, 160);

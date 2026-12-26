@@ -267,6 +267,20 @@ const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 /** A group on phosphorus with its count, as written in a phosphine's formula. */
 const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|s-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
 
+/** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
+const RING_FIRST = /^(?:(Cp\*?|C5H5|C5Me5|Ind)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
+/**
+ * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur, selenium or tellurium atoms (the
+ * titanocene pentasulfide Cp2TiS5, whose label the reader keeps as one chain), a ferrocenyl's C5H4, an acyl's C(O).
+ */
+const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|(?:ClO4|NO3|OTf|TfO|NTf2|Tf2N|I3|(?:S|Se|Te)[2-9])$|C5H4|C\(=?O\)/;
+
+/** Nor one with alkoxides or thiolates counted with no brackets, Cp2MoSPh2 and CpTiOiPr3, which the label's reader sets by the metal's state. */
+const COUNTED_BARE = /[OS](?!Cl|Br|F|I(?!nd)|i(?:Me|Et|Ph))[a-z]?-?[A-Z][a-z]{0,3}[2-6]/;
+
+/** Whether text names a metal among its elements, the Sn of (CO)2SnPh3 or the Na of (CO)2Na. */
+const namesMetal = (text: string): boolean => [...text.matchAll(/([A-Z][a-z]?)(?![a-z])/g)].some((m) => !GROUP_LIKE.has(m[1]) && isMetal(elementNumber(m[1]) ?? 0));
+
 /**
  * A phosphine's formula out of its brackets, with its P first and its tert-butyls in brackets, where Pt would be platinum: MePPh2 and
  * Ph2PMe as PMePh2 and PPh2Me, tBu2PTol as P(tBu)2Tol. Null for anything but one P with three groups or hydrogens.
@@ -531,6 +545,41 @@ function ligandsOnly(text: string): boolean {
   return true;
 }
 /** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
+/** Metals whose porphyrins take an O2, as dioxygen (Cr, Mn, Fe, Co, Ru, Rh: Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139) or as a peroxide or two oxides. */
+const DIOXYGEN_METALS: ReadonlySet<string> = new Set(['Ti', 'Cr', 'Mn', 'Fe', 'Co', 'Nb', 'Mo', 'W', 'Ru', 'Os', 'Rh', 'Ir']);
+/** The end of a label after a porphyrin's O2: nothing, or one ligand of one place in brackets, and the complex's charge. */
+const AFTER_O2 = /^(?:\((?:py|C5H5N|NC5H5|(?:[\dN]-?)?(?:Me)?Im|NMI|NH3|H3N|H2O|OH2?|CO|OC|CN|NO|MeCN|NCMe|CH3CN|NCCH3|THF|thf|OC4H8|C4H8O|DMSO|dmso|Me2SO|OSMe2|P(?:Ph|Me|Et|Cy)3|(?:Ph|Me|Et|Cy)3P|PR3)\))?(?:$|[\].·•\s]|\d?[+\-−⁺⁻]$)/;
+/**
+ * Whether a porphyrin can stand after this start of a label with an O of its own ligand after it, the O2 of CoTPPO2: right after a metal that takes a dioxygen,
+ * or with one aryl or methyl between them, FeC6F5TPPO2. After any other ligand, PdCl2TPPO2, or on another metal, ZnTPPO2, it is triphenylphosphine oxide.
+ */
+function porphyrinWithO(start: string): boolean {
+  const m = /^(?:\[|\(|(?:Li|Na|K|Rb|Cs)\d?\[)?([A-Z][a-z]?)\(?(?:C6[HF]5|Ph|Me)?\)?$/.exec(start);
+  return !!m && DIOXYGEN_METALS.has(m[1]);
+}
+/**
+ * The ligand that TPP, OEP or TPPO without brackets is after this start of a metal's label, and before this rest: "TPPO" for the
+ * phosphine oxide of RuCl2(PPh3)2TPPO and PdCl2TPPO2, the porphyrin of ZnTPP, VOTPP and MnTPPOAc, and "TPPTS" for that
+ * phosphine. "" where the letters are a part of another ligand's name, TTPP, TPPS4, TPPMS or TPPF20, which no list has, and null for none of them.
+ */
+export function porphyrinAt(start: string, rest: string): string | null {
+  if (!/^(?:TPP|OEP)/.test(rest)) return null;
+  // (the S of a thiolate or thiocyanate, FeTPPSPh and FeTPPSCN, is a ligand's)
+  if (!(/[a-z\d)\]OVWUYFIS]$/.test(start) || /^\[?(?:K|[A-Z][a-z]H)$/.test(start)) || /^(?:TPP|OEP)(?:M?S(?![A-Za-z]|O3)|M?SO3|MS|(?:F|Cl|Br)(?:[4-9]|\d\d)|S(?:Cl|Br|F|I)(?![a-z]))/.test(rest)) return '';
+  if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
+  if (rest.startsWith('TPPO')) {
+    const next = rest.slice(4), own = porphyrinWithO(start);
+    // (another carboxylate than peroxideAfter brackets is unread; not a carbonyl, a cyanide or water after two phosphine oxides)
+    if (/^2(?:C(?![a-z]|[ON](?![a-z]))|H(?![a-z\d]))/.test(next)) return '';
+    if (!/^[A-Za-z\d]/.test(next) || /^(?:[3-6]|(?:Cl|Br|I|F)[2-4])/.test(next) || (next[0] === '2' && !(own && AFTER_O2.test(next.slice(1))))) return 'TPPO';
+    // (a chloride and the phosphine oxide, or a hypochlorite and the porphyrin: which can't be told)
+    if (own && /^(?:Cl|Br|I|F)(?![a-z])/.test(next)) return '';
+    // (an alkoxide's or a carboxylate's O, MnTPPOAc, is no phosphine oxide's)
+    if (next[0] !== '2' && !own && !/^(?:Ac|H|Me|Et|Tf|Ts|Ms|Si|TMS|TES|TBS|TBDMS|TIPS|Ph|Bz|Bn|Piv|C[\dH]|[nit]?-?(?:Pr|Bu))/.test(next)) return 'TPPO';
+  }
+  return /^...(?=[a-z])(?!py(?![a-z]))/.test(rest) ? null : rest.slice(0, 3);
+}
+
 const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
 export const CYANAMIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Pb']);
@@ -550,8 +599,23 @@ function pseudohalidesBracketed(label: string): string {
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
+/**
+ * A peroxide or dioxygen written before its metal, (O2)Pt(PPh3)2 or [(O2)Co(CN)5]3−, after it as the metal's other ligands are: Pt(O2)(PPh3)2;
+ * not before a phosphine or an amine, (O2)PtBu3. And the one after a porphyrin, CoTPPO2, in brackets as the porphyrin is: Co(TPP)(O2).
+ */
+export function peroxideAfter(label: string): string {
+  const p = /(?:TPP|OEP)O2/.exec(label), start = p ? label.slice(0, p.index) : '', after = p ? label.slice(p.index + 5) : '';
+  // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
+  const acid = p ? /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/.exec(after) : null;
+  const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
+  if (p && acid && metal && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
+  if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})(O2)${after}`;
+  return label.replace(/(^|\[)\(O2\)([A-Z][a-z]?)(?=[([A-Z])/, (all, open: string, m: string, at: number) =>
+    (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));
+}
+
 function spellMetal(label: string): string {
-  let t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  let t = phosphineBracketed(pseudohalidesBracketed(peroxideAfter(label).replace(/^RHCL(?=\(COD\))/, 'RhCl')));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
     const level = plainSign(t), read = spellMetal(level);
@@ -569,6 +633,12 @@ function spellMetal(label: string): string {
     if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
   }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
+  // (a cyclopentadienyl on a phosphine's or an amine's own atom, with no metal: CpPtBu2 is Cp–P(tBu)2, CpNiPr2 Cp–N(iPr)2)
+  const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
+  if (onRing) return `${onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
+  // (a silyloxide or CH3O with no brackets straight after a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
+  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|iPr)3|Si(?:Me2tBu|tBuMe2|Ph2tBu|tBuPh2)|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && !OXO_METALS.has(bareOxide[1]) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
+  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2]})${t.slice(bareOxide[0].length)}`);
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
@@ -577,6 +647,11 @@ function spellMetal(label: string): string {
   if (/^\(.*S\)$/.test(t) && THIOETHER.test(t.slice(1, -1))) return t.slice(1, -1);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
   const ion = metalAfterLigands(t);
+  // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
+  const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
+  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5])) {
+    return metalFormula(`${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`);
+  }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
@@ -678,6 +753,11 @@ function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
+  if (g === '(C5H5N)' || g === '(NC5H5)') return '(py)';
+  if (g === '(OC4H8)' || g === '(C4H8O)') return '(THF)';
+  // (a ketone, aldehyde, amide or phosphine oxide written from its O, no alkoxide: (OCMe2), (OPMe3))
+  const oxo = /^\(O(CMe2|CHPh|CHMe|CHNMe2|P(?:Me|Et|Bu|Cy)3)\)$/.exec(g);
+  if (oxo) return `(O=${oxo[1]})`;
   const sulfoxide = /^\((?:(Ph|Et|Bn|(?:[in]-?)?Pr|(?:[int]-?)?Bu)2SO|OS(Ph|Et|Bn)2)\)$/.exec(g);
   if (sulfoxide) return `(O=S(${(sulfoxide[1] ?? sulfoxide[2]).replace('-', '')})2)`;
   // (a phosphinite, (MeOPPh2) or (Ph2POMe): P(OMe)Ph2)

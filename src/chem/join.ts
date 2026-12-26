@@ -1,7 +1,7 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
-import { outsideValence, radicalElectrons, type Doc, type MorphStep, type Pin, type Shape } from '../model';
+import { joinValence, outsideValence, radicalElectrons, type Bond, type Doc, type MorphStep, type Pin, type Shape } from '../model';
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
@@ -356,7 +356,9 @@ function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; c
     const a = doc.atoms.get(id)!;
     const sum = Math.ceil(valenceOfBonds([shared, ...at(id, changed)], a.z, a.charge) + radicalElectrons(a) - 1e-6);
     // (a nitrogen's five bonds are for a nitro group written N(=O)=O, not for a ring)
-    return takesBonds(a, sum, doc) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
+    // (with the orders tried, not those drawn now)
+    const takesOf = (b: Bond) => joinValence(b.id === bid ? { ...b, order: shared } : changed.has(b.id) ? { ...b, order: changed.get(b.id)! } : b);
+    return takesBonds(a, sum, doc, takesOf) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
   });
   const none = new Map<number, number>();
   const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));

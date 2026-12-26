@@ -10,7 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -26,6 +26,19 @@ import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
+
+/** Whether two atoms are in one ligand: joined by bonds that pass through no metal. */
+function sameLigand(doc: Doc, from: number, to: number): boolean {
+  const queue = [from], seen = new Set(queue);
+  for (const id of queue) {
+    if (id === to) return true;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1;
+      if (!seen.has(n) && !isMetalAtom(doc.atoms.get(n))) { seen.add(n); queue.push(n); }
+    }
+  }
+  return false;
+}
 
 /** Whether a text box with a label's text is a species, as the molfile writer reads a label on its own: a complex in brackets, [Fe(CN)6]3−, or an ion with an en dash for its sign, SO42–, too. */
 function readAsText(label: string, bonded: boolean): boolean {
@@ -154,6 +167,13 @@ function ateOver(a: Atom, bonds: number): OverValent | null {
   // (one whose groups leave it room, Me2Al on two carbons, is not this warning's)
   return own >= max && used > max ? { atom: 0, z: head.z, used, max, h: 0 } : null;
 }
+/** Whether an N or O with one bond too many gives the label's own metal its lone pair by it, as the molfile writer writes it: the NH3 of NH3PtCH2 and H3NPtCl. */
+function givesInLabel(label: string, ext: number, o: OverValent): boolean {
+  if ((o.z !== 7 && o.z !== 8) || o.used - o.max !== 1) return false;
+  const g = labelGraph(label, ext);
+  if (!g?.atoms.some((x) => isMetal(x.z))) return false;
+  return !!givenPairs(g, label, { files: true, ext })?.bonds.some((b) => b.order === 9 && b.a === o.atom);
+}
 const GROUP_13_METALS: ReadonlySet<number> = new Set([13, 31, 49, 81]);
 
 /** True for a too-many-bonds warning made by tooManyText. */
@@ -213,7 +233,8 @@ function singleInRing(doc: Doc, a: Atom): boolean {
 function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelDoubt | undefined {
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
   if (doubt !== 'hydrogens') return doubt;
-  if (a.charge || a.radical) return undefined;
+  // (a listed compound on its own, H2CrO4, is read as that, not as its text is built)
+  if (a.charge || a.radical || (alone && isLoneCompound(a))) return undefined;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
   return doubt;
 }
@@ -315,7 +336,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)), ...(later?.over ?? []),
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
           // and no room for a bond to a carbon)
           ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);
@@ -837,12 +858,16 @@ export class StructureChecks {
     if (doc.maxBondLength > LONG_BOND) {
       for (const b of doc.longBonds()) if (!inReach(doc.atoms.get(b.a1)!) && !inReach(doc.atoms.get(b.a2)!)) candidates.push(b);
     }
+    const spokes = candidates.length ? doc.haptoWritten(a.id)?.spokes : undefined;
+    const ownSpokes = spokes?.size ? (doc.adj.get(a.id) ?? []).filter((bid) => spokes.has(bid)).map((bid) => doc.bonds.get(bid)!) : [];
     for (const b of candidates) {
       if (b.a1 === a.id || b.a2 === a.id) continue;
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
       // a bond to a ring's middle runs over the ring as it is meant to
       if (p.multi || q.multi) continue;
+      // (and so do the lines from the metal to each of its atoms, over the ligand's other atoms)
+      if (spokes?.has(b.id) && ownSpokes.some((o) => [b.a1, b.a2].some((m) => (m === o.a1 || m === o.a2) && isMetalAtom(doc.atoms.get(m)) && sameLigand(doc, a.id, b.a1 === m ? b.a2 : b.a1)))) continue;
       if (!atomDrawn(doc, p.id) || !atomDrawn(doc, q.id)) continue;
       const { d, t } = segDist(a, p, q);
       if (t <= 0 || t >= 1 || d >= r) continue;
