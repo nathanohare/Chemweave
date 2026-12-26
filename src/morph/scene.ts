@@ -183,6 +183,8 @@ export class MScene {
    * atom outside it (a pairing naming an atom of the other structure) names it by its number too.
    */
   shown?: Map<number, string>;
+  /** Atoms of structures that stand beside the ones the step uses (Plan.aside): they fade out, and are paired with nothing unless a pair chosen by hand names one. */
+  aside?: Set<string>;
 
   constructor(public style: MStyle) {}
 

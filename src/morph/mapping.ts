@@ -60,6 +60,40 @@ export function bestPairing(A: MScene, B: MScene, cands: NodeMap[]): NodeMap {
 }
 
 /**
+ * The pairing with two end atoms on one atom not crossed over: where acetic acid becomes acetyl chloride the CH3 would
+ * go to the Cl and the OH to the CH3 (two other elements cost the fit less than an oxygen on a chlorine), and no bond
+ * would break. The one that has an end atom of its own element there goes to it; the other to one of its own element, or nowhere.
+ */
+function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
+  const inv = new Map([...m].map(([a, b]) => [b, a]));
+  const el = (sc: MScene, k: string) => { const n = sc.nodes.get(k)!; return (n.at ?? n.el).split('^')[0]; };
+  const end = (sc: MScene, k: string) => sc.nbr.get(k)!.length === 1;
+  for (const [x, y] of [...m]) {
+    if (m.get(x) !== y || forced.has(x) || el(A, x) === el(B, y) || !end(A, x) || !end(B, y)) continue;
+    const at = B.nbr.get(y)![0];
+    if (m.get(A.nbr.get(x)![0]) !== at) continue;
+    const own = B.nbr.get(at)!.find((k) => {
+      const from = inv.get(k);
+      return from !== undefined && end(B, k) && el(B, k) === el(A, x) && end(A, from) && A.nbr.get(from)![0] === A.nbr.get(x)![0] && el(A, from) !== el(B, k) && !forced.has(from);
+    });
+    if (own === undefined) continue;
+    const other = inv.get(own)!;
+    m.set(x, own); inv.set(own, x);
+    if (el(A, other) === el(B, y)) { m.set(other, y); inv.set(y, other); } else { m.delete(other); inv.delete(y); }
+  }
+  return m;
+}
+
+/** The atoms of a scene that stand beside what its step uses (MScene.aside): those of structures with no atom of `used` in them. */
+export function standsBeside(A: MScene, used: Iterable<string>): Set<string> {
+  const out = new Set(A.aside);
+  const todo = [...used].filter((k) => out.delete(k));
+  // bounded: each atom is taken out of the set once
+  for (let k = todo.pop(); k !== undefined; k = todo.pop()) for (const n of A.nbr.get(k) ?? []) if (out.delete(n)) todo.push(n);
+  return out;
+}
+
+/**
  * The full pairing for one step. `equiv` says the two drawings are one molecule redrawn (an
  * equivalency sign), so they pair by connectivity first.
  */
@@ -78,15 +112,20 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
   // (a structure beside a redrawn one, A + B = B′, is in both groups: each of its atoms is itself)
   if (equiv) for (const k of A.nodes.keys()) if (B.nodes.has(k) && !forced.has(k) && !claimed.has(k)) { claimed.set(k, k); forced.set(k, k); }
 
+  // (a by-product standing beside what the step uses becomes nothing in it, unless a pair, shift or slide names an atom of it)
+  const named = [...forced.keys(), ...(cfg.shifts ?? []).flat(), ...(cfg.slides ?? []).flat(2)];
+  const beside = standsBeside(A, named);
+  const P = beside.size ? A.without(beside) : A;
+
   let nmap: NodeMap;
   if (cfg.exact && cfg.pairs) nmap = forced;
   else if (equiv) {
     // the pairs chosen by hand pin the search, so the rest of a symmetric molecule's pairing
     // follows them; where no pairing of the bonds honours them, they are imposed on the best one,
     // each product atom keeping one partner (review F140)
-    let iso = forced.size ? matchEquivalent(A, B, undefined, forced) : new Map<string, string>();
+    let iso = forced.size ? matchEquivalent(P, B, undefined, forced) : new Map<string, string>();
     if (!iso.size) {
-      iso = matchEquivalent(A, B);
+      iso = matchEquivalent(P, B);
       if (forced.size) {
         const taken = new Set(forced.values());
         const keep: NodeMap = new Map([...iso].filter(([k, v]) => !forced.has(k) && !taken.has(v)));
@@ -94,16 +133,16 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         iso = keep;
       }
     }
-    nmap = iso.size ? iso : keepWhole(A, B, matchNodes(A, B, forced), forced);
+    nmap = iso.size ? iso : keepWhole(P, B, matchNodes(P, B, forced), forced);
   } else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.
     // Whichever carries the most bonds wins.
     let cands = [
-      matchNodes(A, B, forced),
-      matchConnectivity(A, B, forced),
-      matchFragments(A, B, forced),
-      matchFragments(A, B, forced, matchConnectivity),
+      matchNodes(P, B, forced),
+      matchConnectivity(P, B, forced),
+      matchFragments(P, B, forced),
+      matchFragments(P, B, forced, matchConnectivity),
     ];
     if (forced.size) {
       // a pair the person asked for is not a hint: keep candidates that honour every one, or
@@ -119,15 +158,15 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = keepWhole(A, B, bestPairing(A, B, cands), forced);
+    nmap = keepWhole(P, B, bestPairing(P, B, cands), forced);
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
-    const known = forced.size ? null : acylTransfer(A, B, nmap) ?? acetal(A, B, nmap);
-    nmap = known ?? eachToItsOwn(A, B, nmap, forced);
+    const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
+    nmap = notCrossed(P, B, known ?? eachToItsOwn(P, B, nmap, forced), forced);
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known
     const taken = new Set(nmap.values());
-    for (const [k, v] of turnPairs(A, B, nmap)) {
+    for (const [k, v] of turnPairs(P, B, nmap)) {
       if (!nmap.has(k) && !taken.has(v)) { nmap.set(k, v); taken.add(v); }
     }
   }
@@ -194,6 +233,8 @@ export interface StepSummary {
 /** What a pairing does: what carries over, what breaks and what forms. */
 export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>): StepSummary {
   const inv = new Set(m.nmap.values());
+  // (a by-product standing beside what the step uses is neither paired nor broken up)
+  const beside = standsBeside(A, m.nmap.keys());
   const carriedB = new Set([...m.bmap.values(), ...[...m.shifts.values()].map((s) => s.tgt)]);
   const piLost: [string, string][] = [], piGained: [string, string][] = [];
   const carried: [string, string][] = [...m.bmap, ...[...m.shifts].map(([k, s]) => [k, s.tgt] as [string, string])];
@@ -209,11 +250,11 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
   }
   return {
     piLost, piGained,
-    paired: m.nmap.size, startAtoms: A.nodes.size, productAtoms: B.nodes.size,
+    paired: m.nmap.size, startAtoms: A.nodes.size - beside.size, productAtoms: B.nodes.size,
     carried: m.bmap.size, startBonds: A.bonds.size, productBonds: B.bonds.size,
-    breaking: [...A.bonds].filter(([k]) => !m.bmap.has(k) && !m.shifts.has(k)).map(([, b]) => [b.b, b.e]),
+    breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b)).map(([, b]) => [b.b, b.e]),
     forming: [...B.bonds].filter(([k]) => !carriedB.has(k)).map(([, b]) => [b.b, b.e]),
-    unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k)),
+    unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k) && !beside.has(k)),
     unpairedProduct: [...B.nodes.keys()].filter((k) => !inv.has(k)),
     mirroredRings: mirroredRings(A, B, m.nmap),
   };

@@ -16,6 +16,7 @@ import { distToSegment, type Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { colorChannels } from '../render/css-color';
 import { plainMeasure } from '../chem/reaction';
+import { standsBeside } from './mapping';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
 /** A bond a step changes: `lines` 0 for the whole bond (its σ bond goes or comes), else how many π bonds. */
@@ -40,7 +41,10 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const back = new Map([...carried].map(([a, b]) => [b, a]));
   // ring bonds that only change Kekulé form are the same aromatic ring drawn the other way
   const kek = s.opt.kekule?.[0] ?? new Set<string>();
+  // (a by-product of the step before, on screen beside what this one uses, keeps its bonds)
+  const beside = standsBeside(s.A, s.map.nmap.keys());
   for (const [k, b] of s.A.bonds) {
+    if (beside.has(b.b)) continue;
     const to = carried.get(k);
     if (to === undefined) { breaking.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(k)) continue;

@@ -52,6 +52,11 @@ export interface Plan {
    * C, in the step that makes B): on screen from then on, but not made by that step.
    */
   brought?: { [step: number]: number[] };
+  /**
+   * Atom ids on screen when step i starts that its arrow doesn't start from (A → B + C, then B → D: C, in the
+   * second step): they fade out, and none of them becomes an atom of what the step makes.
+   */
+  aside?: { [step: number]: number[] };
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -271,7 +276,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const groups: Item[][] = [];
   const arrows: (number | null)[] = [];
   const kinds: StepKind[] = [];
-  const brought: { [step: number]: number[] } = {};
+  const brought: { [step: number]: number[] } = {}, aside: { [step: number]: number[] } = {};
+  // (steps put before the first one since `brought` and `aside` were written)
+  let earlier = 0;
   const add = (g: Item[], kind: StepKind, arrow: number | null) => {
     if (groups.length) { arrows.push(arrow); kinds.push(kind); }
     groups.push(g);
@@ -301,7 +308,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (still.size) out.still = [...still];
-    if (Object.keys(brought).length) out.brought = brought;
+    const moved = (of: { [step: number]: number[] }) => Object.fromEntries(Object.entries(of).map(([k, ids]) => [Number(k) + earlier, ids]));
+    if (Object.keys(brought).length) out.brought = moved(brought);
+    if (Object.keys(aside).length) out.aside = moved(aside);
     if (texts.size) out.texts = [...texts];
     return out;
   };
@@ -344,9 +353,11 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           const made = new Set(products), extra = atomsOf(s.r[0]).filter((a) => !made.has(a));
           if (made.size && extra.length) brought[kinds.length] = extra;
         }
-        if (at < 0 && !shown) add(s.r[0], fresh || (spare && shares(atomsOf(s.r[0]), atomsOf(last))) ? 'next' : 'morph', pending);
+        if (at < 0 && !shown) add(s.r[0], fresh || spare ? 'next' : 'morph', pending);
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
+      const from = new Set(atomsOf(s.r[s.r.length - 1])), beside = atomsOf(groups[groups.length - 1]).filter((a) => !from.has(a));
+      if (beside.length) aside[kinds.length] = beside;
       pending = null;
       fresh = false;
       spare = false;
@@ -378,7 +389,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       for (const it of drawn) {
         if (used.has(it.ref) || !wanted(it)) continue;
         if (first.length === 1 && links.has(it.ref + '>' + first[0].ref)) {
-          groups.unshift([it]); arrows.unshift(null); kinds.unshift('turn'); used.add(it.ref); more = true; break;
+          groups.unshift([it]); arrows.unshift(null); kinds.unshift('turn'); earlier++; used.add(it.ref); more = true; break;
         }
         if (last.length === 1 && links.has(last[0].ref + '>' + it.ref)) {
           add([it], 'turn', null); used.add(it.ref); more = true; break;
@@ -595,7 +606,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
   let prev = scenes[0];
   const ts = Array.from({ length: probe }, (_, k) => k / (probe - 1));
   for (let i = 0; i + 1 < scenes.length; i++) {
-    const A = prev, Bdrawn = scenes[i + 1];
+    const Bdrawn = scenes[i + 1], beside = plan.aside?.[i];
+    let A = prev;
+    if (beside) { A = prev.translated(0, 0); A.aside = new Set(beside.map(String).filter((k) => prev.nodes.has(k))); }
     const arrow = plan.arrows[i];
     const kind = plan.kinds[i] ?? 'morph';
     const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
@@ -631,11 +644,12 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       }
     }
     if (kind === 'next') {
-      // another reaction: nothing pairs, so the one fades out and the other in where it stood
+      // another reaction: nothing becomes anything else, so the one fades out and the other in where it stood
       const map: Mapping = { nmap: new Map(), bmap: new Map(), shifts: new Map(), slides: [] };
-      // (a structure in both, a product the next reaction takes, stays where it is: the scenes lined up on it)
+      // (a structure in both, a product the next reaction takes, stays on screen where it is: the scenes lined up on it)
       const both = new Map([...A.nodes.keys()].filter((k) => Bdrawn.nodes.has(k)).map((k) => [k, k] as const));
       const B = align(A, Bdrawn, { ...map, nmap: both });
+      if (both.size) { map.nmap = both; map.bmap = matchBonds(A, B, both); }
       out.push({ A, B, map, opt: {}, swaps: new Map(), arrow, kind });
       prev = B;
       continue;
