@@ -130,6 +130,18 @@ describe('the Review tab', () => {
     expect(tabs().slice(0, 2)).toEqual(['Conflicts (1)', 'Updates (0)']);
   });
 
+  it('says which change a comment sent with Accept was written on', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-tabs', 'Updates (1)'); await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Checked against the log'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await press('.si-review-card', 'Accept with Comment');
+    const note = a.live.session.state.entries.at(-1)!.note!;
+    // (the change it was written about: everyone has it on the card that shows that change, and on no other of the field)
+    expect([note.text, a.live.session.state.entries.some((e) => e.id === note.on)]).toEqual(['Checked against the log', true]);
+  });
+
   it('takes back a comment’s Accept, and goes on to the step before it', async () => {
     const { a, page: at } = await changed();
     at.show({ kind: 'compound', id: C2 }); await tick();
