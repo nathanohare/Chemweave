@@ -2606,6 +2606,8 @@ export class SiMode {
 
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
+    this.review?.share(p, null);
     const k = this.keptOf.get(p);
     if (!k) return;
     for (const u of k.urls) URL.revokeObjectURL(u);

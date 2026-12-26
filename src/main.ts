@@ -13592,6 +13592,8 @@ async function openSiShared(path: string, opts: { behind?: boolean } = {}): Prom
 function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void {
   live.show(siMode!.screenOf(p, () => !!st.asked));
   void siMode!.showShared(p, live, async (f) => {
+    // (closed while this waited its turn: nothing of it is changed any more)
+    if (st.closed) throw new Error('The project was closed, so nothing was changed.');
     await siSavesDone(st);
     st.asked = (st.asked ?? 0) + 1;
     const run = f();
@@ -13600,6 +13602,9 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
     try { const got = await run; if (got.isIn) st.counter.touch(); return got; } finally { st.asked--; if (st.saving === saving) st.saving = null; }
   }).catch((e: unknown) => { console.error('The Review tab could not be shown', e); });
 }
+
+/** How often Save tries again while something is being typed or coming in, and the first wait between tries, which doubles each time. */
+const SAVE_TRIES = 5, SAVE_WAIT_MS = 100;
 
 /** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
 async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
@@ -13634,8 +13639,14 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
       const first = await once();
       if (!first) return false;
       got = first;
-      // (something was typed, or changed, just as others' changes were to go in)
-      for (let i = 0; i < 3 && how === 'saved' && !got.saved && got.problems.some((x) => x.what === 'later' && !x.where); i++) got = (await once()) ?? got;
+      // (something was typed, or changed, just as others' changes were to go in: waited for, a little
+      // longer each time, as the Reviewing Pane waits for it)
+      // (nothing is waited for once the project file itself is the trouble: that is said, and waiting changes none of it)
+      const isFatal = (g: SiSavedT): boolean => g.problems.some((x) => !x.where && ['other', 'newer', 'damaged', 'names'].includes(x.what));
+      for (let i = 0; i < SAVE_TRIES && how === 'saved' && !got.saved && !isFatal(got) && got.problems.some((x) => x.what === 'later' && !x.where); i++) {
+        await new Promise<void>((r) => { setTimeout(r, SAVE_WAIT_MS * 2 ** i); });
+        got = (await once()) ?? got;
+      }
     } catch (e) {
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
