@@ -36,6 +36,7 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
       doc.edit('Draw', () => { id = doc.addAtom(14.4, 0, 6, { label: 'CF2+' }).id; doc.addBond(doc.addAtom(0, 0, 6).id, id, order); });
       return oneBondSmiles(doc, doc.atoms.get(id)!);
     };
+    // (no source needed: the label's own atoms, two F on the C with its +)
     expect(smiles(1)).toBe('[C+](F)F');
     // (on a double bond the carbon has four: no carbocation)
     expect(smiles(2)).toMatch(/\[F\+\]/);
