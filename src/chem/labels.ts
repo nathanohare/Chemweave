@@ -6921,3 +6921,15 @@ function graphElements(g: MiniGraph): string {
   return `${g.atoms.map((x) => x.z).filter((x) => x !== 1).sort((x, y) => x - y).join()};${g.bonds.filter((b) => z(b.a) !== 1 && z(b.b) !== 1)
     .map((b) => `${Math.min(z(b.a), z(b.b))}-${Math.max(z(b.a), z(b.b))}-${b.order}`).sort().join()}`;
 }
+
+/**
+ * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
+ * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
+ */
+export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
+  if (!a.label) return a.z;
+  const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
+  // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
+  const named = !!a.group || !!NICKNAMES[a.label];
+  return (named ? bondedBy() : null) ?? leadingMetal(a.label) ?? (named ? null : bondedBy()) ?? a.z;
+};
