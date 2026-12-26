@@ -52,9 +52,9 @@ import { bibliography, piecesText, type Reference } from '../document/references
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
 import { TOC_INDENT, captionSwitch, entryRuns, headingLinkPara, tocEntries, tocMark, tocMarkPara, tofEntries, type TocEntry } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, pageSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { allTexts, goneWith, innerMapped, parseFmt, parseRev, revText } from '../document/revisions';
+import { allTexts, markedWith, innerMapped, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -938,7 +938,7 @@ class DocxWriter {
         // the paragraph's index entries and marked citations go with its first part
         let own = ps;
         // (deleted whole only where the lists in it are too)
-        const gone = goneWith(runs, markRev[p]);
+        const gone = markedWith(runs, markRev[p]);
         // (break-only comments: those carried here go at the first part's text, the paragraph's own after its last part's; cmtAt)
         const partPara = async (last: boolean) => { const x = await this.paragraph(main, own, part, listNum, -1, '', false, { at: p, own: last, gone }); own = { ...ps, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
         for (const r of runs) {
@@ -965,11 +965,11 @@ class DocxWriter {
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !parted(p) && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {
-        out[plain.at] = this.joined(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true, { at: p, own: true, gone: goneWith(runs, markRev[p]) }), ps, this.breakAt(markRev, runsOf, p, ps));
+        out[plain.at] = this.joined(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true, { at: p, own: true, gone: markedWith(runs, markRev[p]) }), ps, this.breakAt(markRev, runsOf, p, ps));
         plain = { p, at: plain.at };
         if (runs.some((r) => r.text)) lastContent = { at: plain.at, table: false };
       } else {
-        out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml, false, { at: p, own: true, gone: goneWith(runs, markRev[p]) }));
+        out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml, false, { at: p, own: true, gone: markedWith(runs, markRev[p]) }));
         plain = sectXml || !out[out.length - 1].endsWith('</w:p>') ? null : { p, at: out.length - 1 };
         if (runs.some((r) => r.text)) lastContent = { at: out.length - 1, table: false };
       }
@@ -1074,7 +1074,7 @@ class DocxWriter {
 
   /** Where a line of a cell, text box, note or header stands: whether its index entries went with the line deleted whole, its own break too. */
   private lineAt(runs: TextRun[], rev: string | undefined): ParaPlace {
-    return { at: -1, own: true, gone: goneWith(runs, rev) };
+    return { at: -1, own: true, gone: markedWith(runs, rev) };
   }
 
   /** Text split into paragraphs, with the ranges round each stretch of moved text (which may run over paragraphs) worked out. */
@@ -1340,7 +1340,7 @@ class DocxWriter {
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, cmtAt, note, endRev);
     // (deleted whole only where the embedded parts are too)
     const where = { at: index ?? -1, own: true, ...cmtAt };
-    if (!('gone' in where)) where.gone = goneWith(runs, endRev ?? (where.at >= 0 ? this.markRev[where.at] : undefined));
+    if (!('gone' in where)) where.gone = markedWith(runs, endRev ?? (where.at >= 0 ? this.markRev[where.at] : undefined));
     const left = runs.filter((r) => !xmls.has(r));
     let chunks = [...xmls.values()].join('');
     // (the parts before any of the text, and those after its start)
@@ -1476,8 +1476,8 @@ class DocxWriter {
     const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !this.fieldNames.has(key) && !written.has(key); written.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
-    // (those of a paragraph deleted whole, its mark too, are part of the deletion: Word would list them again)
-    const cut = 'gone' in cmtAt ? cmtAt.gone : goneWith(runs, endRev);
+    // (those of a paragraph deleted or put in whole, its mark too, or of a table that is, are part of the change: Word would list them again)
+    const cut = ('gone' in cmtAt ? cmtAt.gone : markedWith(runs, endRev)) ?? this.cutTable;
     for (const m of ps.xe ?? []) out.push(this.tracked(cut, markField(xeInstr(m))));
     for (const m of ps.ta ?? []) out.push(this.tracked(cut, markField(taInstr(m))));
     // links: each stretch of text with one link is a Word link round its runs
@@ -1714,7 +1714,7 @@ class DocxWriter {
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
     const items = indexItems(this.t, this.markPage, o.letters, this.gone);
-    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'), indexSep(o));
+    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'), indexSep(o), pageSep(o));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
@@ -1725,7 +1725,7 @@ class DocxWriter {
   }
 
   /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma (or `sep`) or a tab. */
-  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string, sep = ', '): string {
+  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string, sep = ', ', between = ', '): string {
     // (as wide as the text is where the list stands: its section's page, and one column of it)
     const textW = Math.max(36, this.textW);
     const dirty = this.pages ? '' : ' w:dirty="true"';
@@ -1737,7 +1737,7 @@ class DocxWriter {
       const pPr = `<w:pPr><w:pStyle w:val="${style(it)}"/>${tabs}<w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
       let body = it.level === 0 ? run('<w:b/>', it.text) : run('', it.text);
       if (it.level) {
-        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : sep) : ', ') + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
+        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : sep) : between) + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
         if (it.see) body += run('', it.pages.length || !right ? '. ' : '\t') + run('<w:i/>', it.see.split(/\s+/)[0]) + run('', it.see.slice(it.see.split(/\s+/)[0].length));
       }
       return `<w:p>${pPr}${i === 0 ? begin : ''}${body}${i === items.length - 1 ? end : ''}</w:p>`;
@@ -2565,7 +2565,7 @@ class DocxWriter {
     const markId = this.bookmarkId++;
     let mark = `<w:bookmarkStart w:id="${markId}" w:name="${TABLE_MARK}${id}"/><w:bookmarkEnd w:id="${markId}"/>`;
     // (and the index entries and marked citations of its paragraph, which a table lacks in Word, so no line is added for them)
-    mark += [...(of?.xe ?? []).map((m) => markField(xeInstr(m))), ...(of?.ta ?? []).map((m) => markField(taInstr(m)))].join('');
+    mark += [...(of?.xe ?? []).map((m) => markField(xeInstr(m))), ...(of?.ta ?? []).map((m) => markField(taInstr(m)))].map((x) => this.tracked(rev, x)).join('');
     const tblPr = `<w:tblPr><w:tblW w:w="${twips(width)}" w:type="dxa"/><w:jc w:val="${align === 'right' ? 'right' : align === 'left' ? 'left' : 'center'}"/>` +
       `<w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/>` +
       `<w:tblCellMar><w:top w:w="${padY}" w:type="dxa"/><w:left w:w="${padX}" w:type="dxa"/><w:bottom w:w="${padY}" w:type="dxa"/><w:right w:w="${padX}" w:type="dxa"/></w:tblCellMar>` +
@@ -2729,10 +2729,14 @@ class DocxWriter {
   private async tableXml(part: string, r: TextRun, ps: ParaStyle | undefined, tab: TableData, align: Justify, page = false): Promise<string> {
     const edge = this.moveEdges.get(r);
     // (a comment on its text is on the whole table: cmtRound)
-    const was = this.inside;
+    const was = this.inside, cut = this.cutTable;
     this.inside = true;
-    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
+    this.cutTable = tableRev(r.rev) ?? cut;
+    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; this.cutTable = cut; }
   }
+
+  /** The tracked change of the table being written, where it is deleted or put in whole. */
+  private cutTable: string | undefined;
 
   /**
    * A table typed into in the text, as a Word table: its cells' paragraphs written as the

@@ -62,6 +62,10 @@ export function parseRev(s: string | undefined): Revision | null {
 export const goneWith = (runs: readonly TextRun[], end: string | undefined): string | undefined =>
   (parseRev(end)?.kind === 'del' && runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'del') ? end : undefined);
 
+/** The change index entries and citations of a paragraph are in: its own, where it is deleted (goneWith) or put in whole, its end too. */
+export const markedWith = (runs: readonly TextRun[], end: string | undefined): string | undefined =>
+  goneWith(runs, end) ?? (parseRev(end)?.kind === 'ins' && runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'ins') ? end : undefined);
+
 /** Something with text in runs and a style for each paragraph (a document, or a part of one). */
 export interface Revisable { runs: TextRun[]; paras: ParaStyle[] }
 

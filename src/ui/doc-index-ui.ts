@@ -291,7 +291,7 @@ export class DocIndexUI {
     ], { ok, note: 'Lists entries marked with References ▸ Mark Entry, A to Z, and updates automatically. In Word, right-click ▸ Update Field after editing there.' });
     if (!got) return null;
     const cols = Math.max(1, Math.min(4, Number(got.cols) || 1));
-    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : got.sep && got.sep !== ', ' ? { sep: indexSep({ sep: got.sep }) } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
+    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : got.sep !== ', ' ? { sep: indexSep({ sep: got.sep }) } : {}), ...(now.between !== undefined ? { between: now.between } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
   }
 
   /**

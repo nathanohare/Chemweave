@@ -591,7 +591,7 @@ export type DocObject =
    * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
    * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; /** What stands before the page numbers where that isn't a comma ('' for nothing). */ sep?: string; /** What stands between two page numbers where that isn't a comma. */ between?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its

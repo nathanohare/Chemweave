@@ -6,7 +6,11 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
-import { charStylesOf, modifyCharStyle, type DocText } from '../src/document/document';
+import { readRtf, writeRtf } from '../src/io/rtf';
+import { writeOdt } from '../src/io/odt';
+import { charStylesOf, modifyCharStyle, newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
+import { indexInstr, parseIndex } from '../src/document/index-toa';
+import { revText } from '../src/document/revisions';
 import type { TextRun } from '../src/model';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -89,5 +93,70 @@ describe('a SYMBOL field with a Japanese code', () => {
     const t = await read(wordFile(sym('0x83BF \\j') + sym('33440 \\j \\f &quot;MS Mincho&quot;') + sym('0x00E9')));
     // (each kept as its field, which shows the character)
     expect(Object.values(t.objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['α', 'あ', 'é']);
+  });
+});
+
+// 17.16.5.31 (INDEX): \e, what stands before the page numbers; \l, what stands between them
+describe('an index with separators of its own', () => {
+  it('keeps the one between its page numbers, and an empty one before them', () => {
+    for (const [instr, want] of [
+      [' INDEX \\e "" \\c "1" ', { sep: '' }],
+      [' INDEX \\e " - " \\l "; " \\c "2" ', { sep: ' - ', between: '; ', cols: 2 }],
+      [' INDEX \\e ", " \\l ", " ', {}],
+    ] as const) {
+      expect(parseIndex(instr)).toEqual(want);
+      expect(parseIndex(indexInstr(parseIndex(instr)!))).toEqual(want);
+    }
+  });
+  it('shows them in the file\'s index', async () => {
+    const t = newDocument();
+    t.objects = { 4: { kind: 'index', sep: ': ', between: '; ' } };
+    t.runs = [{ text: 'gold\ngold\n' }, { text: OBJECT_CHAR, obj: 4 }];
+    t.paras = [{ xe: [{ main: 'gold' }] }, { xe: [{ main: 'gold' }], pageBreak: true }, {}];
+    const xml = strFromU8(unzipSync(await writeDocx(t, { ...deps, pages: () => ['1', '2', '2'] }))['word/document.xml']);
+    expect(xml).toContain('INDEX \\e &quot;: &quot; \\l &quot;; &quot;');
+    expect(xml.slice(xml.indexOf('INDEX')).replace(/<[^>]*>/g, '')).toContain('gold: 1; 2');
+  });
+});
+
+// 17.13.5.14 (del) and 17.13.5.18 (ins): content is in the change it stands in
+describe('index entries of a paragraph or a table put in or deleted whole', () => {
+  const rev = (kind: 'ins' | 'del') => revText({ kind, author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+  const table = (kind: 'ins' | 'del'): DocText => {
+    const t = newDocument();
+    t.objects = { 5: { kind: 'table', table: { cols: [60], rows: [[{ runs: [{ text: 'a' }], paras: [{ xe: [{ main: 'tin' }] }] }]] } } as never };
+    t.runs = [{ text: 'one\n' }, { text: OBJECT_CHAR, obj: 5, rev: rev(kind) }, { text: '\nthree' }];
+    t.paras = [{}, { xe: [{ main: 'gold' }] }, {}];
+    return t;
+  };
+  const para = (kind: 'ins' | 'del'): DocText => ({ ...newDocument(), runs: [{ text: 'one\n' }, { text: 'two\n', rev: rev(kind) }, { text: 'three' }], paras: [{}, { xe: [{ main: 'gold' }] }, {}] });
+  it('are in that change in a Word file, and in a Rich Text one', async () => {
+    for (const [t, kind, n] of [[table('del'), 'del', 2], [table('ins'), 'ins', 2], [para('ins'), 'ins', 1]] as const) {
+      const file = await writeDocx(t, deps), xml = strFromU8(unzipSync(file)['word/document.xml']);
+      const inside = xml.split(/<\/w:(?:ins|del)>/).filter((x) => x.includes('XE &quot;')).map((x) => /^<w:(ins|del) [^>]*[^/]><w:r><w:fldChar/.exec(x.slice(Math.max(x.lastIndexOf('<w:ins '), x.lastIndexOf('<w:del '))))?.[1]);
+      expect(inside).toEqual(Array(n).fill(kind));
+      const rtf = await writeRtf(t), text = new TextDecoder('latin1').decode(rtf);
+      expect(text).toMatch(kind === 'del' ? /\{\\deleted[^{}]*\{\\field\{\\\*\\fldinst\{ XE "gold"/ : /\{\\revised[^{}]*\{\\field\{\\\*\\fldinst\{ XE "gold"/);
+      // (and are still there when either file is read)
+      for (const d of [await read(file), readRtf(rtf).doc]) expect(JSON.stringify([d.paras, d.objects])).toContain('"main":"gold"');
+    }
+  });
+});
+
+describe('the count of pages once deleted text is left out of a file', () => {
+  const total = async (labels: string[], gone: number, pageCount: number) => {
+    const t = newDocument(), cut = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+    t.runs = labels.map((_, i) => ({ text: `p${i}${i < labels.length - 1 ? '\n' : ''}`, ...(i === gone ? { rev: cut } : {}) }));
+    t.paras = labels.map(() => ({}));
+    t.objects = { 9: { kind: 'field', code: 'numpages' } as never };
+    t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
+    const odt = unzipSync(await writeOdt(t, { pages: labels, pageCount } as never));
+    return /<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1];
+  };
+  it('takes off a page whose number comes up again in another section, and those a long paragraph covers', async () => {
+    // pages 1, 2 of one section, then 1, 2 of the next: the second paragraph is alone on its page
+    expect(await total(['1', '2', '1', '2'], 1, 4)).toBe('3');
+    // a paragraph from the top of page 2 to the end of page 4
+    expect(await total(['1', '2', '5'], 1, 5)).toBe('2');
   });
 });

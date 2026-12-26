@@ -250,7 +250,7 @@ export const INDEX_INDENT = 14;
  * comma ("Aldol reaction, 3, 7"), or, with `right` (the table of authorities always), at the
  * right after a line of dots.
  */
-export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean, defaultTab?: number, sep = ', '): LaidLine[] {
+export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean, defaultTab?: number, sep = ', ', between = ', '): LaidLine[] {
   const base = { font: st.font, size: st.size };
   const family = withStack(st.font);
   if (!items.length) {
@@ -258,7 +258,7 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
   }
   // a cross-reference's See is in italics
   const seeRuns = (see: string): TextRun[] => { const first = see.split(/\s+/)[0]; return [{ ...base, italic: true, text: first }, { ...base, text: see.slice(first.length) }]; };
-  const pageRuns = (it: ListItem): TextRun[] => it.pages.flatMap((p, i) => [...(i ? [{ ...base, text: ', ' }] : []), { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }]);
+  const pageRuns = (it: ListItem): TextRun[] => it.pages.flatMap((p, i) => [...(i && between ? [{ ...base, text: between }] : []), { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }]);
   // what stands at the right of an entry, in pieces of one look each: its pages, each as it was marked, and its cross-reference
   type Piece = { text: string; style: string; w: number };
   const labels = items.map((it): Piece[] => {
@@ -434,9 +434,9 @@ export function taInstr(m: AuthorityMark): string {
   return ` TA${m.long ? ` \\l ${quoted(m.long)}` : ''} \\s ${quoted(m.short)}${m.cat ? ` \\c ${m.cat}` : ''} `;
 }
 
-/** An index as Word's INDEX field instruction (\c columns, \h letter headings, \e what comes before the page numbers: a tab, or a separator of its own). */
-export function indexInstr(o: { cols?: number; right?: boolean; letters?: boolean; sep?: string }): string {
-  return ` INDEX${o.letters ? ' \\h "A"' : ''}${o.right ? ' \\e "\t"' : o.sep ? ` \\e ${quoted(indexSep(o))}` : ''} \\c "${Math.max(1, Math.min(4, o.cols ?? 1))}" \\z "1033" `;
+/** An index as Word's INDEX field instruction (\c columns, \h letter headings, \e what comes before the page numbers: a tab, or a separator of its own, \l what comes between them). */
+export function indexInstr(o: { cols?: number; right?: boolean; letters?: boolean; sep?: string; between?: string }): string {
+  return ` INDEX${o.letters ? ' \\h "A"' : ''}${o.right ? ' \\e "\t"' : o.sep !== undefined ? ` \\e ${quoted(indexSep(o))}` : ''}${o.between !== undefined ? ` \\l ${quoted(pageSep(o))}` : ''} \\c "${Math.max(1, Math.min(4, o.cols ?? 1))}" \\z "1033" `;
 }
 
 /** A table of authorities of one category as Word's TOA field instruction (\h its heading, \p passim). */
@@ -522,16 +522,19 @@ export function parseTa(instr: string): AuthorityMark | null {
 
 /** The longest separator kept of an INDEX field's: Word's are a few characters. */
 const MAX_SEP = 15;
-/** What stands between an index's entries and their page numbers: a comma, or a separator of its own, on one line. */
-export const indexSep = (o: { sep?: string }): string => (o.sep ? [...o.sep.slice(0, 4 * MAX_SEP)].slice(0, MAX_SEP).join('').replace(/[\p{Cc}\u2028\u2029]/gu, ' ') : ', ');
+const oneLine = (sep: string | undefined): string => (sep === undefined ? ', ' : [...sep.slice(0, 4 * MAX_SEP)].slice(0, MAX_SEP).join('').replace(/[\p{Cc}\u2028\u2029]/gu, ' '));
+/** What stands between an index's entries and their page numbers: a comma, or a separator of its own (or none), on one line. */
+export const indexSep = (o: { sep?: string }): string => oneLine(o.sep);
+/** What stands between two page numbers of an index: a comma, or a separator of its own, on one line. */
+export const pageSep = (o: { between?: string }): string => oneLine(o.between);
 
 /** An INDEX field's settings, or null. */
-export function parseIndex(instr: string): { cols?: number; right?: boolean; letters?: boolean; sep?: string } | null {
+export function parseIndex(instr: string): { cols?: number; right?: boolean; letters?: boolean; sep?: string; between?: string } | null {
   const w = fieldWords(instr);
   if (w[0]?.text.toUpperCase() !== 'INDEX') return null;
-  const c = switchArg(w, 'c'), e = switchArg(w, 'e'), h = switchArg(w, 'h');
+  const c = switchArg(w, 'c'), e = switchArg(w, 'e'), l = switchArg(w, 'l'), h = switchArg(w, 'h');
   const cols = typeof c === 'string' ? Math.max(1, Math.min(4, Math.round(Number(c)) || 1)) : 1;
-  return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : typeof e === 'string' && e && e !== ', ' ? { sep: indexSep({ sep: e }) } : {}), ...(h !== undefined ? { letters: true } : {}) };
+  return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : typeof e === 'string' && e !== ', ' ? { sep: indexSep({ sep: e }) } : {}), ...(typeof l === 'string' && l !== ', ' ? { between: pageSep({ between: l }) } : {}), ...(h !== undefined ? { letters: true } : {}) };
 }
 
 /** Whether an INDEX or TOA field lists only some entries or part of the text (INDEX \\b, \\f and \\p, TOA \\b): a switch, not such letters in a quoted argument. */
