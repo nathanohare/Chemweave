@@ -303,7 +303,7 @@ describe('a scheme’s page', () => {
     let left = 1;
     folder.writeText = async (...a: unknown[]) => {
       await real.apply(folder, a);
-      if (a[0] !== path || left-- !== 1) return;
+      if (!String(a[0]).endsWith('.mol') || left-- !== 1) return;
       const theirs = JSON.parse(decode(f, path));
       theirs.editor.steps[0].top = 'theirs';
       await real.apply(folder, [path, JSON.stringify(theirs)]);
