@@ -68,15 +68,19 @@ describe('Project Settings', () => {
   it('Reset to Built-in Table changes nothing where the table is the built-in one', async () => {
     vi.spyOn(globalThis as unknown as { requestAnimationFrame: (f: () => void) => number }, 'requestAnimationFrame').mockImplementation((f) => { setTimeout(f); return 1; });
     await settings('impurities');
+    // (the window notes what the page held a frame after it is shown)
+    await vi.waitFor(() => { expect(document.querySelector('[data-field="tolH"] input')).not.toBeNull(); });
+    for (let k = 0; k < 3; k++) await new Promise<void>((done) => { requestAnimationFrame(() => done()); });
     // (Apply can turn on here: it is off as nothing changed)
     const label = document.querySelector<HTMLInputElement>('[data-field="tolH"] input')!, was = label.value;
     set(label, '0.5');
-    await tick(20);
-    expect(button('Apply').disabled).toBe(false);
-    set(label, was);
+    await vi.waitFor(() => { expect(button('Apply').disabled).toBe(false); });
     button('Reset to Built-in Table').click();
     await tick(5);
     button('Reset').click();
+    await vi.waitFor(() => { expect(label.value).not.toBe('0.5'); });
+    // (written as the page wrote it, so nothing differs from what is saved)
+    expect(label.value).toBe(was);
     await vi.waitFor(() => { expect(button('Apply').disabled).toBe(true); });
   });
   it('a style keeps its own value while Normal passes through the same one', async () => {
