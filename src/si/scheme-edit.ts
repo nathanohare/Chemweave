@@ -428,7 +428,8 @@ function showCompound(k: SiScheme, box: Json, id: string): () => void {
   syncChildren(k);
   return () => {
     for (const key of ['compound', 'label']) if (key in was) box[key] = was[key]; else delete box[key];
-    k.children.splice(0, k.children.length, ...order);
+    k.children.length = 0;
+    pushAll(k.children, order);
   };
 }
 
