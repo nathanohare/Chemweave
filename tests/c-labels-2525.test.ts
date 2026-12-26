@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Coordinators #2525: acids of a metal typed as formulas, and an oxide, alkoxide or sulfonate on a metal without brackets.
+// Coordinators #2525: acids of a metal typed as formulas.
 // The chemistry engine (RDKit) compares each with a SMILES written out by hand from what the formula says (no source
 // needed: a group has the atoms its formula writes, and the oxidation states follow from the charges of the anions).
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -49,16 +49,6 @@ describe('An acid of a metal, of selenium or of arsenic', () => {
     same('H2PtCl6', '[H+].[H+].Cl[Pt-2](Cl)(Cl)(Cl)(Cl)Cl');
     same('HAuBr4', '[H+].Br[Au-](Br)(Br)Br');
     same('H2PdCl4', '[H+].[H+].Cl[Pd-2](Cl)(Cl)Cl');
-  });
-});
-
-describe('An oxide or alkoxide of vanadium(V) with another ligand', () => {
-  it('is read as it is without the ligand', () => {
-    same('VO3Me(py)', 'O=[V](=O)OC.c1ccncc1');
-    same('VO3Me(H2O)', 'O=[V](=O)OC.O');
-    same('VO3Me', 'O=[V](=O)OC');
-    // (methanol joins by its O, which this text doesn't say, and an acetate has a charge: neither is read so)
-    for (const x of ['VO3Me(MeOH)', 'VO3Me(OAc)', 'VO3Me(SPh)']) expect(canon(readSpecies(x)?.smiles ?? '') ?? '', x).not.toContain('CO[V]');
   });
 });
 

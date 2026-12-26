@@ -387,17 +387,18 @@ export class SheetFormulas {
     return isRelativeName(n) ? nameFormulaAt(n.formula, r, c) : n.formula;
   }
 
-  /** The name box: go to a name's cells. False when the text isn't a name of cells. */
-  goToName(text: string): boolean {
+  /** The name box: go to a name's cells, as the sheet `on` has it (the one shown). False when the text isn't a name of cells. */
+  goToName(text: string, on?: Sheet): boolean {
     const v = this.view;
     const wb = v.wb;
     if (!wb || !v.sheet) return false;
-    const n = resolveName(wb.liveNames(), text, v.sheet);
+    const home = on ?? v.sheet;
+    const n = resolveName(wb.liveNames(), text, home);
     if (!n) {
       // a table's name selects its rows of data, as in Excel (its whole range when it has none);
       // a sheet of the same name still wins, as it did before tables were looked up here
-      if (wb.sheetNamed(text)) return false;
-      const i = wb.sheets.findIndex((sh) => !!tableNamed(sh, text));
+      if (!on && wb.sheetNamed(text)) return false;
+      const i = wb.sheets.findIndex((sh) => (!on || sh === on) && !!tableNamed(sh, text));
       const t = i >= 0 ? tableNamed(wb.sheets[i], text)! : null;
       if (!t) return false;
       const R = t.range;
@@ -411,7 +412,7 @@ export class SheetFormulas {
     }
     const t = nameBlock(this.shownFormula(n));
     if (!t) { this.host.flash(`${n.name} is ${this.shownFormula(n)}, not a block of cells.`); return true; }
-    const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
+    const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(home);
     if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${this.shownFormula(n)}).`); return true; }
     v.goSheet(i);
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)

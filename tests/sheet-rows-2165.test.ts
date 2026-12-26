@@ -56,7 +56,7 @@ describe('Whole rows typed in a window', () => {
   it('are copied by Advanced Filter only as wide as the columns in use', () => {
     const wb = new Workbook(), s = wb.sheet, lists: Range[] = [];
     wb.edit('t', () => { ['Run', '1', '2'].forEach((x, r) => s.setInput(r, 0, x)); s.setInput(0, 1, 'mL'); s.setInput(1, 1, '5'); });
-    const ui = new SheetData({ view: { sheet: s, commitEdit() {} }, table: () => null, flash: () => {}, edit: (l: string, fn: (x: Sheet) => void, sel?: () => Range) => { wb.edit(l, () => fn(s)); if (sel) lists.push(sel()); } } as never);
+    const ui = new SheetData({ view: { wb, sheet: s, commitEdit() {} }, table: () => null, flash: () => {}, edit: (l: string, fn: (x: Sheet) => void, sel?: () => Range) => { wb.edit(l, () => fn(s)); if (sel) lists.push(sel()); } } as never);
     ui.advancedFilter();
     const d = document.querySelector<HTMLDialogElement>('dialog.sd-adv')!;
     const box = (label: string) => [...d.querySelectorAll('label.ask-row')].find((x) => x.querySelector('span')?.textContent?.startsWith(label))!.querySelector('input')!;

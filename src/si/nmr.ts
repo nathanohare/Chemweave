@@ -20,10 +20,10 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, isAcidity } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
-import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
+import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -333,6 +333,8 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   // (and a heading "RMN 13C" as "13C NMR")
   // (and with no literature's shifts after the measured ones, as in Check NMR Data)
   text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text)))).replace(LITERATURE_SQUARE, ' ')));
+  // (nor a reference's in a bracket before the frequency, or a delay's time, as in Check NMR Data)
+  text = withoutEarlyReference(withoutDelays(text));
   // (labels right after the header, "13C NMR (101 MHz, CDCl3) C=O (176.0), CH3 (23.2)", with the δ left out)
   if (!text.includes('δ')) text = text.replace(/(NMR\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?\s{0,3})(?=[A-Z][A-Za-z\d=]{0,8}\s{0,3}\(\s{0,3}\d{1,3}\.\d)/, '$1δ ');
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)

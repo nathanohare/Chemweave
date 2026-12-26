@@ -36,6 +36,19 @@ export const turnedLine = (text: string): string => text.replace(/\r\n?|\n/g, ' 
 /** Text with each line break as one \n: Windows's two characters and a carriage return alone too. */
 export const oneBreaks = (text: string): string => text.replace(/\r\n?/g, '\n');
 
+/** The pieces of a text that `len` of its characters from `from` on are in, cut to them. */
+export function cutPieces<P extends { text: string }>(pieces: readonly P[], from: number, len: number): P[] {
+  const out: P[] = [];
+  let at = 0;
+  for (const p of pieces) {
+    const text = p.text.slice(Math.max(0, from - at), Math.max(0, from + len - at));
+    if (text) out.push({ ...p, text });
+    at += p.text.length;
+    if (at >= from + len) break;
+  }
+  return out;
+}
+
 /** The text split into pieces that sit on the line, below it or above it. */
 export function chemPieces(text: string): Piece[] {
   if (RING_SMILES.test(text)) return text ? [{ text, pos: 'base' }] : [];

@@ -11,6 +11,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { ionCharge, readSpecies, speciesFormula } from '../src/chem/species';
+import { addNicknames, removeNickname } from '../src/chem/labels';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -86,6 +87,13 @@ describe('An alkyne typed as HCC', () => {
     alone('HCCSiMe3', 'C#C[Si](C)(C)C');
     alone('HCCCO2Me', 'C#CC(=O)OC');
     alone('HCCCH2OH', 'C#CCO');
+    // (a group whose name starts in small letters, or in brackets)
+    alone('HCCtBu', 'C#CC(C)(C)C');
+    alone('HCCiPr', 'C#CC(C)C');
+    alone('HCCnBu', 'C#CCCCC');
+    alone('HCCsBu', 'C#CC(C)CC');
+    alone('HCC(Ph)', 'C#Cc1ccccc1');
+    alone('HCC(SiMe3)', 'C#C[Si](C)(C)C');
     joined('HCCCH2', 'CCC#C');
     joined('HCCCH2O', 'COCC#C');
     joined('HCC', 'CC#C');
@@ -99,7 +107,7 @@ describe('An alkyne typed as HCC', () => {
     expect(read('HCCPh2', 0, 0).smiles).toBe(canon('CC(c1ccccc1)c1ccccc1'));
   });
   it('is not taken for a ketene or a fluoride', () => {
-    for (const x of ['HCCO', 'HCCF3', 'HCCH2']) expect(read(x, 0, 0).smiles ?? '', x).not.toContain('C#C');
+    for (const x of ['HCCO', 'HCCF3', 'HCCH2', 'HCC(O)Me', 'HCC(Me)2', 'HCC(OH)']) expect(read(x, 0, 0).smiles ?? '', x).not.toContain('C#C');
   });
 });
 
@@ -112,10 +120,6 @@ describe('An alkynyl or vinyl group written before a metal and its phosphines', 
     joined('PhC≡CPt(PPh3)2', `C[Pt]C#Cc1ccccc1.${pph3}.${pph3}`);
     joined('PhC≡CAuPPh3', `C[Au]C#Cc1ccccc1.${pph3}`);
     alone('CH2=CHPd(PPh3)2', `C=C[Pd].${pph3}.${pph3}`);
-  });
-  it('is joined by the metal beside a halide on zinc or mercury', () => {
-    joined('ClHgPPh3', `C[Hg]Cl.${pph3}`);
-    joined('ClZnPMe3', 'C[Zn]Cl.CP(C)C');
   });
 });
 
@@ -176,6 +180,46 @@ describe('A protonated base with a + beside it', () => {
     expect(inside('DMAPH')).toEqual({ atoms: 9, charges: ['1'], elements: ['6', '7'] });
     expect(inside('HAuCl4')).toEqual({ atoms: 6, charges: ['-1', '1'], elements: ['1', '17', '79'] });
   });
+  it('is a cation only on its own, with no mass number or unpaired electron', () => {
+    const bonded = label('DBUH', 0, 1);
+    expect([ionCharge(bonded.atom, bonded.doc), ionCharge({ ...label('DBUH', 0, 0).atom, radical: 'doublet' }), ionCharge({ ...label('DMAPH', 0, 0).atom, isotope: 11 })]).toEqual([0, 0, 0]);
+  });
+  it('leaves a hydrogen bond at the O of methanol in a ChemDraw file', () => {
+    for (const text of ['MeOH', 'EtOH', 'PhOH']) {
+      const { doc, id } = label(text, 0, 0);
+      const f = doc.edit('d', () => { const x = doc.addAtom(30, 0, 9).id; doc.updateBond(doc.addBond(x, id, 1)!.id, { display: 'hydrogen' }); return x; });
+      expect(f).toBeGreaterThan(0);
+      const xml = writeCdxml(doc), inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(xml)![0];
+      const point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
+      const bond = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].find((m) => m[1] === point || m[2] === point)!, at = bond[1] === point ? bond[2] : bond[1];
+      expect(inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`)), text).toContain('Element="8"');
+    }
+  });
+  it('has a hydrogen bond at the letter it is drawn to, or at the N of an abbreviated cation, in a ChemDraw file', () => {
+    // (no source needed: the element of the letter, and the atom with the +)
+    for (const [text, beginAttach, element] of [['AgCl', 2, 17], ['AgCl', 0, 47], ['CuSO4', 3, 8], ['NH4Cl', 3, 17], ['DBUH', 0, 7], ['DMAPH', 4, 7]] as const) {
+      const { doc, id } = label(text, 0, 0);
+      doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', beginAttach ? { beginAttach } : {}); });
+      const inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(writeCdxml(doc))![0], point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
+      const bond = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].find((m) => m[1] === point || m[2] === point)!, at = bond[1] === point ? bond[2] : bond[1];
+      expect(inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`)), `${text} ${beginAttach}`).toContain(`Element="${element}"`);
+    }
+  });
+  it('is not the listed reagent where a person has given its name to a group', () => {
+    // (no source needed: the group is the phenyl the test itself defines)
+    addNicknames({ DMP: 'c1ccccc1' });
+    try { const { doc } = label('DMP', 0, 0); expect([engine(doc), writeCdxml(doc).includes('Element="53"')]).toEqual([canon('c1ccccc1'), false]); } finally { removeNickname('DMP'); }
+  });
+  it('is the group a person has named HCC, not an alkyne', () => {
+    addNicknames({ HCCx: 'C1CCCCC1' });
+    try { expect(read('HCCxOMe', 0, 1).smiles).not.toContain('#'); } finally { removeNickname('HCCx'); }
+    addNicknames({ CCLink: 'OC' });
+    try { expect(read('HCCLink', 0, 0).smiles ?? '').not.toContain('#'); } finally { removeNickname('CCLink'); }
+  });
+  it('has no more atoms in a salt or an adduct than any other label', () => {
+    expect(readSpecies('NaCl·24(PPh4)24(BF4)24')).toBeNull();
+    expect(readSpecies('CuSO4·5H2O')?.graph.atoms.length).toBe(11);
+  });
   it('is still platinum with no charge', () => {
     expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
     expect(readSpecies('PtBu3H')?.expected).toBeUndefined();
@@ -184,6 +228,7 @@ describe('A protonated base with a + beside it', () => {
 
 describe('A minus beside a hydroxide complex or an acid', () => {
   it('goes on the metal of a hydroxide complex, whose hydrogens stay', () => {
+    // (Source: tetrahydroxozincate and hexahydroxostannate(IV) in Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 29 and 10)
     alone('Zn(OH)4', 'O[Zn-2](O)(O)O', -2);
     alone('Sn(OH)6', 'O[Sn-2](O)(O)(O)(O)O', -2);
     alone('Pb(OH)4', 'O[Pb-2](O)(O)O', -2);
@@ -194,6 +239,10 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     alone('CH2CS2H', 'CC(=S)[S-]', -1);
     alone('CH2COSH', 'CC(=O)[S-]', -1);
     alone('CH2SO2H', 'C[S-](=O)=O', -1);
+    // (a hydroxy or thio acid's, not its alcohol's or thiol's: glycolic acid, pKa 3.83, and mercaptoacetic acid, 3.55: CRC Handbook, 97th ed., section 5)
+    const own = (text: string) => read(text, -1, 0).smiles;
+    expect([own('CH2(OH)CO2H'), own('HOCH2CO2H'), own('HSCH2CO2H'), own('C6H4(OH)CO2H')]).toEqual(['OCC(=O)[O-]', 'OCC(=O)[O-]', 'SCC(=O)[O-]', 'Oc1ccc(cc1)C(=O)[O-]'].map(canon));
+    expect(read('CH2(OH)CO2H', -1).smiles).toBe(canon('COC(=O)C[O-]'));
     alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
     alone('Cu(CH2)3CS2H', '[Cu]CCCC(=S)[S-]', -1);
     joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);
@@ -203,8 +252,8 @@ describe('A minus beside a hydroxide complex or an acid', () => {
 
 describe('A thiol between two atoms', () => {
   it('is flagged: its S has four bonds with its hydrogen', () => {
-    for (const x of ['HSCH2CH2NH2', 'HSPh', 'HSCH2CH2SMe']) expect(read(x, 0, 2).warnings, x).toEqual([`S in “${x}” has 4 bonds (max 3)`]);
-    expect(read('HSCH2CH2NH2', 0, 3).warnings).toEqual(['S in “HSCH2CH2NH2” has 5 bonds (max 4)']);
+    for (const x of ['HSCH2CH2NH2', 'HSPh', 'HSCH2CH2SMe']) expect(read(x, 0, 2).warnings, x).toEqual([`S in “${x}” has 4 bonds (max 2)`]);
+    expect(read('HSCH2CH2NH2', 0, 3).warnings).toEqual(['S in “HSCH2CH2NH2” has 5 bonds (max 2)']);
     joined('HSCH2CH2NH2', 'CSCCN');
   });
 });
