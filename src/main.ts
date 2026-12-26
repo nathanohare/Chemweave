@@ -61,7 +61,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { withoutLeftOut } from './io/extract-drawing';
+import { structuresLeft, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -4734,25 +4734,27 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false, /** The drawing the structures are written from. */ from: Doc = doc): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const v3Of: [StepSpecies, () => string][] = [];
-  for (const w of stepMembers(doc, step.roles, items, m)) {
+  for (const member of stepMembers(doc, step.roles, items, m)) {
+    // (without what a bond Shift+clicked out of the selection cuts off it)
+    const w = from === doc ? member : { ...member, atoms: chemistryLeft(from, [new Set(member.atoms)]).flatMap((x) => [...x]) };
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
     // CXSMILES; the molfile kept for RXN, `file`, is the one Save As MOL writes, V2000 unless it
     // can't be, made only when read below)
-    const sm = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    const sm = speciesMolfiles(from, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     const engine = sm.engine;
     // (a numbered repeat group too large to draw out: one unit's SMILES or formula would be another
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
+    const polymer = polymers ? polymerForm(from, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -4762,7 +4764,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
-    v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
+    v3Of.push([rows[rows.length - 1], () => savedMolfile(from, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
   // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
@@ -4822,10 +4824,11 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
   // drawn out; one that can't be sent is left out: structuresSmiles)
-  const smilesOf = (frags: Set<number>[]) => structuresSmiles(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure());
+  const smilesOf = (frags: Set<number>[], from = doc) => structuresSmiles(from, frags, (mb) => chem.molToSmiles(mb), editor.measure());
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
-    const got = await smilesOf(picked);
+    // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
+    const from = chemistryFrom(), got = await smilesOf(chemistryLeft(from, picked), from);
     if (gone()) return null;
     if (got.count) items.push({ id: 'selection', label: got.count === 1 ? 'the selected structure as SMILES' : `the ${got.count} selected structures as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
@@ -4910,17 +4913,17 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
   // (the selection and the structures it belongs to as the person accepted the proposal: changed while the engine reads the SMILES, they are not what is replaced)
-  const picked = replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : []);
+  const picked = replaceTargetKey(editor.sel.atoms, chosenLeft());
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
-  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : [])) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
+  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, chosenLeft())) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
     return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
   }
   // in place of what is selected now; with nothing selected it is drawn as a new structure (not in
   // place of the one last edited, which chosenStructures() falls back to)
-  const old = a.replace && editor.sel.atoms.size ? chosenStructures() : [];
+  const old = a.replace ? chosenLeft() : [];
   let ids: number[] = [];
   // (query bonds and the like, which a drawing can't hold, counted as the structure is drawn)
   const query: QueryCounts = {};
@@ -5017,8 +5020,9 @@ const liveHost: LiveHost = {
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
     // (with the ions typed as text and grouped with each: structuresSmiles, which takes all it needs from the drawing before it waits)
-    const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
-    const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
+    // (and without a bond Shift+clicked out of the selection, as Copy as SMILES)
+    const from = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? chemistryFrom() : null, shown = from && withoutHidden(from);
+    const frags = shown ? chemistryLeft(from!, chosenStructures()).map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
     const got = shown ? await structuresSmiles(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure()) : null;
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected: got?.smiles ?? [], ...(got?.note ? { selectedNote: got.note } : {}) };
   },
@@ -5036,7 +5040,7 @@ const liveHost: LiveHost = {
       if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
-    const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
+    const frags = replace ? chosenLeft() : [];
     const old = frags.flatMap((f) => [...f]);
     // (with the ions typed as text that are read with them, so a salt put in place of a salt has its counterion once)
     const ions = assistantIonsEach(doc, frags, editor.measure()).flat();
@@ -5201,7 +5205,8 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true);
+  // (without a bond Shift+clicked out of the selection, as Copy leaves it)
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true, chemistryFrom());
   // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
   if (as === 'smiles') for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
@@ -5864,7 +5869,7 @@ function selectedSpecies(): Caption[] {
  * read as chemistry (selected ones, and ions grouped with the atoms as their salt).
  */
 /** A lone picked atom or bond stands for its whole structure when copying chemistry (src/editor/lone-pick.ts). */
-const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.sel);
+const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.copySelection());
 
 /** Whether the selection holds a structure: an atom or a bond (a lone one stands for its structure), or a text box read as chemistry. */
 const selectionHoldsStructure = (): boolean => editor.sel.atoms.size > 0 || selectedSpecies().length > 0 || !!loneAtomStructure();
@@ -5885,6 +5890,12 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 
 /** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
 const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
+
+/** Structures of the drawing as chemistryFrom has them (`from`): without the parts a bond Shift+clicked out of the selection cuts off. */
+const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
+
+/** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -9748,8 +9759,9 @@ async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   }
   const frags = chosenStructures();
   if (!frags.length) return WHY.library;
-  const atoms = new Set(frags.flatMap((f) => [...f]));
-  return withSmiles(await structuresFor(doc, partsOf(doc, atoms), said), said);
+  // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
+  return withSmiles(await structuresFor(from, partsOf(from, atoms), said), said);
 }
 
 /** The structures that have a SMILES (not one with a numbered repeat group too large to draw out); a string says why there are none. */
@@ -12520,9 +12532,10 @@ function selectionContents(): Contents | string {
   }
   const frags = chosenStructures();
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
-  const atoms = new Set(frags.flatMap((f) => [...f]));
-  const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return copiedDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  // (without a bond Shift+clicked out of the selection, as Copy)
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
+  const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+  return copiedDrawing(from, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -13182,7 +13195,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
 function siMenu(): MenuItem | null {
   // (a project open read-only can't take a structure)
   const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
-  const parts = partsOf(doc, new Set(chosenStructures().flatMap((f) => [...f])));
+  // (the structures addStructureToSi will take: selectedForLibrary)
+  const from = chemistryFrom(), parts = partsOf(from, new Set(chemistryLeft(from, chosenStructures()).flatMap((f) => [...f])));
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
   const items: MenuItem[] = [];
   for (const t of siMode ? tabs : []) {

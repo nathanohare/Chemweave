@@ -15,7 +15,11 @@ export function loneStructure(doc: Doc, s: Selection): Set<number> | null {
     const b = doc.bonds.get([...s.bonds][0]);
     if (b && [...s.atoms].every((id) => id === b.a1 || id === b.a2)) root = b.a1;
   }
-  return root !== undefined && doc.atoms.has(root) ? doc.fragmentOf(root) : null;
+  if (root === undefined || !doc.atoms.has(root)) return null;
+  const whole = doc.fragmentOf(root);
+  // (with other bonds of this structure Shift+clicked out of the selection, the bond left of it is what is meant)
+  if (s.bonds.size && s.atoms.size && [...s.leftOut ?? []].some((id) => whole.has(doc.bonds.get(id)?.a1 ?? -1))) return null;
+  return whole;
 }
 
 /** The selection with a lone atom or bond grown to its whole structure (its atoms and bonds); null with nothing selected. */
