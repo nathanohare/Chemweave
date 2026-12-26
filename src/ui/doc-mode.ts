@@ -8287,6 +8287,7 @@ export class DocumentMode {
     if (got.smallCaps === 'true') next.smallCaps = true;
     if (s.allCaps) next.allCaps = true;
     if (s.strike) next.strike = true;
+    if (s.strike && s.dstrike) next.dstrike = true;
     if (got.colorOn === 'true') next.color = got.color;
     this.styleChange(() => f.ed.update(changeCharStyle(f.t, next), 'Change Style'));
   }

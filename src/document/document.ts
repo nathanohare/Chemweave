@@ -105,6 +105,8 @@ export interface CharStyle {
   smallCaps?: boolean;
   allCaps?: boolean;
   strike?: boolean;
+  /** Its strikethrough is a double one (TextRun.dstrike), while `strike` is on. */
+  dstrike?: boolean;
   custom?: boolean;
   /** Word's theme colour and font for the style (see NamedStyle.wth). */
   wth?: string;
@@ -1238,7 +1240,7 @@ export function charStylesOf(t: Pick<DocText, 'charStyles'>): Record<string, Cha
   return { ...defaultCharStyles(), ...(t.charStyles ?? {}) };
 }
 
-const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike'] as const;
+const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike', 'dstrike'] as const;
 
 /** The text formatting a character style gives (only what it sets; off-switches included, so Strong on bold text stays bold). */
 export function charStyleLook(s: CharStyle): Partial<rt.RunStyle> {
@@ -1325,6 +1327,7 @@ export function newCharStyle(t: DocText, name: string, start: number, end: numbe
   if (!!look.italic !== N.italic) s.italic = !!look.italic;
   if (look.color && look.color !== N.color) s.color = look.color;
   for (const k of ['underline', 'smallCaps', 'allCaps', 'strike'] as const) if (look[k]) s[k] = true;
+  if (look.strike && look.dstrike) s.dstrike = true;
   const withIt = { ...t, charStyles: { ...(t.charStyles ?? {}), [id]: s } };
   return { t: end > start ? applyCharStyle(withIt, start, end, id) : withIt, id };
 }

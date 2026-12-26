@@ -3392,7 +3392,7 @@ function runProps(r: TextRun, st: NamedStyle, x: { formula?: boolean; pos?: 'bas
   // capitals and strikethrough (on, or off where the character style has them)
   if (!!r.allCaps !== !!cs?.allCaps) out.push(r.allCaps ? '<w:caps/>' : '<w:caps w:val="0"/>');
   if (!!r.smallCaps !== !!cs?.smallCaps) out.push(r.smallCaps ? '<w:smallCaps/>' : '<w:smallCaps w:val="0"/>');
-  if (!!r.strike !== !!cs?.strike || (r.strike && r.dstrike)) out.push(r.strike ? strikeXml(r) : '<w:strike w:val="0"/>');
+  if (!!r.strike !== !!cs?.strike || (r.strike && !!r.dstrike !== !!cs?.dstrike)) out.push((r.strike ? strikeXml(r) : '<w:strike w:val="0"/>') + (cs?.dstrike && !(r.strike && r.dstrike) ? '<w:dstrike w:val="0"/>' : ''));
   // run properties not modelled here, each in its place (docx-read.ts KEPT_RPR)
   const raw = keptRPr(r);
   out.push(raw.a ?? '');
@@ -3880,7 +3880,7 @@ function keptStyleXml(k: { xml: string }, numIds: ReadonlyMap<string, string>): 
   }).replace(/<w:pPr><\/w:pPr>/g, '<w:pPr/>');
 }
 
-type CharLook = 'font' | 'size' | 'bold' | 'italic' | 'color' | 'allCaps' | 'smallCaps' | 'strike' | 'underline';
+type CharLook = 'font' | 'size' | 'bold' | 'italic' | 'color' | 'allCaps' | 'smallCaps' | 'strike' | 'dstrike' | 'underline';
 
 /** What each character style and those it is based on set, or null for one that leads to a loop: each style is read once, so a chain of any length takes time in step with it. */
 function charAncestry(ours: Record<string, CharStyle>): Map<string, ReadonlySet<CharLook> | null> {
@@ -3893,7 +3893,7 @@ function charAncestry(ours: Record<string, CharStyle>): Map<string, ReadonlySet<
     let set: ReadonlySet<CharLook> | null = b && on.has(b) ? null : (b ? done.get(b) : undefined) === null ? null : (b && done.get(b)) || new Set<CharLook>();
     for (const x of way.reverse()) {
       const a = ours[x];
-      const adds = [...(['font', 'size', 'bold', 'italic', 'color'] as const).filter((k) => a[k] !== undefined), ...(['allCaps', 'smallCaps', 'strike', 'underline'] as const).filter((k) => a[k])];
+      const adds = [...(['font', 'size', 'bold', 'italic', 'color'] as const).filter((k) => a[k] !== undefined), ...(['allCaps', 'smallCaps', 'strike', 'dstrike', 'underline'] as const).filter((k) => a[k])];
       if (set && adds.some((k) => !set!.has(k))) set = new Set([...set, ...adds]);
       done.set(x, set);
     }
@@ -3909,7 +3909,7 @@ function charStyleXml(s: CharStyle, builtIn: (name: string) => string | null = w
   const up = s.basedOn ? above.get(s.basedOn) : undefined;
   let chained = !!up;
   if (chained && (['font', 'size', 'bold', 'italic', 'color'] as const).some((k) => up!.has(k) && s[k] === undefined)) chained = false;
-  const off = (k: 'allCaps' | 'smallCaps' | 'strike' | 'underline') => chained && up!.has(k);
+  const off = (k: 'allCaps' | 'smallCaps' | 'strike' | 'dstrike' | 'underline') => chained && up!.has(k);
   const own = WORD_CHAR[s.id];
   // (Word's own by its name too: Book Title, Subtle Reference...)
   const word = own ? null : builtIn(s.name);
@@ -3920,7 +3920,8 @@ function charStyleXml(s: CharStyle, builtIn: (name: string) => string | null = w
   if (s.italic !== undefined) rPr.push(s.italic ? '<w:i/><w:iCs/>' : '<w:i w:val="0"/><w:iCs w:val="0"/>');
   if (s.allCaps) rPr.push('<w:caps/>'); else if (off('allCaps')) rPr.push('<w:caps w:val="0"/>');
   if (s.smallCaps) rPr.push('<w:smallCaps/>'); else if (off('smallCaps')) rPr.push('<w:smallCaps w:val="0"/>');
-  if (s.strike) rPr.push('<w:strike/>'); else if (off('strike')) rPr.push('<w:strike w:val="0"/>');
+  if (s.strike) rPr.push(s.dstrike ? '<w:dstrike/>' : '<w:strike/>'); else if (off('strike')) rPr.push('<w:strike w:val="0"/>');
+  if (!(s.strike && s.dstrike) && off('dstrike')) rPr.push('<w:dstrike w:val="0"/>');
   if (s.color) rPr.push(colorXml(s.color, th));
   if (s.size) rPr.push(`<w:sz w:val="${half(s.size)}"/><w:szCs w:val="${half(s.size)}"/>`);
   // (its underline's kind, as a run's)

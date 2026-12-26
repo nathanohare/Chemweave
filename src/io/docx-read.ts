@@ -380,7 +380,7 @@ function themeAttrs(el: Element, ns: string, names: string[]): string {
   return names.map((n) => { const v = el.getAttributeNS(ns, n); return v === null ? '' : ` w:${n}="${v.replace(/[&"<]/g, (ch) => (ch === '&' ? '&amp;' : ch === '"' ? '&quot;' : '&lt;'))}"`; }).join('');
 }
 
-interface RProps { /** The toggles (bold, italic, capitals...) a run's character style turns on, not set on the run itself: one the text under it has too is off (mergeR). */ tog?: Toggle[]; /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
+interface RProps { /** The toggles (bold, italic, capitals...) a run's character style turns on, not set on the run itself: one the text under it has too is off (mergeR). */ tog?: Toggle[]; /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; /** A single strikethrough is under the double one, from another style: it is what stays with the double one turned off. */ under?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
 /** Paragraph formatting as a file gives it, in points. */
 interface PProps {
   align?: Justify; before?: number; after?: number; line?: { v: number; rule: string };
@@ -485,7 +485,7 @@ const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({
 /**
  * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
  * A double strikethrough turned off (dstrike false, with no strikethrough of its own) takes off the
- * double one it is over, and leaves a single one (ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
+ * double one it is over, and leaves a single one, also one under it from another style (`under`; ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
  * Bold, italic and the like set both in the paragraph's style and in the run's character style (`tog`)
  * cancel, as Word shows them: Emphasis in an italic style is upright (17.7.3, toggle properties).
  */
@@ -497,12 +497,13 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
   const out: RProps = {};
   for (const x of xs) {
     if (!x) continue;
-    const had = out.dstrike;
+    const had = out.dstrike, single = had ? out.under : out.strike;
     const off = x.tog?.filter((k) => out[k] && !(k === 'strike' && out.dstrike));
     Object.assign(out, x);
     delete out.tog;
     for (const k of off ?? []) out[k] = false;
-    if (x.dstrike === false && x.strike === undefined && had) { out.strike = false; out.dstrike = undefined; }
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
+    if (!out.dstrike) delete out.under; else if (single) out.under = true;
   }
   return out;
 }
@@ -1116,7 +1117,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { delete out.strike; out.dstrike = false; } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -1402,6 +1403,7 @@ class DocxReader {
       if (r.smallCaps) cs.smallCaps = true;
       if (r.allCaps) cs.allCaps = true;
       if (r.strike) cs.strike = true;
+      if (r.strike && r.dstrike) cs.dstrike = true;
       if (r.thc || r.thf) cs.wth = JSON.stringify({ ...(r.thc ? { c: r.thc, cv: r.thcv ?? '' } : {}), ...(r.thf ? { f: r.thf, fv: r.thfv ?? '' } : {}) });
       if (ws?.basedOn && ws.basedOn !== id && ids.has(ws.basedOn)) cs.basedOn = ws.basedOn;
       out[id] = cs;
@@ -2690,7 +2692,8 @@ class DocxReader {
     const markStyle = this.runStyle({ ...mark, cstyle: undefined });
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
     // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
-    if (ctx.pieces[0]?.pageBreak && (p.pageBreak || carried === 'pageBreak')) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    // (and so with a column break: a column break first on a new page leaves the page's first column empty)
+    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried)) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
     // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
