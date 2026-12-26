@@ -941,11 +941,13 @@ export function laneSplit(text: string): { lane: string; step: string } | null {
 /** A swimlane's lanes in the order they're first named, with the lines naming each, and its steps in the order written. */
 function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[][]; steps: { item: DiagramItem; words: string; lane: number }[] } {
   const names: string[] = [];
-  const lines: DiagramItem[][] = [];
+  const lines: DiagramItem[][] = [], at = new Map<string, number>();
   const laneNo = (name: string): number => {
-    const k = names.indexOf(name);
-    if (k >= 0) return k;
+    // (two names that differ in the spaces in them only are one lane)
+    const key = name.replace(/\s+/g, ' '), k = at.get(key);
+    if (k !== undefined) return k;
     lines.push([]);
+    at.set(key, names.length);
     return names.push(name) - 1;
   };
   const steps: { item: DiagramItem; words: string; lane: number }[] = [];
@@ -963,8 +965,10 @@ function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[
   return { names, lines, steps };
 }
 
+/** The most characters a lane's name has (laneSplit). */
+export const LANE_LETTERS = 40;
 /** Typed words as a lane's name: on one line, with no colon (which ends the name) and no longer than laneSplit reads. */
-const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).replace(/[\ud800-\udbff]$/, '').trim();
+export const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LANE_LETTERS).replace(/[\ud800-\udbff]$/, '').trim();
 
 /**
  * The lines of a Gantt chart or a dated timeline whose shapes leave their dates out: those with a
@@ -1458,8 +1462,8 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The first line of a swimlane diagram's text that names lane `n` (from 1), or null: where its name is changed. */
-export const laneLine = (d: Pick<DiagramData, 'text'>, n: number): number | null => swimLanes(parseOutline(d.text, false)).lines[n - 1]?.[0]?.n ?? null;
+/** The first line of a swimlane diagram's text that names each lane, in the lanes' order: where its name is changed. */
+export const laneLines = (d: Pick<DiagramData, 'text'>): number[] => swimLanes(parseOutline(d.text, false)).lines.map((l) => l[0].n);
 
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
