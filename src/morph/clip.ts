@@ -224,6 +224,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   // or drawn in line with them, belongs with them. Kept in reading order along the arrow.
   const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
   const mech = mechanismLinks(doc, drawn);
+  // (what an earlier arrow made, with a curved arrow to this one's starting material, reacts here too: A → B + C, then B + C → D)
+  const made = new Set(read.flatMap(({ roles }) => roles.products));
   const reach = 4.5 * doc.style.bondLength;
   for (const s of steps) {
     if (s.r.length !== 1) continue;
@@ -234,7 +236,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     for (let more = true; more;) {
       more = false;
       for (const it of drawn) {
-        if (claimed.has(it.ref) || g.includes(it) || !wanted(it)) continue;
+        if ((claimed.has(it.ref) && !made.has(it.ref)) || s.p.flat().includes(it) || g.includes(it) || !wanted(it)) continue;
         const sp = inFrame(f, it.box);
         if ((sp.t1 + sp.t2) / 2 >= 0) continue;
         const byArrow = g.some((x) => mech.get(x.ref)?.has(it.ref));
@@ -242,7 +244,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           const q = inFrame(f, x.box);
           return Math.max(0, q.t1 - sp.t2, sp.t1 - q.t2) <= reach;
         });
-        if (!byArrow && !inLine) continue;
+        if (!byArrow && (!inLine || claimed.has(it.ref))) continue;
         g.push(it);
         claimed.add(it.ref);
         more = true;

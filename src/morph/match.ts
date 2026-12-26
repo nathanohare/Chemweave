@@ -162,6 +162,14 @@ function growEmbedding(A: MScene, B: MScene, a0: string, b0: string, flip: boole
   return m;
 }
 
+/** Two groups paired outward from the atoms that join them (`at`, themselves paired) by their bonds, the way round that pairs more atoms, or moves them less. */
+export function matchBranch(A: MScene, B: MScene, at: [string, string], join: [string, string]): NodeMap {
+  const el = (n: MNode) => massOf(n).split(/[\^+]/)[0];
+  const compat = (x: string, y: string) => x !== at[0] && y !== at[1] && el(A.nodes.get(x)!) === el(B.nodes.get(y)!) && !isotopeClash(massOf(A.nodes.get(x)!), massOf(B.nodes.get(y)!));
+  const [one, other] = [false, true].map((flip) => growEmbedding(A, B, join[0], join[1], flip, compat));
+  return other.size > one.size || (other.size === one.size && motion(A, B, other) < motion(A, B, one) - 1e-6) ? other : one;
+}
+
 /** Seed pairs matchConnectivity grows a pairing from, at most (each both ways round). */
 export const SEEDS = 1000;
 

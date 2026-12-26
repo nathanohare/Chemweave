@@ -5,7 +5,8 @@
 // full pairing the animation runs on, with every request checked against the two structures.
 
 import { acetal, acylTransfer, eachToItsOwn } from './condense';
-import { matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
+import { isotopeClash } from './kind';
+import { matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import type { MScene } from './scene';
 
@@ -59,27 +60,69 @@ export function bestPairing(A: MScene, B: MScene, cands: NodeMap[]): NodeMap {
   return pick;
 }
 
+/** The atoms reached from `from` without going through `centre`. */
+function branchOf(sc: MScene, centre: string, from: string): Set<string> {
+  const out = new Set([from]), todo = [from];
+  // bounded: each atom is added once
+  for (let k = todo.pop(); k !== undefined; k = todo.pop()) for (const n of sc.nbr.get(k)!) if (n !== centre && !out.has(n)) { out.add(n); todo.push(n); }
+  return out;
+}
+
 /**
- * The pairing with two end atoms on one atom not crossed over: where acetic acid becomes acetyl chloride the CH3 would
- * go to the Cl and the OH to the CH3 (two other elements cost the fit less than an oxygen on a chlorine), and no bond
- * would break. The one that has an end atom of its own element there goes to it; the other to one of its own element, or nowhere.
+ * The pairing with the groups of one atom not crossed over: where acetic acid becomes acetyl chloride the CH3 would go to
+ * the Cl and the OH to the CH3 (two other elements cost the fit less than an oxygen on a chlorine), or, turned or flipped,
+ * the OH to the C=O. Around each paired atom the groups go to groups of their own element, as many as can; where a group
+ * is replaced, the double-bonded one to a double-bonded one. What then has no group of its own element goes nowhere.
  */
 function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
-  const inv = new Map([...m].map(([a, b]) => [b, a]));
-  const el = (sc: MScene, k: string) => { const n = sc.nodes.get(k)!; return (n.at ?? n.el).split('^')[0]; };
-  const end = (sc: MScene, k: string) => sc.nbr.get(k)!.length === 1;
-  for (const [x, y] of [...m]) {
-    if (m.get(x) !== y || forced.has(x) || el(A, x) === el(B, y) || !end(A, x) || !end(B, y)) continue;
-    const at = B.nbr.get(y)![0];
-    if (m.get(A.nbr.get(x)![0]) !== at) continue;
-    const own = B.nbr.get(at)!.find((k) => {
-      const from = inv.get(k);
-      return from !== undefined && end(B, k) && el(B, k) === el(A, x) && end(A, from) && A.nbr.get(from)![0] === A.nbr.get(x)![0] && el(A, from) !== el(B, k) && !forced.has(from);
-    });
-    if (own === undefined) continue;
-    const other = inv.get(own)!;
-    m.set(x, own); inv.set(own, x);
-    if (el(A, other) === el(B, y)) { m.set(other, y); inv.set(y, other); } else { m.delete(other); inv.delete(y); }
+  const kind = (sc: MScene, k: string) => { const n = sc.nodes.get(k)!; return n.at ?? n.el; };
+  const el = (sc: MScene, k: string) => kind(sc, k).split(/[\^+]/)[0];
+  const order = (sc: MScene, u: string, v: string) => sc.bonds.get(sc.bondBetween(u, v) ?? '')?.order ?? 1;
+  const byHand = new Set(forced.values());
+  const carries = (map: NodeMap) => matchBonds(A, B, new Map([...map].filter(([a, b]) => el(A, a) === el(B, b)))).size;
+  for (const [c, d] of [...m]) {
+    if (m.get(c) !== d || el(A, c) !== el(B, d)) continue;
+    // (a group in a ring with another one, or with an atom paired by hand in it, stays as it is)
+    const groups = (sc: MScene, at: string, held: (k: string) => boolean) => {
+      const around = sc.nbr.get(at)!, branch = new Map(around.map((k) => [k, branchOf(sc, at, k)]));
+      return new Map([...branch].filter(([k, set]) => !around.some((n) => n !== k && set.has(n)) && ![...set].some(held)));
+    };
+    if (A.nbr.get(c)!.length > 6 || B.nbr.get(d)!.length > 6) continue;
+    const all = groups(A, c, (k) => forced.has(k)), into = groups(B, d, (k) => byHand.has(k));
+    // (of those, the ones paired with an atom of one another or with none)
+    const inv = new Map([...m].map(([a, b]) => [b, a]));
+    const inA = new Set([...all.values()].flatMap((set) => [...set])), inB = new Set([...into.values()].flatMap((set) => [...set]));
+    const xs = [...all.keys()].filter((x) => !m.has(x) || inB.has(m.get(x)!)), ys = [...into.keys()].filter((y) => !inv.has(y) || inA.has(inv.get(y)!));
+    if (!xs.length || !ys.length) continue;
+    const names = (sc: MScene, at: string) => sc.nbr.get(at)!.map((k) => el(sc, k)).sort().join();
+    const replaced = names(A, c) !== names(B, d);
+    const worth = (x: string, y: string) => {
+      if (el(A, x) !== el(B, y) || isotopeClash(kind(A, x), kind(B, y))) return 0;
+      const was = order(A, c, x);
+      return 100 + (replaced && was > 1 && was === order(B, d, y) ? 30 : 0) + (kind(A, x) === kind(B, y) ? 10 : 0) + (m.get(x) === y ? 1 : 0);
+    };
+    let best = xs.reduce((sum, x) => sum + (into.has(m.get(x) ?? '') ? worth(x, m.get(x)!) : 0), 0) + 1, pick: [string, string][] | null = null;
+    // bounded: at most six groups on each side
+    const tryAll = (i: number, used: Set<string>, got: [string, string][], sum: number) => {
+      if (i === xs.length) { if (sum > best) { best = sum; pick = [...got]; } return; }
+      for (const y of ys) {
+        const w = used.has(y) ? 0 : worth(xs[i], y);
+        if (!w) continue;
+        used.add(y); got.push([xs[i], y]);
+        tryAll(i + 1, used, got, sum + w);
+        used.delete(y); got.pop();
+      }
+      tryAll(i + 1, used, got, sum);
+    };
+    tryAll(0, new Set(), [], 0);
+    if (!pick) continue;
+    const chosen = new Map<string, string>(pick), moved = xs.filter((x) => m.get(x) !== chosen.get(x));
+    const freed = new Set(moved.flatMap((x) => [...all.get(x)!]));
+    const taken = new Set(ys.filter((y) => { const x = inv.get(y); return x === undefined || !all.has(x) ? [...chosen.values()].includes(y) : moved.includes(x); }).flatMap((y) => [...into.get(y)!]));
+    const next: NodeMap = new Map([...m].filter(([a, b]) => !freed.has(a) && !taken.has(b)));
+    for (const x of moved) { const y = chosen.get(x); if (y !== undefined) for (const [a, b] of matchBranch(A, B, [c, d], [x, y])) next.set(a, b); }
+    // (never for a pairing that carries fewer bonds between atoms that stay what they are)
+    if (carries(next) >= carries(m)) m = next;
   }
   return m;
 }
@@ -89,7 +132,18 @@ export function standsBeside(A: MScene, used: Iterable<string>): Set<string> {
   const out = new Set(A.aside);
   const todo = [...used].filter((k) => out.delete(k));
   // bounded: each atom is taken out of the set once
-  for (let k = todo.pop(); k !== undefined; k = todo.pop()) for (const n of A.nbr.get(k) ?? []) if (out.delete(n)) todo.push(n);
+  // (a ring that a metal holds as one is joined to it by the lines drawn to it)
+  const held = new Map<string, string[]>();
+  const join = (a: string, b: string) => { const l = held.get(a); if (l) l.push(b); else held.set(a, [b]); };
+  if (out.size) for (const b of A.bonds.values()) for (const k of b.spokes?.to ?? []) for (const end of [b.b, b.e]) if (end !== k) { join(end, k); join(k, end); }
+  for (let k = todo.pop(); k !== undefined; k = todo.pop()) for (const n of [...(A.nbr.get(k) ?? []), ...(held.get(k) ?? [])]) if (out.delete(n)) todo.push(n);
+  return out;
+}
+
+/** The start atoms that a step's pairing uses: those paired, and those of a bond that shifts or whose line slides away. */
+export function usedAtoms(A: MScene, m: Mapping): Set<string> {
+  const out = new Set(m.nmap.keys());
+  for (const key of [...m.shifts.keys(), ...m.slides.map((s) => s.src)]) { const b = A.bonds.get(key); if (b) out.add(b.b).add(b.e); }
   return out;
 }
 
@@ -234,7 +288,7 @@ export interface StepSummary {
 export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>): StepSummary {
   const inv = new Set(m.nmap.values());
   // (a by-product standing beside what the step uses is neither paired nor broken up)
-  const beside = standsBeside(A, m.nmap.keys());
+  const beside = standsBeside(A, usedAtoms(A, m));
   const carriedB = new Set([...m.bmap.values(), ...[...m.shifts.values()].map((s) => s.tgt)]);
   const piLost: [string, string][] = [], piGained: [string, string][] = [];
   const carried: [string, string][] = [...m.bmap, ...[...m.shifts].map(([k, s]) => [k, s.tgt] as [string, string])];
@@ -251,7 +305,7 @@ export function summary(A: MScene, B: MScene, m: Mapping, kekule?: Set<string>):
   return {
     piLost, piGained,
     paired: m.nmap.size, startAtoms: A.nodes.size - beside.size, productAtoms: B.nodes.size,
-    carried: m.bmap.size, startBonds: A.bonds.size, productBonds: B.bonds.size,
+    carried: m.bmap.size, startBonds: [...A.bonds.values()].filter((b) => !beside.has(b.b)).length, productBonds: B.bonds.size,
     breaking: [...A.bonds].filter(([k, b]) => !m.bmap.has(k) && !m.shifts.has(k) && !beside.has(b.b)).map(([, b]) => [b.b, b.e]),
     forming: [...B.bonds].filter(([k]) => !carriedB.has(k)).map(([, b]) => [b.b, b.e]),
     unpairedStart: [...A.nodes.keys()].filter((k) => !m.nmap.has(k) && !beside.has(k)),

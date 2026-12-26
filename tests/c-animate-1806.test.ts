@@ -10,6 +10,8 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { buildSteps, planOf, stepSummary, DEFAULT_TIMING, type Plan, type Step } from '../src/morph/clip';
 import { SchemeClip } from '../src/morph/scheme-clip';
+import { resolve } from '../src/morph/mapping';
+import { sceneOf } from '../src/morph/scene';
 
 const none = { getContext: () => null } as unknown as HTMLCanvasElement;
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
@@ -107,6 +109,18 @@ describe('Animate Reaction: A → B + C, then B → D', () => {
     expect(clip.changes[1].breaking.some((b) => bondsOf(ethanol).includes(b.id))).toBe(true);
     expect(stepSummary(steps[1]).startAtoms).toBe(steps[1].A.nodes.size);
   }));
+  it('and keeps C where a curved arrow says that it reacts with B', arial(() => {
+    const s = hydrolysis(), { doc, acid, ethanol, last } = s;
+    // (ethanol's oxygen attacks the acid: both are starting materials of the second step)
+    doc.edit('curved arrow', () => {
+      const o = doc.atoms.get(ethanol[2])!, c = doc.atoms.get(acid[1])!;
+      doc.addArrow({ tail: { x: o.x, y: o.y }, head: { x: c.x, y: c.y }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 90, ctrl: null });
+    });
+    const { plan, steps } = s.play();
+    expect(plan.aside).toBeUndefined();
+    expect(sorted(plan.groups[1])).toEqual(sorted([...acid, ...ethanol]));
+    expect(sorted([...steps[1].map.nmap.values()].map(Number))).toEqual(expect.arrayContaining([last[0], last[1]]));
+  }));
   it('keeps B on screen where a new reagent takes the place of C', arial(() => {
     const { acid, play } = hydrolysis(true);
     const { plan, steps, clip } = play();
@@ -137,6 +151,39 @@ describe('Animate Reaction: one end atom of a group replaced', () => {
       if (z === 6) continue;
       expect(to(acid[2])).toBeUndefined();
       expect(clip.changes[0]).toEqual({ breaking: [{ id: s.doc.bondBetween(acid[1], acid[2])!.id, lines: 0 }], forming: [{ id: s.doc.bondBetween(last[1], last[2])!.id, lines: 0 }] });
+    }
+  }));
+  it('and with the product turned, flipped over, longer or with a group on it', arial(() => {
+    // (the double-bonded oxygen stays one, the groups of carbon stay carbon, and the bond to the oxygen that leaves is the one that breaks)
+    const s = sheet(), L = s.doc.style.bondLength;
+    // (an atom with groups in the directions given, in degrees; `tail`: one more atom on that group)
+    const draw = (x: number, y: number, centre: number, parts: { z: number; dir: number; order?: number; tail?: number }[], turn: number, flip: number): number[] => {
+      const ids = [s.doc.addAtom(x * L, y * L, centre).id];
+      for (const p of parts) {
+        const at = (r: number) => [x * L + Math.cos((p.dir * flip + turn) * Math.PI / 180) * r * L, y * L + Math.sin((p.dir * flip + turn) * Math.PI / 180) * r * L];
+        const [ax, ay] = at(1), id = s.doc.addAtom(ax, ay, p.z).id;
+        s.doc.addBond(ids[0], id, p.order ?? 1);
+        if (p.tail) { const t = ((p.dir + 60) * flip + turn) * Math.PI / 180; s.doc.addBond(id, s.doc.addAtom(ax + Math.cos(t) * L, ay + Math.sin(t) * L, p.tail).id); }
+        ids.push(id);
+      }
+      return ids;
+    };
+    const oxo = { z: 8, dir: -90, order: 2 }, ch3 = { z: 6, dir: 150 }, hydroxy = { z: 8, dir: 30 };
+    let y = 0;
+    for (const [centre, first, second] of [
+      [6, [ch3, oxo, hydroxy], [ch3, oxo, { z: 17, dir: 30 }]],
+      [6, [ch3, oxo, hydroxy], [ch3, oxo, { z: 7, dir: 30, tail: 6 }]],
+      [6, [{ ...ch3, tail: 6 }, oxo, hydroxy], [{ ...ch3, tail: 6 }, oxo, { z: 17, dir: 30 }]],
+      [15, [oxo, { z: 17, dir: 0 }, { z: 17, dir: 90 }, { z: 17, dir: 180 }], [oxo, { z: 8, dir: 0, tail: 6 }, { z: 8, dir: 90, tail: 6 }, { z: 8, dir: 180, tail: 6 }]],
+    ] as const) for (const [turn, flip] of [[0, 1], [120, 1], [-120, 1], [0, -1], [180, -1]]) {
+      const { a, b } = s.doc.edit('scheme', () => ({ a: draw(0, y, centre, [...first], 0, 1), b: draw(9, y, centre, [...second], turn, flip) }));
+      y += 6;
+      const ren = new Renderer(none, none), A = sceneOf(s.doc, s.doc.fragmentOf(a[0]), ren), B = sceneOf(s.doc, s.doc.fragmentOf(b[0]), ren);
+      const { nmap, bmap } = resolve({}, A, B), what = `${centre} ${second[2].z} ${turn} ${flip}`;
+      const double = first.findIndex((p) => 'order' in p) + 1;
+      expect([nmap.get(String(a[0])), nmap.get(String(a[double]))], what).toEqual([String(b[0]), String(b[double])]);
+      for (const [from, to] of nmap) expect(s.doc.atoms.get(Number(from))!.z, what).toBe(s.doc.atoms.get(Number(to))!.z);
+      expect(A.bonds.size - bmap.size, what).toBe(centre === 15 ? 3 : 1);
     }
   }));
 });
