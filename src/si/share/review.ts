@@ -73,6 +73,10 @@ export interface DoneCard extends Card {
   /** What opens it again; for an update that was seen: its own ID (`unsee`). */
   reopen: ReviewStep[] | null;
   unsee?: string;
+  /** What a comment on it is about (registers), where one can still be written; none for a conflict. */
+  about?: string[];
+  /** The entries it shows, for an update that was seen: a comment written on it says the last of them (`on`). */
+  entries?: string[];
 }
 export type ReviewCard = ConflictCard | UpdateCard | DoneCard;
 
@@ -109,6 +113,40 @@ export function markSeen(seen: Seen, card: Pick<UpdateCard, 'id' | 'entries'>): 
   for (const id of card.entries) Object.defineProperty(now, whoOf(id), { value: Math.max(own(now, whoOf(id)), seqOf(id)), enumerable: true, writable: true, configurable: true });
   Object.defineProperty(seen.cards, card.id, { value: now, enumerable: true, writable: true, configurable: true });
 }
+/**
+ * The two together, each count the higher of the two: what another window of the same project marked as seen
+ * is kept, since a count only ever grows (seqOf), so neither window writes the other's marks away.
+ */
+export function mergeSeen(a: Seen, b: Seen): Seen {
+  const both = (x: Record<string, number>, y: Record<string, number>): Record<string, number> => {
+    const out: Record<string, number> = { ...x };
+    for (const k of Object.keys(y)) Object.defineProperty(out, k, { value: Math.max(own(x, k), own(y, k)), enumerable: true, writable: true, configurable: true });
+    return out;
+  };
+  const cards: Record<string, Record<string, number>> = { ...a.cards };
+  for (const k of Object.keys(b.cards)) Object.defineProperty(cards, k, { value: both(Object.hasOwn(a.cards, k) ? a.cards[k] : {}, b.cards[k]), enumerable: true, writable: true, configurable: true });
+  return { base: both(a.base, b.base), cards };
+}
+
+/**
+ * What was merged, with the counts this window has just taken off again (Undo, Reopen) as they are now:
+ * a merge only ever raises a count, so without this one window's Undo would be undone by what is stored.
+ * `mine`: what this window holds; `wrote`: what it last wrote.
+ */
+export function takenOff(merged: Seen, mine: Seen, wrote: Seen): Seen {
+  const less = (x: Record<string, number>, was: Record<string, number>, out: Record<string, number>): Record<string, number> => {
+    for (const k of Object.keys(was)) if (own(x, k) < own(was, k)) Object.defineProperty(out, k, { value: own(x, k), enumerable: true, writable: true, configurable: true });
+    return out;
+  };
+  const cards: Record<string, Record<string, number>> = { ...merged.cards };
+  for (const k of Object.keys(wrote.cards)) {
+    const was = wrote.cards[k], now = Object.hasOwn(mine.cards, k) ? mine.cards[k] : {};
+    const out = less(now, was, { ...(Object.hasOwn(cards, k) ? cards[k] : {}) });
+    Object.defineProperty(cards, k, { value: out, enumerable: true, writable: true, configurable: true });
+  }
+  return { base: less(mine.base, wrote.base, { ...merged.base }), cards };
+}
+
 export function readSeen(text: string | null): Seen | null {
   let v: unknown;
   try { v = JSON.parse(text ?? ''); } catch { return null; }
@@ -371,6 +409,14 @@ export class Reviewer {
     const key = c.accept[0]?.[0] ?? c.key, p = c.kind === 'order' ? this.place(LISTS.test(c.key) || c.key === TREE ? c.key : key) : this.place(regOf(c.key) ? c.key : key);
     return p ?? { id: c.key, owner: ownerOf(c.key), field: '', what: '' };
   }
+  /**
+   * The registers a comment on a decided conflict is about: the conflict's own key where it is one, and
+   * else the pieces it is of, so that a conflict about a paragraph, a file or a whole thing deleted has them too.
+   */
+  private aboutOf(c: Conflict, place: Place): string[] {
+    const keys = [c.key, ...[...c.accept, ...c.reject].map((p) => p[0])];
+    return [...new Set(keys)].filter((k) => regOf(k) && this.place(k)?.id === place.id).slice(0, 50);
+  }
   private card(p: Place, e: { by: string; who: string; at: string }, id = p.id): Card {
     return { id, owner: p.owner, field: p.field, name: this.nameOf(p.owner), what: p.what, by: e.by, who: e.who, at: e.at, remarks: [] };
   }
@@ -381,7 +427,9 @@ export class Reviewer {
       const [mine, theirs] = waits ? [c.reject, c.accept] : [c.accept, c.reject], [a, b] = [this.authorOf(mine), waits ? from ?? null : this.authorOf(theirs) ?? this.changedIn(place.owner, from)];
       const name = (e: Entry | null | undefined): string => (!e ? '' : this.names.isMine(e) ? '' : e.by || 'Another program');
       const step = (choice: 'accept' | 'reject'): ReviewStep[] => [{ decide: c.id, choice }];
-      const card = this.card(place, { by: b?.by ?? '', who: b?.who ?? '', at: b?.at ?? '' }, c.id), remarks = c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : []));
+      const card = this.card(place, { by: b?.by ?? '', who: b?.who ?? '', at: b?.at ?? '' }, c.id);
+      // (comments written on it while it was decided stay with it, in the order they were written)
+      const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
       const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') };
       if (c.kind === 'check') return { ...out, here: this.check(c), other: { text: '', isNote: true }, base: null, accept: step('accept'), reject: null };
       if (c.kind === 'order') {
@@ -449,7 +497,7 @@ export class Reviewer {
         if (!p || r.type === 'in' || waits.has(c.key) || (r.owner && this.view.where(r.owner) !== 'live') || !isIn(p.id, e)) continue;
         const g = got(p); (g.keys.get(c.key) ?? g.keys.set(c.key, []).get(c.key)!).push(e);
       }
-      if (e.note) { const p = this.placeOfKeys(e.note.about); if (p && isIn(p.id, e)) got(p).notes.push(e); }
+      if (e.note && !e.note.on) { const p = this.placeOfKeys(e.note.about); if (p && isIn(p.id, e)) got(p).notes.push(e); }
       for (const d of e.decisions ?? []) if (d.note) { const p = this.placeOfConflict({ ...d.was, state: 'open', decisions: [] }); if (isIn(p.id, e)) got(p).notes.push(e); }
     }
     const out: (UpdateCard & { ord: number })[] = [];
@@ -465,8 +513,28 @@ export class Reviewer {
         about: [...new Set([...g.keys.keys(), ...g.notes.flatMap((e) => [...(e.note?.about ?? []), ...(e.decisions ?? []).map((d) => d.was.key)])])].filter((k) => regOf(k) && this.place(k)?.id === g.place.id).slice(0, 50),
       });
     }
+    // (a comment written on a card says which: it goes to the card that shows what it was written on, wherever
+    // that is now (here, or under Reviewed for whoever has seen it), and to no other card of the same field)
+    for (const c of out) c.remarks = [...c.remarks, ...this.written(c.id, c.entries)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
   }
+  /** The comments written on a card: by the card's own name, or by an entry it shows. */
+  private written(id: string, entries?: readonly string[]): Remark[] {
+    if (!this.notes || this.notesFor !== this.s.entries.length) {
+      const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : [])));
+      this.notes = new Map();
+      for (const e of this.s.entries) {
+        const on = e.note?.on;
+        if (on === undefined || gone.has(e.id)) continue;
+        (this.notes.get(on) ?? this.notes.set(on, []).get(on)!).push({ by: e.by, at: e.at, text: e.note!.text });
+      }
+      this.notesFor = this.s.entries.length;
+    }
+    return [id, ...(entries ?? [])].flatMap((k) => this.notes!.get(k) ?? []);
+  }
+  /** The comments by the card or entry they were written on, worked out once. */
+  private notes: Map<string, Remark[]> | null = null;
+  private notesFor = -1;
   private kindOf(owner: string): string { return owner.startsWith('c-') ? 'Compound' : owner.startsWith('k-') ? 'Scheme' : 'Section'; }
   private placeOfKeys(keys: readonly string[]): Place | null { for (const k of keys) { const p = this.place(k); if (p) return p; } return null; }
 
@@ -561,16 +629,35 @@ if (threads.has(thread)) continue;
   /** What was decided: conflicts by anyone, and what this person saw or put back. */
   done(seen: Seen): DoneCard[] {
     const out: (DoneCard & { ord: number })[] = [], ordOf = (id: string): number => this.s.entries.findIndex((e) => e.id === id);
+    // (a comment of one's own about a card belongs on it: `updates` lists what others did, so it leaves these out)
+    const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : [])));
+    const noted = this.s.entries.filter((e) => e.note && !gone.has(e.id));
+    // (a comment written on a card under Reviewed says which card: everyone sees it there, and on no other card)
+    const onCard = (id: string): Remark[] => noted.flatMap((e) => (e.note!.on === id ? [{ by: e.by, at: e.at, text: e.note!.text }] : []));
+    // (one written by an older Chemweave says only what it is about: it goes on the first card of that place, and on no other)
+    const myNotes = noted.filter((e) => this.names.isMine(e) && !e.note!.on);
+    const left = new Set(myNotes);
+    const mineOn = (place: string, not?: Entry): Remark[] =>
+      myNotes.flatMap((e) => {
+        if (e === not || !left.has(e) || this.placeOfKeys(e.note!.about)?.id !== place) return [];
+        left.delete(e);
+        return [{ by: e.by, at: e.at, text: e.note!.text }];
+      });
+    const inOrder = (l: Remark[]): Remark[] => l.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     for (const c of this.s.conflicts) {
       const d = c.decisions.at(-1);
       if (c.state === 'open' || !d) continue;
+      const place = this.placeOfConflict(c);
       const puts = c.state === 'accepted' ? c.accept : c.reject, isDeletion = c.id.endsWith('|deleted'), both = !isDeletion && puts[0] && ['col', 'resolved'].includes(regOf(puts[0][0])?.type ?? '') ? [c.accept, c.reject].map((l) => (l[0] ? this.textOf(l[0]) : null)) : [];
       out.push({
-        ...this.card(this.placeOfConflict(c), d, c.id), type: 'done', of: 'conflict', choice: c.state, isMine: this.names.isMine(d), remarks: d.note ? [{ by: d.by, at: d.at, text: d.note }] : [],
+        ...this.card(place, d, c.id), type: 'done', of: 'conflict', choice: c.state, isMine: this.names.isMine(d),
+        remarks: inOrder([...c.decisions.flatMap((x) => (x.note ? [{ by: x.by, at: x.at, text: x.note }] : [])), ...onCard(c.id), ...mineOn(place.id)]),
+        // (what a comment on it is about: the registers of this card, so that it is shown beside them on the page)
+        about: this.aboutOf(c, place),
         now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0], [...c.accept, ...c.reject], true) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
-    const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, { p: Place; l: Entry[] }>();
+    const back = new Map<string, { p: Place; l: Entry[] }>();
     for (const e of this.s.entries) {
       // (what one put back of someone else's, unless that was taken back again)
       if (!e.undid || gone.has(e.id) || !this.names.isMine(e)) continue;
@@ -585,10 +672,11 @@ if (threads.has(thread)) continue;
     for (const { p, l } of back.values()) {
       const [e] = l, isWhole = p.id.endsWith('|@in');
       const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : safely(() => this.sayBack(p, l), null);
-      out.push({ ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [...l].reverse().map((x) => ({ undo: x.id })), ord: ordOf(e.id) });
+      out.push({ ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: inOrder([...(e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : []), ...onCard(e.id), ...mineOn(p.id, e)]),
+        about: [...new Set(e.note?.about ?? e.changes.map((c) => c.key))].filter((k) => regOf(k) && this.place(k)?.id === p.id).slice(0, 50), now, reopen: [...l].reverse().map((x) => ({ undo: x.id })), ord: ordOf(e.id) });
     }
     for (const u of this.updates((card, e) => isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))) {
-      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
+      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: inOrder([...u.remarks, ...mineOn(u.id)]), about: u.about, entries: u.entries, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
   }

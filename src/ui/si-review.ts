@@ -8,9 +8,10 @@ import { MENTION, parseMarkup, type Run } from '../si/markup';
 import type { SiProject } from '../si/project';
 import type { LiveProject } from '../si/share/live';
 import { isSameComputer, type Reviewed, type ReviewStep } from '../si/share/session';
-import { markSeen, readSeen, Reviewer, seenAll, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
+import { markSeen, mergeSeen, readSeen, Reviewer, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
 import { ActGone, type Act } from '../si/journal';
 import { authorColour } from './comment-cards';
+import { dragPress } from './drag-press';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const count = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
@@ -39,7 +40,41 @@ export interface ReviewHost {
 }
 
 /** What someone has seen, kept on this computer. */
-const seenKey = (history: string): string => `chemweave-si-seen:${history}`;
+const SEEN = 'chemweave-si-seen:';
+const seenKey = (history: string): string => `${SEEN}${history}`;
+/** How many projects' marks are kept here, newest first: the rest are of projects not opened for a long time. */
+const SEEN_KEPT = 50;
+/**
+ * What was seen, with the hour it was last written: so that the marks of projects that are not opened again
+ * don't pile up here for ever (tidySeen), and another window's marks are not written away (mergeSeen).
+ */
+function keepSeen(key: string, seen: Seen): void {
+  const mine = JSON.stringify({ ...seen, at: Date.now() });
+  try { localStorage.setItem(key, mine); } catch {
+    // (no room: once the projects not opened for a long time are off, there is room again)
+    tidySeen();
+    try { localStorage.setItem(key, mine); } catch { /* (shown again the next time) */ }
+    return;
+  }
+  tidySeen();
+}
+/** The marks of the projects opened least recently, past SEEN_KEPT of them, taken off this computer. */
+function tidySeen(): void {
+  try {
+    const keys: { key: string; at: number }[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(SEEN)) continue;
+      let at = 0;
+      try { const v: unknown = JSON.parse(localStorage.getItem(key) ?? ''); at = isObj(v) && typeof v.at === 'number' ? v.at : 0; } catch { at = 0; }
+      keys.push({ key, at });
+    }
+    if (keys.length <= SEEN_KEPT) return;
+    keys.sort((a, b) => b.at - a.at);
+    for (const { key } of keys.slice(SEEN_KEPT)) localStorage.removeItem(key);
+  } catch { /* (left as it is) */ }
+}
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 function loadSeen(live: LiveProject, before?: Seen): Seen {
   let t: string | null = null;
   try { t = localStorage.getItem(seenKey(live.session.historyId)); } catch { /* (not kept) */ }
@@ -54,7 +89,7 @@ class Shared {
   tab: Tab = 'conflicts';
   /** The card that Accept, Reject, Previous and Next go on from, and the one a comment is being written on. */
   current = '';
-  asked: { id: string; text: string } | null = null;
+  asked: { id: string; text: string; wasOpen: boolean } | null = null;
   who = '';
   private at = '';
   private seenAt = 0;
@@ -68,8 +103,23 @@ class Shared {
     this.keep();
   }
 
-  /** What was seen changed. */
-  keep(): void { this.seenAt++; try { localStorage.setItem(seenKey(this.live.session.historyId), JSON.stringify(this.seen)); } catch { /* (shown again the next time) */ } }
+  /** What another window of the same project has marked as seen since, taken in here as well. */
+  refresh(): void {
+    const there = (() => { try { return readSeen(localStorage.getItem(seenKey(this.live.session.historyId))); } catch { return null; } })();
+    if (there) this.seen = mergeSeen(there, this.seen);
+  }
+
+  /**
+   * What was seen changed. `was`: what this window held before it put marks back (Undo, Reopen), so that the
+   * merge with the other windows' marks doesn't put those marks back too.
+   */
+  keep(was?: Seen): void {
+    this.seenAt++;
+    const mine = structuredClone(this.seen);
+    this.refresh();
+    if (was) this.seen = takenOff(this.seen, mine, was);
+    keepSeen(seenKey(this.live.session.historyId), this.seen);
+  }
   /** (Worked out again only when something was added to the history, or seen.) */
   get cards(): { open: Open[]; done: DoneCard[] } {
     const { session } = this.live, at = `${session.historyId} ${session.state.entries.length} ${session.state.entries.at(-1)?.id} ${this.seenAt} ${this.host.namesOf(this.p)}`;
@@ -87,6 +137,12 @@ class Shared {
 }
 
 const DISPLAYS: readonly Display[] = ['all', 'simple', 'none'];
+/** A width the window has room for: wide enough to read a card in, and never more than half the window. */
+const paneWidth = (px: number, room = 0): number => {
+  // (what app.css leaves the pane of the page it is on, or else of the window)
+  const most = (room || (typeof window === 'undefined' ? 1024 : window.innerWidth)) * 0.4;
+  return Math.round(Math.max(240, Math.min(Math.max(most, 240), px)));
+};
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } };
 
@@ -103,6 +159,12 @@ export class SiReview {
   /** A character is being put together in the comment box, which stays as it is until it is there. */
   private isComposing = false;
 
+  /** The edge the pane's width is dragged on, as the chart pane's is. */
+  private readonly grip = el('div', 'si-review-grip');
+
+  /** The width in pixels this person dragged the pane to, held to what the window has room for; null: the usual one. */
+  private width: number | null = null;
+
   constructor(private readonly host: ReviewHost, private readonly pane: HTMLElement, private readonly ribbon: HTMLElement) {
     this.el.setAttribute('role', 'complementary');
     this.el.setAttribute('aria-label', 'Reviewing Pane');
@@ -110,12 +172,56 @@ export class SiReview {
     this.el.addEventListener('compositionstart', () => { this.isComposing = true; });
     this.el.addEventListener('compositionend', () => { this.isComposing = false; setTimeout(() => this.host.changed()); });
     pane.append(this.el);
+    this.setUpGrip();
     ribbon.addEventListener('change', (e) => {
       const s = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-si-review]');
       if (!s) return;
       if (s.dataset.siReview === 'display') { this.display = DISPLAYS.find((d) => d === s.value) ?? 'all'; write('si.reviewDisplay', this.display); } else if (this.now) this.now.who = s.value;
       this.host.changed();
     });
+  }
+
+  /**
+   * The pane's width: dragged on its edge and kept on this computer, held to what the window has room for (a
+   * width saved on a wide screen would leave no page on a narrow one). Double-click: the usual width again.
+   */
+  private setUpGrip(): void {
+    const g = this.grip;
+    g.setAttribute('role', 'separator');
+    g.setAttribute('aria-orientation', 'vertical');
+    g.setAttribute('aria-label', 'Width of the Reviewing Pane');
+    g.title = 'Drag to change the pane’s width (double-click: the usual width)';
+    g.dataset.key = 'grip';
+    const saved = parseFloat(read('si.reviewWidth') ?? '');
+    this.width = Number.isFinite(saved) && saved > 0 ? saved : null;
+    this.setWidth();
+    window.addEventListener('resize', () => this.setWidth());
+    g.addEventListener('dblclick', () => { this.width = null; write('si.reviewWidth', ''); this.setWidth(); });
+    g.addEventListener('pointerdown', (e) => {
+      if (!dragPress(e)) return;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      const right = this.el.getBoundingClientRect().right, was = this.width;
+      const move = (ev: PointerEvent): void => { this.width = paneWidth(right - ev.clientX, this.room()); this.setWidth(); };
+      const up = (ev: PointerEvent): void => {
+        g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+        // (a drag the browser called off leaves the width as it was: nothing is kept)
+        if (ev.type === 'pointercancel') { this.width = was; this.setWidth(); }
+        else write('si.reviewWidth', String(this.width ?? ''));
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+      g.addEventListener('pointercancel', up);
+    });
+  }
+
+  /** What the page the pane is on leaves it (0: not on a page yet, so the window says). */
+  private room(): number { return this.el.parentElement?.clientWidth ?? 0; }
+
+  private setWidth(): void {
+    if (this.width === null) this.el.style.removeProperty('--si-review-w');
+    else this.el.style.setProperty('--si-review-w', `${paneWidth(this.width, this.room())}px`);
+    this.pane.style.setProperty('--si-review-w', this.el.style.getPropertyValue('--si-review-w'));
   }
 
   /** A project is shared from now on (null: not any more). */
@@ -212,8 +318,11 @@ export class SiReview {
     for (const c of doing) {
       if (c.type === 'conflict') { for (const x of (isAccept ? c.accept : c.reject)!) steps.push(text && 'decide' in x ? { ...x, note: text } : x); continue; }
       const { about } = c;
-      if (isAccept) { seeing.push(c); if (text && about.length) steps.push({ note: { text, about } }); } else c.reject.forEach((x, i) => { steps.push(text && i === 0 && 'undo' in x ? { ...x, note: { text, about } } : x); });
+      // (`on`: the change it was written about, so that it is shown on the card for that change and on no other of the same field)
+      const on = c.entries.at(-1) ?? c.id;
+      if (isAccept) { seeing.push(c); if (text && about.length) steps.push({ note: { text, about, on } }); } else c.reject.forEach((x, i) => { steps.push(text && i === 0 && 'undo' in x ? { ...x, note: { text, about, on } } : x); });
     }
+    s.refresh();
     const label = `${isAccept ? 'Accept' : 'Reject'}${doing.length > 1 ? ` ${doing.length} Changes` : ''}`, before = JSON.stringify(s.seen);
     let made: string[] = [];
     if (steps.length) {
@@ -241,16 +350,22 @@ export class SiReview {
         if (!got?.isIn) throw new ActGone('What was decided was changed again since, so it can’t be undone. Undo again takes back the change before it.');
         made = got.made;
       }
+      // (what this window held, before the other windows' marks are taken in: theirs are not this Undo's to put back)
+      const held = structuredClone(s.seen);
+      s.refresh();
       const was = JSON.stringify(s.seen);
       s.seen = readSeen(seen) ?? s.seen;
-      s.keep();
+      s.keep(held);
       return this.takeBack(s, undoSteps(made), was);
     };
   }
   private async reopen(s: Shared, c: DoneCard): Promise<void> {
     if (this.busy || s.p.readOnly) return;
+    s.refresh();
     const before = JSON.stringify(s.seen);
     let made: string[] = [];
+    // (listing a card under Updates again takes a mark off, which the merge with the other windows must leave off)
+    const held = structuredClone(s.seen);
     if (c.unsee !== undefined) delete s.seen.cards[c.unsee];
     else if (c.reopen) {
       const got = await this.run(s, () => s.live.review(c.reopen!, true));
@@ -258,7 +373,7 @@ export class SiReview {
       if (!got.isIn) { this.host.flash('It was changed again since, so it can’t be opened again. Change it on its page.', 7000); this.host.changed(); return; }
       made = got.made;
     }
-    s.keep();
+    s.keep(held);
     this.host.did(s.p, 'Reopen', this.takeBack(s, undoSteps(made), before));
     this.goTo(s, s.open.find((x) => x.owner === c.owner && x.what === c.what));
   }
@@ -284,10 +399,14 @@ export class SiReview {
   private paintPane(s: Shared, isFixed: boolean): void {
     if (this.el.hidden || this.isComposing) return;
     // (made again only when it says something else, so that what is being read or written there stays)
-    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, s.most, isFixed];
+    // (whether the comment box has anything in it, which says whether Comment can be pressed)
+    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, !!s.asked?.text.trim(), s.most, isFixed];
     if (of.length === this.painted.length && of.every((x, i) => x === this.painted[i])) return;
     this.painted = of;
     const { open, done } = s, l = { conflicts: open.filter((c) => c.type === 'conflict'), updates: open.filter((c) => c.type === 'update'), reviewed: done };
+    // (a comment being written when someone else decides that card: the card is under Reviewed now, so the pane
+    // goes there with the comment, which stays as it was typed instead of going with the card)
+    if (s.asked?.wasOpen && !open.some((c) => c.id === s.asked!.id) && done.some((c) => c.id === s.asked!.id)) { s.asked = { ...s.asked, wasOpen: false }; s.tab = 'reviewed'; s.current = s.asked.id; }
     const top = this.el.querySelector('.si-review-list')?.scrollTop ?? 0, hadKeys = document.activeElement instanceof HTMLElement && this.el.contains(document.activeElement) ? document.activeElement.dataset.key ?? '' : null, was = document.activeElement instanceof HTMLTextAreaElement ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const head = el('div', 'si-review-head'), title = el('span', 'si-review-title', 'Reviewing Pane'), shut = el('button', 'si-mini', '✕');
     shut.type = 'button'; shut.title = 'Close the Reviewing Pane'; shut.setAttribute('aria-label', 'Close the Reviewing Pane'); shut.dataset.key = 'close';
@@ -308,7 +427,7 @@ export class SiReview {
     for (const c of shown.slice(0, s.most)) list.append(this.card(s, c, isFixed));
     if (shown.length > s.most) { const b = el('button', 'si-btn', `Show More (${shown.length - s.most})`); b.type = 'button'; b.dataset.key = 'more'; b.addEventListener('click', () => { s.most += CARDS; this.paintPane(s, isFixed); }); list.append(b); }
     if (!l[s.tab].length) list.append(el('p', 'si-review-none muted', { conflicts: 'No conflicts to review.', updates: 'No new updates.', reviewed: 'Nothing reviewed yet.' }[s.tab]));
-    this.el.replaceChildren(head, tabs, list);
+    this.el.replaceChildren(this.grip, head, tabs, list);
     list.scrollTop = top;
     if (hadKeys !== null) ([...this.el.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === hadKeys) ?? tabs.querySelector<HTMLElement>('[aria-selected="true"]'))?.focus({ preventScroll: true });
     if (was && document.activeElement instanceof HTMLTextAreaElement) document.activeElement.setSelectionRange(was[0], was[1]);
@@ -337,13 +456,46 @@ export class SiReview {
     for (const r of c.remarks) e.append(remark(r));
     if (c.type !== 'done') e.append(this.buttons(s, c, isFixed, true));
     else {
+      const row = el('div', 'si-review-acts'), asks = s.asked?.id === c.id;
+      if (asks) row.append(this.whyBox(s, c, isFixed));
       const b = el('button', 'si-btn', 'Reopen');
       b.type = 'button'; b.disabled = isFixed; b.dataset.key = `reopen ${c.id}`;
       b.title = c.of === 'conflict' ? 'Take this decision back, for everyone: both versions are there again' : c.unsee !== undefined ? 'List it under Updates again' : 'Take this back, for everyone';
       b.addEventListener('click', () => void this.reopen(s, c));
-      const row = el('div', 'si-review-acts'); row.append(b); e.append(row);
+      row.append(b);
+      // (a comment on what was decided: it changes nothing, and everyone sees it on the card)
+      {
+        const say = el('button', 'si-btn', asks ? 'Comment' : 'Add Comment');
+        say.type = 'button'; say.disabled = isFixed || (asks && !s.asked?.text.trim()); say.dataset.key = `comment ${c.id}`;
+        say.title = asks ? 'Put this comment on the card, for everyone to see' : 'Say something about this, for everyone to see';
+        say.addEventListener('click', () => { if (asks) void this.remark(s, c); else { s.current = c.id; s.asked = { id: c.id, text: '', wasOpen: false }; this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); } });
+        row.append(say);
+      }
+      e.append(row);
     }
     return e;
+  }
+
+  /** The box a comment is written in, on a card of any kind. */
+  private whyBox(s: Shared, c: ReviewCard, isFixed: boolean, by = ''): HTMLTextAreaElement {
+    const t = el('textarea', 'si-review-why');
+    t.value = s.asked?.text ?? ''; t.rows = 2; t.dataset.key = `why ${c.id}`; t.setAttribute('aria-label', 'Comment on this decision');
+    t.placeholder = `Why? ${by || 'Everyone'} will see this.`;
+    t.addEventListener('input', () => { if (s.asked) s.asked.text = t.value; this.paintPane(s, isFixed); });
+    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); s.asked = null; this.paintPane(s, isFixed); } });
+    return t;
+  }
+
+  /** A comment alone on a card that was decided: nothing of the project changes, so there is nothing to take back. */
+  private async remark(s: Shared, c: DoneCard): Promise<void> {
+    const text = s.asked?.text.trim() ?? '';
+    if (this.busy || s.p.readOnly || !text) return;
+    // (`on`: the card it was written on, so that it is shown there and on no other card of the same field)
+    const got = await this.run(s, () => s.live.review([{ note: { text, about: c.about ?? [], on: c.entries?.at(-1) ?? c.id } }]));
+    if (!got) return;
+    s.asked = null;
+    this.painted = [];
+    this.host.changed();
   }
 
   /** Accept and Reject (`isPane`: with Add Comment). */
@@ -351,18 +503,12 @@ export class SiReview {
     const row = el('div', 'si-review-acts'), asks = isPane && s.asked?.id === c.id, isCheck = c.type === 'conflict' && !c.reject, by = c.type === 'conflict' ? c.otherBy : c.by;
     const btn = (text: string, title: string, key: string, f: () => void): HTMLButtonElement => { const b = el('button', 'si-btn', text); b.type = 'button'; b.title = title; b.disabled = isFixed; b.dataset.key = `${key} ${c.id}`; b.addEventListener('click', f); return b; };
     const say = (): string => s.asked?.text ?? '';
-    if (asks) {
-      const t = el('textarea', 'si-review-why');
-      t.value = say(); t.rows = 2; t.dataset.key = `why ${c.id}`; t.setAttribute('aria-label', 'Comment on this decision'); t.placeholder = `Why? ${by || 'Everyone'} will see this.`;
-      t.addEventListener('input', () => { if (s.asked) s.asked.text = t.value; });
-      t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); s.asked = null; this.paintPane(s, isFixed); } });
-      row.append(t);
-    }
+    if (asks) row.append(this.whyBox(s, c, isFixed, by));
     const [yes, no] = c.type === 'conflict' ? [isCheck ? 'Mark as checked: it belongs together' : `Use ${c.otherBy ? `${c.otherBy}’s` : 'your other'} version`, c.hereBy ? `Keep the version on your page (${c.hereBy}’s)` : 'Keep your version'] : c.reject.length ? ['Mark as seen', c.did === 'added' ? 'Take it out again' : 'Put the old version back'] : ['Mark as seen', ''];
     const more = asks ? ' with Comment' : '';
     row.append(btn(`Accept${more}`, yes, 'accept', () => void this.decide(s, [c], true, asks ? say() : '')));
     if (this.canReject(c)) row.append(btn(`Reject${more}`, no, 'reject', () => void this.decide(s, [c], false, asks ? say() : '')));
-    if (isPane && !asks) row.append(btn('Add Comment', 'Say why, for everyone to see', 'comment', () => { s.current = c.id; s.asked = { id: c.id, text: '' }; this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); }));
+    if (isPane && !asks) row.append(btn('Add Comment', 'Say why, for everyone to see', 'comment', () => { s.current = c.id; s.asked = { id: c.id, text: '', wasOpen: true }; this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); }));
     return row;
   }
 
