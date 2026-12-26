@@ -330,10 +330,11 @@ export class SiTableEditor {
   /** Save the label typed. One that could not be saved is not the table's yet: it is saved again when the page's typing next is. */
   private async saveLabel(): Promise<void> {
     if (!this.t) return;
-    const had = Object.hasOwn(this.t, 'label'), was = this.t.label, now = this.labelBox.value.trim();
+    const now = this.labelBox.value.trim();
     if (await this.tryChange(() => { this.t!.label = now; }, false)) { this.host.labelChanged?.(); return; }
     if (this.t.label !== now) return;
-    if (had) this.t.label = was; else delete this.t.label;
+    // (as the file has it, and not another label that could not be saved)
+    if (this.base && 'label' in this.base) this.t.label = this.base.label; else delete this.t.label;
   }
 
   /** The footnotes as typed; put back as they were when they can't be saved, so nothing saved later takes them along (they stay in their box, saved with it). */
@@ -341,11 +342,11 @@ export class SiTableEditor {
     if (!this.t) return;
     const now = v.split('\n').filter((x) => x.trim());
     this.notesShown = v;
-    if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) { this.notesSaved = v; return; }
+    if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
     this.noteBox?.unsaved();
     // (what the box shows is not the table's: another program's footnotes are not put over it)
-    // (the last that were saved: two typed one after the other may both have failed)
-    if (this.notesShown === v) this.notesShown = this.notesSaved;
+    // (the file's own: two typed one after the other may both have failed)
+    if (this.notesShown === v) this.notesShown = this.base ? footnotesOf(this.base).join('\n') : '';
     // (typed or taken from the file since: that stays)
     if (JSON.stringify(this.t.footnotes) !== JSON.stringify(now)) return;
     // (as last saved, which may be another program's now, and not another text that could not be saved)
@@ -391,7 +392,7 @@ export class SiTableEditor {
       refused: (m) => this.host.flash(m),
       changed: (v) => void this.saveNotes(v),
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
-    this.notesShown = this.notesSaved = this.noteBox.text;
+    this.notesShown = this.noteBox.text;
     this.notes = el('div', 'si-tnotes');
     this.notes.append(nh, this.noteBox.el);
     box.append(row, this.notes);
@@ -605,12 +606,10 @@ export class SiTableEditor {
   private showNotes(was: Json | null): void {
     const t = this.t!, label = String(t.label ?? ''), notes = footnotesOf(t).join('\n');
     if (this.labelBox.value.trim() === String(was?.label ?? '') && label !== this.labelBox.value.trim()) this.labelBox.value = label;
-    if (was && notes !== footnotesOf(was).join('\n') && this.noteBox?.text === this.notesShown) { this.noteBox.set(notes); this.notesShown = this.notesSaved = this.noteBox.text; }
+    if (was && notes !== footnotesOf(was).join('\n') && this.noteBox?.text === this.notesShown) { this.noteBox.set(notes); this.notesShown = this.noteBox.text; }
   }
   /** The Footnotes box's text as it was read or last saved. */
   private notesShown = '';
-  /** The footnotes the box had when they were last saved or read. */
-  private notesSaved = '';
 
   /** How often the table got other rows or columns, or anything in them, from its file. */
   private merges = 0;

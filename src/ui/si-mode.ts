@@ -9059,7 +9059,7 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
-  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(boxOfCaret() ?? box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { const now = boxOfCaret(); if (now) putHtml(now, html); else run('insertHTML', html)(); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**

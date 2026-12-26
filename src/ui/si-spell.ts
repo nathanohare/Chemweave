@@ -340,7 +340,7 @@ function keptOf(box: HTMLElement): Kept {
     }
     // (and Redo makes the browser's non-breaking and ordinary spaces again, and leaves the caret in the subscript it made)
     if (how === 'historyRedo') {
-      const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now));
+      const redone = [...k.changes].reverse().filter((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now)), c = redone.find((x) => x.was === was) ?? redone[0];
       if (c) {
         const { text, at } = whole(box);
         for (let i = 0; i < at.length; i++) { const t = at[i]?.[0]; if (t && text[i] !== c.text[i] && /^[ \u00a0]{2}$/.test(text[i] + c.text[i])) putChar(t, at[i][1], c.text[i]); }

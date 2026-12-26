@@ -211,6 +211,18 @@ it('a structure whose second file cannot be moved out of the Trash stays there w
   vi.spyOn(folder, 'move').mockImplementation(async (...a: unknown[]) => { if (String(a[0]).startsWith('trash/') && String(a[0]).endsWith('.mol')) throw new Error('The file is in use.'); return real.apply(folder, a); });
   await expect(restoreFromTrash(p, trashed)).rejects.toThrow('The file is in use.');
   expect(files()).toEqual(had);
+  // (an X-ray section whose compound is gone, that cannot be written as one of its own)
+  vi.restoreAllMocks();
+  const x = await p.addSection('xray', 'Crystal');
+  Object.assign(x.data, { anchored: true, compound: p.compounds[0].id });
+  await p.saveSection(x);
+  await p.deleteSection(x.id);
+  const entry = (await listTrash(p)).find((e) => e.kind === 'section')!, info = [...f.files.keys()].find((k) => k.startsWith(`trash/${entry.id}/`) && k.endsWith('entry.json'))!;
+  await p.folder.writeText(info, JSON.stringify({ ...(JSON.parse(decode(f, info)) as Json), anchored_to: 'c-00000000' }));
+  const before = files(), works = failing(p, 'section.json');
+  await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('The disk is full.');
+  works();
+  expect(files()).toEqual(before);
 });
 
 describe('a TIFF', () => {
@@ -536,7 +548,11 @@ it('footnotes typed that could not be saved, twice at once, are not taken for th
   await e.load();
   const works = failing(p, '.json'), notes = inside(e).noteBox as unknown as SiRichBox;
   for (const t of ['a) New note.', 'a) Newer note.']) { notes.el.textContent = t; notes.commit(); }
+  // (and two labels)
+  const label = inside(e).labelBox as unknown as HTMLInputElement, was = (inside(e).t as unknown as Json).label;
+  for (const t of ['First', 'Second']) { label.value = t; label.dispatchEvent(new Event('change')); }
   await tick(40);
+  expect((inside(e).t as unknown as Json).label).toBe(was);
   works();
   // (typed back to the first of them, and another program's footnotes come in with the next change)
   notes.el.textContent = 'a) New note.';
@@ -546,6 +562,16 @@ it('footnotes typed that could not be saved, twice at once, are not taken for th
   await p.folder.writeText(path, JSON.stringify(theirs));
   await e.setHeaderRows(1);
   expect(notes.text).toBe('a) New note.');
+  // (typed after another program changed a cell, and not saved either)
+  notes.el.textContent = 'a) Third note.';
+  const cell = JSON.parse(decode(f, path)) as { rows: { text: string }[][] } & Json, again = failing(p, '.json');
+  cell.rows[1][1].text = 'theirs';
+  await p.folder.writeBytes(path, new TextEncoder().encode(JSON.stringify(cell)));
+  await (inside(e).saveNotes as Fn)('a) Third note.');
+  again();
+  await p.folder.writeText(path, JSON.stringify({ ...cell, footnotes: ['b) Theirs again.'] }));
+  await e.setHeaderRows(2);
+  expect(notes.text).toBe('a) Third note.');
 });
 
 it('a second Replace waits for the first, and does not open its fields to typing', async () => {

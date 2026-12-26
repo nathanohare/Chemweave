@@ -197,9 +197,11 @@ const RESTORE: Record<string, Restore> = {
     if (anchored) {
       // its compound is gone: it goes in the tree
       const path = join(SECTIONS_DIR, item, SECTION_FILE);
-      const data = await readTrashedJson(p, path);
-      data.anchored = false;
-      await p.folder.writeText(path, dumpPyJson(data));
+      await orBack(p, moves, async () => {
+        const data = await readTrashedJson(p, path);
+        data.anchored = false;
+        await p.folder.writeText(path, dumpPyJson(data));
+      });
     }
     const note = await orBack(p, moves, () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
     const subs = present.length - 1;

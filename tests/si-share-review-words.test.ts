@@ -297,6 +297,10 @@ describe('what others changed, in words', () => {
     const t = await apart(all('r-aaaaaa1'), all('r-bbbbbb2')), was = seenAll(t.a.live.session.state);
     await later(t, [t.b, all()]);
     expect(list(t.a, was).join().match(/→ -/g)).toHaveLength(1);
+    // (taken out before the other person saw the first: that is still said)
+    const u = await apart(all('r-aaaaaa1'), all('r-bbbbbb2')), none = nothing();
+    await later(u, [u.a, all()]);
+    expect(list(u.b, none).join()).toMatch(/→ -/);
   });
 
   it('says a decision about a comment opened again by what it was then, and not by what it became later', async () => {

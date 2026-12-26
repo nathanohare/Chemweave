@@ -531,8 +531,8 @@ if (threads.has(thread)) continue;
       const now = r.item.startsWith(THREADS) && this.view.val(r.item) === null ? null : on;
       // (one that is part of another now: what became of it is said there)
       if (this.view.shown(key)?.value?.startsWith('=') && [...this.s.aliases.values()].some((all) => all.includes(key))) continue;
-      // (nor one changed or taken out together with the one it is part of)
-      if ([...this.s.aliases].some(([lead, all]) => key !== lead && all.includes(key) && keys.some(([k]) => k === lead))) continue;
+      // (nor one changed or taken out together with the one it is part of, where that is listed)
+      if ([...this.s.aliases].some(([lead, all]) => key !== lead && all.includes(key) && keys.some(([k, x]) => { if (k !== lead || !this.isTheirs(k, x)) return false; const b = this.before(k, x); return b.old !== b.now; }))) continue;
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)
