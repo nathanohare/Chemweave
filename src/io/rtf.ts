@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, goneWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -40,7 +40,7 @@ import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
@@ -3120,8 +3120,8 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   };
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
-  const pages = pagesApart(deps.pages, parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed)));
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, pages, deps.pageCount) };
+  const from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed)), pages = pagesApart(deps.pages, from);
+  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
@@ -3627,15 +3627,15 @@ class RtfWriter {
         return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${tocMark(e.para)}`, shown) : shown };
       })));
     }
-    const item = (it: ListItem, right: boolean, sep = ', '): { indent: number; right: boolean; body: string } => {
+    const item = (it: ListItem, right: boolean, sep = ', ', between = ', '): { indent: number; right: boolean; body: string } => {
       let body = this.run({ ...base, bold: it.level === 0 || base.bold, text: it.text });
       if (it.level) {
-        it.pages.forEach((pg, k) => { body += this.run({ ...base, text: k === 0 ? (right ? '\t' : sep) : ', ' }) + this.run({ ...base, bold: pg.bold || base.bold, italic: pg.italic || base.italic, text: pg.label }); });
+        it.pages.forEach((pg, k) => { body += this.run({ ...base, text: k === 0 ? (right ? '\t' : sep) : between }) + this.run({ ...base, bold: pg.bold || base.bold, italic: pg.italic || base.italic, text: pg.label }); });
         if (it.see) { const w = it.see.split(/\s+/)[0]; body += this.run({ ...base, text: it.pages.length || !right ? '. ' : '\t' }) + this.run({ ...base, italic: true, text: w }) + this.run({ ...base, text: it.see.slice(w.length) }); }
       }
       return { indent: it.level > 1 ? INDEX_INDENT * (it.level - 1) : 0, right: right && it.level > 0, body };
     };
-    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(this.listed, () => '', o.letters, this.notListed).map((it) => item(it, !!o.right, indexSep(o)))));
+    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(this.listed, () => '', o.letters, this.notListed).map((it) => item(it, !!o.right, indexSep(o), pageSep(o)))));
     const cats = o.cat ? [o.cat] : [...new Set(authorities(this.listed, this.notListed).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
     return cats.map((c, k) => (k ? '\\par ' : '') + fieldAt(toaInstr(c, o.passim), lines(toaItems(this.listed, c, () => '', o.passim, this.notListed).map((it) => item(it, true))))).join('');
@@ -3880,7 +3880,7 @@ class RtfWriter {
    * bullet (in its list, with the typed marker and the old-style marking for programs that read
    * neither), then its runs.
    */
-  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = '', end?: string): Promise<string> {
+  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = '', end?: string, before?: string): Promise<string> {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no);
@@ -3889,7 +3889,7 @@ class RtfWriter {
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
     const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
-    return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, goneWith(rs, end)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /**
@@ -3914,11 +3914,17 @@ class RtfWriter {
     return this.namedMarks(own ? { ...ps, marks: [...new Set([...(ps.marks ?? []), own])] } : ps, own).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
+  /** The tracked change of the table being written, where it is deleted or put in whole. */
+  private cutTable: string | undefined;
+  /** The index entries and citations of tables' own paragraphs, each with its table's tracked change, if any (docx-write.ts has the same). */
+  private tableEntries = new Map<object, string | undefined>();
+
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
-  private markFields(ps: ParaStyle, cut?: string): string {
-    // (those of a paragraph deleted whole are part of the deletion: Word would list them again)
-    const fields = [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
-    return cut && fields ? `{${this.revWords(cut)}${fields}}` : fields;
+  private markFields(ps: ParaStyle, cut = this.cutTable): string {
+    // (those of a paragraph or a table deleted or put in whole are part of the change: Word would list them again)
+    // (and those of a table's own paragraph, in its first cell, are in the table's change, not in that of the cell's text)
+    const field = (m: object, instr: string) => { const by = this.tableEntries.has(m) ? this.tableEntries.get(m) : cut, f = this.field(instr, ''); return by ? `{${this.revWords(by)}${f}}` : f; };
+    return [...(ps.xe ?? []).map((m) => field(m, xeInstr(m))), ...(ps.ta ?? []).map((m) => field(m, taInstr(m)))].join('');
   }
 
   /** A paragraph's bookmarks to write: each name once in the file (but movedMarks); an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
@@ -3981,6 +3987,7 @@ class RtfWriter {
 
   /** A table; `pageBreak` when it starts a new page (its first paragraph's \\pagebb: its title's, else its first cell's, as Word has it); `of`: the paragraph it stands in; `rev`: its tracked change, on its text and each row's end, where Word keeps the mark of a row deleted or inserted. */
   private async table(tb: TableData, pageBreak = false, of?: ParaStyle, rev?: string): Promise<string> {
+    noteTableEntries(this.tableEntries, of, rev ?? this.cutTable);
     // its lines, shading and text as its style, its cells' own and its lines (grid, ACS, none) draw them
     const res = resolveTable(tb, this.t.tableStyles);
     const rowMark = this.revWords(rev);
@@ -4026,12 +4033,13 @@ class RtfWriter {
         if (cellBreak && !r && !c) ps = [{ ...ps[0], pageBreak: true }, ...ps.slice(1)];
         paras.forEach((rs, k) => { paras[k] = sized(rs, ps[k]); });
         const at = this.listing(ps);
-        const was = this.inCell;
+        const was = this.inCell, cut = this.cutTable;
         this.inCell = true;
+        this.cutTable = rev ?? cut;
         try {
           const groups = lineGroups(ps);
           for (let k = 0; k < groups.length; k++) out += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, true);
-        } finally { this.inCell = was; }
+        } finally { this.inCell = was; this.cutTable = cut; }
         out += '\\cell ';
       }
       out += rowMark ? `{${rowMark}\\row}\n` : '\\row\n';
@@ -4231,13 +4239,13 @@ class RtfWriter {
     const [first, own] = withOwn(g[0]);
     const last = paras[g[g.length - 1]];
     const ps = g.length > 1 ? { ...first, spaceAfter: last.spaceAfter } : first;
-    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start, ends[g[0]]);
+    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start, ends[g[0]], ends[g[0] - 1]);
     for (const q of g.slice(1)) {
       at(q);
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
       // (each line's own index entries and marked citations too, as paragraph() writes the first's)
-      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs, goneWith(runsOf[q] ?? [], ends[q])) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs, markedWith(runsOf[q] ?? [], ends[q], ends[q - 1])) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

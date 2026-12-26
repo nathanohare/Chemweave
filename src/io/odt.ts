@@ -3085,7 +3085,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   let pages = deps.pages;
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); deps = { ...deps, pageCount: pagesLeft(deps.pages, pages, deps.pageCount) }; t = decideEverywhere(t, true); }
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); const from = parasAfterCuts(t.runs); pages = pagesApart(pages, from); deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount) }; t = decideEverywhere(t, true); }
   // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
   t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
