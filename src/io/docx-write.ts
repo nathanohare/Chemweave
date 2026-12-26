@@ -51,10 +51,10 @@ import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, headingLinkPara, tocEntries, tocMark, tocMarkPara, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { allTexts, goneWith, parseFmt, parseRev, revText } from '../document/revisions';
+import { allTexts, goneWith, innerMapped, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -393,6 +393,9 @@ class DocxWriter {
   private bookmarks = new Map<number, string>();
   /** The names written for bookmarks Word would not take as they are (in lower case), from OpenDocument and other files. */
   private wordNames = new Map<string, string>();
+  /** The new names of contents bookmarks kept from a file whose name another paragraph's gets here (in lower case): links to them go on to them. */
+  private oldToc = new Map<string, string>();
+  private placeMark(name: string): string { return this.oldToc.get(name.toLowerCase()) ?? this.wordMark(name); }
   private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
   private model: DocxModel;
   private textW: number;
@@ -635,6 +638,9 @@ class DocxWriter {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.shown)) this.tocTargets.add(e.para);
       if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.shown)) this.tocTargets.add(e.para);
     }
+    // (a link to a heading by its paragraph, as the link window gives one, to the same bookmark)
+    for (const { runs } of allTexts(t)) for (const r of runs) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
+    this.t = t = this.withoutOldToc(t);
     let foot = 0, end = 0;
     // (the notes whose marks are in the text, in a table's cells or in a text box, in the order they come)
     const walked = new Set<number>();
@@ -1549,7 +1555,9 @@ class DocxWriter {
 
   /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in, with the place in that file as its w:anchor. */
   private hyperlinkStart(part: string, link: string): string {
-    if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(this.wordMark(link.slice(1)))}" w:history="1">`;
+    const head = headingLinkPara(link);
+    if (head >= 0) return `<w:hyperlink w:anchor="${tocMark(head)}" w:history="1">`;
+    if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(this.placeMark(link.slice(1)))}" w:history="1">`;
     const { target, place } = officeLink(link);
     const id = this.pkg.relate(part, REL.hyperlink, target, true);
     return `<w:hyperlink r:id="${id}"${place ? ` w:anchor="${xml(place)}"` : ''} w:history="1">`;
@@ -1837,7 +1845,7 @@ class DocxWriter {
     // (a SYMBOL field that showed nothing, or only spaces, had a hidden result: with none, Word and the reader show its sign)
     if (o.kind === 'field' && o.code === 'word' && !shown.trim() && symbolSign(o.instr ?? '', '')) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
-    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
+    if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.placeMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
       const bm = this.bookmarks.get(o.target);
       return bm ? field(rPr, ` REF ${bm} \\h \\* CHARFORMAT `, shown) : run(rPr, shown);
@@ -2602,6 +2610,15 @@ class DocxWriter {
       entry.cp = scan.cells;
     }
     return `${titlePara}${tbl}${notesPara}`;
+  }
+
+  /** The document with each bookmark that has the name a listed heading's gets here (tocMark), but is on another paragraph, under a name of its own. */
+  private withoutOldToc(t: DocText): DocText {
+    const old = (m: string, at: number) => { const p = tocMarkPara(m); return p >= 0 && p !== at && this.tocTargets.has(p); };
+    if (!allTexts(t).some(({ paras }, k) => paras?.some((p, i) => p?.marks?.some((m) => old(m, k ? -1 : i))))) return t;
+    const renamed = (paras: ParaStyle[], body = false) => paras.map((p, i) => (p?.marks?.some((m) => old(m, body ? i : -1)) ? { ...p, marks: p.marks.map((m) => { if (!old(m, body ? i : -1)) return m; const name = `${m}_kept`; this.oldToc.set(m.toLowerCase(), name); return name; }) } : p));
+    const out = innerMapped(t, (x) => (x.paras ? { ...x, paras: renamed(x.paras) } : x));
+    return { ...out, paras: renamed(out.paras, true) };
   }
 
   /** A paragraph's style with the bookmark a line of the contents or of a table of figures goes to, where one lists it (a heading's, a caption's, or that of a table with a caption in a cell). */
