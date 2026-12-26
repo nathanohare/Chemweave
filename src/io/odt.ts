@@ -1924,6 +1924,7 @@ class OdtReader {
         const orig = this.b.objects[r.obj];
         if (!orig) continue;
         const cloned = shareCopy(orig);
+        this.captions.copied(orig, cloned);
         if ('runs' in cloned && Array.isArray(cloned.runs)) rebind(cloned.runs);
         else if (cloned.kind === 'table') {
           for (const row of cloned.table.rows) for (const c of row) rebind(c.runs);
@@ -1970,7 +1971,7 @@ class OdtReader {
         seen.add(r.obj);
         const o = this.b.objects[r.obj];
         if (!o) continue;
-        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length;
+        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length + this.captions.weight(o);
         if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
         else if (o.kind === 'table') {
           for (const row of o.table.rows) for (const c of row) add(c.runs);
