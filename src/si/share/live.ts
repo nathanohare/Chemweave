@@ -167,7 +167,7 @@ export class LiveProject {
   }
 
   /** Save As: the project and its history in another project file. */
-  saveTo(store: Store, isPlain = false): Promise<boolean> { return this.session.saveTo(store, isPlain); }
+  saveTo(store: Store, isPlain = false, over?: string | null): Promise<boolean> { return this.session.saveTo(store, isPlain, over); }
 
   /** Whose copy this is, in the history. */
   get who(): string { return this.session.who; }

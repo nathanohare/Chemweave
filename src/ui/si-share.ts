@@ -49,12 +49,12 @@ export async function recoverShared(path: string, w: SiWorking, call: Call, devi
 export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The counter when the copy was saved: what was changed since stays. */ saved: { changes: number; files?: Files | null; who?: string }): Promise<LiveProject | null> {
   return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true, saved });
 }
-/** Save As: the project and its history to another file (`isPlain`: without the history). False when something else was written there meanwhile. */
-export function saveSharedTo(live: LiveProject, path: string, call: Call, isPlain = false): Promise<boolean> {
+/** Save As: the project and its history to another file (`isPlain`: without the history; `over`: what was there when it was chosen). False when something else was written there meanwhile. */
+export function saveSharedTo(live: LiveProject, path: string, call: Call, isPlain = false, over?: string | null): Promise<boolean> {
   const to = new DiskStore(path, call), from = live.session.store;
   // (the hidden files its project file was opened with go along)
   if (from instanceof DiskStore) to.hidden = from.hidden;
-  return live.saveTo(to, isPlain);
+  return live.saveTo(to, isPlain, over);
 }
 /** Whether the project file at `path` has others' changes in the folder beside it (also one that is not there any more). */
 export async function hasChangesBeside(path: string, call: Call): Promise<boolean> {
@@ -66,7 +66,7 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
  * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format
  * only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared.
  */
-export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>): Promise<boolean> {
+export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>, was?: string | null): Promise<boolean> {
   const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
   const made: string[] = [];
   for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) made.push(...(await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
@@ -75,10 +75,10 @@ export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, 
   // (what was read of a manuscript, maybe one deleted since: it is read again when it is needed)
   // (emptied past the change counter: nothing of the project is changed by it)
   if (isOnlyRead && made.length) await new DiskFolder(w.root, call).writeBytes(READ_BEFORE, new TextEncoder().encode('{}'));
-  const own = await folder.readBytes('project.json'), was: Files = new Map(own ? [['project.json', own]] : []);
+  const own = await folder.readBytes('project.json'), held: Files = new Map(own ? [['project.json', own]] : []);
   // (as it is: nothing in it has to be left out or written another way)
-  if (isOnlyRead && lowered(was) === was && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
-  const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = await to.stamp();
+  if (isOnlyRead && lowered(held) === held && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
+  const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = was === undefined ? await to.stamp() : was;
   try {
     await pack(w.root, from.path, skip);
     const got = await from.project();

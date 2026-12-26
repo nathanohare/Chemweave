@@ -54,9 +54,11 @@ function mustFit(items: Items): void {
 export const newHistory = (items: Items): History => (mustFit(items), { id: contentHash(items), state: newState(items), ranks: new Map() });
 
 /** The project after its first `count` entries. */
-export function stateAt(s: State, count: number): State {
-  const t = newState(s.start);
-  for (const e of s.entries.slice(0, count)) t.add(e);
+export const stateAt = (s: State, count: number): State => stateOf(s.start, s.entries.slice(0, count));
+/** The project after these entries, in their order; each one's earlier ones are among them. */
+export function stateOf(start: State['start'], entries: readonly Entry[]): State {
+  const t = newState(start);
+  for (const e of entries) t.add(e);
   return t;
 }
 

@@ -13694,10 +13694,10 @@ async function isLinkTo(a: string, b: string): Promise<boolean> {
 
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
-  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { isHistory } = await import('./si/merge/history');
+  const tab = siTabOf(p), st = siFileStates.get(p), isLive = !!st?.live, { isHistory } = await import('./si/merge/history');
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
   // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
-  if (!tab || !st || (!live && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
+  if (!tab || !st || (!isLive && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
   const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   const file = await siTarget(target.ref.path, tab);
@@ -13715,15 +13715,16 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     return !why;
   };
   if (!(await mayBe())) return;
-  // (a save that began meanwhile is waited for)
-  await siSavesDone(st);
+  // (a save that began meanwhile is waited for, and a project just saved until it is shared again)
+  await siSettled(st);
   if (st.closed || st.discarded) return;
+  const { live } = st;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
     try {
       const files = await siFiles();
       if (!(await mayBe())) return false;
-      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip)))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true, over) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip), over))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
     rememberFile(file);
     flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
@@ -14004,6 +14005,11 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
 /** Until no save of an SI project is being written (one may start as another ends). */
 async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
   while (st.saving) await st.saving.catch(() => false);
+}
+/** The same, and until one just saved to its own file is shared again, which reads its working copy too. */
+async function siSettled(st: { saving: Promise<boolean> | null; sharing?: boolean }): Promise<void> {
+  // (bounded: until sharing ends, looked at every 100 ms)
+  while (st.saving || st.sharing) await (st.saving?.catch(() => false) ?? new Promise((r) => { setTimeout(r, 100); }));
 }
 
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
@@ -14960,8 +14966,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
 async function closeSiProject(si: SiProjectT): Promise<void> {
   const web = siWebStates.get(si);
   const st = siFileStates.get(si);
-  // (a save still being written finishes first: it reads the working copy, under the project's lock)
-  if (st) await siSavesDone(st);
+  // (a save still being written finishes first: it reads the working copy, under the project's lock; so does sharing it again)
+  if (st) await siSettled(st);
   // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
   if (st) {
     const pending = !!st.noteRetry && st.counter.dirty && !st.discarded;
