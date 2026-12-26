@@ -8,9 +8,10 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { pickedCells } from './picked-cells';
 import { ask, Field } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { whyAway } from './sheet-away';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { cellHoldsContent, contentOf } from '../sheet/cell-holds';
 import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
@@ -35,6 +36,8 @@ export interface ChartHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
   /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
   openPanel?(): void;
 }
@@ -88,7 +91,7 @@ export class SheetCharts {
   private still(c: Chart | null, on: Sheet | null, label: string, of: (c: Chart) => unknown = () => null): boolean {
     const now = this.chart, same = !!c && now?.id === c.id && this.view.sheet === on;
     if (same && JSON.stringify(of(now!)) === JSON.stringify(of(c))) return true;
-    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : 'the chart is no longer selected'}.`, 6000);
+    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : (on && whyAway(this.host, on)) ?? 'the chart is no longer selected'}.`, 6000);
     return false;
   }
 
@@ -295,7 +298,7 @@ export class SheetCharts {
       { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
-    if (!got || !this.still(c, on, 'Chart Titles', (x) => [x.kind, x.title, x.x, x.y, x.y2])) return;
+    if (!got || !this.still(c, on, 'Chart Titles', (x) => [x.kind, x.title, x.titleRuns, x.x, x.y, x.y2])) return;
     this.patch((x) => clean({
       ...x, ...titleWithLook(retitle(x, got.title), { bold: got.titleBold === 'true', italic: got.titleItalic === 'true' }, markupRuns), x: clean({ ...x.x, ...retitle(x.x, got.x) }), y: clean({ ...x.y, ...retitle(x.y, got.y) }),
       ...(got.y2 !== undefined ? { y2: clean({ ...x.y2, ...retitle(x.y2 ?? {}, got.y2) }) } : {}),
@@ -316,9 +319,9 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    const second = c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i));
+    const hasSecond = (x: Chart): boolean => x.kind === 'combo' && x.series.some((s, i) => onSecondAxis(s, i)), second = hasSecond(c);
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2])) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, hasSecond(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
@@ -424,7 +427,8 @@ export class SheetCharts {
       note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
-    if (!ref || !this.still(c, sheet, 'Fitted Line in Cells', (x) => [x.series[i]?.x, x.series[i]?.y])) return;
+    const still = (): boolean => this.still(c, sheet, 'Fitted Line in Cells', (x) => [x.series[i]?.x, x.series[i]?.y]);
+    if (!ref || !still()) return;
     const plain = (t: string | undefined) => (t ?? '').replace(/^=/, '');
     const yref = plain(s.y), xs = plain(s.x);
     if (!xs) return;
@@ -450,7 +454,7 @@ export class SheetCharts {
       for (let r = range.r1; r <= range.r2; r++) {
         for (let col = range.c1; col <= range.c2; col++) {
           const cell = sheet.cell(r, col);
-          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(JSON.stringify([r, col, cell?.input, cell?.structure?.id, cell?.link]));
+          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${contentOf(cell)}`);
         }
       }
       return out.join(' ');
@@ -464,7 +468,7 @@ export class SheetCharts {
         note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
       });
       if (ok) this.view.commitEdit();
-      if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
+      if (!ok || !still()) return;
       const now = blocked();
       if (now) { this.host.flash(now, 6000); return; }
     }
