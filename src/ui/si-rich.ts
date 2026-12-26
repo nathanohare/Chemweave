@@ -189,6 +189,15 @@ function splitObjectLine(box: HTMLElement): void {
   }
 }
 
+/**
+ * Whether an element with a data-ref is a link of the SI text: one whose id the text can hold, or an empty one that
+ * the text had already, as a box drew it. Any other was dropped in from another page: its words count, not its id.
+ */
+function isLink(el: HTMLElement): boolean {
+  const ref = el.dataset.ref!;
+  return isWritableRef(ref) || (/^(?:c|struct|cite):[ \t,]*$/.test(ref) && /^si-(?:mention|cite|inline-struct)$/.test(el.className));
+}
+
 /** The editor's HTML as paragraphs (`multiline` false: a line break is a space). */
 function read(box: HTMLElement, multiline = true): Paragraph[] {
   const out: Paragraph[] = [];
@@ -222,9 +231,7 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    // (an id no SI text can hold, dropped in from another page: its words, not a link)
-    // (an empty link the text had already, as this box drew it, stays as it was)
-    if (node.dataset.ref && (isWritableRef(node.dataset.ref) || (/^(?:c|struct|cite):[\s,]*$/.test(node.dataset.ref) && /^si-(?:mention|cite|inline-struct)$/.test(node.className)))) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    if (node.dataset.ref && isLink(node)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -235,8 +242,7 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     // a browser's own formatting (bold set with a style rather than a tag)
     const css = cssLook(node);
     for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
-    // (a subscript that a page's style sets on the baseline is lowered another way there: it stays one)
-    if (css.valign === 'normal') { if (k !== 'sub' && k !== 'sup') delete g.valign; } else if (css.valign) g.valign = css.valign;
+    if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
@@ -812,7 +818,7 @@ export class SiRichBox {
 
   /** Mentions show their compounds' IDs as they are now. */
   relabel(): void {
-    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (!s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
+    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (isLink(s) && !s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
   }
 
   /**
