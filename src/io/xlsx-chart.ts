@@ -140,11 +140,12 @@ export function excelFitKind(f: SeriesFit | undefined): string {
   return t ? [t.join(''), f.intercept ?? '', f.forward || '', f.backward || '', !!f.showEq, !!f.showR2].join('|') : '';
 }
 
-function trendlineXml(f: SeriesFit, color: string): string {
+/** A trendline; `paint`: its series' fill, which it takes where it has no color of its own. */
+function trendlineXml(f: SeriesFit, paint: string): string {
   const t = Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
   if (!t) return '';
   const [type, order] = t;
-  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${!f.color && f.scheme ? `<a:solidFill>${f.scheme}</a:solidFill>` : fill(f.color ?? color)}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
+  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${f.color ? fill(f.color) : f.scheme ? `<a:solidFill>${f.scheme}</a:solidFill>` : paint}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
     `${v('trendlineType', type)}${order ? v('order', order) : ''}` +
     `${f.forward ? v('forward', f.forward) : ''}${f.backward ? v('backward', f.backward) : ''}${f.intercept !== undefined ? v('intercept', f.intercept) : ''}` +
     `${v('dispRSqr', !!f.showR2)}${v('dispEq', !!f.showEq)}` +
@@ -216,7 +217,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
-  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
+  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, paint(color)) : '';
   const errs = sticks ? sticksXml(paint(color), s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
@@ -331,7 +332,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   // Excel's automatic title, as the file had it
   const autoTitle = c.title ? undefined : c.autoTitle;
   const legend = c.legend === 'none' ? '' : `<c:legend>${v('legendPos', c.legend === 'right' ? 'r' : c.legend === 'top' ? 't' : 'b')}${v('overlay', false)}</c:legend>`;
-  const bg = c.background === 'none' ? '<a:noFill/>' : !c.background && c.backgroundScheme ? `<a:solidFill>${c.backgroundScheme}</a:solidFill>` : fill(c.background ?? '#ffffff');
+  const bg = c.background === 'none' ? '<a:noFill/>' : fill(c.background ?? '#ffffff');
   const border = c.border === false ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="9525">${fill('#d9d9d9')}</a:ln>`;
   return `<c:chartSpace xmlns:c="${C_NS}" xmlns:a="${A_NS}" xmlns:r="${R_NS}">${v('roundedCorners', false)}` +
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
@@ -392,7 +393,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
   const axes = `<cx:axis id="0"><cx:catScaling${hist ? ' gapWidth="0"' : ' gapWidth="1"'}/>${axisTitle(c.x)}${gridEx(!!c.x.grid)}<cx:tickLabels/></cx:axis>` +
     `<cx:axis id="1"><cx:valScaling${exAttrs({ max: exNum(c.y.max), min: exNum(c.y.min), majorUnit: exNum(c.y.step) })}/>${axisTitle(c.y)}${gridEx(c.y.grid !== false)}<cx:tickLabels/>${numFmt(c.y)}</cx:axis>`;
   const legend = c.legend === 'none' ? '' : `<cx:legend pos="${c.legend === 'right' ? 'r' : c.legend === 'top' ? 't' : 'b'}" align="ctr" overlay="0"/>`;
-  const bg = c.background === 'none' ? '<a:noFill/>' : !c.background && c.backgroundScheme ? `<a:solidFill>${c.backgroundScheme}</a:solidFill>` : fill(c.background ?? '#ffffff');
+  const bg = c.background === 'none' ? '<a:noFill/>' : fill(c.background ?? '#ffffff');
   const border = c.border === false ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="9525">${fill('#d9d9d9')}</a:ln>`;
   return `<cx:chartSpace xmlns:a="${A_NS}" xmlns:r="${R_NS}" xmlns:cx="${CX_NS}">` +
     `<cx:chartData>${blocks}</cx:chartData>` +

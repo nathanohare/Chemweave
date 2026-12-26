@@ -412,8 +412,8 @@ function inTheme(file: ReturnType<typeof readOf>, of: ThemedChart, theme: Record
     look = of.box.chart;
     if (!of.themed.size || file.themed + look.series.length <= THEMED_SERIES) {
       file.themed += look.series.length;
-      // (themeLook and rethemed change only the palette and each series' own colors)
-      look = { ...look, series: look.series.map((s) => ({ ...s })) };
+      // (themeLook and rethemed change only the palette, the background and the colors of each series and its trendline)
+      look = { ...look, series: look.series.map((s) => (s.fit ? { ...s, fit: { ...s.fit } } : { ...s })) };
       color(look);
     }
     of.themed.set(key, look);
@@ -573,6 +573,11 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
   if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
   if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
+  shownColors(chart, theme, clrMap);
+}
+
+/** themeLook for the colors the file itself gives: the series' and trendlines' in the theme, and the background's. */
+function shownColors(chart: Chart, theme: Record<string, string>, clrMap?: Record<string, string>): void {
   /** What a color of the theme looks like, its changes as written: <a:lumMod val="75000"/>…. */
   const shown = (scheme: string): string | undefined => {
     const name = /^<a:schemeClr val="([^"]+)"/.exec(scheme)?.[1];
@@ -586,8 +591,10 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
     const color = x && !x.color && x.scheme ? shown(x.scheme) : undefined;
     if (color) x!.themeColor = color;
   }
+  // (the background, and the ink that shows on it, as the color it is here: a chart moved to a file with another theme stays readable; white is what one without a color is)
   const back = !chart.background && chart.backgroundScheme ? shown(chart.backgroundScheme) : undefined;
-  if (back) chart.backgroundTheme = back;
+  if (back && back !== '#ffffff') chart.background = back;
+  delete chart.backgroundScheme;
 }
 
 /**
@@ -596,11 +603,12 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
  * in its own palette, is left as it is).
  */
 export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined, clrMap?: Record<string, string>): void {
-  if (!chart.themePalette && !chart.backgroundTheme && !chart.series.some((s) => s.themeColor || s.fit?.themeColor)) return;
+  // (one in a palette picked here has only its trendlines' colors from the theme: its series stay in that palette)
+  const all = !!chart.themePalette || chart.series.some((s) => s.themeColor);
+  if (!all && !chart.series.some((s) => s.fit?.themeColor)) return;
   delete chart.themePalette;
-  delete chart.backgroundTheme;
   for (const s of chart.series) { delete s.themeColor; delete s.fit?.themeColor; }
-  if (theme) themeLook(chart, theme, clrMap);
+  if (theme) (all ? themeLook : shownColors)(chart, theme, clrMap);
 }
 
 /** A Word or PowerPoint file's theme colours (accent1…, dk1…, hex without #), from the theme part `from` relates to; null without one. */

@@ -217,7 +217,7 @@ const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '',
   labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
-  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, backgroundTheme: '', border: true, showHidden: true, oneLevel: true,
+  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: oneOf('exclusive', 'inclusive') } satisfies Record<keyof BoxOptions, Spec>,
   hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,

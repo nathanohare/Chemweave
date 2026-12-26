@@ -575,7 +575,7 @@ export class SheetCharts {
     out.push(row('Font', text(c.font ?? '', (v) => this.patch((x) => clean({ ...x, font: v || undefined }), 'Chart Font'), 'Arial')));
     out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart Font Size'), '12', 'px', 1)));
     if (!this.ownData) out.push(row('Size', numberBox(c.w, (v) => v && this.patch((x) => ({ ...x, w: Math.max(80, v) }), 'Resize Chart'), '', '×'), numberBox(c.h, (v) => v && this.patch((x) => ({ ...x, h: Math.max(80, v) }), 'Resize Chart'), '', 'px')));
-    out.push(row('Background', colour((c.background !== 'none' && c.background) || c.backgroundTheme || '#ffffff', (v) => this.patch((x) => clean({ ...x, background: v === '#ffffff' ? undefined : v, backgroundScheme: undefined, backgroundTheme: undefined }), 'Chart Background')),
+    out.push(row('Background', colour(c.background && c.background !== 'none' ? c.background : '#ffffff', (v) => this.patch((x) => ({ ...x, background: v === '#ffffff' ? undefined : v }), 'Chart Background')),
       check(c.background === 'none', (v) => this.patch((x) => clean({ ...x, background: v ? 'none' : undefined }), 'Chart Background'), 'No Fill (transparent)')));
     out.push(row('Border', check(c.border !== false, (v) => this.patch((x) => clean({ ...x, border: v ? undefined : false }), 'Chart Border'))));
     if (!this.ownData) out.push(row('Hidden rows', check(!!c.showHidden, (v) => this.patch((x) => clean({ ...x, showHidden: v || undefined }), 'Chart Hidden Rows'), 'Chart them too (off: a filtered table charts what shows)')));
@@ -699,7 +699,7 @@ export class SheetCharts {
         if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))),
           row('Energies in', select([['', `As in Settings (${fitEnergyUnit()})`], ['kJ/mol', 'kJ/mol'], ['kcal/mol', 'kcal/mol']], isEnergyUnit(f.energy) ? f.energy : '', (v) => setFit({ energy: isEnergyUnit(v) ? v : undefined }))));
         out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
-        out.push(row('Color', colour(f.color ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color ? button('Auto', () => setFit({ color: undefined })) : null));
+        out.push(row('Color', colour(f.color ?? f.themeColor ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color || f.scheme ? button('Auto', () => setFit({ color: undefined, scheme: undefined, themeColor: undefined })) : null));
         out.push(row('Legend', check(f.legend !== false, (v) => setFit({ legend: v ? undefined : false }), 'List it')));
         if (f.labelAt) out.push(row('Equation', button('Reset Position', () => setFit({ labelAt: undefined }))));
         const fit = fits[i];

@@ -5421,7 +5421,7 @@ class Reader {
             const w = fromEmuOr(ln!.getAttribute('w'));
             if (w && Math.abs(w - 0.75) > 0.01) r.outlineW = Math.round(w * 100) / 100;
           }
-          if (kid(rPr, 'effectLst')?.querySelector('outerShdw')) r.shadow = true;
+          if (effectsIn(rPr)?.querySelector('outerShdw')) r.shadow = true;
         }
         // (the signs of the Symbol font are read as the characters they are, in the font around them: the theme's where that is Symbol too)
         const face = faceOf(symbol ? null : rPr);

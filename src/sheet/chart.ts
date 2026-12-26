@@ -225,9 +225,8 @@ export interface Chart {
   fontSize?: number;
   /** The chart's background colour; 'none' for see-through (on slides). Unset: white. */
   background?: string;
-  /** The background as a color of the file's theme, and what it looks like there (not saved), while it has no color of its own (Series.scheme, themeColor). */
+  /** The background as the color of the theme that the file read gives it in, until it is worked out in that theme (themeLook): saved as the color it is then. */
   backgroundScheme?: string;
-  backgroundTheme?: string;
   /** Draw the thin border round the chart (on unless turned off). */
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */
@@ -622,8 +621,8 @@ const noCatAxis = (k: ChartKind): boolean => k === 'pie' || hasLevels(k);
 /** What a chart's text is drawn in on a light background. */
 export const CHART_TEXT = '#404040';
 /** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as light. */
-export function chartInk(chart: Pick<Chart, 'background' | 'backgroundTheme'>): string {
-  const rgb = colorChannels(chart.background ?? chart.backgroundTheme);
+export function chartInk(chart: Pick<Chart, 'background'>): string {
+  const rgb = colorChannels(chart.background);
   if (!rgb) return CHART_TEXT;
   const bright = (c: number[]) => c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 10.31475 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0) + 0.05;
   const ground = bright(rgb.slice(0, 3)), dark = bright([64, 64, 64]);

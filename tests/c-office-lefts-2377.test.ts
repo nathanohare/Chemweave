@@ -53,12 +53,26 @@ describe('a color of the file\'s theme in a chart', () => {
     expect(chart.series[0]).toMatchObject({ sticks: true, themeColor: darkAccent });
     expect(part(again(), 'errBars')).toContain(DARK);
   });
-  it('stays the theme\'s on the background, and its text shows on it', () => {
+  it('stays the theme\'s on a trendline that has its series\' own', () => {
+    const { chart, again } = charted((c) => first(c, { color: '#123456', fit: { kind: 'linear' } }), (x) => x.replace(/<a:srgbClr val="123456"\/>/gi, DARK));
+    officeChart.themeLook(chart, THEME);
+    expect(part(again(), 'trendline')).toContain(DARK);
+  });
+  it('is shown on the background, whose text shows on it, wherever the chart goes', () => {
     const { chart, again } = charted((c) => ({ ...c, background: '#123456' }), (x) => x.replace(/<a:srgbClr val="123456"\/>/i, '<a:schemeClr val="tx1"/>'));
     officeChart.themeLook(chart, THEME);
-    expect(again()).toContain('<c:spPr><a:solidFill><a:schemeClr val="tx1"/></a:solidFill>');
-    expect(chart.backgroundTheme).toBe('#000000');
-    expect(chartInk(chart)).toBe(chartInk({ background: '#000000' }));
+    expect(chart.background).toBe('#000000');
+    expect(chartInk(chart)).toBe('#ffffff');
+    expect(again()).toContain('<c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill>');
+    // (white is what a chart without a color has)
+    const plain = charted((c) => ({ ...c, background: '#123456' }), (x) => x.replace(/<a:srgbClr val="123456"\/>/i, '<a:schemeClr val="bg1"/>')).chart;
+    officeChart.themeLook(plain, THEME);
+    expect(plain.background).toBeUndefined();
+  });
+  it('is worked out again for a trendline without touching a palette picked here', () => {
+    const chart = { kind: 'scatter', palette: 'safe', series: [{ y: '', fit: { kind: 'linear', scheme: DARK, themeColor: '#111111' } }] } as unknown as Chart;
+    officeChart.rethemed(chart, THEME);
+    expect(chart).toEqual({ kind: 'scatter', palette: 'safe', series: [{ y: '', fit: { kind: 'linear', scheme: DARK, themeColor: darkAccent } }] });
   });
 });
 

@@ -713,7 +713,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
   // background and border
   ctx.setLineDash([]);
-  if (chart.background !== 'none') { ctx.fillStyle = chart.background || chart.backgroundTheme || '#ffffff'; ctx.fillRect(0, 0, w, h); }
+  if (chart.background !== 'none') { ctx.fillStyle = chart.background || '#ffffff'; ctx.fillRect(0, 0, w, h); }
   if (chart.border !== false) { ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 1; ctx.strokeRect(0.5, 0.5, w - 1, h - 1); }
 
   const pad = 10;
