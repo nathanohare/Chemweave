@@ -21,6 +21,7 @@ import { SiRichBox } from '../src/ui/si-rich';
 import { SiSchemePage } from '../src/ui/si-scheme';
 import { siSettingsWindow } from '../src/ui/si-settings';
 import { SiSpectraPage } from '../src/ui/si-spectra';
+import { listTrash, restoreFromTrash } from '../src/si/trash';
 import * as spell from '../src/ui/si-spell';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
 import './doc-mode-harness';
@@ -207,6 +208,15 @@ it('typing over an NMR report that another program deleted leaves the edited one
   first.commit();
   await tick(40);
   expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(['two, edited', 'one, typed']);
+  // (one with an id in the place of one without is another report)
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'three' }]);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const third = (inside(mode).boxes as unknown as SiRichBox[]).at(-1)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-1', nucleus: '1H', text: 'theirs' }]);
+  third.el.textContent = 'three, typed';
+  third.commit();
+  await tick(40);
+  expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(['theirs', 'three, typed']);
 });
 
 describe('text pasted or dropped into an SI text', () => {
@@ -217,15 +227,24 @@ describe('text pasted or dropped into an SI text', () => {
       expect(dropped(html).text, ref).toBe('See the words here');
       expect(cleanPastedHtml(html, true), ref).toBe('See the words here');
     }
+    // (nor when the labels of the links are drawn anew after a save, nor with a line break in it)
+    const b = dropped('See <span data-ref="foo">the words</span> here');
+    b.relabel();
+    expect(b.text).toBe('See the words here');
+    expect(dropped('<span class="si-mention" data-ref="c:&#10;">the words</span>').text).toBe('the words');
     expect(dropped('<span data-ref="cite:r-1,r-2">1</span>').text).toBe('@cite{r-1,r-2}');
   });
   it('reads a style that takes a look off the same way in both', () => {
     const off = ['font-weight: lighter', 'font-weight: 300', 'font-weight: 500', 'font-weight: normal'].map((s) => `<b>x<span style="${s}">y</span></b>`);
-    for (const html of [...off, '<i>x<span style="font-style: normal">y</span></i>', '<u>x<span style="text-decoration: none">y</span></u>', '<sub>x<span style="vertical-align: baseline">y</span></sub>']) {
+    for (const html of [...off, '<i>x<span style="font-style: normal">y</span></i>', '<u>x<span style="text-decoration: none">y</span></u>']) {
       const pasted = cleanPastedHtml(html, true), looks = (t: string): unknown => parseMarkup(t)[0].runs.map(({ text, ...look }) => [text, Object.keys(look)]);
       expect(looks(dropped(html).text), html).toEqual([['x', [expect.any(String)]], ['y', []]]);
       expect(dropped(pasted).text, html).toBe(dropped(html).text);
     }
+    // (on the baseline of the subscript it is in, so lowered with it: https://www.w3.org/TR/CSS2/visudet.html#propdef-vertical-align, "Align the baseline of the box with the baseline of the parent box")
+    // (no source needed: how water is written)
+    const inSub = 'H<sub><span style="vertical-align: baseline">2</span></sub>O';
+    expect([dropped(inSub).text, dropped(cleanPastedHtml(inSub, true)).text]).toEqual(['H_{2}O', 'H_{2}O']);
     // (a page's own style for every subscript, lowered with its position: https://github.com/necolas/normalize.css, "sub")
     const own = 'H<sub style="font-size: 75%; line-height: 0; position: relative; vertical-align: baseline; bottom: -0.25em">2</sub>O';
     expect([dropped(own).text, dropped(cleanPastedHtml(own, true)).text]).toEqual(['H_{2}O', 'H_{2}O']);
@@ -289,6 +308,13 @@ describe('a scheme’s page', () => {
     await p.folder.writeText(`${scheme.folder}/editor/x.svg`, '<svg/>');
     own.picture = 'editor/x.svg';
     own.label = 'S9';
+    // (another such compound, a box with a structure of its own, and one in the Trash)
+    await p.addSchemeCompound(scheme, 0, 'One more');
+    const drawnBox = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id), gone = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+    await schemeEdit.setBoxStructure(p, scheme, drawnBox, 'its own\n');
+    await schemeEdit.setBoxStructure(p, scheme, gone, 'deleted\n');
+    await schemeEdit.removeBox(p, scheme, gone);
+    const trashed = (await listTrash(p)).find((e) => e.kind === 'scheme_box')!.id;
     await p.saveScheme(scheme);
     const files = (): string => JSON.stringify([...f.files.keys()].filter((k) => !k.startsWith('build/')).sort()), mol = (): string => decode(f, `${scheme.folder}/editor/${sid}.mol`);
     const now = (): unknown => structuredClone([scheme.data, scheme.children.map((c) => c.id)]), was = now(), had = files(), drawn = mol(), settings = JSON.stringify(p.settings);
@@ -297,19 +323,42 @@ describe('a scheme’s page', () => {
       () => schemeEdit.addBox(p, scheme, schemeEdit.START), () => schemeEdit.addStep(p, scheme), () => schemeEdit.moveBox(p, scheme, String(d.starting[0].id), 1),
       () => schemeEdit.moveStep(p, scheme, step.id, 1), () => schemeEdit.setConditionsAlign(p, scheme, step.id, 'top', 'right'),
       () => schemeEdit.setBoxStructure(p, scheme, empty, 'new\n'), () => schemeEdit.setInlineStructure(p, scheme, sid, 'new\n'), () => schemeEdit.linkCompound(p, scheme, empty, free.id),
+      () => schemeEdit.linkCompound(p, scheme, drawnBox, free.id), () => schemeEdit.markAsCompound(p, scheme, drawnBox), () => schemeEdit.markAsCompound(p, scheme, empty), () => restoreFromTrash(p, trashed),
       () => schemeEdit.setSchemeLayout(p, scheme, { cond_size_pt: 13 }), () => schemeEdit.renameScheme(p, scheme, 'Another name'),
     ]) {
       await expect(f()).rejects.toThrow('The disk is full.');
       expect(now()).toEqual(was);
       expect(files()).toBe(had);
       expect(mol()).toBe(drawn);
+      expect(p.hasStructure(free)).toBe(false);
     }
     works();
-    const again = failing(p, 'settings.json');
-    vi.spyOn(p, 'saveSettings').mockRejectedValueOnce(new Error('The disk is full.'));
+    // (the scheme's file is one that another program is still writing: the files are as they were then, too)
+    let k = 0;
+    for (const f of [() => schemeEdit.setBoxStructure(p, scheme, empty, 'new\n'), () => schemeEdit.setInlineStructure(p, scheme, sid, 'new\n'), () => schemeEdit.markAsCompound(p, scheme, drawnBox), () => restoreFromTrash(p, trashed)]) {
+      await p.folder.writeText(`${scheme.folder}/scheme.json`, `{ "part": ${k++}`);
+      await expect(f()).rejects.toThrow('was changed by another program');
+      expect(files()).toBe(had);
+      expect(mol()).toBe(drawn);
+    }
+    // (a structure that another program wrote over the new one meanwhile stays)
+    const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
+    vi.spyOn(folder, 'writeText').mockImplementation(async (...a: unknown[]) => {
+      if (!String(a[0]).endsWith('scheme.json')) return real.apply(folder, a);
+      await real.call(folder, `${scheme.folder}/editor/${sid}.mol`, 'theirs\n');
+      throw new Error('The disk is full.');
+    });
+    await expect(schemeEdit.setInlineStructure(p, scheme, sid, 'new\n')).rejects.toThrow();
+    expect(mol()).toBe('theirs\n');
+    vi.restoreAllMocks();
+    // (another program's change to the settings, taken in by the save that then fails)
+    await p.saveSettings();
+    const json = JSON.parse(decode(f, 'project.json')) as Json;
+    await p.folder.writeText('project.json', JSON.stringify({ ...json, another_program: 1 }));
+    failing(p, 'project.json');
     await expect(schemeEdit.setProjectLayout(p, { cond_size_pt: 13 })).rejects.toThrow('The disk is full.');
-    expect(JSON.stringify(p.settings)).toBe(settings);
-    again();
+    expect(p.settings.another_program).toBe(1);
+    expect(JSON.stringify(p.settings.schemes)).toBe(JSON.stringify((JSON.parse(settings) as Json).schemes));
   });
 });
 
