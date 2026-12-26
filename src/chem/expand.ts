@@ -182,9 +182,12 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
+  // (or whose + is a carbon's on one bond, CF2+, and a halogen's on two, CH2=CF2+: read with the bonds it has)
+  const cation = (n: number) => labelGraph(a.label!, n)?.atoms.some((x) => x.z === 6 && x.charge) ?? false;
+  const wide = !!b && !double && !a.group && !!a.label && joinValence(b) > 1 && /[+\-−–]$/.test(a.label.trim()) && cation(1) !== cation(joinValence(b));
   // (an ammonium or oxonium has no bond left for the second line of a double bond: left as it is)
   if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
-  let smi = labelSmiles(a, double ? 2 : deg, deg, !b || joinValence(b) === 1);
+  let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and

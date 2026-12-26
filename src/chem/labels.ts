@@ -2615,12 +2615,6 @@ export function countedInBrackets(label: string, ext = 0, charge = 0): string {
 
 /** Metals whose oxides RMO3 have the organic group on the metal: methyltrioxorhenium and its technetium and manganese kin. */
 const ORGANYL_TRIOXO: ReadonlySet<string> = new Set(['Re', 'Tc', 'Mn']);
-/** Whether the atom that the halogen `items[k]` is on was written as a C (CHCl₂, COCl), not as the name of a group, whose carbon has hydrogens nobody wrote (CyBr, iPrCl). */
-function writtenCarbon(items: Item[], k: number): boolean {
-  const on = items.slice(0, k).reverse().find((it) => 'tok' in it && !(it.tok.kind === 'el' && /^(?:[HDFIO]|Cl|Br)$/.test(it.tok.text)));
-  return !!on && 'tok' in on && on.tok.kind === 'el' && on.tok.text === 'C';
-}
-
 /** Whether an item is one abbreviation joined by an atom of element `z`, not a ligand that bonds a metal some other way (Cp, COD, IPr, salen). */
 const nickOn = (it: Item | undefined, z: number): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && Math.max(1, it.tok.count) === 1
   && nickGraph(it.tok.text).atoms[0]?.z === z && !/^Cp/.test(it.tok.text) && !L_LIGAND_NAMES.has(it.tok.text) && !twoAcidH(it.tok.text);
@@ -2898,6 +2892,8 @@ class LabelBuilder {
   private body = new Set<number>();
   /** First atom of each abbreviation or R group (they bond once to the rest). */
   private heads = new Set<number>();
+  /** The halogen a label ends with, where the charge is typed after it (CF3+). */
+  private chargedLast = -1;
   /** The far atom of each phenylene, by its first: a bond between the two (ortho) is the ring's own. */
   private far = new Map<number, number>();
   /** Whether a bond from the first atom of an abbreviation goes out of it. */
@@ -3337,18 +3333,9 @@ class LabelBuilder {
       }
       made();
       // (a charge after deuteriums is the atom's they are on, as after hydrogens: OD⁻, ND₄⁺, BD₄⁻)
-      // (and one after the halogens of a carbon with three bonds is the carbon's, a carbocation or a carbanion: CF₃⁺, CHCl₂⁺, COCl⁺, CCl₃⁻)
-      this.setCharge(b >= 0 && ((z === 1 && this.g.atoms[b].z > 1) || (t.charge && k === items.length - 1 && writtenCarbon(items, k) && this.threeBondCarbon(b, last))) ? b : last, t.charge);
+      this.setCharge(z === 1 && b >= 0 && this.g.atoms[b].z > 1 ? b : last, t.charge);
+      if (t.charge && k === items.length - 1 && HALIDES.has(z)) this.chargedLast = last;
     });
-  }
-
-  /** Whether atom `c` is a carbon with three bonds in all, its hydrogens and those drawn to the label among them, one of them to the halogen `x`. */
-  private threeBondCarbon(c: number, x: number): boolean {
-    if (this.g.atoms[c].z !== 6 || ![9, 17, 35, 53].includes(this.g.atoms[x].z)) return false;
-    const on = this.g.bonds.filter((e) => e.a === c || e.b === c);
-    // (O=CX2 written from its O, as OCF2 is: its charge is not on the carbon)
-    if (!this.ext && c > 0 && this.g.atoms[0].z === 8 && !this.g.atoms[0].hCount && on.some((e) => e.a === 0 || e.b === 0)) return false;
-    return on.some((e) => e.a === x || e.b === x) && on.reduce((n, e) => n + e.order, (this.g.atoms[c].hCount ?? 0) + (c === 0 ? this.ext : 0)) === 3;
   }
 
   /**
@@ -3656,6 +3643,7 @@ class LabelBuilder {
       if (n === 2) this.bond(h, this.add(1));
       this.setCharge(h, q);
     }
+    this.carbonsCharge();
     this.halidesCharge();
     this.sharedCharge();
     this.esterCharge();
@@ -3665,6 +3653,26 @@ class LabelBuilder {
       if (!m.dummy && ([13, 31, 49, 50, 81, 82, 83].includes(m.z) && (this.hasLigands() || this.onCp(i)))) m.hCount ??= 0;
     });
     return this.g.atoms.length ? this.g : null;
+  }
+
+  /**
+   * The charge typed after the halogens of a carbon with three bonds in all, its hydrogens and those drawn to the label
+   * among them, is the carbon's, a carbocation or a carbanion: CF3⁺, CHCl2⁺, COCl⁺, CCl3⁻. Not of a carbon in a group's
+   * name (CyBr⁺, iPrI⁺), which has hydrogens nobody wrote, nor of one on a metal.
+   */
+  private carbonsCharge(): void {
+    const x = this.chargedLast, on = (i: number) => this.g.bonds.filter((e) => e.a === i || e.b === i);
+    const own = x < 0 ? [] : on(x), q = this.g.atoms[x]?.charge;
+    if (!q || Math.abs(q) !== 1 || this.inner || own.length !== 1 || own[0].order !== 1) return;
+    const c = own[0].a === x ? own[0].b : own[0].a, atom = this.g.atoms[c], bonds = on(c);
+    if (atom.z !== 6 || atom.charge || atom.dummy || this.heads.has(c) || this.body.has(c)) return;
+    const beside = bonds.map((e) => (e.a === c ? e.b : e.a));
+    if (beside.some((i) => isMetal(this.g.atoms[i].z))) return;
+    // (O=CX2 written from its O, as OCF2 is: its charge is not on the carbon. The O of MeOCF2⁺ or HOCF2⁺ is an ether's or a hydroxyl's)
+    if (!this.ext && this.g.atoms[0].z === 8 && !this.g.atoms[0].hCount && beside.includes(0) && on(0).length === 1) return;
+    if (bonds.reduce((n, e) => n + e.order, (atom.hCount ?? 0) + (c === 0 ? this.ext : 0)) !== 3) return;
+    this.g.atoms[x].charge = 0;
+    atom.charge = q;
   }
 
   /**
@@ -6494,6 +6502,8 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   if (k === null) return null;
   // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
   if (k > 0) {
+    // (nor the F of CCl2F+, whose + is the carbon's in the label read without this bond)
+    if (takes > 0 && ext >= takes && HALIDES.has(g.atoms[k].z) && g.atoms[k].charge === 1 && labelGraph(label, ext - takes)?.atoms.some((x) => x.z === 6 && x.charge === 1)) return null;
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
     // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
