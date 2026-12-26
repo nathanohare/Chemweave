@@ -1,4 +1,4 @@
-// @vitest-environment node
+// @vitest-environment jsdom
 //
 // Coordinators #2337, what the carbocation labels left: a contracted group's own charge, Expand Label
 // between two bonds and the tooltip. Every drawing is built here.
@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import { expandInPlace, expandSmiles, inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc } from '../src/model';
 
 interface Mol { get_smiles(): string; get_molblock(): string; delete(): void }
@@ -15,6 +17,14 @@ let RDKit: { get_mol(s: string): Mol | null };
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
 const canonical = (text: string): string | null => { const m = RDKit.get_mol(text), s = m?.get_smiles() ?? null; m?.delete(); return s; };
 const smilesOf = (doc: Doc): string | null => canonical(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+
+/** The atomic numbers of the atoms that the bonds outside a label meet in it, as a ChemDraw file has them. */
+function met(doc: Doc): number[] {
+  const inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(writeCdxml(doc))![0], nodes = inner.match(/<n [^>]*>/g)!;
+  const point = new Set(nodes.filter((n) => n.includes('ExternalConnectionPoint')).map((n) => /id="(\d+)"/.exec(n)![1]));
+  const ends = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].flatMap(([, b, e]) => (point.has(b) ? [e] : point.has(e) ? [b] : []));
+  return ends.map((id) => Number(/Element="(\d+)"/.exec(nodes.find((n) => n.startsWith(`<n id="${id}"`))!)?.[1] ?? 6));
+}
 
 /** An atom labeled `label` with a methyl on each of `at`, the characters of the label its bonds are drawn to (0: none). */
 function labeled(label: string, at: number[], more: { group?: string; charge?: number } = {}): { doc: Doc; id: number } {
@@ -88,5 +98,22 @@ describe('the tooltip of a halogenated carbocation on its own', () => {
     }
     // (a neutral group, and one short of a bond, are groups still)
     for (const label of ['CF3', 'CF2+']) { const { doc, id } = labeled(label, []); expect(labelTipBonds(doc, doc.atoms.get(id)!), label).toEqual([1]); }
+  });
+});
+
+describe('a contracted label with a bond drawn to a later atom of it, in a ChemDraw file', () => {
+  it('has the bond on that atom, as in a molfile', () => {
+    // (no source needed: the group is the text of the label, and the atom the one its character names)
+    for (const [text, group, at, z, smiles] of [['CH3CH2NH', 'CCN', [6], 7, 'CCNC'], ['CH3CH2O', 'CCO', [6], 8, 'CCOC'], ['CF2Br+', 'C(F)(F)[Br+]', [3], 35, null]] as const) {
+      const { doc } = labeled(text, [...at], { group });
+      expect(met(doc), text).toEqual([z]);
+      if (smiles) expect([smilesOf(doc), smilesOf(readCdxml(writeCdxml(doc)).doc)], text).toEqual([canonical(smiles), canonical(smiles)]);
+    }
+    const two = labeled('CH2CH2', [0, 3], { group: 'CC' });
+    expect([met(two.doc), smilesOf(two.doc)]).toEqual([[6, 6], canonical('CCCC')]);
+  });
+  it('and one whose group is not its text keeps it on its first atom', () => {
+    const { doc } = labeled('CH3CH2NH', [6], { group: 'C(C)N' });
+    expect(met(doc)).toEqual([6]);
   });
 });

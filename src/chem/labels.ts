@@ -594,6 +594,8 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
+    // (nor a formula's text over the group it says, CH3CH2NH: as a name, none of its characters would tell an atom any more; labelAtomAt)
+    if (fromFile && !(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && readAsWritten(labelGraph(name), parseSmiles(smi))) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
