@@ -418,14 +418,12 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
   if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
   const used = new Set<string>();
-  for (const x of p.sections) {
-    if (isObj(x.data.figures)) for (const k of Object.keys(x.data.figures)) used.add(k);
-    for (const m of ((await p.readSectionText(x).catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
-  }
   // (General Information's too: a table or figure of it can have this ID by now)
   const front = await p.folder.readText('front/front.json').then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
-  if (isObj(front) && isObj(front.figures)) for (const k of Object.keys(front.figures)) used.add(k);
-  for (const m of ((await p.readFrontText('general').catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
+  for (const data of [...p.sections.map((x) => x.data), front]) if (isObj(data) && isObj(data.figures)) for (const k of Object.keys(data.figures)) used.add(k);
+  for (const read of [...p.sections.map((x) => () => p.readSectionText(x)), () => p.readFrontText('general')]) {
+    for (const m of ((await read().catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
+  }
   let id = str(e.info.object_id);
   const text = await p.readSectionText(s);
   const lines = text.split('\n');
