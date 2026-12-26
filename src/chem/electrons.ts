@@ -300,6 +300,12 @@ function plainLabel(label: string): { text: string; charge?: number } {
   return { text: body, charge: typed.endsWith('+') ? size : -size };
 }
 
+/** Whether the rest of a metal's label has the anion of an acid with its group, SO3Me, MeSO3, OCOPh or O2PPh2, outside brackets; the bare anion alone, PdbpySO4, is a ligand. */
+const acidWritten = (rest: string): boolean => {
+  const bare = rest.replace(/\([^()]*\)/g, '()');
+  return !/^(?:SO[234]|CO3|PO4)$/.test(bare) && /SO[234](?!\d)|O[23]S(?![a-z])|CO[23]|O2C(?![a-z])|OCO(?![a-z])|PO[234](?!\d)|O[23]P(?![a-z])/.test(bare);
+};
+
 /**
  * A metal's label with what the label reader finds in it by name in brackets: a peroxide before its metal after it, (O2)Pt(PPh3)2
  * and [(O2)Co(CN)5]3− as Pt(O2)(PPh3)2 and [Co(O2)(CN)5]3−, and a porphyrin or a triphenylphosphine oxide, VOTPP and PdCl2TPPO.
@@ -438,8 +444,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   while (rest.length) {
     re.lastIndex = 0;
     // (a ligand named in small letters after one in brackets, the py of Pd(OMe)2py)
-    // (or straight after the metal, Pdbpy; but Copy and Been are words; and not before the anion of an acid written out, PdenSO3Me, whose atoms would be counted one by one)
-    const small = /^[a-z]/.test(rest) && (ligands.length || (!/^(?:py|en)$/.test(rest) && !/[SC]O[34][A-Z(]|O3S/.test(rest))) ? knownGroupAt(rest) : null;
+    // (or straight after the metal, Pdbpy; but Copy, Been, Times and Repin are words)
+    const small = /^[a-z]/.test(rest) && (ligands.length || !/^(?:py|en|mes|pin|ppy)$/.test(rest)) ? knownGroupAt(rest) : null;
+    // (not before the anion of an acid written out, PdenSO3Me, PdbpyMeSO3 or PdacacOCOPh, whose atoms would be counted one by one)
+    if (small && acidWritten(rest.slice(small.length))) return null;
     if (small) rest = `(${small})${rest.slice(small.length)}`;
     const t = re.exec(rest);
     if (!t) return null;

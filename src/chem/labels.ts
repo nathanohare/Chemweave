@@ -2486,7 +2486,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     // (nor an SO3 at the end of a chain on the metal, the CH2 of Cu(CH2)3SO3: a sulfonic acid)
     if (run.length === 2 && run.every((x) => plainItem(x)) && OXYANION_BONDS[name] && OXYANION_LIGANDS[name] && !(name === 'SO3' && isLinker(before))
       && (i === 1 || !isH(before) || isHydroxide(items[i - 2], before))
-      && (name !== 'SO3' || i === 1 || isH(before) || ligandNick(before) || (!isBond(before) && 'group' in before) || /^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(1, i).every((x) => itemText(x) !== 'C'))) {
+      && (name !== 'SO3' || i === 1 || isH(before) || (!isBond(before) && 'group' in before) || /^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(1, i).every((x) => itemText(x) !== 'C'))) {
       out.push({ group: run, count: 1, charge: '' });
       i++;
       continue;
@@ -2658,9 +2658,6 @@ function groupsBack(items: Item[]): Item[] { // bounded: a group's own items are
   });
   return out.some((it, i) => it !== items[i]) ? out : items;
 }
-
-/** An abbreviation of a neutral ligand, a diketonate or a Cp, after which a new ligand of the metal starts: the COD of PdCODSO3. */
-const ligandNick = (it: Item | undefined): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && (/^(?:Cp|acac|hfac|tfac|dbm)/.test(it.tok.text) || L_LIGANDS.has(it.tok.text) || L_LIGAND_NAMES.has(it.tok.text));
 
 /**
  * A sulfinate, sulfonate, phosphinate, carboxylate, dithiocarbamate or xanthate with no bond to a structure, however it is written

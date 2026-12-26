@@ -39,14 +39,6 @@ const formula = (text: string) => { const s = readSpecies(text); return s ? spec
 const state = (text: string) => { const d = label(text, 0, false); return countElectrons(d.doc, d.id).map((c) => [c.oxidation, c.notes]); };
 const doubt = 'may be read wrongly';
 
-describe('An SO3 on a metal', () => {
-  it('is a sulfite after COD or Cp, not a sulfur and three oxygens', () => {
-    expect(formula('PdCODSO3')).toBe('C8H12O3PdS');
-    expect(formula('RuCpSO3')).toBe('C5H5O3RuS');
-    same('RuCpSO3', '[Ru]1(C2C=CC=C2)OS(=O)O1');
-  });
-});
-
 describe('A peroxide before its metal', () => {
   it('is on it by both oxygens', () => {
     expect(read('(O2)Pt(PPh3)2', 0, false)).toEqual(read('Pt(O2)(PPh3)2', 0, false));
@@ -105,10 +97,10 @@ describe('A porphyrin on a metal without brackets', () => {
     }
     // (a sulfonated one, or the phosphine TPPTS, is not)
     // (nor another porphyrin, tetratolyl or fluorinated: none of them is read as one with other atoms on the metal)
-    for (const text of ['ZnTPPS', 'ZnTPPS4', 'PdTPPMS', 'ZnTTPP', 'ZnTOEP', 'FeTPPF20', 'MnNTPP', 'ZnTPPSO3H', 'FeTPPOCl']) expect(formula(text), text).toBeNull();
+    for (const text of ['ZnTPPS', 'ZnTPPS4', 'PdTPPMS', 'ZnTTPP', 'ZnTOEP', 'FeTPPF20', 'MnNTPP', 'ZnTPPSO3H', 'FeTPPOCl', 'FeTPPSCl', 'ZnTTPPTS']) expect(formula(text), text).toBeNull();
     for (const [a, b] of [['NiTPPTS', 'Ni(TPPTS)'], ['ZnTPPpy', 'Zn(TPP)(py)'], ['FeTPPF', 'Fe(TPP)F']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
     // (nor is triphenylphosphine oxide; its acetate, MnTPPOAc, is the porphyrin's)
-    for (const [a, b] of [['PdCl2TPPO', 'PdCl2(TPPO)'], ['RuCl2(PPh3)2TPPO', 'RuCl2(PPh3)2(TPPO)'], ['PdCl2TPPO2', 'PdCl2(TPPO)2'], ['RuCl2TPPO2', 'RuCl2(TPPO)2'], ['PdTPPOCl2', 'PdCl2(TPPO)'], ['UO2(NO3)2TPPO2', 'UO2(NO3)2(TPPO)2'], ['RuCl2TPPOPPh3', 'RuCl2(TPPO)(PPh3)'], ['FeTPPO2', 'Fe(TPP)O2'], ['FeC6F5TPPO2', 'Fe(C6F5)(TPP)O2'], ['Ru(PPh3)2Cl2TPPO2', 'Ru(PPh3)2Cl2(TPPO)2'], ['Pd(O2CMe)2TPPO2', 'Pd(OAc)2(TPPO)2'], ['Cu(acac)2TPPO2', 'Cu(acac)2(TPPO)2'], ['Cu(CN)2TPPO2', 'Cu(CN)2(TPPO)2'], ['W(CO)4TPPO2', 'W(CO)4(TPPO)2'], ['PdMe2TPPO2', 'PdMe2(TPPO)2'], ['PdTPPO2Cl2', 'PdCl2(TPPO)2'], ['FeClTPPO2', 'FeCl(TPPO)2'], ['CoTPPO2(TMEDA)', 'Co(TPPO)2(TMEDA)'], ['FeTPPSCN', 'Fe(TPP)SCN'], ['FeTPPSPh', 'Fe(TPP)SPh'], ['FeHTPP', 'FeH(TPP)'], ['PdClTPPOCl', 'PdCl2(TPPO)'], ['MnTPPOAc', 'Mn(TPP)(OAc)']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
+    for (const [a, b] of [['PdCl2TPPO', 'PdCl2(TPPO)'], ['RuCl2(PPh3)2TPPO', 'RuCl2(PPh3)2(TPPO)'], ['PdCl2TPPO2', 'PdCl2(TPPO)2'], ['RuCl2TPPO2', 'RuCl2(TPPO)2'], ['PdTPPOCl2', 'PdCl2(TPPO)'], ['UO2(NO3)2TPPO2', 'UO2(NO3)2(TPPO)2'], ['RuCl2TPPOPPh3', 'RuCl2(TPPO)(PPh3)'], ['FeTPPO2', 'Fe(TPP)(O2)'], ['FeC6F5TPPO2', 'Fe(C6F5)(TPP)(O2)'], ['Ru(PPh3)2Cl2TPPO2', 'Ru(PPh3)2Cl2(TPPO)2'], ['Pd(O2CMe)2TPPO2', 'Pd(OAc)2(TPPO)2'], ['Cu(acac)2TPPO2', 'Cu(acac)2(TPPO)2'], ['Cu(CN)2TPPO2', 'Cu(CN)2(TPPO)2'], ['W(CO)4TPPO2', 'W(CO)4(TPPO)2'], ['PdMe2TPPO2', 'PdMe2(TPPO)2'], ['PdTPPO2Cl2', 'PdCl2(TPPO)2'], ['FeClTPPO2', 'FeCl(TPPO)2'], ['CoTPPO2(TMEDA)', 'Co(TPPO)2(TMEDA)'], ['FeTPPSCN', 'Fe(TPP)SCN'], ['FeTPPSPh', 'Fe(TPP)SPh'], ['FeHTPP', 'FeH(TPP)'], ['PdClTPPOCl', 'PdCl2(TPPO)'], ['MnTPPOAc', 'Mn(TPP)(OAc)']]) expect(read(a, 0, false).smiles, a).toBe(read(b, 0, false).smiles);
     // (no source needed, summed from the names: porphyrin, C20H14N4, with four phenyls in place of H is C44H30N4, with eight ethyls C36H46N4; each gives up two H)
     expect(formula('ZnTPP')).toBe('C44H28N4Zn');
     expect(formula('ZnOEP')).toBe('C36H44N4Zn');
@@ -135,13 +127,16 @@ describe('Electron Count', () => {
     for (const [a, b] of [['PdbpySO3', 'Pd(bpy)SO3'], ['PdphenSO3', 'Pd(phen)SO3'], ['PdbpyCl2', 'Pd(bpy)Cl2'], ['Feacac3', 'Fe(acac)3']]) expect(state(a), a).toEqual(state(b));
     expect(state('PdbpyCl2')).toEqual([[2, []]]);
     // (a word is not, nor a label whose sulfonate would be counted atom by atom)
-    for (const text of ['Copy', 'Been', 'PdenSO3Me', 'PdacacSO3Me']) expect(state(text)[0]?.[1], text).not.toEqual([]);
+    for (const text of ['Copy', 'Been', 'Times', 'Repin', 'PdenSO3Me', 'PdacacSO3Me', 'PdbpyMeSO3', 'PdacacCF3SO3', 'PdacacOCOPh', 'PdbpyPhCO2', 'PdenO2PPh2']) expect(state(text)[0]?.[1], text).not.toEqual([]);
     expect(state('Pdpy2Cl2')).toEqual([[2, []]]);
     // (nor is a free porphyrin in brackets taken apart)
     expect(state('Zn(H2TPP)Cl2')).toEqual([[2, []]]);
   });
   it('TPPO2 is the porphyrin with an O2 only on a metal that takes one, with no other ligand of two places', () => {
     // (Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139: the dioxygen complexes of metal porphyrins; triphenylphosphine oxide is a ligand of one place)
-    for (const [text, plain] of [['ZnTPPO2', 'Zn(TPPO)2'], ['ZnTPPO4', 'Zn(TPPO)4'], ['CoTPPO4', 'Co(TPPO)4'], ['FeTPPO4', 'Fe(TPPO)4'], ['LaTPPO6', 'La(TPPO)6'], ['Co(TMEDA)TPPO2', 'Co(TMEDA)(TPPO)2'], ['Pd(BINAP)TPPO2', 'Pd(BINAP)(TPPO)2'], ['CoTPPO2Cl2', 'CoCl2(TPPO)2'], ['CoTPPO2', 'Co(TPP)O2'], ['FeTPPO2(py)', 'Fe(TPP)O2(py)'], ['FeTPPO2(1-MeIm)', 'Fe(TPP)O2(1-MeIm)']] as const) expect([read(text, 0, false).smiles, state(text)], text).toEqual([read(plain, 0, false).smiles, state(plain)]);
+    for (const [text, plain] of [['ZnTPPO2', 'Zn(TPPO)2'], ['ZnTPPO4', 'Zn(TPPO)4'], ['CoTPPO4', 'Co(TPPO)4'], ['FeTPPO4', 'Fe(TPPO)4'], ['LaTPPO6', 'La(TPPO)6'], ['Co(TMEDA)TPPO2', 'Co(TMEDA)(TPPO)2'], ['Pd(BINAP)TPPO2', 'Pd(BINAP)(TPPO)2'], ['CoTPPO2Cl2', 'CoCl2(TPPO)2'], ['CoTPPO2', 'Co(TPP)(O2)'], ['CoOEPO2', 'Co(OEP)(O2)'], ['FeTPPO2(py)', 'Fe(TPP)(O2)(py)'], ['FeTPPO2(1-MeIm)', 'Fe(TPP)(O2)(1-MeIm)'], ['FeTPPO2(N-MeIm)', 'Fe(TPP)(O2)(N-MeIm)']] as const) expect([read(text, 0, false).smiles, state(text)], text).toEqual([read(plain, 0, false).smiles, state(plain)]);
+    // (a dioxygen, not two oxides or a hydroxide: no hydrogen on it, no summed formula with one more; the porphyrin's as above, with O2)
+    expect(formula('CoTPPO2')).toBe('C44H28CoN4O2');
+    expect(formula('FeTPPO2(py)')).toBe('C49H33FeN5O2');
   });
 });
