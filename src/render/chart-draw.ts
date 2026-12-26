@@ -713,7 +713,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
   // background and border
   ctx.setLineDash([]);
-  if (chart.background !== 'none') { ctx.fillStyle = chart.background || '#ffffff'; ctx.fillRect(0, 0, w, h); }
+  if (chart.background !== 'none') { ctx.fillStyle = chart.background || chart.backgroundTheme || '#ffffff'; ctx.fillRect(0, 0, w, h); }
   if (chart.border !== false) { ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 1; ctx.strokeRect(0.5, 0.5, w - 1, h - 1); }
 
   const pad = 10;
@@ -750,7 +750,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       legend.push({ name: d.name, color: d.color, kind: lineLike ? 'line' : 'box', marker: lineLike ? kind === 'bubble' ? 'circle' : s.marker ?? (kind === 'scatter' && !sticks ? 'circle' : 'none') : undefined, dash: dashOf(s.dash), line: kind === 'bubble' ? false : joined ? s.line !== false : !!s.line || sticks });
     });
     chart.series.forEach((s, i) => {
-      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? data[i].color, kind: 'fit' });
+      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? s.fit.themeColor ?? data[i].color, kind: 'fit' });
     });
   }
   const sw = 22; // legend key width
@@ -1303,7 +1303,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
-    const color = s.fit.color ?? d.color;
+    const color = s.fit.color ?? s.fit.themeColor ?? d.color;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
     ctx.setLineDash([5, 3]);
     polyline(ctx, pts, plot);

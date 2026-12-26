@@ -575,7 +575,7 @@ export class SheetCharts {
     out.push(row('Font', text(c.font ?? '', (v) => this.patch((x) => clean({ ...x, font: v || undefined }), 'Chart Font'), 'Arial')));
     out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart Font Size'), '12', 'px', 1)));
     if (!this.ownData) out.push(row('Size', numberBox(c.w, (v) => v && this.patch((x) => ({ ...x, w: Math.max(80, v) }), 'Resize Chart'), '', '×'), numberBox(c.h, (v) => v && this.patch((x) => ({ ...x, h: Math.max(80, v) }), 'Resize Chart'), '', 'px')));
-    out.push(row('Background', colour(c.background && c.background !== 'none' ? c.background : '#ffffff', (v) => this.patch((x) => ({ ...x, background: v === '#ffffff' ? undefined : v }), 'Chart Background')),
+    out.push(row('Background', colour((c.background !== 'none' && c.background) || c.backgroundTheme || '#ffffff', (v) => this.patch((x) => clean({ ...x, background: v === '#ffffff' ? undefined : v, backgroundScheme: undefined, backgroundTheme: undefined }), 'Chart Background')),
       check(c.background === 'none', (v) => this.patch((x) => clean({ ...x, background: v ? 'none' : undefined }), 'Chart Background'), 'No Fill (transparent)')));
     out.push(row('Border', check(c.border !== false, (v) => this.patch((x) => clean({ ...x, border: v ? undefined : false }), 'Chart Border'))));
     if (!this.ownData) out.push(row('Hidden rows', check(!!c.showHidden, (v) => this.patch((x) => clean({ ...x, showHidden: v || undefined }), 'Chart Hidden Rows'), 'Chart them too (off: a filtered table charts what shows)')));

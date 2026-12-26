@@ -573,16 +573,21 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
   if (accents.length === 6) chart.themePalette = accents.map((c) => `#${c.toLowerCase()}`);
   // (an automatic series of the first six: the accent Office gives it, saved as that accent; not a pie's, whose slices take them)
   if (chart.themePalette && chart.kind !== 'pie') chart.series.forEach((s, i) => { if (!s.color && !s.scheme && i < 6) s.scheme = `<a:schemeClr val="accent${i + 1}"/>`; });
-  for (const s of chart.series) {
-    if (s.color || !s.scheme) continue;
-    const name = /^<a:schemeClr val="([^"]+)"/.exec(s.scheme)?.[1];
+  /** What a color of the theme looks like, its changes as written: <a:lumMod val="75000"/>…. */
+  const shown = (scheme: string): string | undefined => {
+    const name = /^<a:schemeClr val="([^"]+)"/.exec(scheme)?.[1];
     const hex = name ? themeColorHex(theme, name, clrMap, CHART_CLR_MAP) : undefined;
-    if (!hex) continue;
-    // (its changes, as written: <a:lumMod val="75000"/>…)
-    const mods = [...s.scheme.slice(s.scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
+    if (!hex) return undefined;
+    const mods = [...scheme.slice(scheme.indexOf('>') + 1).matchAll(/<a:(\w+)(?: val="([^"]*)")?\/>/g)]
       .map((m) => ({ localName: m[1], getAttribute: (a: string) => (a === 'val' ? m[2] ?? null : null) }));
-    s.themeColor = applyColorMods(hex, mods).toLowerCase();
+    return applyColorMods(hex, mods).toLowerCase();
+  };
+  for (const s of chart.series) for (const x of [s, s.fit]) {
+    const color = x && !x.color && x.scheme ? shown(x.scheme) : undefined;
+    if (color) x!.themeColor = color;
   }
+  const back = !chart.background && chart.backgroundScheme ? shown(chart.backgroundScheme) : undefined;
+  if (back) chart.backgroundTheme = back;
 }
 
 /**
@@ -591,9 +596,10 @@ export function themeLook(chart: Chart, theme: Record<string, string>, clrMap?: 
  * in its own palette, is left as it is).
  */
 export function rethemed(chart: Chart, theme: Record<string, string> | null | undefined, clrMap?: Record<string, string>): void {
-  if (!chart.themePalette && !chart.series.some((s) => s.themeColor)) return;
+  if (!chart.themePalette && !chart.backgroundTheme && !chart.series.some((s) => s.themeColor || s.fit?.themeColor)) return;
   delete chart.themePalette;
-  for (const s of chart.series) delete s.themeColor;
+  delete chart.backgroundTheme;
+  for (const s of chart.series) { delete s.themeColor; delete s.fit?.themeColor; }
   if (theme) themeLook(chart, theme, clrMap);
 }
 

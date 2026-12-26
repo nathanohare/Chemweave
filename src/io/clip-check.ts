@@ -209,15 +209,15 @@ function energySpec(): Spec {
 const titleRuns = [{ text: str, bold: true, italic: true, underline: true, sub: true, sup: true } satisfies Record<keyof TitleRun, Spec>];
 const amount: Check = (v) => typeof v === 'number' && Number.isFinite(v);
 const axis = { title: '', titleRuns, min: amount, max: amount, step: amount, log: true, grid: true, numFmt: '', reverse: true } satisfies Record<keyof ChartAxis, Spec>;
-const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount } } satisfies Record<keyof SeriesFit, Spec>;
-const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
 /** A color of the workbook's theme, as the element an .xlsx file gives it in (written back as it is), with what is done to it. */
 const themeColour: Check = (v) => typeof v === 'string' && /^<a:schemeClr val="\w{1,20}"(?:\/>|>(?:<a:\w{1,20}(?: val="-?[\d.]{1,12}%?")?\/>){1,20}<\/a:schemeClr>)$/.test(v);
+const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount }, scheme: themeColour, themeColor: '' } satisfies Record<keyof SeriesFit, Spec>;
+const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
 const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: oneOf('circle', 'square', 'diamond', 'triangle', 'cross', 'none'), markerSize: 0, line: true, smooth: true, dash: oneOf('solid', 'dash', 'dot'), lineWidth: 0, fit, errors, labels: true, labelX: true,
   labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
-  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', border: true, showHidden: true, oneLevel: true,
+  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, backgroundTheme: '', border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: oneOf('exclusive', 'inclusive') } satisfies Record<keyof BoxOptions, Spec>,
   hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,
