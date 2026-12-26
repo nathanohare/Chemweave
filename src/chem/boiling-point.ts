@@ -148,28 +148,38 @@ function tidy(text: string): string {
 /** What stands between a temperature and the same one in another unit: "100 °C (212 °F", "100 °C or 212 °F", "(212 °F); 373 K". */
 const SAME_AGAIN = /^\)?\s?(?:[(/=,;]|\bor\b)\s?$/i;
 /** What stands between that and its pressure: "(212 °F), (10 mm Hg)", "or 212 °F at 10 mm Hg". No ";": what follows one is another value. */
-const TO_PRESSURE = /^\)?\s?,?\s?(?:(?:at|@|under)\s)?[([]?\s?/i;
+const TO_PRESSURE = /^\)?\s?[,/]?\s?[([]?\s?(?:(?:at|@|under)\s?(?:a pressure of\s)?)?[([]?\s?/i;
+/** What follows a pressure that is not this boiling point's: "10 mm Hg at 25 °C", "10 mm Hg (25 °C)" and "10 mm Hg vapor pressure" are its vapor's, "10 mm Hg: 40 °C" the next one's. */
+const OF_ANOTHER = /^ ?[)\]]? ?(?::|[^;]{0,20}?(?:\bvapou?r|(?:\bat|@) ?(?:(?:room|ambient)\b|(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|to\b|[-–−]))|[(,] ?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b(?! ?(?:at|@|\())))/i;
+/** The two ends of a temperature read by TEMPERATURE in °C, the second with its own sign. */
+function endsInC(m: RegExpExecArray): number[] {
+  const unit = m[3].toUpperCase(), lo = toC(toNum(m[1]), unit);
+  return m[2] === undefined ? [lo] : [lo, toC((/(?:to|[-–−]) ?[-−]$/.test(m[0].slice(0, m[0].indexOf(m[2], m[1].length))) ? -1 : 1) * toNum(m[2]), unit)];
+}
 /**
  * A text without the same temperature in a second (and third) unit where a reduced pressure follows it, "100 °C (212 °F), (10 mm Hg)" as
  * "100 °C, (10 mm Hg)", so that it reads as with one unit; the °C is kept. One reader for the Analysis panel and the Physical Constants table.
  */
 export function inOneUnit(text: string): string {
   let out = text;
-  const all = [...text.matchAll(TEMPERATURE)], same = (a: string | undefined, u: string, b: string | undefined, v: string): boolean => (a === undefined ? b === undefined : b !== undefined && Math.abs(toC(toNum(a), u) - toC(toNum(b), v)) <= 1.5);
+  const all = [...text.matchAll(TEMPERATURE)];
   // (from the last back, so that the places before stay what they were; bounded: once for each temperature)
   for (let k = all.length - 1; k > 0; k--) {
-    const a = all[k - 1], b = all[k], end = a.index + a[0].length, between = text.slice(end, b.index), u = a[3].toUpperCase(), v = b[3].toUpperCase();
-    if (u === v || !SAME_AGAIN.test(between) || /[\w.,]/.test(text.charAt(a.index - 1)) || !same(a[1], u, b[1], v) || !same(a[2], u, b[2], v)) continue;
+    const a = all[k - 1], b = all[k], end = a.index + a[0].length, between = text.slice(end, b.index);
+    if (a[3].toUpperCase() === b[3].toUpperCase() || !SAME_AGAIN.test(between) || /[\w.,]/.test(text.charAt(a.index - 1))) continue;
+    const [x, y] = [endsInC(a), endsInC(b)];
+    if (x.length !== y.length || x.some((c, i) => Math.abs(c - y[i]) > 1.5)) continue;
     // (what stands there now: the one after it can have been taken out before)
     const now = TEMPERATURE_FIRST.exec(out.slice(b.index)), rest = out.slice(b.index + (now?.[0].length ?? 0));
     if (!now) continue;
     const past = rest.slice(TO_PRESSURE.exec(rest)![0].length), p = pressureAtStart(past);
-    // ("10 mm Hg at 25 °C" and "10 mm Hg vapor pressure" are its vapor's)
-    if (p !== null && /^[^;]{0,20}?(?:\bvapou?r|(?:\bat|@) ?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b))/i.test(past.slice(p.length))) continue;
-    if (p === null && !/^(?:in )?(?:vacuo|(?:high )?vacuum|reduced pressure)/i.test(past)) continue;
+    // (at normal pressure nothing is wrong with either)
+    if (p !== null && (nearNormal(p.mmHg) || OF_ANOTHER.test(past.slice(p.length)))) continue;
+    // (a power of ten, "1.5X10-3 mm Hg", is told but not read here)
+    if (p === null && !/^(?:in )?(?:vacuo|(?:high )?vacuum|reduced pressure)|^\d{1,4}(?:\.\d{1,4})? ?[x×] ?10 ?[-−^⁻]/i.test(past)) continue;
     // ("(212 °F, 10 mm Hg)": its bracket goes on around the pressure)
     const open = between.trimEnd().endsWith('('), after = open ? (rest.startsWith(')') ? rest.slice(1) : ` (${rest.replace(/^[\s,]{1,3}/, '')}`) : rest;
-    out = out.slice(0, a.index) + (v === 'C' ? now[0] : a[0]) + (between.startsWith(')') ? ')' : '') + after;
+    out = out.slice(0, a.index) + (/C$/i.test(now[0]) ? now[0] : a[0]) + (between.startsWith(')') ? ')' : '') + after;
   }
   return out;
 }
