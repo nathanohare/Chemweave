@@ -60,7 +60,7 @@ describe('a formula saved for Excel', () => {
       ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)', '=SUM(again*2)', '=SUM(grows*2)'].forEach((f, r) => s.setInput(r, 2, f));
     });
     const xml = strFromU8(unzipSync(await writeXlsx(wb, none))['xl/worksheets/sheet1.xml']);
-    expect([1, 2, 3, 4, 5, 6, 7].map((r) => new RegExp(`<c r="C${r}"[^>]* cm="1"`).test(xml))).toEqual([true, true, false, false, false, true, true]);
+    expect([1, 2, 3, 4, 5, 6, 7].map((r) => xml.slice(xml.indexOf(`<c r="C${r}"`)).split('>')[0].includes(' cm="1"'))).toEqual([true, true, false, false, false, true, true]);
   });
 });
 
