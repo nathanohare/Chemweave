@@ -132,7 +132,7 @@ export function replaces(a: Ver, b: Ver): boolean {
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */
-const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield'];
+const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield', 'rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
 const REFS = ':references.json#';
 const structureOf = (id: string): string => `${id}:structure.*@file`;
 

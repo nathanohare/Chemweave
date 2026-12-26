@@ -182,6 +182,8 @@ export interface SiModeHost {
   newSiProject?: (() => Promise<SiProject | null>) | null;
   /** Project ▸ Reload Project for a project file: open it again from the file. */
   reloadFile?: ((p: SiProject) => Promise<void>) | null;
+  /** Project ▸ Save a Copy Without History… for a project that is shared: what was changed, replaced or deleted before is not in the copy. */
+  saveWithoutHistory?: ((p: SiProject) => Promise<void>) | null;
   /** Why snapshots can't be saved for this project (the web version: they go beside the file), or null. */
   noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
@@ -885,6 +887,7 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="snapshot" title="Save Snapshot: a zipped copy of the whole project, kept in a “Snapshots” folder beside the project file, for milestones such as the submitted version">Save Snapshot…</button>
         <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project file name) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
+        <button data-si="save-no-history" title="Save a Copy Without History: the project as it is now in another project file, for sending to a journal or someone else. Earlier versions, who changed what, and what was deleted for good are left out; the project itself keeps them">Save a Copy Without History…</button>
         <button data-si="reload" data-ic="refresh-all" title="Reload the project file as last saved (for example, after cloud sync brought external changes); asks before discarding unsaved changes">Reload Project</button>
       </div>
     </div><div class="rb-label">Manage</div></div>
@@ -7943,7 +7946,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
-  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
+  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
@@ -8052,7 +8055,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
+  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -8386,6 +8389,7 @@ export class SiMode {
           if (read) this.host.flash('Read the project folder again.');
         }
         return;
+      case 'save-no-history': await this.host.saveWithoutHistory?.(p); return;
       case 'project-settings':
         this.projectSettings();
         return;

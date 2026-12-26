@@ -29,6 +29,9 @@ export class DiskStore implements Store {
   private get name(): string { return this.path.replace(/\\/g, '/').split('/').pop()!; }
   stamp(): Promise<string | null> { return this.invoke<string | null>('si_share_stamp', { project: this.path }); }
 
+  /** The project file's size in bytes (0 when it isn't there); it is the end of its stamp. */
+  async size(): Promise<number> { return Number((await this.stamp())?.split(':')[1] ?? 0); }
+
   async project(): Promise<{ files: Files; stamp: string; accept(): void } | null> {
     // (stamped before it is read: one that arrives meanwhile has a newer stamp, and is read again)
     const stamp = await this.stamp();
@@ -38,10 +41,12 @@ export class DiskStore implements Store {
     // (kept only once it is this project's: one that is refused leaves what the project here has)
     return { files: folder.files, stamp, accept: () => { this.hidden = folder.keptHidden; this.renamed = folder.renamed; this.renamedRoot = folder.renamedRoot; } };
   }
-  async writeProject(files: Files, over: string | null): Promise<string | null> {
+  async writeProject(files: Files, over: string | null, isOff?: () => boolean): Promise<string | null> {
     const folder = new MemoryFolder(this.path);
     folder.files = new Map(files); folder.keptHidden = new Set(this.hidden);
-    return send<string | null>(this.invoke, 'si_share_replace', await packMemoryInTurns(folder), { project: this.path, over });
+    const bytes = await packMemoryInTurns(folder);
+    // (packing a large project takes a while: Don't Save may have been chosen meanwhile)
+    return isOff?.() ? null : send<string | null>(this.invoke, 'si_share_replace', bytes, { project: this.path, over });
   }
 
   private async list(): Promise<{ changes: [string, string][]; files: string[]; copies: string[] }> { return this.invoke('si_share_list', { project: this.path }); }

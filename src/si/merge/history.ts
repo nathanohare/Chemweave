@@ -300,6 +300,16 @@ export function keptFiles(s: State, who: string | null = null): Set<string> {
   return out;
 }
 
+/**
+ * The files an open project may still need: what is in it, what its history is written with, and both sides of each conflict, also one
+ * decided (someone may open it again). Any other is only a large one that was replaced, which no project file keeps either.
+ */
+export function filesInUse(s: State, who: string): Set<string> {
+  const out = new Set([...blobsIn(s.items), ...blobsIn(s.view(who).items), ...keptFiles(s), ...keptFiles(s, who)]);
+  for (const c of s.conflicts) for (const [key, entry] of [...c.accept, ...c.reject]) if (isFile(key) && entry !== null) for (const [, h] of hashesIn(s.version(key, entry)?.value)) out.add(h);
+  return out;
+}
+
 /** The files (by name) that taking a conflict's version, or going back on that, needs and that were not kept: it can't be done then. */
 export function missingFor(s: State, c: Conflict, choice: 'accept' | 'reject', blobs: Blobs): string[] {
   const t = stateAt(s, s.entries.length), same = t.conflicts.find((x) => x.id === c.id);

@@ -7,7 +7,7 @@
 // - `hasNews` says whether anything came from others since: cheap enough to ask every few seconds.
 
 import type { SiFolder } from '../folder';
-import { hashOf } from '../merge/items';
+import { hashOf, isContent, type Files } from '../merge/items';
 import { withoutHistory } from '../merge/history';
 import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
@@ -62,15 +62,24 @@ export class LiveProject {
   }
 
   /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file (or, with `isThere`, when what others changed can't go in now). */
-  static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean } = {}): Promise<LiveProject | null> {
+  static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean; /** With `isThere`: the folder's files as they were saved, and `changes` then. What was changed in it since stays, and is still to be saved. */ saved?: { files: Files | null; changes: number } } = {}): Promise<LiveProject | null> {
     const it: { live: LiveProject | null } = { live: null }, who = newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
     const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
     const got = await Session.open(at.store, copy, at.me, { who, now: at.now });
     if (!got) return null;
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
-      const before = await copy.read();
-      if (await copy.apply(withoutHistory(got.files), before, await copy.backUp(before)) !== true) return null;
+      const before = await copy.read(), its = withoutHistory(got.files), { saved } = o, isSince = saved && saved.changes !== at.changes();
+      if (isSince) {
+        const was = saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map());
+        // (each file that was changed, added or removed here since it was saved stays as it is here)
+        for (const p of new Set([...before.keys(), ...was.keys()])) {
+          const mine = before.get(p), then = was.get(p);
+          if (mine === then || (mine && then && hashOf(mine) === hashOf(then)) || (!mine && !isContent(p))) continue;
+          if (mine) its.set(p, mine); else its.delete(p);
+        }
+      }
+      if (await copy.apply(its, before, await copy.backUp(before)) !== true) return null;
     } else {
       const names = new Map<string, string>();
       for (const [path, b] of withoutHistory(got.files)) {
@@ -84,7 +93,7 @@ export class LiveProject {
     // (from here on it can be gone on with after a crash: before, there was nothing in it to lose)
     await got.session.remember();
     it.live = new LiveProject(got.session, at, got.got);
-    it.live.keptAt = at.changes();
+    it.live.keptAt = o.saved?.changes ?? at.changes();
     return it.live;
   }
 
@@ -117,7 +126,7 @@ export class LiveProject {
 
   /** AutoSave: this person's changes to where the others see them, and the others' into this copy. `saved`: whether the project file has everything now. Null, with nothing written: `isOver` says by now that nothing is to be saved (Don't Save). */
   async sync(isOver?: () => boolean): Promise<Saved | null> {
-    if (this.isDue && !isOver?.()) return this.save();
+    if (this.isDue && !isOver?.()) return this.save(isOver);
     const at = this.at.changes(), got = await this.session.keep(isOver);
     if (!got) return null;
     this.after(got, at);
@@ -132,8 +141,11 @@ export class LiveProject {
   }
 
   /** Save: the project file with everyone's changes in it. */
-  async save(): Promise<Saved> {
-    const at = this.at.changes(), got = await this.session.save();
+  async save(): Promise<Saved>;
+  async save(isOver: (() => boolean) | undefined): Promise<Saved | null>;
+  async save(isOver?: () => boolean): Promise<Saved | null> {
+    const at = this.at.changes(), got = await this.session.save(isOver);
+    if (!got) return null;
     this.after(got, at);
     // (also when it could not be written: the next try is a while later, not at every AutoSave)
     if (this.waits !== null) this.waits = this.now();
@@ -148,7 +160,10 @@ export class LiveProject {
   }
 
   /** Save As: the project and its history in another project file. */
-  saveTo(store: Store): Promise<boolean> { return this.session.saveTo(store); }
+  saveTo(store: Store, isPlain = false): Promise<boolean> { return this.session.saveTo(store, isPlain); }
+
+  /** The working copy's files as the last save had them (for `open` with `isThere`). */
+  get filesThen(): Files { return this.session.filesThen; }
 
   private after(got: Got, at?: number): void {
     const late = got.problems.filter((p) => p.what === 'later');

@@ -22,11 +22,12 @@
 
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
-import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
+import { addEntries, addEntry, copyId, filesInUse, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
 import { FORMAT_VERSION } from '../project';
+import { dumpPyJson, parsePyJson } from '../pyjson';
 import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
 
 /** How long a change stays in its maker's change file once it is in the project file. */
@@ -43,7 +44,7 @@ export interface Store {
   /** The project file's stamp alone; null when it isn't there. */
   stamp(): Promise<string | null>;
   /** Put the project file in the place of the one with this stamp (null: there was none). Null when that is not the one there any more. */
-  writeProject(files: Files, over: string | null): Promise<string | null>;
+  writeProject(files: Files, over: string | null, /** Asked right before it is put there: it is not to be any more (then null). */ isOff?: () => boolean): Promise<string | null>;
   /** The change files in the Changes folder. (Every file is written whole or not at all.) */
   changeFiles(): Promise<{ name: string; stamp: string }[]>;
   readChange(name: string): Promise<Uint8Array | null>;
@@ -156,13 +157,17 @@ const isOutside = (e: Entry): boolean => e.who.startsWith('outside-');
 export const SHARED_FORMAT = 2;
 const PROJECT = 'project.json', FORMAT = /("format_version"\s*:\s*)\d+/;
 function formatOf(files: Files): number {
-  try { const v: unknown = JSON.parse(new TextDecoder().decode(files.get(PROJECT))); return isObj(v) && typeof v.format_version === 'number' ? v.format_version : 1; } catch { return 1; }
+  try { const v: unknown = parsePyJson(new TextDecoder().decode(files.get(PROJECT))); return isObj(v) && typeof v.format_version === 'number' ? v.format_version : 1; } catch { return 1; }
 }
 function withFormat(files: Files, to: number): Files {
-  const v = JSON.parse(new TextDecoder().decode(files.get(PROJECT))) as Record<string, unknown>, enc = new TextEncoder(), text = new TextDecoder().decode(files.get(PROJECT)).replace(FORMAT, `$1${to}`);
+  const enc = new TextEncoder(), was = new TextDecoder().decode(files.get(PROJECT)), text = was.replace(FORMAT, `$1${to}`);
   const bytes = enc.encode(text), out = new Map(files);
   // (the first one in the text is the project's own, or it is written again whole)
-  out.set(PROJECT, formatOf(new Map([[PROJECT, bytes]])) === to ? bytes : enc.encode(JSON.stringify({ ...v, format_version: to }, null, 2) + '\n'));
+  if (formatOf(new Map([[PROJECT, bytes]])) === to) { out.set(PROJECT, bytes); return out; }
+  // (as Python reads it: a value can be NaN)
+  const v = parsePyJson(was) as Record<string, unknown>;
+  v.format_version = to;
+  out.set(PROJECT, enc.encode(dumpPyJson(v)));
   return out;
 }
 /** The project file's files as a working copy has them. One of a format newer than any known here can't be taken in. */
@@ -299,11 +304,13 @@ export class Session {
     });
   }
 
-  /** Save: as AutoSave, and then the project file with everyone's changes in it. */
-  save(): Promise<Saved> { return this.inTurn(() => this.saveNow()); }
+  /** Save: as AutoSave, and then the project file with everyone's changes in it. Null: `isOff` said meanwhile that this is not to be done any more, and nothing was written after that. */
+  save(): Promise<Saved>;
+  save(isOff: (() => boolean) | undefined): Promise<Saved | null>;
+  save(isOff?: () => boolean): Promise<Saved | null> { return this.inTurn(() => this.saveNow(isOff)); }
 
-  private async saveNow(): Promise<Saved> {
-    await this.record();
+  private async saveNow(isOff?: () => boolean): Promise<Saved | null> {
+    if (!(await this.record(isOff)) || isOff?.()) return null;
     await this.writeOwn();
     let got = await this.takeIn(true);
     // (what was wrong with the project file, or had not arrived, is so until it is read again)
@@ -312,6 +319,7 @@ export class Session {
       got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where) && (!isRead || p.what === 'older' || (p.where && p.what !== 'later'))), ...more.problems] };
     };
     for (let i = 0; i < TRIES; i++) {
+      if (isOff?.()) return null;
       const now = await this.store.stamp();
       if (now !== this.stamp) add(await this.takeIn(true), true);
       const copies = await this.takeCopies();
@@ -329,7 +337,7 @@ export class Session {
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
       const whole = this.whole(history, at?.files ?? null);
       // (nothing new in it: not written, so the folder has nothing to send, nor to make a second version of)
-      const stamp = at && (!this.state.entries.length || isSameFiles(whole, at.files)) ? at.stamp : await this.store.writeProject(whole, this.stamp);
+      const stamp = at && (!this.state.entries.length || isSameFiles(whole, at.files)) ? at.stamp : isOff?.() ? null : await this.store.writeProject(whole, this.stamp, isOff);
       if (stamp === null) continue;
       this.stamp = stamp; this.history = history;
       this.shared = new Set(this.state.entries.map((e) => e.id));
@@ -337,9 +345,18 @@ export class Session {
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
+      this.letGo();
       return { ...got, saved: true, sawCopies: true };
     }
+    if (isOff?.()) return null;
     return { ...got, saved: false, sawCopies: true };
+  }
+
+  /** Replaced files that nothing here needs any more are not held in memory for as long as the project is open: large ones, which the project file doesn't keep either. */
+  private letGo(): void {
+    const used = filesInUse(this.state, this.who);
+    for (const e of this.state.entries) if ((e.who === this.who || isOutside(e)) && !this.isDone(e.id)) for (const h of filesIn(e)) used.add(h);
+    for (const h of [...this.blobs.keys()]) if (!used.has(h)) this.blobs.delete(h);
   }
 
   /** What the project file is to hold: everyone's changes and the history. `there`: what it holds now. */
@@ -351,11 +368,15 @@ export class Session {
   /** Whether more than one person changed it (by their names and their computers': two people can both be "user"). */
   private get isOfSeveral(): boolean { return new Set(this.state.entries.filter((e) => !isOutside(e)).map((e) => `${e.by} ${computerOf(e.who)}`)).size > 1; }
 
-  /** Save As: the project and its history in another project file, which then goes its own way. False when something else was written there meanwhile. */
-  saveTo(store: Store): Promise<boolean> {
+  /** The working copy's files as they were last read for a save or a look, with others' changes put in since. */
+  get filesThen(): Files { return withoutHistory(this.files); }
+
+  /** Save As: the project and its history in another project file, which then goes its own way. `isPlain`: without its history, as it is shown here. False when something else was written there meanwhile. */
+  saveTo(store: Store, isPlain = false): Promise<boolean> {
     return this.inTurn(async () => {
       await this.record();
       const over = await store.stamp();
+      if (isPlain) return (await store.writeProject(withoutHistory(filesOf(this.state.view(this.who).items, this.blobs, new Map([...this.rest, ...this.files])).files), over)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
       const id = copyId(this.history.id);
       return (await store.writeProject(this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null), over)) !== null;
@@ -422,6 +443,8 @@ export class Session {
         }
         if (!made.length || (isWhole && (left.length || stuck.size))) { made.length = 0; return; }
         const had = [this.state.items, this.state.view(this.who).items];
+        // (a large file that was replaced is not held here, but may still be in the Changes folder)
+        for (const items of [s.items, s.view(this.who).items]) for (const [k, it] of items) if (it.kind === 'blob' && had.every((x) => x.get(k)?.value !== it.value)) await this.fetchFiles((JSON.parse(it.value) as [string, string][]).map(([, h]) => h));
         for (const items of [s.items, s.view(this.who).items]) for (const [k, it] of items) {
           if (it.kind === 'blob' && had.every((x) => x.get(k)?.value !== it.value)) for (const [name, hash] of JSON.parse(it.value) as [string, string][]) if (!this.blobs.has(hash) && !missing.includes(name)) missing.push(name);
         }
@@ -443,11 +466,12 @@ export class Session {
 
   private async takeProject(problems: Problem[]): Promise<void> {
     // (its stamp first: reading a large project takes a while, and mostly nothing is new in it)
-    if (this.stamp !== null && await this.store.stamp() === this.stamp) { this.looked.set('', this.stamp); return; }
+    const now = this.stamp !== null ? await this.store.stamp() : await this.store.stamp().catch(() => null);
+    if (this.stamp !== null && now === this.stamp) { this.looked.set('', this.stamp); return; }
     let at: Awaited<ReturnType<Store['project']>>;
     try { at = await this.store.project(); } catch (e) {
-      // (half arrived, or broken: this person's work goes on, and it is read again once it changes)
-      this.looked.set('', await this.store.stamp().catch(() => null));
+      // (half arrived, or broken: this person's work goes on, and it is read again once it changes; by the stamp from before it was read, as a whole one may have come since)
+      this.looked.set('', now);
       problems.push({ what: 'damaged', where: '', detail: e instanceof Error ? e.message : String(e) });
       return;
     }
@@ -599,8 +623,9 @@ export class Session {
     return this.merge(other, new Map(), where, problems);
   }
 
-  private async fetch(entries: readonly Entry[]): Promise<void> {
-    for (const h of new Set(entries.flatMap(filesIn))) {
+  private fetch(entries: readonly Entry[]): Promise<void> { return this.fetchFiles(entries.flatMap(filesIn)); }
+  private async fetchFiles(hashes: readonly string[]): Promise<void> {
+    for (const h of new Set(hashes)) {
       if (this.blobs.has(h)) continue;
       const b = await this.store.readFile(h).catch(() => null);
       if (b && hashOf(b) === h) this.blobs.set(h, b);
