@@ -16,7 +16,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { insertDrawing } from '../src/io/clipboard';
 import * as extract from '../src/io/extract-drawing';
-import { molfileToSave } from '../src/io/chem-formats';
+import { molfileToSave, readCmlFile } from '../src/io/chem-formats';
 import { smilesMolfile } from '../src/chem/molfile';
 import { loneStructure } from '../src/editor/lone-pick';
 import { cellFavoriteLook, favoriteCellLook } from '../src/favorites';
@@ -114,6 +114,27 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
       expect(doc.bonds.has(out)).toBe(true);
     }
   });
+  it('and the Assistant and Copy Reaction are given the structure without it too', async () => {
+    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id, head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n')].join('\n');
+    /** What a function of main.ts gives the writers. */
+    const given = async (code: string, call: string): Promise<Doc[]> => {
+      const got: Doc[] = [], js = ts.transpileModule(`${head}\n${code}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+      const deps = {
+        doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, WHY: {}, chem: { ready: true, molToSmiles: async () => null }, flash: () => undefined, pickedStep: () => ({}),
+        stepSpecies: async (...a: unknown[]) => { got.push((a[5] ?? doc) as Doc); return [{ role: 'Conditions', repeatLeft: true }]; }, REPEAT_LEFT_SMILES: '',
+        structuresSmiles: async (from: Doc) => { got.push(from); return { count: 0 }; }, picked: [new Set(ids)], items: [], gone: () => false,
+      };
+      await (new Function(...Object.keys(deps), `${js}; return ${call};`)(...Object.values(deps)) as () => Promise<unknown>)();
+      return got;
+    };
+    const copyReaction = part('async function copyReaction(', '\n}\n'), assistant = `async function ask() { ${part('const smilesOf = ', ';\n')} ${part('const got = await smilesOf(picked', ';\n')} }`;
+    for (const [code, call] of [[copyReaction, '() => copyReaction("smiles")'], [assistant, 'ask']] as const) {
+      expect((await given(code, call)).map((d) => d.bonds.size)).toEqual([6]);
+      toggle(ed, out);
+      expect((await given(code, call)).map((d) => d.bonds.size)).toEqual([5]);
+      toggle(ed, out);
+    }
+  });
   it('writes the whole structure when nothing, or only one atom, is left selected', async () => {
     const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[2], ids[3])!.id;
     ed.sel = selection({});
@@ -181,5 +202,16 @@ describe('Spreadsheet: a dotted outline in a format favorite', () => {
     expect(favoriteCellLook({ shape: { dashed: true, color: '#c00000', lineWidth: 1 } })!.borders!.top!.style).toBe('dashed');
     expect(cellFavoriteLook({ borders: { top: { style: 'dotted', color: '#c00000' } } }).shape).toMatchObject({ dotted: true, dashed: true });
     expect(cellFavoriteLook({ borders: { top: { style: 'dashed' } } }).shape!.dotted).toBeUndefined();
+  });
+});
+
+describe('CML: repeat units written as Marvin writes them', () => {
+  it('are read with their count or letter', () => {
+    // (hexane with its four CH2 as one bracketed group: ChemAxon, Marvin Documents format, MultipleSgroup and SruSgroup)
+    const cml = (role: string, title: string): string => `<cml><molecule id="m1"><atomArray>${[1, 2, 3].map((k) => `<atom id="a${k}" elementType="C" x2="${k * 1.3}" y2="${(k % 2) * 0.7}"/>`).join('')}</atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray><molecule id="sg1" role="${role}" title="${title}" atomRefs="a2"/></molecule></cml>`;
+    for (const [role, title] of [['MultipleSgroup', '4'], ['SruSgroup', 'n']]) {
+      const mol = readCmlFile(cml(role, title))!.mols[0];
+      expect([mol.atoms.length, mol.units]).toEqual([3, [expect.objectContaining({ atoms: [1], label: title })]]);
+    }
   });
 });
