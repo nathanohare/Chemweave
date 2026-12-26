@@ -23,7 +23,7 @@ import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
 import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, runsMarkup, type DocObject, type Para } from './si-import-read';
 import { outline } from './si-import-text';
-import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub, type Match } from './py';
+import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
@@ -312,64 +312,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*(?:\\d+\\s*)?M\\s*(?:[+\\-−–]\\s*(?:\\d+\\s*)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*){0,20}[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\b[2-9]?M\\s*[+\\-−–]\\s*(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b){0,8}(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|\\s\\+(?=\\s?(?:$|[,;:)\\]]|found|calc|\\d{2,5}\\.\\d))|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·](?!\\s?[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs)(?![A-Za-z0-9]))');
-
-/** An ion's m/z as an HRMS line prints it (not a percentage, an error, a voltage, a time or a temperature). */
-const ION_MASS = /(?:^|[^\d.])(\d{2,5}\.\d{1,12})(?!\d|\s?(?:%|°|ppm|m?Da\b|mmu|mDa|k?e?V\b|min\b|s\b|h\b|K\b|m[LMg]\b|[µμ]))/;
-/**
- * Whether two m/z are of one ion: a found value, or an isotope's peak (¹³C 1.0034, ³⁷Cl 1.997 and ⁸¹Br 1.998 higher). One or two H apart,
- * 1.007 to 1.008 and 2.015, is another ion: [M]+• and [M+H]+, or that of the other charge.
- */
-const sameIon = (a: string, b: string): boolean => {
-  const d = Math.abs(Number(a) - Number(b)), decimals = Math.min(...[a, b].map((x) => x.length - x.indexOf('.') - 1));
-  // (with fewer than three decimals an isotope's peak and an ion one H apart look alike)
-  return d < 0.1 || (decimals > 2 && d < 5 && Math.abs(d - Math.round(d)) < 0.02 && Math.abs(d - 1.0073) > 0.0025 && Math.abs(d - 2.0151) > 0.0045);
-};
-/** How much of an HRMS line is about its first calculated ion: up to where a second "calcd" starts, or to the end of a sentence or a semicolon between the value found and that one. */
-function firstIon(line: string): string {
-  const calc = line.search(/\bcalc(?!i)/i), rest = line.slice(calc + 4), next = calc < 0 ? -1 : rest.search(/\bcalc(?!i)/i);
-  if (next < 0) return line;
-  const found = /\b(?:found|obsd|observed|measured)\b[^\d;]{0,40}\d{2,5}\.\d{1,12}/i.exec(rest.slice(0, next)), from = found ? found.index + found[0].length : 0;
-  const stop = rest.slice(from, next).search(/;|\.\s/);
-  return line.slice(0, calc + 4 + (stop < 0 ? next : from + stop));
-}
-
-/**
- * The adduct of the ion that an HRMS line calculates, and whether the line leaves open which that is. It is the one printed, in a line of one ion.
- * In a line with a second adduct or a second ion's m/z, none is taken (coordinators #2526): no rule of where they stand tells whose an adduct
- * is in every layout, and a wrong one gives a wrong formula. Import SI then asks to check the line.
- */
-function ownAdduct(whole: string): { adduct: Match | null; open: boolean } {
-  const line = firstIon(whole), found: Match[] = [];
-  // (bounded: a line has a few adducts, and each step starts after the last)
-  for (let at = 0; found.length < 20;) {
-    const m = search(ADDUCT, line, at);
-    if (!m) break;
-    found.push(m);
-    at = m.end;
-  }
-  if (!found.length) return { adduct: null, open: false };
-  const calc = line.search(/\bcalc(?!i)/i);
-  if (calc < 0) return { adduct: found[0], open: false };
-  const masses: { text: string; at: number; end: number }[] = [];
-  for (let at = 0; masses.length < 40;) { // bounded: as above
-    const m = ION_MASS.exec(line.slice(at));
-    if (!m) break;
-    const end = at + m.index + m[0].length;
-    // (the value found is the calculated ion's own, however far off)
-    if (!/\b(?:found|obsd\.?|observed|measured)\b[^\d;]{0,40}$/i.test(line.slice(Math.max(0, end - m[1].length - 60), end - m[1].length))) masses.push({ text: m[1], at: end - m[1].length, end });
-    at = end;
-  }
-  const mass = masses.find((m) => m.at > calc), first = found[0];
-  // (the parts in any order: [M−H2O+H]+ is [M+H−H2O]+)
-  const name = (m: Match) => adductIn(m[0]).replace('•', '').replace(/[+\-−–][^+\-−–\]]+(?=[+\-−–\]])/g, (part) => `\n${part}\n`).split('\n').sort().join('');
-  const one = new Set(found.map(name)).size === 1 && masses.every((m) => !mass || m.at < calc || sameIon(m.text, mass.text));
-  // (the ion of two molecules, printed after another ion's m/z with none of its own, "273.1121; 2M+H", would halve that ion's formula)
-  const later = mass && /^[[(]?\s?[2-9]/.test(first[0]) && first.index > mass.end && !/\d[\s,(]{0,3}$/.test(line.slice(0, first.index));
-  // (one right before a second "calcd" is that one's, "found 273.1118, [M+Na]+ calcd for")
-  const next = line.length < whole.length && found.length === 1 && first.index > calc && /^[\s,:(]{0,4}$/.test(line.slice(first.end)) && /^calc/i.test(whole.slice(line.length));
-  return one && !later && !next ? { adduct: first, open: false } : { adduct: null, open: true };
-}
+export const ADDUCT = rx('[\\[(]\\s*(?:\\d+\\s*)?M\\s*(?:[+\\-−–]\\s*(?:\\d+\\s*)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*){0,20}[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b){0,8}(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|\\s\\+(?=\\s?(?:$|[,;:)\\]]|found|calc|\\d{2,5}\\.\\d))|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·](?!\\s?[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs)(?![A-Za-z0-9]))');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -390,7 +333,7 @@ export function adductText(raw: string): string {
     if (fullmatch(rx('M(?:•[+⁺⁻−-]|[+⁺⁻−-]•)'), t)) return /[+⁺]/.test(t) ? '[M]+•' : '[M]−•';
     // (a mass number stays raised, M+⁷Li)
     t = t.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹](?![⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[A-Z])/g, superToPlain).replaceAll('-', '−');
-    const bare = /^(\d?M(?:[+−]\d*[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*)+)([+−])?$/.exec(t);
+    const bare = /^(M(?:[+−]\d*[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*)+)([+−])?$/.exec(t);
     if (bare && bare[2]) t = `[${bare[1]}]${bare[2]}`;
     else {
       let z = 1;
@@ -509,7 +452,7 @@ function chargeNotCount(ion: string, q: string, after: string): boolean {
 }
 
 /** "calcd for", with what may stand between it and the formula: "exact mass", and the adduct where the ion's formula comes after it, "calcd for [M+H]+ C10H12NO2+". */
-const CALCD_FOR = String.raw`\bcalc(?:ulate)?d\.?\s*(?:(?:exact|accurate|monoisotopic)\s+)?(?:mass\s*)?(?:for\s*)?(?:(?:the\s+)?(?:exact|accurate|monoisotopic)\s+mass\s+(?:(?:of|for)\s+)?)?(?:(?:[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]|[2-9]?M\s?[+\-−–]\s?(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))(?![A-Za-z0-9])(?:\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b){0,3})\s?[•·]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]?[•·]?(?:[+⁺\-−–⁻](?!\s?(?:H2O|NH3|CO2)\b))?[•·]?[\s,:;]{0,3}(?:(?:of|for)\s)?(?!found|obs|meas|calc|req)(?=[[(]{0,2}(?:\[?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})?(?:(?:[ημκ]\d{0,2}|tert|sec|[ntisopm])-)?(?:[A-Z][a-z]?){1,4}(?:[\d\][(]|\)[\d+⁺\-−–⁻A-Z([])))?`;
+const CALCD_FOR = String.raw`\bcalc(?:ulate)?d\.?\s*(?:(?:exact|accurate|monoisotopic)\s+)?(?:mass\s*)?(?:for\s*)?(?:(?:the\s+)?(?:exact|accurate|monoisotopic)\s+mass\s+(?:(?:of|for)\s+)?)?(?:(?:[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]|\d?M\s?[+\-−–]\s?(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))(?![A-Za-z0-9])(?:\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b){0,8})\s?[•·]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]?[•·]?(?:[+⁺\-−–⁻](?!\s?(?:H2O|NH3|CO2)\b))?[•·]?[\s,:;]{0,3}(?:(?:of|for)\s)?(?!found|obs|meas|calc|req)(?=[[(]{0,2}(?:\[?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})?(?:(?:[ημκ]\d{0,2}|tert|sec|[ntisopm])-)?(?:[A-Z][a-z]?){1,4}(?:[\d\][(]|\)[\d+⁺\-−–⁻A-Z([])))?`;
 const CALCD_HEAD = rx(CALCD_FOR, 'i');
 /**
  * Whether a metal's ion is printed after "calcd" with groups in brackets, Fe(η5-C5H5)2+, (η5-C5H5)2Fe+ or Pd(P(CH3)3)2+, however deep
@@ -609,12 +552,12 @@ function ionCharges(textIn: string, adduct: string): string {
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
-function hrmsLine(textIn: string): [Values, string, string, boolean] {
+export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
   const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\b\d?M\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
-  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), ownAdduct(read).adduct?.[0] ?? '');
+  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adductIn(search(ADDUCT, read)?.[0] ?? ''));
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
@@ -661,7 +604,7 @@ function hrmsLine(textIn: string): [Values, string, string, boolean] {
   // (a true minus is one also when it stands apart, "HRMS (EI) − m/z"; and any after a slash or in square brackets, "EI/−", "EI [−]")
   else if (eiIonization(ei) && !negativeIonization(ei) && !/[+⁺]|\bpos/i.test(ei) && /^\s?(?:−|\/\s?[-‐‑−–]|\[\s?[-‐‑−–⁻]\s?\])(?=\s?(?:$|[,;:([]|m\s?\/|calc|found|for\b|[A-Z][a-z]?\d))/i.test(left)) value.ionization = `${ei}, −`;
   else if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
-  const { adduct: a, open } = ownAdduct(text);
+  const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)', 'i'), text);
@@ -691,12 +634,6 @@ function hrmsLine(textIn: string): [Values, string, string, boolean] {
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
-  return [value, calcd, formula, open];
-}
-
-/** An HRMS line's values, its calculated m/z and the formula printed with it. */
-export function parseHrms(textIn: string): [Values, string, string] {
-  const [value, calcd, formula] = hrmsLine(textIn);
   return [value, calcd, formula];
 }
 
@@ -1633,9 +1570,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     return true;
   }
   if (kind === 'hrms') {
-    let [value, calcd, printed, open] = hrmsLine(piece);
+    let [value, calcd, printed] = parseHrms(piece);
     // (two hyphens typed for one minus, C10H13O2-- 165.0921: the m/z tells)
-    if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed, open] = hrmsLine(piece.replace(/--/g, '-'));
+    if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
     let formula = printed;
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
     const line = subToDigits(piece);
@@ -1660,18 +1597,17 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (a negative EI ion, said so or printed with its charge, C6F6−, is the radical anion, M⁻•, the electron
     // taken on, as an HRMS item with no adduct is read (fields.ts defaultAdduct); only a formula printed with a
     // plus, against the ionization, is left to the formula below)
-    if (!value.adduct && !open && charges === 1 && eiIonization(ion)) {
+    if (!value.adduct && charges === 1 && eiIonization(ion)) {
       if (!negative) value.adduct = '[M]+•';
       else if (signed !== '+') value.adduct = '[M]−•';
     }
     // (negative-mode electrospray with no ion printed is [M−H]−, as an HRMS item with no adduct is read: fields.ts defaultAdduct)
     // (a salt's anion is [M]−, as with its charge printed below; and "[M]" printed is not [M−H]−)
-    if (!value.adduct && !open && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && !/\[\s?M\s?\]/.test(piece)) {
+    if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && !/\[\s?M\s?\]/.test(piece)) {
       if (formula && namesSalt(into.name)) formula += '−';
       else value.adduct = '[M−H]−';
     }
-    if (open) into.warnings.push(formula ? `HRMS: the line gives more than one ion, so no adduct and no formula were taken from it. The formula printed is ${formula}. Check the adduct and the formula.` : 'HRMS: the line gives more than one ion, so no adduct was taken from it. Check the adduct.');
-    if (!value.adduct && !open && formula && '+-−'.includes(formula.slice(-1))) {
+    if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';
       if (charges > 1) {
@@ -1711,7 +1647,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
       }
       f = value.formula ?? '';
-    } else f = open ? '' : mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
+    } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
     if (f) {
       value.formula = f;
       // (said, so a labeled compound read as the natural one can be put right)

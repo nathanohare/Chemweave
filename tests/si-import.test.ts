@@ -173,7 +173,7 @@ describe('Import SI: the hydride-loss adduct [M−H]⁺ (issue #891)', () => {
     // (a + or - that starts the next group is not the charge: M+H-H2O is the loss of water)
     expect(I.parseHrms('HRMS (ESI) m/z: M+H-H2O calcd for C7H7 91.0542; found 91.0540')[0].adduct).toBe('[M+H−H2O]+');
     // (a dash that goes on with the sentence is no charge: the charge comes from the ions)
-    for (const t of ['HRMS (ESI) m/z: M+H- was seen; calcd for C7H7 91.0542; found 91.0540', 'HRMS (ESI) m/z: M+H– calcd for C7H7 91.0542; found 91.0540', 'HRMS (ESI) m/z: M+H - calcd for C7H7 91.0542; found 91.0540']) {
+    for (const t of ['HRMS (ESI) m/z: M+H- was not seen; M+Na calcd for C7H7 91.0542; found 91.0540', 'HRMS (ESI) m/z: M+H– calcd for C7H7 91.0542; found 91.0540', 'HRMS (ESI) m/z: M+H - calcd for C7H7 91.0542; found 91.0540']) {
       expect(I.parseHrms(t)[0].adduct, t).toBe('[M+H]+');
     }
   });
