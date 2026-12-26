@@ -20,9 +20,9 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, OXO_METALS, NITRIDO_METALS, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -269,6 +269,9 @@ function organicAnions(label: string, ext: number): string {
     const end = organic(start + 3);
     if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
   }
+  // (diketonates after a bare oxo, VOacac2: VO(acac)2)
+  const diketonates = /^([A-Z][a-z]?)O(acac|hfac|tfac|dbm)([2-4]?)(?=$|[([])/.exec(label);
+  if (diketonates && OXO_METALS.has(diketonates[1])) return `${diketonates[1]}(O)(${diketonates[2]})${diketonates[3]}${label.slice(diketonates[0].length)}`;
   // (an alkoxide of a dioxovanadium(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
   if (!ext && label.startsWith('VO3') && ends(organic(3))) return `VO2(O${label.slice(3, organic(3))})${label.slice(organic(3))}`;
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
@@ -314,7 +317,9 @@ const acidWritten = (rest: string): boolean => {
 function bareGroups(label: string): string | null {
   const moved = peroxideAfter(label);
   // (not in brackets of its own already, nor the end of a longer name, TTPP)
-  if (!/TPP|OEP/.test(moved) || !/^[[({]*(?:[A-Z][a-z]?|\d)/.test(moved) || leadingMetal(moved.replace(/^[[(]+/, '')) === null) return moved;
+  // (after a halide, a hydride or a methyl too, ClFeTPP)
+  const start = moved.replace(/^[[(]+/, '');
+  if (!/TPP|OEP/.test(moved) || !/^[[({]*(?:[A-Z][a-z]?|\d)/.test(moved) || (leadingMetal(start) === null && leadingMetal(start.replace(/^(?:Cl|Br|I|F|H|Me|Et|Ph)(?=[A-Z])/, '')) === null)) return moved;
   let other = false;
   const named = moved.replace(/TPPTS|TPPO|TPP|OEP/g, (name, at: number) => {
     const before = moved.slice(0, at), open = before.split('(').length > before.split(')').length, read = open ? null : porphyrinAt(before, moved.slice(at));
@@ -324,9 +329,9 @@ function bareGroups(label: string): string | null {
   return other ? null : named;
 }
 
-/** Halides, a hydride or a methyl written before a metal, ClFe(TPP), ClBrPd(PPh3)2 or HRh(CO)(PPh3)3, and the rest, which is the same complex with them after it. */
+/** Halides, a hydride, a methyl, ethyl or phenyl written before a metal, ClFe(TPP), ClBrPd(PPh3)2 or HRh(CO)(PPh3)3, and the rest, which is the same complex with them after it. */
 function groupsFirst(label: string): [string, string] | null {
-  const m = /^((?:(?:Cl|Br|I|F|H|Me)\d?|\((?:Cl|Br|I|F|H|Me)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
+  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
   return m && leadingMetal(m[2]) !== null ? [m[1], m[2]] : null;
 }
 
@@ -924,7 +929,7 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
   if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
-  if (labelDonates(label, others)) return { l: 1, x: 0 };
+  if (labelDonates(label, others) && (others || !joinsByLaterAtom(label))) return { l: 1, x: 0 };
   return { l: 0, x: order };
 }
 
@@ -970,6 +975,21 @@ function carbonateChain(doc: Doc, chain: readonly number[], chargeAt: (id: numbe
   return away.length === 1 && away[0].order === 2 && oxygen(doc.atoms.get(away[0].a1 === mid ? away[0].a2 : away[0].a1));
 }
 
+/**
+ * How many electrons a complex's O2 on a transition metal gives as an ion: 2 as a peroxide, as in [Cr(O2)4]3−, Cr(V); 1 as a superoxide where
+ * one alone would give the metal more than 18 electrons as a peroxide, as in [Co(O2)(CN)5]3−, Co(III); 0 where neither fits the metal's highest state.
+ * (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 14.2.1: dioxygen complexes are classed as superoxo or peroxo.)
+ */
+function sideOnOxygen(z: number, ligands: string[], orders: number[], charge: number): 0 | 1 | 2 {
+  const g = groupNumber(z), n = ligands.filter((l) => l === 'O2').length;
+  if (!n || g === null || g < 3 || g > 12) return 0;
+  const rest = ligands.map((l, k) => (l === 'O2' ? { l: 0, x: 0 } : elementNumber(l) === 8 ? { l: 0, x: 2 } : labelClass(l, orders[k], 0)));
+  const x = rest.reduce((t, c) => t + c.x, charge), electrons = g + rest.reduce((t, c) => t + 2 * c.l + c.x, 0) - charge;
+  const highest = HIGHEST_STATE[SYMBOLS[z]] ?? g;
+  if (n === 1 && electrons + 2 > 18) return 1;
+  return x + 2 * n <= highest ? 2 : 0;
+}
+
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
 
@@ -993,15 +1013,16 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
-  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 41 || z === 73);
-  const xOf = (l: string) => SPELLED_ANIONS[l] ?? (oxoMetal && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
+  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 40 || z === 72 || z === 41 || z === 73);
+  const nitrido = elementNumber(bare[0]) === 7 && bare.length === 1 && NITRIDO_METALS.has(SYMBOLS[z]);
+  const xOf = (l: string) => SPELLED_ANIONS[l] ?? ((oxoMetal || nitrido) && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
   const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : xOf(l)), 0);
   // (every bare one is the same element, so each other ligand is checked against the first; an
   // alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
   // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22); and a hydroxide: K2[OsO2(OH)4], potassium
   // osmate, is Os(VI) (ibid., ch. 25))
-  if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  if (!oxoMetal && !nitrido && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   // (Cu(III)/Au(III); Zn, Cd, Hg(II); and no more than the metal is known in, nickel's 4, not its group's 10)
@@ -1333,6 +1354,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
+      const peroxide = parts ? sideOnOxygen(z, parts.ligands, parts.orders, chargeAt(m)) : 0;
+      if (peroxide === 2 && chargeAt(m) && !peroxo && parts!.ligands.filter((l) => l === 'O2').length === 1) notes.get(m)!.push('O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.');
+      if (peroxide === 1) notes.get(m)!.push('O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
@@ -1341,7 +1365,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
-          : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+          : lig === 'O2' && (peroxo || !chargeAt(m) || peroxide) ? { l: 0, x: peroxide || 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
