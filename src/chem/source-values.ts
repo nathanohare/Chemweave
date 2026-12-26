@@ -43,7 +43,7 @@ const denialOf = (before: string): RegExpExecArray | null => DENIED.exec(before.
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
 const NOT_WITHOUT = /\b(?:not|fail(?:s|ed|ure)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
 /** A denial that holds only up to a temperature, or under vacuum or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo". */
-const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|kpa|mbar|pa\b)))/i;
+const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|mtorr|[hk]?pa\b|m?bar\b|(?:cm|in\.?) ?hg|microns?\b)))/i;
 /** Does the text say the change `what` happens, not only deny it (`limited`: a denial for some conditions only is none)? */
 function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
@@ -406,7 +406,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
-  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?: ?\((?:g|gas)\))?(?:,? ?(?:at |@ ?)?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[CFcf]|K))?\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@))\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?: ?\((?:g|gas)\))?(?:,? ?(?:at |@ ?)?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[CFcf]|K))?\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|bar|[hkm]?Pa|torr|mm)\b)))\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */

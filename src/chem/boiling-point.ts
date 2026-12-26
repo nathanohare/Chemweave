@@ -76,7 +76,7 @@ const STILL = /^[\s,;()]{0,4}(?:short[- ]path|(?:thin|falling|wiped)[- ]film)/i;
 /** And before it, "short path, 10 mm". */
 const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)(?: (?:still|distillation|evaporator))?[\s,;:()]{0,4}$/i;
 /** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
-const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index).replace(STILL_BEFORE, '')) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20).replace(STILL, '')));
+const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 60), m.index).replace(STILL_BEFORE, '').slice(-24)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 60).replace(STILL, '').slice(0, 16)) || /^ ?[x×] ?\d/i.test(text.slice(m.index + m[0].length)) || /\d ?(?:mm ?)?[x×] ?$/i.test(text.slice(Math.max(0, m.index - 12), m.index)));
 /** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
 const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|cells?|cuvette|bore|diam(?:eter)?|i\.? ?d\.?|o\.? ?d\.?) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
 /** The text without such lengths. */
@@ -95,7 +95,7 @@ export function pressureBefore(before: string, later: boolean, ranged = false): 
   if (sub) return toNum(sub[1]);
   const raised = !later || /: ?$/.test(t) ? raisedBefore(t) : null;
   if (raised !== null) return raised;
-  if (/vapou?r/i.test(t)) return null;
+  if (/\bvapou?r/i.test(t)) return null;
   const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
   if (!m) return null;
   if (!(later ? /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?: ?$/i : /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
