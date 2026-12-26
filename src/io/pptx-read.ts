@@ -1668,8 +1668,10 @@ class Reader {
   private artContents(shapes: { part: Part; el: Element }[], clrMap?: Record<string, string>): Contents {
     const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
-    const saved = { warnings: this.warnings, paper: this.paper, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
+    const saved = { warnings: this.warnings, paper: this.paper, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups, picPending: this.picPending, recovered: this.recovered };
     this.warnings = new Set();
+    // (the pictures of the structures on it are found by their numbers in it, which are others on the slide)
+    this.picPending = [];
     // (through the master's color map and the layout's own, never the slide's being read when the
     // artwork is first met: the layout's artwork is kept once, for every slide on it)
     this.clrMap = { ...this.masterClrMap, ...(clrMap ?? {}) };

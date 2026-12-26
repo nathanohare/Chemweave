@@ -121,6 +121,12 @@ export function tocWithLeftOut(t: DocText, levels = 3, shown?: Map<number, strin
  * Word files get it as a bookmark round the heading; links and PDF files go to the heading.
  */
 export const tocMark = (para: number): string => `_Toc${100000000 + para}`;
+/** The heading paragraph a link to a heading by its place (#heading:N, as the link window picks one) goes to, or -1. */
+export function headingLinkPara(link: string | undefined): number {
+  const m = link ? /^#heading:(\d+)$/.exec(link) : null;
+  return m ? Number(m[1]) : -1;
+}
+
 /** The heading paragraph a contents bookmark made by tocMark names, or -1. */
 export function tocMarkPara(name: string): number {
   const m = /^_Toc(1\d{8})$/i.exec(name);

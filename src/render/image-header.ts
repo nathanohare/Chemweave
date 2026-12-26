@@ -48,6 +48,7 @@ export function dibAsBmp(b: Uint8Array): Uint8Array | null {
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   // (a packed DIB, which Office files hold as a .dib, has no file header: read as the BMP file it is the body of)
+  if (mime === 'image/x-png') mime = 'image/png';   // (an older name for the same)
   if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
