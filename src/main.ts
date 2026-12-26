@@ -13558,6 +13558,8 @@ async function openSiShared(path: string, opts: { behind?: boolean } = {}): Prom
 function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void {
   live.show(siMode!.screenOf(p, () => !!st.asked));
   void siMode!.showShared(p, live, async (f) => {
+    // (closed while this waited its turn: nothing of it is changed any more)
+    if (st.closed) throw new Error('The project was closed, so nothing was changed.');
     await siSavesDone(st);
     st.asked = (st.asked ?? 0) + 1;
     const run = f();
@@ -13605,7 +13607,9 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
       got = first;
       // (something was typed, or changed, just as others' changes were to go in: waited for, a little
       // longer each time, as the Reviewing Pane waits for it)
-      for (let i = 0; i < SAVE_TRIES && how === 'saved' && !got.saved && got.problems.some((x) => x.what === 'later' && !x.where); i++) {
+      // (nothing is waited for once the project file itself is the trouble: that is said, and waiting changes none of it)
+      const isFatal = (g: SiSavedT): boolean => g.problems.some((x) => !x.where && ['other', 'newer', 'damaged', 'names'].includes(x.what));
+      for (let i = 0; i < SAVE_TRIES && how === 'saved' && !got.saved && !isFatal(got) && got.problems.some((x) => x.what === 'later' && !x.where); i++) {
         await new Promise<void>((r) => { setTimeout(r, SAVE_WAIT_MS * 2 ** i); });
         got = (await once()) ?? got;
       }

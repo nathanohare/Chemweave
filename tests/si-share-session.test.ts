@@ -449,6 +449,76 @@ describe('a shared SI project', () => {
     expect(a.percent(C2)).toBe('83');
   });
 
+  it('takes in a save made in the step the project file was read in, however long after it is looked for', async () => {
+    const cloud = new Cloud(), one = new Computer(cloud, 'LAPTOP'), other = new Computer(cloud, 'DESKTOP-2');
+    one.put('P.chemsi', fixture()); settle(cloud);
+    // (a clock in milliseconds: the look comes a poll after the read, not in the same moment)
+    let ms = 0;
+    const a = new User(one, 'A');
+    a.now = () => new Date(Date.UTC(2026, 0, 1) + ms);
+    await a.open();
+    const b = await new User(other, 'B').open();
+    // (a disk that keeps file times in steps of 2 seconds: both of B's saves are stamped with one step)
+    const step = `${Date.UTC(2026, 0, 1) * 1e6}:1`, same = (x: string | null): string | null => (x === null ? null : step);
+    const stamp = a.pc.stamp.bind(a.pc), project = a.pc.project.bind(a.pc);
+    a.pc.stamp = async () => same(await stamp());
+    a.pc.project = async () => { const got = await project(); return got && { ...got, stamp: same(got.stamp)! }; };
+    // (only the project file carries them: B's change file is taken away after each save)
+    const only = async (): Promise<void> => { for (const { name } of await b.pc.changeFiles()) await b.pc.removeChange(name); settle(cloud); };
+    await b.yield(C2, '82').save(); await only();
+    ms = 100;
+    await a.keep();
+    expect(a.percent(C2)).toBe('82');
+    // (saved again within the step the read fell in, and looked for a poll later: the stamp says nothing
+    // about that step, so what was read now is what settles it)
+    await b.yield(C2, '83').save(); await only();
+    ms = 6100;
+    await a.keep();
+    expect(a.percent(C2)).toBe('83');
+  });
+
+  it('takes in a save made in the step this one wrote the project file in', async () => {
+    const cloud = new Cloud(), one = new Computer(cloud, 'LAPTOP'), other = new Computer(cloud, 'DESKTOP-2');
+    one.put('P.chemsi', fixture()); settle(cloud);
+    let ms = 0;
+    const a = new User(one, 'A');
+    a.now = () => new Date(Date.UTC(2026, 0, 1) + ms);
+    await a.open();
+    const b = await new User(other, 'B').open();
+    const step = `${Date.UTC(2026, 0, 1) * 1e6}:1`, same = (x: string | null): string | null => (x === null ? null : step);
+    const stamp = a.pc.stamp.bind(a.pc), project = a.pc.project.bind(a.pc);
+    a.pc.stamp = async () => same(await stamp());
+    a.pc.project = async () => { const got = await project(); return got && { ...got, stamp: same(got.stamp)! }; };
+    const only = async (): Promise<void> => { for (const { name } of await b.pc.changeFiles()) await b.pc.removeChange(name); settle(cloud); };
+    // (this one writes the project file, and the other saves within the step that write's time is in)
+    await a.yield(C, '71').save(); settle(cloud);
+    await b.yield(C2, '82').save(); await only();
+    ms = 6100;
+    await a.keep();
+    expect(a.percent(C2)).toBe('82');
+  });
+
+  it('asks again about a change file it could not read only while the step it tried in is on', async () => {
+    const cloud = new Cloud(), one = new Computer(cloud, 'LAPTOP'), other = new Computer(cloud, 'DESKTOP-2');
+    one.put('P.chemsi', fixture()); settle(cloud);
+    let ms = 0;
+    const a = new User(one, 'A');
+    a.now = () => new Date(Date.UTC(2026, 0, 1) + ms);
+    await a.open();
+    const b = await new User(other, 'B').open();
+    // (stamps as the desktop app gives them: the file's time in nanoseconds, then its length)
+    const at = Date.UTC(2026, 0, 1) * 1e6, files = a.pc.changeFiles.bind(a.pc);
+    a.pc.changeFiles = async () => (await files()).map((f) => ({ ...f, stamp: `${at}:1` }));
+    await b.yield(C2, '82').keep(); settle(cloud);
+    // (half written, or damaged: it can't be read, and is said so)
+    a.pc.readChange = async () => new Uint8Array([1, 2, 3]);
+    // (the look comes a poll after it was written, so the step its time is in is over by then)
+    ms = 6100;
+    expect((await a.keep())?.problems.map((p) => p.where && p.what)).toContain('later');
+    // (its stamp has not changed since it was tried: there is no news in it to look for again and again)
+    expect(await a.session.isCurrent()).toBe(true);
+  });
+
   it('looks at a change file again while the step its stamp was read in is on', async () => {
     const { cloud, a, b } = await two();
     const at = a.now().getTime() * 1e6, was = a.pc.changeFiles.bind(a.pc);

@@ -278,6 +278,8 @@ export class SiReview {
         await this.rest(LATER_WAIT_MS * 2 ** i);
         // (the project was saved as another file, or closed, while it waited: what it would do is of the project it was shown for)
         if (this.of.get(s.p) !== s) throw new Error('The project was saved as another file, so nothing was changed. Try again on the project as it is now.');
+        // (it stopped saving, or the lock went, while it waited: nothing of it is changed from here)
+        if (s.p.readOnly) throw new Error('The project is read-only now, so nothing was changed.');
         got = await this.host.run(s.p, f);
       }
       if (got.missing.length) throw new Error(`That version needs ${got.missing.slice(0, 3).join(', ')}, which was not kept, so nothing was changed.`);

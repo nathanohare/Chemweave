@@ -290,7 +290,7 @@ export class Session {
       && this.isSure(at)
       && theirs.length === [...this.looked.keys()].filter((n) => n && n !== this.ownFile).length
       // (a change file's stamp says as little while the step it was read in is on: AutoSave goes through these)
-      && theirs.every((f) => this.looked.get(f.name) === f.stamp && this.isSure(f.stamp, this.read.get(f.name)?.at ?? 0));
+      && theirs.every((f) => this.looked.get(f.name) === f.stamp && this.isSure(f.stamp, this.read.get(f.name)?.at ?? this.tried.get(f.name) ?? 0));
     // (what it listed is for the look this answer brings on, so that one look lists the folder once)
     this.listed = is ? null : { at: took, turn: this.turns, files: now };
     return is;
@@ -341,15 +341,19 @@ export class Session {
         await this.tidy(this.whole(this.history, null)).catch(() => {});
         return { ...got, saved: true, sawCopies: true };
       }
+      const read = this.now().getTime();
       const at = await this.store.project().catch(() => null);
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
       const whole = this.whole(history, at?.files ?? null);
       // (nothing new in it: not written, so the folder has nothing to send, nor to make a second version of)
+      const wrote = this.now().getTime();
       const stamp = at && (!this.state.entries.length || isSameFiles(whole, at.files)) ? at.stamp : await this.store.writeProject(whole, this.stamp);
       if (stamp === null) continue;
-      this.stamp = stamp; this.history = history;
+      // (the project file is as this one left it, read just now or written just now: a stamp of that
+      // moment's own step is no news, and one of a step after it is)
+      this.stamp = stamp; this.readAt = stamp === at?.stamp ? read : wrote; this.history = history;
       this.shared = new Set(this.state.entries.map((e) => e.id));
       this.made = { stamp, count: this.shared.size };
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
@@ -390,8 +394,9 @@ export class Session {
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
   private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>): Promise<Got> {
-    const { history, stamp, shared, start, who } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
-    const back = (): void => { Object.assign(this, { history, stamp, shared, start, who }); };
+    const { history, stamp, shared, start, who, readAt } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+    // (`readAt` with the rest: a take that was rolled back read nothing that stands, so the next look asks again)
+    const back = (): void => { Object.assign(this, { history, stamp, shared, start, who, readAt }); };
     try {
       await take(problems);
       const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
@@ -472,7 +477,7 @@ export class Session {
 
   private async takeProject(problems: Problem[]): Promise<void> {
     // (when the reading starts, not when it ends: the stamp is of the file as it was then, and a large project takes a while to read)
-    const readAt = this.now().getTime();
+    const readAt = this.now().getTime(), before = this.readAt;
     // (its stamp first: reading a large project takes a while, and mostly nothing is new in it)
     const now = await this.store.stamp();
     if (this.stamp !== null && now === this.stamp && this.isSure(now)) { this.looked.set('', this.stamp); return; }
@@ -488,8 +493,9 @@ export class Session {
     this.readAt = readAt;
     // (gone: saved again whole, as it is here)
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
-    // (the same stamp from the step it was read in says nothing: what was read is looked at, which is what settles it)
-    if (at.stamp === this.stamp && this.isSure(at.stamp)) return;
+    // (the same stamp from the step the file was read in BEFORE this one says nothing: what was read is
+    // looked at, which is what settles it. Measured from that read, not from this one, which is always within its own step.)
+    if (at.stamp === this.stamp && this.isSure(at.stamp, before)) return;
     const got = await this.openShared(at.files, problems);
     if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
     this.keepRest(at.files);
@@ -582,17 +588,21 @@ export class Session {
   }
   /** When the listing the change files are being read from was taken: their stamps are of that moment (`isSure`). */
   private listedAt = 0;
+  /** When each change file was last read, whether or not it could be used: one that can't be read yet is of its own step too. */
+  private tried = new Map<string, number>();
 
   /** The change files as they are now; `problems` says which can't be read. */
   private async readAll(problems: Problem[]): Promise<Map<string, ChangeFile>> {
     const out = new Map<string, ChangeFile>(), all = await this.listChanges(), names = new Set(all.map((f) => f.name));
     for (const n of [...this.read.keys()]) if (!names.has(n)) this.read.delete(n);
+    for (const n of [...this.tried.keys()]) if (!names.has(n)) this.tried.delete(n);
     this.looked = new Map([['', this.looked.get('') ?? null], ...all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f): [string, string] => [f.name, f.stamp])]);
     for (const { name, stamp } of all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const was = this.read.get(name);
       // (a stamp from the disk's own step around the last read says nothing: the file is read again until the step is over)
       if (was?.stamp === stamp && this.isSure(stamp, was.at)) { out.set(name, was.file); continue; }
       const bytes = await this.store.readChange(name).catch(() => null), f = bytes ? readChangeFile(bytes) : 'partly';
+      this.tried.set(name, this.listedAt);
       if (typeof f === 'string') { problems.push({ what: f === 'partly' ? 'later' : f, where: name }); continue; }
       this.read.set(name, { stamp, file: f, at: this.listedAt });
       out.set(name, f);
