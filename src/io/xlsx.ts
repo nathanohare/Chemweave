@@ -46,7 +46,7 @@ import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/work
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
-import { PartRefused, PartTooDeep, parseNoDoctype } from './xml';
+import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
@@ -63,7 +63,7 @@ import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
-import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
+import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, sourcePrint, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
@@ -1246,6 +1246,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const pivotCaches: string[] = [];
   /** Kept pivot caches written so far, with their numbers: PivotTables that shared one still do. */
   const keptCaches = new Map<KeptPivotCache, number>();
+  const sourcePrints = new Map<string, number>();
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
   let anyRich = false;
@@ -1777,7 +1778,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const file = filePivot(pt);
       const noteEnd = (name: string, end: number) => { (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[name] = end; };
       const asKept = () => {
-        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
+        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, sourcePrints, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }, saved) : null;
         if (!written) return false;
         pivotNo++;
         if (written.cache) pivotCaches.push(written.cache);
@@ -3720,6 +3721,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const ownPictures = new Map((ms?.cells ?? []).filter((x) => x.structure).map((x) => [cellName(x.r, x.c), x]));
         // (how many pictures have each name: a copy made in Excel has its first one's)
         const namedPictures = new Map<string, number>();
+        // (the cells whose structure has a picture Excel named itself)
+        const copiesOver = new Set<number>();
         for (const x of ownPictures.size ? Array.from(dr.getElementsByTagNameNS(XDR, 'pic')) : []) { const n = x.getElementsByTagNameNS(XDR, 'cNvPr')[0]?.getAttribute('name') ?? ''; namedPictures.set(n, (namedPictures.get(n) ?? 0) + 1); }
         const got = readObjects(dr, (rid) => {
           const t = drawRels.get(rid)?.target;
@@ -3729,6 +3732,26 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           // "Structure ..." is read like any other)
           const m = el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           // (or a copy of one made in Excel, over the structure put back in its cell: one over any other cell is a picture like the rest)
+          // (Excel may name a copy anew, "Picture 17": within a cell with a structure put back and no picture of its own, with the image saved
+          // for that structure, it is that one's. A bigger one, or a second one there, is a picture of the person's)
+          if (!m && el.localName === 'pic' && savedAs.size) {
+            const from = kid(el.parentElement!, 'from'), to = kid(el.parentElement!, 'to'), a = from && anchorPos(from), b = to && anchorPos(to);
+            const box = anchorPlace(el.parentElement!, colPx, rowPx, cells), on = box?.from;
+            if (!box || !on) return false;
+            const own = s.merges.find((R) => R.r1 === on.row && R.c1 === on.col) ?? { r2: on.row, c2: on.col };
+            // (measured from the cell's far edges, to a pixel; one with its size said, not its end, ends that far from its start; no end is past the cell it is in)
+            const at = cells.place(on), last = a && b ? cells.place({ ...b, rowOff: Math.min(b.rowOff, rowPx(b.row)), colOff: Math.min(b.colOff, colPx(b.col)) }) : { x: at.x + box.w, y: at.y + box.h };
+            const edge = cells.place({ row: own.r2, rowOff: rowPx(own.r2), col: own.c2, colOff: colPx(own.c2) });
+            if (last.x > edge.x + 1 || last.y > edge.y + 1) return false;
+            const blip = el.getElementsByTagNameNS(DML, 'blip')[0], image = blip && drawRels.get(rAttr(blip, 'embed') ?? '')?.target;
+            const k = keyOf(on.row, on.col), wrote = raw.get(k), holds = s.cell(on.row, on.col)?.structure;
+            if (over.has(k) || copiesOver.has(k) || unsure.has(k) || !image || typeof wrote !== 'string' || !holds) return false;
+            // (the image of another structure with the same SMILES is a picture of that one)
+            const shown = savedAs.get(`${pkg.hash(image)} ${wrote}`)?.structure;
+            if (!shown || !sameMolecule(shown, holds.contents, wrote)) return false;
+            copiesOver.add(k);
+            return true;
+          }
           if (!m || !(ownPictures.has(m[1]) || savedStructures.size)) return false;
           const at = anchorPlace(el.parentElement!, colPx, rowPx, cells)?.from, own = ownPictures.get(m[1]);
           if (!at) return !!own;
@@ -4118,6 +4141,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (richValues) keepPointers(book, pointers);
 
   // (once every sheet, table and name a PivotTable's source can be in is read)
+  const prints = new Map<string, number>();
+  let excelValues: ReturnType<typeof fileValues> | undefined;
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
     // (a table written with its sheet is that table, whose name is the workbook's own)
@@ -4125,7 +4150,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
     // (and one on another sheet since, which the file names with no sheet)
     else if (file && own && file.source.trim().replace(/^=/, '').toLowerCase() === own.name.toLowerCase()) pt.source = file.source = `${pt.source.trim().startsWith('=') ? '=' : ''}${own.name}`;
-    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches);
+    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints, excelValues ??= fileValues(book)));
   }
 
   // (only pictures, unless some are data types or the like)
@@ -4147,7 +4172,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   }
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
-  if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
@@ -4259,12 +4284,26 @@ const soundRanges = (v: unknown): v is Range[] => Array.isArray(v) && v.length >
 /** Is a value none, or one of these? */
 const noneOr = (v: unknown, ...of: string[]) => v === undefined || of.includes(v as string);
 const noneOrText = (...all: unknown[]) => all.every((v) => v === undefined || typeof v === 'string');
-/** Is a piece of a file's formatting, kept as its XML, the whole elements it should be? It goes into a saved file as it is. */
-const soundXml = (v: unknown): boolean => {
+/** What a font of a conditional format can hold (CT_Font, ECMA-376 part 1, 18.8.22). */
+const RULE_FONT = ['name', ...[...RPR_PARTS].filter((n) => n !== 'rFont')];
+const BORDER_SIDES = ['start', 'end', 'left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal'];
+/** What the elements of a conditional format's look hold (CT_Fill and CT_Border, 18.8.20 and 18.8.4); the others hold nothing. */
+const LOOK_HOLDS = new Map<string, readonly string[]>([
+  ['fill', ['patternFill', 'gradientFill']], ['patternFill', ['fgColor', 'bgColor']], ['gradientFill', ['stop']], ['stop', ['color']],
+  ['border', BORDER_SIDES], ...BORDER_SIDES.map((side) => [side, ['color']] as const),
+]);
+const plainObject = (v: unknown): v is object => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Is a piece of a file's formatting, kept as its XML, the whole elements it should be (`names`)? It goes into a saved file as it is. */
+const soundXml = (v: unknown, names: readonly string[]): boolean => {
   if (v === undefined) return true;
-  if (typeof v !== 'string') return false;
-  const doc = new DOMParser().parseFromString(`<x xmlns="${MAIN}">${v}</x>`, 'application/xml');
-  return !doc.getElementsByTagName('parsererror').length && !doc.getElementsByTagName('script').length;
+  // (a fill's color is five deep in it, the deepest there is)
+  if (typeof v !== 'string' || nestedDeeperThan(`<x>${v}</x>`, 6)) return false;
+  const root = new DOMParser().parseFromString(`<x xmlns="${MAIN}">${v}</x>`, 'application/xml').documentElement;
+  // (elements of a spreadsheet's look and the space between them: no text, comments, instructions, or anything of another program's)
+  const holds = (el: Element, inside: readonly string[]): boolean => Array.from(el.childNodes).every((n) => (n.nodeType === 3 && !n.textContent!.trim())
+    || (n.nodeType === 1 && (n as Element).namespaceURI === MAIN && inside.includes((n as Element).localName)
+      && Array.from((n as Element).attributes).every((a) => !a.namespaceURI || a.namespaceURI === 'http://www.w3.org/2000/xmlns/') && holds(n as Element, LOOK_HOLDS.get((n as Element).localName) ?? [])));
+  return root.namespaceURI === MAIN && root.localName === 'x' && (root.children.length === 1 || (names === RULE_FONT && root.children.length > 1)) && holds(root, names);
 };
 
 /** A data validation rule of our own part whose cells and kinds are ones there are. */
@@ -4298,8 +4337,8 @@ function soundCondFormat(x: unknown): boolean {
   }
   const look = r.look;
   if (!look || typeof look !== 'object' || !noneOrText(look.color, look.fill)) return false;
-  if (look.fileLook !== undefined && (!look.fileLook || typeof look.fileLook !== 'object' || !Object.values(look.fileLook).every(soundXml))) return false;
-  return look.fileFill === undefined || (!!look.fileFill && typeof look.fileFill === 'object' && look.fileFill.xml !== undefined && soundXml(look.fileFill.xml) && noneOrText(look.fileFill.fill));
+  if (look.fileLook !== undefined && (!plainObject(look.fileLook) || !Object.entries(look.fileLook).every(([k, v]) => soundXml(v, k === 'font' ? RULE_FONT : ['numFmt', 'alignment', 'border', 'protection'].filter((n) => n === k))))) return false;
+  return look.fileFill === undefined || (plainObject(look.fileFill) && look.fileFill.xml !== undefined && soundXml(look.fileFill.xml, ['fill']) && noneOrText(look.fileFill.fill));
 }
 
 /**
