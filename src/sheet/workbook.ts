@@ -6257,8 +6257,8 @@ export function mergesApart(merges: readonly Range[]): Range[] {
     let end = from;
     while (end < open.length && open[end].c1 <= m.c2 && open[end].r2 < m.r1) end++; // bounded: each is taken out below
     const isOver = end < open.length && open[end].c1 <= m.c2;
-    open.splice(from, end - from, ...(isOver ? [] : [m]));
-    if (!isOver) kept.add(i);
+    if (isOver) open.splice(from, end - from);
+    else { open.splice(from, end - from, m); kept.add(i); }
   }
   return kept.size === merges.length ? [...merges] : merges.filter((_, i) => kept.has(i));
 }
