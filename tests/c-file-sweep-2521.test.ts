@@ -32,13 +32,14 @@ describe('a chart\'s data in a ChemDraw file saved here, damaged since', () => {
     const box = newChartBox('column', 300, 200);
     expect(saved(box)?.chart?.chart.kind).toBe('column');
     expect(said).toBe(false);
-    for (const bad of [{ ...box, chart: { ...box.chart, series: 7 } }, { ...box, cells: [7] }, { ...box, chart: { ...box.chart, x: null } }, { ...box, cells: [[{}]] }]) {
+    for (const bad of [{ ...box, chart: { ...box.chart, series: 7 } }, { ...box, cells: [7] }, { ...box, chart: { ...box.chart, x: null } }, { ...box, cells: [[{}]] }, { ...box, chart: { ...box.chart, title: 'A', titleRuns: [{}] } }, { ...box, chart: { ...box.chart, y: { ...box.chart.y, titleRuns: [{ bold: true }] } } }]) {
       const got = saved(bad);
       expect(got, JSON.stringify(bad).slice(0, 80)).toBeTruthy();
       expect([got!.chart, said]).toEqual([undefined, true]);
     }
     // (an equation's too)
     expect([saved(undefined, { tex: 'E=mc^2', size: 12, color: '#ff0000' })?.math?.tex, said]).toEqual(['E=mc^2', false]);
+    for (const color of ['black', '#f00', 'rgb(1, 2, 3)']) expect([saved(undefined, { tex: 'x', size: 12, color })?.math?.color, said]).toEqual([color, false]);
     for (const bad of [{ tex: 'x', size: 10, font: 7 }, { tex: 'x', size: 10, color: 7 }, { tex: 'x', size: '10' }, { tex: 'x' }]) expect([saved(undefined, bad)?.math, said], JSON.stringify(bad)).toEqual([undefined, true]);
   });
 });

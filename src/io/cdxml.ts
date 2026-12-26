@@ -1950,15 +1950,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             } catch { extra = {}; }
             // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
             const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value');
-              if (!tag) return undefined;
+              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
+              // (nor is anything said of a picture not asked for, or changed in ChemDraw, whose data no longer counts)
+              if (tag === null || !trusted || !pic) return undefined;
               try { const got = JSON.parse(tag) as T; if (sound(got)) return got; } catch { /* cut off */ }
               if (!(stats.otherNotes ?? []).includes(DAMAGED_DATA_NOTE)) other(DAMAGED_DATA_NOTE);
               return undefined;
             };
             const box = kept<ChartBox>(CHART_TAG, soundChart);
             let chart = box && freshBox(withoutBook(box));
-            let math = kept<ShapeMath>(MATH_TAG, (got) => soundShapeField('math', got) && got.size > 0);
+            // (its color may be any a command line figure is given, black or #f00)
+            let math = kept<ShapeMath>(MATH_TAG, (got) => !!got && got.size > 0 && soundShapeField('math', { ...got, color: undefined }) && (got.color === undefined || typeof got.color === 'string'));
             let fx: PictureFx | undefined;
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_FX_TAG)?.getAttribute('Value');
