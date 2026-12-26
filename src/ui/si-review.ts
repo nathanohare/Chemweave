@@ -189,8 +189,9 @@ export class SiReview {
     const saved = parseFloat(read('si.reviewWidth') ?? '');
     this.width = Number.isFinite(saved) && saved > 0 ? saved : null;
     this.setWidth();
-    window.addEventListener('resize', () => this.setWidth());
-    paneEdge({
+    // (the window leaves the pane another width now, so its edge says another one too)
+    window.addEventListener('resize', () => { this.setWidth(); edge?.refresh(); });
+    const edge = paneEdge({
       grip: this.grip, pane: this.el, name: 'Reviewing Pane',
       width: () => this.width,
       shown: () => this.el.getBoundingClientRect().width || paneWidth(0, this.room()),

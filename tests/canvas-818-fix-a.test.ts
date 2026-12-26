@@ -297,7 +297,12 @@ describe('window and pane drags (batch #818 review)', () => {
       const pane = document.createElement('div');
       document.body.replaceChildren(pane);
       pane.getBoundingClientRect = rect(0, 0, 1000, 700);
-      const g: HTMLElement = priv(SiMode.prototype).treeGrip.call({ pane, live: { view: null } });
+      // (the list itself is the left-hand 260 px of the pane: a drag measures from its left edge)
+      const tree = document.createElement('div');
+      tree.className = 'si-tree';
+      tree.getBoundingClientRect = rect(0, 0, 260, 700);
+      pane.append(tree);
+      const g: HTMLElement = priv(SiMode.prototype).treeGrip.call({ pane, tree, live: { view: null } });
       pane.append(g);
       return { pane, g };
     };
@@ -319,6 +324,30 @@ describe('window and pane drags (batch #818 review)', () => {
       g.dispatchEvent(ptr('pointercancel'));
       expect(pane.style.getPropertyValue('--si-tree-w')).toBe('');
       expect(localStorage.getItem('si.treeWidth')).toBeNull();
+    });
+
+    it('takes a touch drag, instead of letting it scroll the page away', () => {
+      onMac(false);
+      const { g } = grip();
+      expect(g.style.touchAction).toBe('none');
+      // (and it is not drawn as if it were being dragged before anyone has touched it)
+      expect(g.classList.contains('on')).toBe(false);
+    });
+
+    it('moves by the arrow keys, with Home for the usual width and End for the widest it goes', () => {
+      onMac(false);
+      const { pane, g } = grip();
+      expect([g.tabIndex, g.getAttribute('role'), g.getAttribute('aria-valuemin')]).toEqual([0, 'separator', '160']);
+      const press = (key: string): void => { g.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); g.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true })); };
+      // (the list is to the left of its edge, so the right arrow makes it wider)
+      press('ArrowRight');
+      expect([pane.style.getPropertyValue('--si-tree-w'), localStorage.getItem('si.treeWidth')]).toEqual(['276px', '276px']);
+      press('PageUp');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('212px');
+      press('End');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('640px');
+      press('Home');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('');
     });
   });
 });
