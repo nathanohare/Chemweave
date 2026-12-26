@@ -922,9 +922,15 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group && a.label[sym.length] === 'H') {
     const written = Number(/^H(\d*)/.exec(a.label.slice(sym.length))![1] || 1), bound = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)) + own;
     if ((doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id)) || implicitHydrogens(head.z, bound, a.charge, radicalElectrons(a.radical)) !== written || labelOverValent(a.label, own).length) return null;
-    // (nor one whose mass number is a later atom's, the ¹⁸O of CHOH: it would be lost)
-    if (a.isotope && !labelMarksGoTo(a.z, head.z, a.label, a.isotope)) return null;
   }
+  // (nor one whose mass number is a later atom's, the ¹⁸O of CHOH or the ¹⁸F of CF+: it would be lost)
+  if (!a.group && a.isotope && !labelMarksGoTo(a.z, head.z, a.label, a.isotope)) return null;
+  // (nor one whose typed charge is on a later atom that would get a hydrogen the label doesn't write, or has no room: the F⁺ of CF2+)
+  if (!a.group && g.atoms.some((x, i) => {
+    if (!i || !x.charge) return false;
+    const bonds = valenceOfBonds(g.bonds.filter((b) => b.a === i || b.b === i).map((b) => b.order), x.z) + (x.hCount ?? 0), most = maxValence(x.z, x.charge);
+    return (most !== undefined && bonds > most) || ([9, 17, 35, 53].includes(x.z) && x.charge > 0 && bonds < 2) || implicitHydrogens(x.z, bonds, x.charge) > 0;
+  })) return null;
   // (nor one whose bonds meet other atoms of it, by the label characters they meet: ChemDraw's
   // BeginAttach and EndAttach, which the molfile writer follows; F–CH2CH2–Cl has F and Cl on
   // different carbons, whether or not the label keeps a group from its file)
@@ -948,7 +954,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (head.charge) {
     const bonds = valenceOfBonds([...inside, ...outside], head.z) + (head.hCount ?? 0);
     const most = maxValence(head.z, head.charge), metal = (doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id));
-    return !a.group && !metal && !isMetal(head.z) && most !== undefined && bonds <= most && !implicitHydrogens(head.z, bonds, head.charge, radicalElectrons(a.radical)) ? smi : null;
+    return !a.group && !metal && !isMetal(head.z) && most !== undefined && bonds + radicalElectrons(a.radical) <= most && !implicitHydrogens(head.z, bonds, head.charge, radicalElectrons(a.radical)) ? smi : null;
   }
   // (a transition metal, zinc or magnesium has no one number of bonds to keep to)
   if (VALENCE[head.z] === undefined && isMetal(head.z)) return smi;

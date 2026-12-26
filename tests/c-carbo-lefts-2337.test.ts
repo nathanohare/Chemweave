@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { expandInPlace, expandSmiles, inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
+import { addFileNicknames } from '../src/chem/labels';
 import { toMolfile } from '../src/chem/molfile';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -81,10 +82,25 @@ describe('Expand Label for a label with a typed charge between two bonds', () =>
     expect(inPlaceSmiles(doc, doc.atoms.get(id)!)).toBeNull();
   });
   it('and leaves one that would get a hydrogen it does not write, or that has no room, as it is', () => {
-    for (const [label, bonds] of [['NMe+', 2], ['NMe2+', 3], ['CN+', 2], ['AlMe-', 2]] as const) {
+    for (const [label, bonds] of [['NMe+', 2], ['NMe2+', 3], ['CN+', 2], ['AlMe-', 2], ['CF2+', 2]] as const) {
       const { doc, id } = labeled(label, Array<number>(bonds).fill(0));
       expect(inPlaceSmiles(doc, doc.atoms.get(id)!), label).toBeNull();
     }
+  });
+  it('and leaves one whose mass number is a later atom\'s, or whose unpaired electron leaves its charged atom no room', () => {
+    // (a file's CF+ whose stored atom is the fluorine, a ¹⁸F: the carbon would be drawn out without it)
+    const mass = labeled('CF+', [0, 0]), radical = labeled('CF+', [0, 0]);
+    mass.doc.edit('Mark', () => { mass.doc.updateAtom(mass.id, { z: 9, isotope: 18 }); });
+    radical.doc.edit('Mark', () => { radical.doc.updateAtom(radical.id, { radical: 'doublet' }); });
+    for (const { doc, id } of [mass, radical]) expect(inPlaceSmiles(doc, doc.atoms.get(id)!)).toBeNull();
+  });
+});
+
+describe('the group of a label in an opened file', () => {
+  it('is a name for this session where it has a charge that the text does not say', () => {
+    // (no source needed: the text and its group differ by the charge alone)
+    expect(addFileNicknames({ CH2CH2NMe2: 'CC[N+](C)C' }).added).toEqual(['CH2CH2NMe2']);
+    expect(addFileNicknames({ CH3CH2NH: 'CCN' }).added).toEqual([]);
   });
 });
 
@@ -111,6 +127,15 @@ describe('a contracted label with a bond drawn to a later atom of it, in a ChemD
     }
     const two = labeled('CH2CH2', [0, 3], { group: 'CC' });
     expect([met(two.doc), smilesOf(two.doc)]).toEqual([[6, 6], canonical('CCCC')]);
+  });
+  it('and a metal\'s line or an arrow drawn to it on the atom that the molfile has it on', () => {
+    // (no source needed: the ChemDraw file and the molfile of one drawing are compared with each other)
+    for (const [text, at, group] of [['CH2CH2NH2', 6, 'CCN'], ['CH2CH2PMe2', 6, 'CCP(C)C'], ['CH2Cl', 3, 'CCl'], ['CH2CH2NH2', 6, 'CC[NH3+]']] as const) for (const kind of ['solid', 'dative'] as const) {
+      const doc = new Doc();
+      doc.edit('Draw', () => { doc.addBond(doc.addAtom(0, 0, 6, { label: text, group }).id, doc.addAtom(14.4, 0, 46).id, 1, kind, { beginAttach: at }); });
+      expect(smilesOf(readCdxml(writeCdxml(doc)).doc), `${text} ${kind}`).toBe(smilesOf(doc));
+      if (kind === 'dative' && group === 'CCN') expect(met(doc)).toEqual([7]);
+    }
   });
   it('and one whose group is not its text keeps it on its first atom', () => {
     const { doc } = labeled('CH3CH2NH', [6], { group: 'C(C)N' });
