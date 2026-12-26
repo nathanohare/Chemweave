@@ -271,8 +271,8 @@ function goneName(wb: Workbook, was: string): string {
 function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
   if (!ws || ws.getAttributeNS(RNS, 'id')) return;
   const text = pt.source.trim().replace(/^=/, '');
-  // (a table's or the workbook's own name has no sheet: one the file wrote before a table's would stay as the table moves to another sheet)
-  if (ws.getAttribute('name') && !nameTarget(text) && !sheetName(text)) ws.removeAttribute('sheet');
+  // (a table's name has no sheet: one that the file gave it is left out, as the table may be on another sheet since)
+  if (ws.getAttribute('name') && !nameTarget(text) && !text.includes('!')) ws.removeAttribute('sheet');
   if (pt.source === file.source) return;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') {

@@ -120,7 +120,19 @@ describe('a PivotTable of a table that its file names with a sheet', () => {
     expect(strFromU8(saved[part])).toContain('<worksheetSource name="Runs"/>');
     // (moved to another sheet since)
     changed(files, CACHE, 'sheet="Data"', 'sheet="Report"');
-    expect((await readXlsx(zipSync(files))).book.sheets[0].pivots[0].source).toBe('Runs');
+    expect((await readXlsx(zipSync({ ...files }))).book.sheets[0].pivots[0].source).toBe('Runs');
+    // (but a name of the workbook goes before a table of another sheet)
+    changed(files, BOOK, '</sheets>', '</sheets><definedNames><definedName name="Runs">Report!$A$1:$B$3</definedName></definedNames>');
+    expect((await readXlsx(zipSync({ ...files }))).book.sheets[0].pivots[0].source).toBe('=Report!Runs');
+  });
+
+  it('keeps the sheet of a name of one sheet\'s own, also one with letters that Chemweave\'s names don\'t have', async () => {
+    const files = unzipSync(await writeXlsx(book(false), none));
+    changed(files, CACHE, '<worksheetSource name="Runs"/>', '<worksheetSource name="Rates\u00b2" sheet="Data"/>');
+    changed(files, CACHE, '<cacheField name="Run"', '<cacheField name="Batch"');
+    changed(files, BOOK, '</sheets>', '</sheets><definedNames><definedName name="Rates\u00b2">Report!$A$1:$B$3</definedName><definedName name="Rates\u00b2" localSheetId="1">Data!$A$1:$B$3</definedName></definedNames>');
+    const saved = unzipSync(await writeXlsx((await readXlsx(zipSync(files))).book, none)), part = Object.keys(saved).find((k) => CACHE.test(k))!;
+    expect(strFromU8(saved[part])).toContain('<worksheetSource name="Rates\u00b2" sheet="Data"/>');
   });
 });
 
