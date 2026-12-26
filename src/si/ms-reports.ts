@@ -910,6 +910,10 @@ const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index
   ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
     && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
   : !/[\w./+-]/.test(s[m.index - 1])));
+/** The m/z numbers of a line or a cell. (Most lines and cells of a long report have none, which a plain look tells in much less time.) */
+const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [...text.matchAll(MZ_TEXT)] : []);
+/** The first plausible m/z of a cell, which is most often nothing but the number. */
+const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
@@ -1016,9 +1020,7 @@ function headerNames(line: string): [number, number, string][] {
 
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
 export function headerColumns(line: string): string[] | null {
-  MZ_TEXT.lastIndex = 0;
-  if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
-  MZ_TEXT.lastIndex = 0;
+  if (!/[A-Za-z]/.test(line) || mzIn(line).length) return null;
   const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
@@ -1066,6 +1068,7 @@ function rowCells(line: string, n: number): string[] | null {
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
 function labeled(line: string, numbers: [number, number][]): string[] {
+  if (!/[A-Za-z]/.test(line)) return numbers.map(() => '');
   const words = [...line.matchAll(KEYWORD)];
   return numbers.map(([pos]) => { const before = words.filter((w) => (w.index ?? 0) + w[0].length <= pos); return before.length ? groupOf(before[before.length - 1]) : ''; });
 }
@@ -1081,6 +1084,7 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
  * "Calculated m/z (Da)", "Calcd for C8H9O2+"), else null.
  */
 function loneHeading(line: string): 'calc' | 'meas' | null {
+  if (!/[A-Za-z]/.test(line)) return null;
   let t = line.trim().replace(/\s*:$/, '');
   // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind; a number
   // in brackets after the ion, "Calcd for C8H9O2 (137.0597)", is the value itself: no lone heading then)
@@ -1118,7 +1122,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     // ends it, so a peak list further down is not all taken as calculated)
     const lone = loneHeading(line);
     if (lone) { under = { kind: lone, got: false }; continue; }
-    const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
+    const numbers = mzIn(line).map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
     if (under) {
       if (!line.trim()) { if (under.got) under = null; continue; }
       if (numbers.length && onlyNumbers(line)) {
@@ -1138,7 +1142,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
     if (kinds && cells) {
       kinds.forEach((k, c) => {
-        const v = k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined;
+        const v = k ? mzOfCell(cells[c]) : undefined;
         if (v !== undefined) (k === 'calc' ? calculated : measured).push(v);
       });
       continue;
