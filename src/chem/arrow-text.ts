@@ -7,7 +7,7 @@
 
 import { elementNumber, isMetal } from './elements';
 import { digitsCountAtoms } from './labels';
-import { chargeDigitAt } from './typed-charge';
+import { chargeDigitAt, oneAtomsCharge } from './typed-charge';
 import { notAfter } from '../regex-behind';
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
@@ -223,10 +223,10 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     // (a place on a ring in a list, S2- and S4-linked, is no charge)
     if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
     if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
-    else if (plus ? isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
+    else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || !!oneAtomsCharge(`${el}${digit}⁺`) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|[-−–][a-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }
@@ -237,7 +237,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
 const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'HCOO', 'PhCOO', 'PhS', 'MeS', 'EtS', 'BArF']);
 
 /** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-. */
-const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])([+\-−–])(?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\))/g, /[A-Za-z\d)\]+\-−–]/);
+const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])(\+(?=\]|\+[A-Z[(]|[-−–][a-z])|[+\-−–](?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g, /[A-Za-z\d)\]+\-−–]/);
 
 /** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
 const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;

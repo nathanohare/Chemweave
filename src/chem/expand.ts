@@ -890,7 +890,12 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
   if (!sym || head.charge) return null;
-  if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
+  if (!a.group && !a.label.startsWith(sym)) return null;
+  // (one with hydrogens on that atom, CHOH or CHMe, only where they are those it has with these bonds: a drawing doesn't say others)
+  if (!a.group && a.label[sym.length] === 'H') {
+    const written = Number(/^H(\d*)/.exec(a.label.slice(sym.length))![1] || 1), bound = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)) + own;
+    if ((doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id)) || implicitHydrogens(head.z, bound, 0) !== written) return null;
+  }
   // (nor one whose bonds meet other atoms of it, by the label characters they meet: ChemDraw's
   // BeginAttach and EndAttach, which the molfile writer follows; F–CH2CH2–Cl has F and Cl on
   // different carbons, whether or not the label keeps a group from its file)

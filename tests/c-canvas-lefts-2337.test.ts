@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2337: mass numbers on labels, charges over arrows, Expand Label for a CH between two bonds, groups joined
+// by a bond, lane names and quotes in a pasted table. Every drawing is built here.
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { textRuns } from '../src/chem/arrow-text';
+import { expandInPlace, expandSmiles, inPlaceSmiles } from '../src/chem/expand';
+import { toMolfile } from '../src/chem/molfile';
+import { newDiagram } from '../src/design/diagrams';
+import { Editor } from '../src/editor/editor';
+import { Doc } from '../src/model';
+import { Renderer } from '../src/render/renderer';
+import { askDiagram } from '../src/ui/diagram-dialog';
+import { splitPasteLine } from '../src/ui/energy-dialog';
+
+HTMLCanvasElement.prototype.getContext = (() => null) as never;
+window.requestAnimationFrame = () => 0;
+HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement): void { this.open = true; };
+interface Mol { get_smiles(): string; get_molblock(): string; delete(): void }
+let RDKit: { get_mol(s: string): Mol | null };
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+const canonical = (text: string): string | null => { const m = RDKit.get_mol(text), s = m?.get_smiles() ?? null; m?.delete(); return s; };
+const smilesOf = (doc: Doc): string | null => canonical(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+
+function editorOf(doc: Doc): Editor {
+  const scene = document.createElement('canvas'), over = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, over);
+  return new Editor(doc, new Renderer(scene, over), host);
+}
+/** A methyl with a bond to an atom labeled `text`, as pasted into its label box. */
+function onMethyl(text: string): { doc: Doc; ed: Editor; id: number } {
+  const doc = new Doc(), ed = editorOf(doc);
+  let id = 0;
+  doc.edit('Draw', () => { id = doc.addAtom(14.4, 0, 6).id; doc.addBond(doc.addAtom(0, 0, 6).id, id, 1); });
+  if (text) doc.edit('Label', () => ed.applyLabel(id, text));
+  return { doc, ed, id };
+}
+
+describe('labels with a mass number', () => {
+  it('is read before a group and before the atom the label ends in', () => {
+    // (the mass number is a left superscript of its own atom's symbol: IUPAC Red Book 2005, IR-3.2)
+    expect(smilesOf(onMethyl('¹³CF₃').doc)).toBe(canonical('C[13C](F)(F)F'));
+    expect(smilesOf(onMethyl('¹³CO₂Me').doc)).toBe(canonical('C[13C](=O)OC'));
+    expect(smilesOf(onMethyl('¹⁸OMe').doc)).toBe(canonical('C[18O]C'));
+    expect(smilesOf(onMethyl('¹⁵NO₂').doc)).toBe(canonical('C[15N+](=O)[O-]'));
+    expect(smilesOf(onMethyl('H₃¹³C').doc)).toBe(canonical('C[13CH3]'));
+    // (a number before a group's name is no mass number, and H2 on an O with a mass number is a whole water)
+    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
+  });
+
+  it('is read on an ion whose raised charge would mean something else on the line', () => {
+    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['¹⁴¹Pr³⁺', 59, 141, 3]] as const) {
+      const doc = new Doc(), ed = editorOf(doc);
+      let id = 0;
+      doc.edit('Label', () => { id = doc.addAtom(0, 0, 6).id; ed.applyLabel(id, text); });
+      const block = toMolfile(doc, [id]).molblock;
+      expect(doc.atoms.get(id), text).toMatchObject({ z, isotope: mass });
+      expect(Number(/M {2}CHG +1 +1 +(-?\d+)/.exec(block)?.[1]), text).toBe(charge);
+    }
+  });
+
+  it('is read by the Text tool at the end of a bond', () => {
+    const { doc, ed, id } = onMethyl('');
+    let c = 0;
+    doc.edit('Caption', () => { c = doc.addCaption({ x: 14.4, y: 0, runs: [{ text: '¹³CH₃' }], justify: 'left' }).id; });
+    const made = (ed as unknown as { labelFromText(c: number, t: string, at: { x: number; y: number }): boolean }).labelFromText(c, '¹³CH₃', { x: 14.4, y: 0 });
+    expect(made).toBe(true);
+    expect(doc.captions.size).toBe(0);
+    expect(doc.atoms.get(id)!.isotope).toBe(13);
+  });
+});
+
+/** An arrow's text with its raised characters in ^{} and its lowered ones in _{}. */
+const over = (text: string): string => textRuns(text).map((r) => (r.sup ? `^{${r.text}}` : r.sub ? `_{${r.text}}` : r.text)).join('');
+
+describe('charges over an arrow', () => {
+  it('is raised before a hyphen and a word, a bracket or another plus', () => {
+    expect(over('Cu2+-catalyzed')).toBe('Cu^{2+}-catalyzed');
+    expect(over('Ag+-mediated')).toBe('Ag^{+}-mediated');
+    expect(over('[Cu2+]')).toBe('[Cu^{2+}]');
+    expect(over('Fe2++H2O2')).toBe('Fe^{2+}+H_{2}O_{2}');
+    expect(over('N2+-purged')).toBe('N2+-purged');
+  });
+
+  it('is raised on Si4+ and Sb5+', () => {
+    // (their usual oxidation states: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 9 and 13)
+    expect(over('Si4+')).toBe('Si^{4+}');
+    expect(over('Sb5+')).toBe('Sb^{5+}');
+  });
+});
+
+describe('Expand Label between two bonds', () => {
+  it('draws out a CH with a group on it', () => {
+    for (const [text, want] of [['CHOH', 'CC(C)O'], ['CH(OMe)', 'CC(C)OC'], ['CHMe', 'CC(C)C'], ['CHF', 'CC(C)F'], ['CHPh', 'CC(C)c1ccccc1']]) {
+      const { doc, id } = onMethyl(text);
+      doc.edit('Draw', () => { doc.updateAtom(id, { label: text, z: 6 }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
+      const smiles = inPlaceSmiles(doc, doc.atoms.get(id)!);
+      expect(smiles, text).not.toBeNull();
+      const m = RDKit.get_mol(expandSmiles(doc, id, smiles!))!, block = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => { expandInPlace(doc, id, block); });
+      expect(doc.atoms.get(id)!.label, text).toBeNull();
+      expect(smilesOf(doc), text).toBe(canonical(want));
+    }
+    // (a CH2 has no room for the second bond)
+    const { doc, id } = onMethyl('');
+    doc.edit('Draw', () => { doc.updateAtom(id, { label: 'CH2OMe', z: 6 }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
+    expect(inPlaceSmiles(doc, doc.atoms.get(id)!)).toBeNull();
+  });
+});
+
+describe('two groups', () => {
+  it('are made one by a bond to atoms of no group between them', () => {
+    const doc = new Doc();
+    editorOf(doc);
+    let from = 0, middle = 0;
+    doc.edit('Draw', () => {
+      from = doc.addAtom(0, 0, 6, { grp: 1 }).id;
+      middle = doc.addAtom(28, 0, 6).id;
+      doc.addBond(middle, doc.addAtom(42, 0, 6, { grp: 2, grpName: 'Product' }).id, 1);
+      doc.addCaption({ x: 60, y: 0, runs: [{ text: 'a' }], justify: 'left', grp: 2, grpName: 'Product' });
+      doc.addCaption({ x: 0, y: 30, runs: [{ text: 'b' }], justify: 'left', grp: 1 });
+    });
+    doc.edit('Bond', () => { doc.addBond(from, middle, 1); });
+    expect(new Set([...doc.atoms.values(), ...doc.captions.values()].map((x) => `${x.grp} ${x.grpName}`))).toEqual(new Set(['2 Product']));
+    doc.undo();
+    expect(doc.atoms.get(from)!.grp).toBe(1);
+  });
+});
+
+describe('a lane typed in the Diagram window', () => {
+  it('says so when a colon or letters past the 40th are left out', () => {
+    void askDiagram(newDiagram('swimlane', 'Student: Weigh reagent'), { preview: () => undefined, scale: 1 } as never);
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.diagram-studio')!;
+    const box = dlg.querySelector<HTMLInputElement>('.dg-lane-chip')!, note = dlg.querySelector<HTMLElement>('.dg-struct-note')!;
+    const type = (text: string) => { box.value = text; box.dispatchEvent(new Event('input')); };
+    type('Synthesis: day 1');
+    expect(box.value).toBe('Synthesis day 1');
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toMatch(/colon/);
+    type('Synthesis');
+    expect(note.hidden).toBe(true);
+    type('x'.repeat(45));
+    expect(box.value).toBe('x'.repeat(40));
+    expect(note.hidden).toBe(false);
+  });
+});
+
+describe('a table pasted into the Energy Diagram window', () => {
+  it('keeps an earlier quoted name whole beside a quote that isn’t closed, and reads the quotes of tab-separated cells', () => {
+    expect(splitPasteLine('"TS; anti";12,5;"b')).toEqual(['TS; anti', '12,5', '"b']);
+    expect(splitPasteLine('"1,2-diol",0.0,"b,5')).toEqual(['1,2-diol', '0.0', '"b', '5']);
+    // (as a spreadsheet copies a cell with a quote in it: RFC 4180, section 2, rule 7)
+    expect(splitPasteLine('"the ""early"" TS"\t12.5')).toEqual(['the "early" TS', '12.5']);
+    expect(splitPasteLine('2"\t3"')).toEqual(['2"', '3"']);
+  });
+});

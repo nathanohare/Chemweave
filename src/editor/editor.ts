@@ -461,13 +461,24 @@ function isAtomText(text: string): boolean {
 
 /** Small Unicode digits and signs as they are on the line. */
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-/** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
-function massAndLabel(text: string): { mass: number; label: string } | null {
-  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
+/**
+ * A label with the mass number of its first atom raised before it (¹³CH₃, ¹⁸O⁻, ⁵⁷Fe³⁺, ¹³CF₃, ¹⁸OMe), or before the atom it ends in, its hydrogens first (H₃¹³C):
+ * that number and the rest; null for any other text, a group's name with a number before it (¹⁰Et) and a whole molecule (H₂¹⁸O) too.
+ */
+function massAndLabel(text: string): { mass: number; label: string; z: number } | null {
+  const m = /^(H[₂₃23]?)?([⁰¹²³⁴-⁹]{1,3})([A-Z][^⁰¹²³⁴-⁹⁺⁻\s]{0,24}(?:[²³⁴-⁹]?[⁺⁻])?)$/.exec(text.trim());
   if (!m) return null;
-  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
-  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
-  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
+  const mass = Number(plainScripts(m[2])), label = plainScripts(m[3]);
+  if (m[1]) {
+    const z = elementNumber(label), before = plainScripts(m[1]), count = Number(before.slice(1) || 1);
+    return z && hasImplicitH(z) && implicitHydrogens(z, 0, 0) > count ? { mass, label: before + label, z } : null;
+  }
+  const own = elementNumber(/^[A-Z][a-z]?/.exec(label)![0]);
+  // (a charge of more than one that is read otherwise on the line, N3- as azide and Pr3+ as a propyl, stays raised)
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[3]) && plainFormula(m[3]) === m[3]) return own ? { mass, label: m[3], z: own } : null;
+  if (/^[A-Z][a-z]?(?:H[2-9]?(?:D[2-9]?)?|D[2-9]?(?:H[2-9]?)?)?(?:[2-9]?[+\-−])?$/.test(label)) return own ? { mass, label, z: own } : null;
+  const first = tokenize(label)[0], head = (labelGraph(label, 1) ?? labelGraph(label))?.atoms[0];
+  return first?.kind === 'el' && head && !head.dummy && first.text === SYMBOLS[head.z] ? { mass, label, z: head.z } : null;
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -10425,9 +10436,9 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
-    const was = this.doc.atoms.get(id), found = massAndLabel(text), z = found && elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]);
+    const was = this.doc.atoms.get(id), found = massAndLabel(text);
     // (only a mass its element has, and none on a group: ¹⁰Et)
-    const heavy = found && z && isotopeOk(z, found.mass) ? found : null;
+    const heavy = found && isotopeOk(found.z, found.mass) ? found : null;
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     this.labelByRule(id, text, asElement || !!heavy);
@@ -10447,7 +10458,7 @@ export class Editor {
     }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
-    if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
+    if (heavy) this.doc.updateAtom(id, { z: heavy.z, isotope: heavy.mass });
   }
 
   private labelByRule(id: number, text: string, asElement: boolean): void {
@@ -11213,8 +11224,8 @@ export class Editor {
    * next to the end of a bond, becomes that atom's label, as if typed on the atom. True when it did.
    */
   private labelFromText(caption: number, text: string, at: Vec): boolean {
-    if (this.textFirst || !isAtomText(text)) return false;
-    const doc = this.doc;
+    const doc = this.doc, heavy = massAndLabel(text);
+    if (this.textFirst || !isAtomText(heavy?.label ?? text)) return false;
     let best: Atom | null = null, bestD = Infinity;
     for (const a of doc.atomsNear(at, doc.style.bondLength * 0.6 * 1.5)) {
       if (a.label || a.z !== 6 || !doc.degree(a.id) || a.multi || a.attach) continue;
@@ -11224,7 +11235,8 @@ export class Editor {
     // (the nearest atom it would have labeled is held, or hidden as a ChemDraw object: the text stays text, and is
     // not made an atom on top of it)
     if (best && !this.pickableAtom(best.id)) return false;
-    if (!best) return this.atomFromText(caption, text);
+    // (¹³C away from any bond is as often the start of a note)
+    if (!best) return !heavy && this.atomFromText(caption, text);
     const id = best.id;
     const styled = styleLabel(text.trim());
     doc.edit('Text to Atom', () => {

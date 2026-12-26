@@ -156,8 +156,9 @@ describe('isotopes', () => {
     expect(typed('¹⁸O²⁻')).toEqual({ z: 8, mass: 18, charge: -2 });
     expect(typed('⁵¹V⁵⁺')).toEqual({ z: 23, mass: 51, charge: 5 });
     expect(typed('¹³CDH₂')).toEqual({ z: 6, mass: 13, charge: 0 });
-    // (Ac3+ and N3- on the line are an acetyl and azide: left as pasted, with the mass number showing)
-    for (const text of ['²²⁵Ac³⁺', '¹⁵N³⁻']) expect(typed(text)).toMatchObject({ mass: 0, label: text });
+    // (Ac3+ and N3- on the line are an acetyl and azide, so their charge stays raised)
+    expect(typed('²²⁵Ac³⁺')).toEqual({ z: 89, mass: 225, charge: 3 });
+    expect(typed('¹⁵N³⁻')).toEqual({ z: 7, mass: 15, charge: -3 });
     expect(typed('¹³CD₃')).toEqual({ z: 6, mass: 13, charge: 0 });
     expect(typed('¹³CH₂D')).toEqual({ z: 6, mass: 13, charge: 0 });
   });

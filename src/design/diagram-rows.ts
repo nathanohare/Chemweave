@@ -264,9 +264,14 @@ export function rowLane(row: DiagramRow): { lane: string; words: string; wordsRi
   return { lane: said.lane, words, ...(wordsRich ? { wordsRich } : {}) };
 }
 
+/** The most letters a lane's name has (laneSplit). */
+export const LANE_LETTERS = 40;
+/** What a lane's name keeps of `text`: no colon, which ends it, and no more letters than it has. */
+export const laneName = (text: string): string => text.replace(/:/g, '').trimStart().slice(0, LANE_LETTERS);
+
 /** `words` with `Lane: ` put in front; the words are not read, so a colon in them stays. */
 function withLane(level: number, words: string, wordsRich: LabelPart[] | undefined, lane: string): DiagramRow {
-  const clean = lane.replace(/:/g, '').trim().slice(0, 40).trim();
+  const clean = laneName(lane).trim();
   return composeRow(level, !clean ? '' : words ? `${clean}: ` : `${clean}:`, words, '', wordsRich);
 }
 

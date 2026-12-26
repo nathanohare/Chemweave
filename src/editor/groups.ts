@@ -3,7 +3,7 @@
 // a structure is grouped whole. Groups are one level deep: grouping things already in groups
 // makes one new group of everything.
 
-import { Doc } from '../model';
+import { Doc, type Atom } from '../model';
 import { orbitalIdSource } from '../chem/orbitals';
 import { groupNumberSource, groupsInUse, newGroupNumber } from '../group-numbers';
 import type { Selection } from './arrange';
@@ -71,6 +71,15 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
   return out;
 }
 
+/** Everything in the group of `goes` put in the group of `stay`. */
+function joinGroup(doc: Doc, stay: Atom, goes: Atom): void {
+  const { grp, grpName, grpPath } = stay, m = groupMembers(doc, goes.grp!), to = { grp, grpName, grpPath };
+  for (const id of m.atoms) doc.updateAtom(id, to);
+  for (const id of m.captions) doc.updateCaption(id, to);
+  for (const id of m.arrows) doc.updateArrow(id, to);
+  for (const id of m.shapes) doc.updateShape(id, to);
+}
+
 /**
  * A structure is grouped whole: atoms this change joined to a grouped structure (drawn on, a ring or a template put on, a
  * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A bond
@@ -87,11 +96,7 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (ga?.grp !== undefined && gb?.grp !== undefined && ga.grp !== gb.grp && before.get('a' + b.a1) !== null && before.get('a' + b.a2) !== null) {
       // (a name given to one of them only is kept)
       const [stay, goes] = !ga.grpName && gb.grpName ? [gb, ga] : [ga, gb];
-      const { grp, grpName, grpPath } = stay, m = groupMembers(doc, goes.grp!), to = { grp, grpName, grpPath };
-      for (const id of m.atoms) doc.updateAtom(id, to);
-      for (const id of m.captions) doc.updateCaption(id, to);
-      for (const id of m.arrows) doc.updateArrow(id, to);
-      for (const id of m.shapes) doc.updateShape(id, to);
+      joinGroup(doc, stay, goes);
       continue;
     }
     for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) {
@@ -102,7 +107,16 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
       while (next.length) {
         const id = next.pop()!;
         doc.updateAtom(id, { grp, grpName, grpPath });
-        for (const n of doc.neighbors(id)) if (!seen.has(n.id) && n.grp === undefined) { seen.add(n.id); next.push(n.id); }
+        for (const n of doc.neighbors(id)) {
+          if (seen.has(n.id)) continue;
+          seen.add(n.id);
+          if (n.grp === undefined) next.push(n.id);
+          // (atoms of no group, between this group and another: the bond joins the two)
+          else if (n.grp !== doc.atoms.get(from)!.grp) {
+            const here = doc.atoms.get(from)!;
+            if (!here.grpName && n.grpName) joinGroup(doc, n, here); else joinGroup(doc, here, n);
+          }
+        }
       }
     }
   }

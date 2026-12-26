@@ -17,7 +17,7 @@ import {
 import { colourButton } from './colour-picker';
 import type { Contents, Doc } from '../model';
 import {
-  fromRows, joinRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
+  LANE_LETTERS, fromRows, joinRows, laneName, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
   keptStructures, losesStructure, setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
   type DiagramRow, type FlowNodeKind, type RowParts,
 } from '../design/diagram-rows';
@@ -710,10 +710,18 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           box.className = `dg-chip ${cls}`;
           box.value = p0[key];
           box.setAttribute('aria-label', label);
-          box.addEventListener('input', () => {
+          box.addEventListener('input', (e) => {
+            // (a lane's name can't have a colon, which ends it in the drawing, and is short: said when what is typed or pasted is cut)
+            const kept = key === 'lane' && !(e as InputEvent).isComposing ? laneName(box.value) : box.value, cut = kept.trim() !== box.value.trim();
+            if (cut) {
+              const at = laneName((box.value.slice(0, box.selectionStart ?? box.value.length))).length;
+              box.value = kept;
+              box.setSelectionRange(at, at);
+            }
             rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
             if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
             edited();
+            if (cut) setStructError(LANE_CUT);
           });
           // (Enter goes to the item's words; it doesn't insert the diagram)
           box.addEventListener('keydown', (e) => {
@@ -876,9 +884,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     // (a note on a change refused, that it would lose a structure, goes once something else is changed)
     const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
+    const LANE_CUT = `A lane’s name can’t have a colon and has ${LANE_LETTERS} letters at most, so the rest was left out.`;
     const edited = (): void => {
       sample = false;
-      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN) setStructError(null);
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN || structNote.textContent === LANE_CUT) setStructError(null);
       later();
     };
 
