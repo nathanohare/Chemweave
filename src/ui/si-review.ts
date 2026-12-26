@@ -303,7 +303,9 @@ export class SiReview {
     for (const c of doing) {
       if (c.type === 'conflict') { for (const x of (isAccept ? c.accept : c.reject)!) steps.push(text && 'decide' in x ? { ...x, note: text } : x); continue; }
       const { about } = c;
-      if (isAccept) { seeing.push(c); if (text && about.length) steps.push({ note: { text, about } }); } else c.reject.forEach((x, i) => { steps.push(text && i === 0 && 'undo' in x ? { ...x, note: { text, about } } : x); });
+      // (`on`: the change it was written about, so that it is shown on the card for that change and on no other of the same field)
+      const on = c.entries.at(-1) ?? c.id;
+      if (isAccept) { seeing.push(c); if (text && about.length) steps.push({ note: { text, about, on } }); } else c.reject.forEach((x, i) => { steps.push(text && i === 0 && 'undo' in x ? { ...x, note: { text, about, on } } : x); });
     }
     s.refresh();
     const label = `${isAccept ? 'Accept' : 'Reject'}${doing.length > 1 ? ` ${doing.length} Changes` : ''}`, before = JSON.stringify(s.seen);
@@ -474,7 +476,7 @@ export class SiReview {
     const text = s.asked?.text.trim() ?? '';
     if (this.busy || s.p.readOnly || !text) return;
     // (`on`: the card it was written on, so that it is shown there and on no other card of the same field)
-    const got = await this.run(s, () => s.live.review([{ note: { text, about: c.about ?? [], on: c.id } }]));
+    const got = await this.run(s, () => s.live.review([{ note: { text, about: c.about ?? [], on: c.entries?.at(-1) ?? c.id } }]));
     if (!got) return;
     s.asked = null;
     this.painted = [];
