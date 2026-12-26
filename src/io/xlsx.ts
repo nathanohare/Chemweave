@@ -4155,9 +4155,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   let excelValues: ReturnType<typeof fileValues> | undefined;
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
-    // (a table written with its sheet is that table, whose name is the workbook's own)
+    // (a table written with its sheet, or with the one it was on, is that table, whose name is the workbook's own)
     const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
-    if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
+    if (file && on && book.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase())) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
     // (and one on another sheet since, which the file names with no sheet)
     else if (file && own && file.source.trim().replace(/^=/, '').toLowerCase() === own.name.toLowerCase()) pt.source = file.source = `${pt.source.trim().startsWith('=') ? '=' : ''}${own.name}`;
     if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints, excelValues ??= fileValues(book)));

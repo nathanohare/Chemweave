@@ -269,8 +269,11 @@ function goneName(wb: Workbook, was: string): string {
 
 /** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
 function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
-  if (!ws || pt.source === file.source || ws.getAttributeNS(RNS, 'id')) return;
+  if (!ws || ws.getAttributeNS(RNS, 'id')) return;
   const text = pt.source.trim().replace(/^=/, '');
+  // (a table's or the workbook's own name has no sheet: one the file wrote before a table's would stay as the table moves to another sheet)
+  if (ws.getAttribute('name') && !nameTarget(text) && !sheetName(text)) ws.removeAttribute('sheet');
+  if (pt.source === file.source) return;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') {
     // the records are gone: their old place is not named, where another sheet of that name, or the

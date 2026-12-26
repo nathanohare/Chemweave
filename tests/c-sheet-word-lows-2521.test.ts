@@ -109,6 +109,21 @@ const rev = (kind: 'ins' | 'del', move?: string) => revText({ kind, author: 'Res
 const doc = (t: Partial<DocText>): DocText => ({ ...newDocument(), ...t }) as DocText;
 const deps = (gone = false) => ({ picture: async () => null as never, svgToPng: async () => new Uint8Array(), ...(gone ? { gone: () => (r: TextRun) => parseRev(r.rev)?.kind === 'del' } : {}) }) as never;
 
+describe('a PivotTable of a table that its file names with a sheet', () => {
+  it('is of the table on whichever sheet that is', async () => {
+    const files = unzipSync(await writeXlsx(book(false), none));
+    // (as another program writes it, with a field of its own, so that its parts are kept)
+    changed(files, CACHE, '<worksheetSource name="Runs"/>', '<worksheetSource name="Runs" sheet="Data"/>');
+    changed(files, CACHE, '<cacheField name="Run"', '<cacheField name="Batch"');
+    const { book: again } = await readXlsx(zipSync({ ...files })), saved = unzipSync(await writeXlsx(again, none)), part = Object.keys(saved).find((k) => CACHE.test(k))!;
+    expect(again.sheets[0].pivots[0].source).toBe('Runs');
+    expect(strFromU8(saved[part])).toContain('<worksheetSource name="Runs"/>');
+    // (moved to another sheet since)
+    changed(files, CACHE, 'sheet="Data"', 'sheet="Report"');
+    expect((await readXlsx(zipSync(files))).book.sheets[0].pivots[0].source).toBe('Runs');
+  });
+});
+
 describe('many empty lines that were moved', () => {
   it('are each looked at a few times in saving, however many there are', async () => {
     const lines = (n: number) => doc({ runs: [{ text: `One${'\n'.repeat(n)}Two`, rev: rev('del', 'move1') }], paras: [{}, ...Array.from({ length: n }, () => ({ soft: true }))] });
