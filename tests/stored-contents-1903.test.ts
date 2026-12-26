@@ -310,7 +310,7 @@ describe('Excel: a dashboard stored in the file', () => {
     ...[5, 'x', [null], {}, [5]].map((standIn) => board({ standIn })), ...[5, null, undefined].map((name) => data({ name })),
     ...[null, 'x', [null], [{ col: 1, def: null }]].map((defs) => data({ defs })), ...[null, 'x'].map((chemCols) => data({ chemCols })),
     ...[5, {}, { range: 5 }].map((filter) => data({ filter })), ...[5, [null], [5], [{}]].map((autoRows) => data({ autoRows })), ...[5, { cols: null }, { cols: [], rows: null }].map((grid) => data({ grid })),
-    ...[5, [null]].flatMap((v) => ['tables', 'condFormats', 'dataTables', 'pivots', 'held', 'validationsLeftOut', 'fitRows', 'pivotEnds', 'cfLeftOut'].map((k) => data({ [k]: v }))),
+    ...[5, [null]].flatMap((v) => ['tables', 'condFormats', 'dataTables', 'pivots', 'held', 'validationsLeftOut', 'fitRows', 'pivotEnds', 'namesOfTables', 'cfLeftOut'].map((k) => data({ [k]: v }))),
     ...[5, [null], 'x'].flatMap((v) => ['lists', 'customViews', 'queries'].map((k) => (m: Any) => { m[k] = v; })),
     (m) => { m.sheets[0].cells.push({ r: 1, c: 1, wrote: 72, fix: 5 }); },
     (m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
