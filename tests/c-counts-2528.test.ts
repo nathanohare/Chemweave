@@ -60,6 +60,26 @@ describe('O2 on a complex with a charge', () => {
     expect(count('[Cu(O2)(en)2]+')).toEqual([2, 19, '1 O2 X, 2 en L2']);
     const d = label('[Co(O2)(NH3)5]2+', 0, false);
     expect(countElectrons(d.doc, d.id)[0].notes.join()).toMatch(/counted as a superoxide/);
+    // (not one that would give zinc more than its two electrons)
+    expect(count('[Zn(O2)(NH3)4]2+')![0]).toBe(2);
+  });
+  it('is so with the ligands drawn on the metal counted too', () => {
+    // (the same complexes with one ligand drawn, not typed)
+    for (const [text, whole] of [['[Co(O2)(NH3)4]2+', '[Co(O2)(NH3)5]2+'], ['(O2)Co(TPP)', '(O2)Co(TPP)(NH3)']]) {
+      const d = label(text, 0, false);
+      d.doc.edit('ammonia', () => { const n = d.doc.addAtom(20, 0, 7); d.doc.addBond(n.id, d.id, 1); d.doc.updateBond(d.doc.bondBetween(n.id, d.id)!.id, { display: 'dative' }); });
+      const [c] = countElectrons(d.doc, d.id);
+      expect([c.oxidation, c.electrons], text).toEqual(count(whole)!.slice(0, 2));
+      expect([c.oxidation, c.electrons, c.notes.filter((n) => /superoxide, /.test(n)).length], text).toEqual([3, 18, 1]);
+    }
+  });
+  it('is what its type set by hand says, with no note against it', () => {
+    // (kept as a neutral ligand's, as files saved before have it)
+    const d = label('[(O2)Fe(TPP)]-', 0, false);
+    expect(countElectrons(d.doc, d.id)[0].notes.join()).toMatch(/counted as a peroxide/);
+    d.doc.edit('type', () => { d.doc.updateAtom(d.id, { ecount: { types: { 'O2|L': 'X' } } }); });
+    const [c] = countElectrons(d.doc, d.id);
+    expect([c.ligands.find((l) => l.name === 'O2')!.type, c.notes.filter((n) => /peroxide|superoxide/.test(n))]).toEqual(['X', []]);
   });
 });
 

@@ -3187,11 +3187,12 @@ class LabelBuilder {
 
   seq(items: Item[]): void {
     let run: number[] = [], hydroxideOn = -1;
+    const lastMetal = items.reduce((last, x, i) => (metalItem(x) ? i : last), -1);
     items.forEach((it, k) => {
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
       const oxo = 'group' in it ? this.countedOxo(it, more) : null;
-      if ('group' in it && !oxo) { this.group(it, more, more && items.slice(k + 1).some(metalItem)); run = []; return; }
+      if ('group' in it && !oxo) { this.group(it, more, k < lastMetal); run = []; return; }
       const t = oxo ?? (it as { tok: Token }).tok;
       if (t.kind === 'el' && t.text === 'H') {
         if (this.backbone < 0) { this.pendingH += t.count; this.pendingCharge += t.charge; this.pendingHAt.push(t.at); return; }
@@ -3503,8 +3504,8 @@ class LabelBuilder {
     // (a phosphine sulfide or its like, AuCl(SPPh3) or UO2Cl2(OAsPh3)2, and dinitrogen, W(CO)5(N2), on a metal: whole molecules that give
     // it a lone pair, as (OPPh3) and (N≡N) are read, not an SH or a chain of N with their hydrogens left out)
     if (this.backbone >= 0 && !it.order && !this.g.atoms[this.backbone].dummy && isMetal(this.g.atoms[this.backbone].z)) {
-      // (not the N2 of two metals or more, which may be bound at both ends: as before)
-      const dinitrogen = it.group.length === 1 && plainItem(it.group[0], 'N', 2) && !bridge && this.g.atoms.filter((a) => !a.dummy && isMetal(a.z)).length === 1;
+      // (not the N2 of two metals or more, which may be bound at both ends: as before; the iron of a dppf is none of them)
+      const dinitrogen = it.group.length === 1 && plainItem(it.group[0], 'N', 2) && !bridge && this.g.atoms.filter((a, i) => !a.dummy && isMetal(a.z) && !this.body.has(i)).length === 1;
       sub.g.bonds = dinitrogen ? sub.g.bonds.map((x) => ({ ...x, order: 3 })) : oxideBonds(sub.g);
     }
     const n = sub.g.atoms.length;

@@ -61,6 +61,8 @@ describe('Dinitrogen in brackets on a metal', () => {
   it('is N≡N with its lone pair on the metal', () => {
     same('PdCl2(N2)', 'Cl[Pd](Cl)<-N#N');
     same('[Ru(NH3)5(N2)]2+', '[NH3]->[Ru+2](<-[NH3])(<-[NH3])(<-[NH3])(<-[NH3])<-N#N');
+    // (nor does the iron of a ferrocenyl phosphine count as a second metal)
+    expect(read('Mo(dppf)(N2)(CO)3', 0, false).smiles).toMatch(/N#\[?N/);
     same('Ni(N2)4', 'N#N->[Ni](<-N#N)(<-N#N)<-N#N');
     same('W(CO)5(N2)', '[O+]#[C-]->[W](<-[C-]#[O+])(<-[C-]#[O+])(<-[C-]#[O+])(<-[C-]#[O+])<-N#N');
   });

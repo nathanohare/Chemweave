@@ -1008,17 +1008,16 @@ function carbonateChain(doc: Doc, chain: readonly number[], chargeAt: (id: numbe
 }
 
 /**
- * How many electrons a complex's O2 on a transition metal gives as an ion: 2 as a peroxide, as in [Cr(O2)4]3−, Cr(V); 1 as a superoxide where
- * one alone would give the metal more than 18 electrons as a peroxide, as in [Co(O2)(CN)5]3−, Co(III); 0 where neither fits the metal's highest state.
+ * How many electrons each of a transition metal's `n` O2 ligands gives as an ion, `x` the metal's oxidation state and `electrons` its count
+ * without them: 2 as a peroxide, as in [Cr(O2)4]3−, Cr(V); 1 as a superoxide where one alone would give the metal more than 18 electrons as a
+ * peroxide, as in [Co(O2)(CN)5]3−, Co(III); 0 where neither fits the metal's highest state.
  * (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 14.2.1: dioxygen complexes are classed as superoxo or peroxo.)
  */
-function sideOnOxygen(z: number, ligands: string[], orders: number[], charge: number): 0 | 1 | 2 {
-  const g = groupNumber(z), n = ligands.filter((l) => l === 'O2').length;
+function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1 | 2 {
+  const g = groupNumber(z);
   if (!n || g === null || g < 3 || g > 12) return 0;
-  const rest = ligands.map((l, k) => (l === 'O2' ? { l: 0, x: 0 } : elementNumber(l) === 8 ? { l: 0, x: 2 } : labelClass(l, orders[k], 0)));
-  const x = rest.reduce((t, c) => t + c.x, charge), electrons = g + rest.reduce((t, c) => t + 2 * c.l + c.x, 0) - charge;
   const highest = HIGHEST_STATE[SYMBOLS[z]] ?? g;
-  if (n === 1 && electrons + 2 > 18) return 1;
+  if (n === 1 && electrons + 2 > 18) return x + 1 <= highest ? 1 : 0;
   return x + 2 * n <= highest ? 2 : 0;
 }
 
@@ -1319,6 +1318,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     rows.get(metal)!.push(r);
     return r;
   };
+  /** The O2 ligands typed in a metal's label, and whether an oxide is beside them (`peroxo`). */
+  const oxygens = new Map<number, { peroxo: boolean; z: number; rows: LigandCount[] }>();
   /** Lone pairs given to a metal (one L each), by the atom giving them: an anionic ligand's are made X below. */
   const pairs: { atom: number; metal: number; row: LigandCount }[] = [];
   const pair = (atom: number, metal: number, name: string) => pairs.push({ atom, metal, row: add(metal, { name, l: 1, x: 0, z: 0 }) });
@@ -1386,9 +1387,6 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
-      const peroxide = parts ? sideOnOxygen(z, parts.ligands, parts.orders, chargeAt(m)) : 0;
-      if (peroxide === 2 && chargeAt(m) && !peroxo && parts!.ligands.filter((l) => l === 'O2').length === 1) notes.get(m)!.push('O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.');
-      if (peroxide === 1) notes.get(m)!.push('O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
@@ -1397,8 +1395,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
-          : lig === 'O2' && (peroxo || !chargeAt(m) || peroxide) ? { l: 0, x: peroxide || 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
-        add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
+          : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+        const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
+        if (lig === 'O2') oxygens.set(m, { peroxo, z, rows: [...(oxygens.get(m)?.rows ?? []), row] });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
       if (parts?.ligands.includes('S2O3')) notes.get(m)!.push('Thiosulfate is counted as bonded by an S and an O. One bonded by its S alone gives two electrons fewer: set its type by hand.');
@@ -1891,6 +1890,22 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
   }
 
+  // (an O2 typed in a metal's label is a peroxide or a superoxide by all the metal's ligands, the drawn ones too)
+  const dioxygen = new Map<number, 0 | 1 | 2>();
+  for (const [m, { peroxo, z, rows: own }] of oxygens) {
+    const others = rows.get(m)!.filter((r) => !own.includes(r)), q = counted.get(m)!;
+    const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
+    if (!kind) continue;
+    dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    for (const r of own) {
+      if (r.x === kind && !r.l) continue;
+      const e = electronsOf(0, kind), type = typeCode(0, kind, 0);
+      // (a type set by hand for it while it was counted as L still holds)
+      if (r.auto === 'L') r.setBy = 'L';
+      Object.assign(r, { l: 0, x: kind, neutral: e.neutral, ionic: e.ionic, type, auto: type });
+    }
+  }
+
   const out: MetalCount[] = [];
   for (const m of metals) {
     const group = groups.get(m);
@@ -1912,6 +1927,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const e = electronsOf(t.l, t.x);
       Object.assign(r, t, { type: own, neutral: e.neutral, ionic: e.ionic });
     }
+    // (said once the types set by hand are in, so neither contradicts one)
+    const dioxygenX = dioxygen.get(m);
+    if (dioxygenX && oxygens.get(m)!.rows.every((r) => !r.l && r.x === dioxygenX)) notes.get(m)!.push(dioxygenX === 2 ? 'O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.' : 'O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
     // (a positive atom giving X by its own bond has its + left out above, since that bond is its lone
     // pair given; once its type is set by hand to give no X, as H₃N⁺– set to L, the + is counted, so
     // the oxidation state follows the type chosen)
