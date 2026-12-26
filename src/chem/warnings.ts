@@ -583,7 +583,7 @@ const looseReach = (doc: Doc): number => 2.2 * Math.max(doc.style.bondLength, Ma
 
 /** An atom whose place says something about what it is joined to: not a metal, an ion (one its label writes, SO42−, too), a radical or an attachment point, nor one drawn in color. */
 function placed(doc: Doc, a: Atom): boolean {
-  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a);
+  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a, doc);
 }
 
 /**
