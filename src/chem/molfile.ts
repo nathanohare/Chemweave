@@ -1657,7 +1657,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       laterPlus.set(at, (laterPlus.get(at) ?? 0) + 1);
     }
     // (a stereocenter with one more group in its label, CMe or CHOH between two bonds or more, is drawn as well as one whose groups all are)
-    const drawnOn = (doc.adj.get(id) ?? []).filter((bid) => endOf(id, doc.bonds.get(bid)!) === base);
+    const drawnOn = sideBonds(doc, id).filter((bid) => endOf(id, doc.bonds.get(bid)!) === base);
     // (with two groups in it, CMe(OH), nothing drawn says which is where)
     const oneGroup = g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
     // (two in a straight line leave its group no side of the page: a wedge says nothing then)
@@ -1666,6 +1666,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (straight && oneGroup && !isMetal(g.atoms[0].z)) for (const bid of drawnOn) if (wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id) unsaid.add(bid);
     const three = oneOn && drawnOn.length === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves) : null;
     if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
+    // (an and/or mark goes with the last wedge it is about)
+    const wedges = drawnOn.filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
+    if ((straight || three) && wedges.length && wedges.every((bid) => unsaid.has(bid))) sidesUnsaid = true;
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);

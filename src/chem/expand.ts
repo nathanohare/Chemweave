@@ -23,7 +23,7 @@ import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
-import { labelWithoutCharge } from './hydrogen-count';
+import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -914,7 +914,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   // (one with hydrogens on that atom, CHOH or CHMe, only where they are those it has with these bonds: a drawing doesn't say others)
   if (!a.group && a.label[sym.length] === 'H') {
     const written = Number(/^H(\d*)/.exec(a.label.slice(sym.length))![1] || 1), bound = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)) + own;
-    if ((doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id)) || implicitHydrogens(head.z, bound, 0) !== written || labelOverValent(a.label, own).length) return null;
+    if ((doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id)) || implicitHydrogens(head.z, bound, a.charge, radicalElectrons(a.radical)) !== written || labelOverValent(a.label, own).length) return null;
     // (nor one whose mass number is a later atom's, the ¹⁸O of CHOH: it would be lost)
     if (a.isotope && !labelMarksGoTo(a.z, head.z, a.label, a.isotope)) return null;
   }

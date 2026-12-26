@@ -943,7 +943,8 @@ function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[
   const names: string[] = [];
   const lines: DiagramItem[][] = [];
   const laneNo = (name: string): number => {
-    const k = names.indexOf(name);
+    // (two names that differ in the spaces in them only are one lane)
+    const key = name.replace(/\s+/g, ' '), k = names.findIndex((n) => n.replace(/\s+/g, ' ') === key);
     if (k >= 0) return k;
     lines.push([]);
     return names.push(name) - 1;

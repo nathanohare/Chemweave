@@ -42,8 +42,8 @@ describe('a label pasted with raised digits', () => {
     expect(typed('⁴⁰Ar')).toMatchObject({ z: 18, mass: 40 });
     // (another isotope there before)
     expect(typed('¹⁵NH₂', { isotope: 13 })).toMatchObject({ z: 7, mass: 15 });
-    // (no element has that mass, or it stands before a group's name)
-    for (const text of ['⁹⁹CH₃', '¹⁰Et', '¹⁴Ph', '¹³']) expect(typed(text)).toMatchObject({ label: text, mass: 0 });
+    // (no element has that mass, or more than one atom is there)
+    for (const text of ['⁹⁹CH₃', '¹³CO₂Me', '¹⁰Et', '¹⁴Ph', '¹³']) expect(typed(text)).toMatchObject({ label: text, mass: 0 });
   });
 
   it('stays as pasted where its charge would be read as another once it is on the line', () => {

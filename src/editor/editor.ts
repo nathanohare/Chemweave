@@ -160,8 +160,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { severalAtoms } from '../chem/typed-charge';
-import { tokenize, labelJoinAt, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, digitsCountAtoms, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -462,44 +461,13 @@ function isAtomText(text: string): boolean {
 
 /** Small Unicode digits and signs as they are on the line. */
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-/**
- * A label with the mass number of its first atom raised before it (¹³CH₃, ¹⁸O⁻, ⁵⁷Fe³⁺, ¹³CF₃, ¹⁸OMe), or before the atom it ends in, its hydrogens first (H₃¹³C):
- * that number and the rest; null for any other text, a group's name with a number before it (¹⁰Et), several atoms with that mass (¹³C₆H₅, ¹⁸O₂⁻),
- * a label that joins by another atom than the one written first (¹³CH₃CO) and a whole molecule (H₂¹⁸O) too.
- */
-function massAndLabel(text: string): { mass: number; label: string; z: number } | null {
-  const m = /^(H[₂₃23]?)?([⁰¹²³⁴-⁹]{1,3})([A-Z][^⁰¹²³⁴-⁹⁺⁻\s]{0,24}(?:[²³⁴-⁹]?[⁺⁻])?)$/.exec(text.trim());
+/** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
+function massAndLabel(text: string): { mass: number; label: string } | null {
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
   if (!m) return null;
-  const mass = Number(plainScripts(m[2])), label = plainScripts(m[3]);
-  if (m[1]) {
-    const z = elementNumber(label), before = plainScripts(m[1]), count = Number(before.slice(1) || 1);
-    return z && hasImplicitH(z) && implicitHydrogens(z, 0, 0) > count ? { mass, label: before + label, z } : null;
-  }
-  // (a small digit right after the element counts its atoms, and is no charge as in O2-)
-  if (/^[A-Z][a-z]?[₂-₉]/.test(m[3])) return null;
-  const own = elementNumber(/^[A-Z][a-z]?/.exec(label)![0]);
-  // (not on a metal with a group's name, Pr or Ac, but alone: a hydrogen, a charge or a bond makes it a propyl)
-  if (own && label !== SYMBOLS[own] && NICKNAMES[SYMBOLS[own]]) return null;
-  // (a charge of more than one that is read otherwise on the line, N3- as azide, stays raised; on one atom only: ¹³CH₃²⁻ is no group)
-  if (/[²³⁴-⁹][⁺⁻]$/.test(m[3]) && plainFormula(m[3]) === m[3]) return own && /^[A-Z][a-z]?[²³⁴-⁹]/.test(m[3]) ? { mass, label: m[3], z: own } : null;
-  if (/^[A-Z][a-z]?(?:H[2-9]?(?:D[2-9]?)?|D[2-9]?(?:H[2-9]?)?)?(?:[2-9]?[+\-−])?$/.test(label)) {
-    // (the digit before a sign counts the atoms of ¹⁸O2⁻, ¹⁵N3- and ¹²⁷I3-, and after a hydrogen it is no charge: ¹³CH32-)
-    const digit = /^[A-Z][a-z]?[2-9][+\-−]$/.test(label) ? /[2-9][+\-−⁺⁻]$/.exec(m[3]) : null, el = SYMBOLS[own ?? 0];
-    if ((digit && (severalAtoms(m[3]) || digitsCountAtoms(el, digit[0]))) || /[HD](?:\d[2-9][+\-−]|[²³⁴-⁹][⁺⁻])$/.test(m[3]) || labelOverValent(label, 0).length) return null;
-    return own ? { mass, label, z: own } : null;
-  }
-  const toks = tokenize(label), first = toks[0], head = (labelGraph(label, 1) ?? labelGraph(label))?.atoms[0];
-  if (first?.kind !== 'el' || first.count !== 1 || !head || head.dummy || first.text !== SYMBOLS[head.z] || labelOverValent(label, 1).length) return null;
-  // (the letters don't always tell which atom joins, as in CF3 and CO2Me: it is the one written first where no other atom of its element is written)
-  const joins = labelJoinAt(label, 1, 0, 1, false).k;
-  return joins === 0 || (joins === null && toks.filter((t) => t.text === first.text).length === 1) ? { mass, label, z: head.z } : null;
-}
-/** The marks of a label's characters without those of a mass number written in it, which the atom keeps as its isotope and not in the label. */
-function marksPastMass(text: string, marks: string): string {
-  const found = massAndLabel(text);
-  if (!found || !isotopeOk(found.z, found.mass)) return marks;
-  const digits = /[⁰¹²³⁴-⁹]+/.exec(text)!;
-  return marks.slice(0, digits.index) + marks.slice(digits.index + digits[0].length);
+  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
+  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -514,9 +482,7 @@ function plainFormula(text: string): string {
   const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
   // (one read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O₂⁻ no oxide)
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
-  // (nor as another species: N²⁻ alone is no N2 with a minus)
-  const alone = said && g ? readSpecies(plain)?.charge : undefined;
-  return g && (!said || (netCharge(g) === charge && (alone === undefined || alone === charge))) ? plain : text;
+  return g && (!said || netCharge(g) === charge) ? plain : text;
 }
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
@@ -3686,9 +3652,11 @@ export class Editor {
         const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
         // (a ligand's drawing keeps its bond as it was)
         const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
+        // (nor two bonds in a straight line, or wedges that say the same or contradict each other: those made plain are counted when it is done)
+        const drawn = [...(doc.adj.get(id) ?? [])].filter((b) => ['wedge', 'hash'].includes(doc.bonds.get(b)!.display ?? ''));
         const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
-        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += wedges; }
+        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += template ? wedges : Math.max(wedges, drawn.filter((b) => doc.bonds.get(b)?.display === 'solid').length); }
       }
     });
     if (!n) return 0;
@@ -10460,9 +10428,9 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
-    const was = this.doc.atoms.get(id), found = massAndLabel(text);
+    const was = this.doc.atoms.get(id), found = massAndLabel(text), z = found && elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]);
     // (only a mass its element has, and none on a group: ¹⁰Et)
-    const heavy = found && isotopeOk(found.z, found.mass) ? found : null;
+    const heavy = found && z && isotopeOk(z, found.mass) ? found : null;
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     this.labelByRule(id, text, asElement || !!heavy);
@@ -10482,8 +10450,7 @@ export class Editor {
     }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
-    // (a contracted group of the same name had masses of its own)
-    if (heavy) this.doc.updateAtom(id, { z: heavy.z, isotope: heavy.mass, group: undefined });
+    if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
   }
 
   private labelByRule(id: number, text: string, asElement: boolean): void {
@@ -10556,7 +10523,7 @@ export class Editor {
   private applyTypedLabel(id: number, text: string, marks?: string): void {
     const doc = this.doc;
     const styled = styleLabel(text, marks);
-    const sm = marksPastMass(styled.label, styled.marks ?? '');
+    const sm = styled.marks ?? '';
     // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
     this.applyLabel(id, styled.label, false, anyMarks(sm));
     const now = doc.atoms.get(id)!;
@@ -11249,10 +11216,8 @@ export class Editor {
    * next to the end of a bond, becomes that atom's label, as if typed on the atom. True when it did.
    */
   private labelFromText(caption: number, text: string, at: Vec): boolean {
-    const doc = this.doc, heavy = massAndLabel(text);
-    // (²OMe is a note's number, and ¹H as often starts one about NMR)
-    if (heavy && (!isotopeOk(heavy.z, heavy.mass) || heavy.z === heavy.mass)) return false;
-    if (this.textFirst || !isAtomText(heavy?.label ?? text)) return false;
+    if (this.textFirst || !isAtomText(text)) return false;
+    const doc = this.doc;
     let best: Atom | null = null, bestD = Infinity;
     for (const a of doc.atomsNear(at, doc.style.bondLength * 0.6 * 1.5)) {
       if (a.label || a.z !== 6 || !doc.degree(a.id) || a.multi || a.attach) continue;
@@ -11262,14 +11227,13 @@ export class Editor {
     // (the nearest atom it would have labeled is held, or hidden as a ChemDraw object: the text stays text, and is
     // not made an atom on top of it)
     if (best && !this.pickableAtom(best.id)) return false;
-    // (¹³C away from any bond is as often the start of a note)
-    if (!best) return !heavy && this.atomFromText(caption, text);
+    if (!best) return this.atomFromText(caption, text);
     const id = best.id;
     const styled = styleLabel(text.trim());
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);
       this.applyLabel(id, styled.label);
-      if (styled.marks && doc.atoms.get(id)?.label) doc.updateAtom(id, { labelMarks: marksPastMass(styled.label, styled.marks) });
+      if (styled.marks && doc.atoms.get(id)?.label) doc.updateAtom(id, { labelMarks: styled.marks });
     });
     this.lastEdited = id;
     this.say(`${text} is now an atom on the bond. Undo (Ctrl+Z) to keep it as text.`);

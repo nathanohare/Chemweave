@@ -1,6 +1,3 @@
-Fixed: Canvas: a label pasted with a mass number before a group or its last atom, such as ¹³CF₃, ¹⁸OMe or H₃¹³C, is read with that isotope instead of being left as text.
-Fixed: Canvas: an ion pasted with a mass number and a raised charge, such as ¹⁵N³⁻, is read with both.
-Fixed: Canvas: a label with a mass number typed with the Text tool at the end of a bond, such as ¹³CH₃, becomes that atom.
 Fixed: Canvas: the charge of a metal ion in the text over an arrow is raised in Cu2+-catalyzed, [Cu2+] and Fe2++H2O2 too.
 Fixed: Canvas: the charge of Si4+ and Sb5+ in the text over an arrow is raised.
 Fixed: Canvas: Expand Label is offered for a CH with a group on it between two bonds, such as CHOH or CHMe.

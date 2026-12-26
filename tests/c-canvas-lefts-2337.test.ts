@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 //
-// Coordinators #2337: mass numbers on labels, charges over arrows, Expand Label for a CH between two bonds, groups joined
+// Coordinators #2337: charges over arrows, Expand Label for a CH between two bonds, groups joined
 // by a bond, lane names and quotes in a pasted table. Every drawing is built here.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { textRuns } from '../src/chem/arrow-text';
 import { expandInPlace, expandSmiles, inPlaceSmiles } from '../src/chem/expand';
-import { toMolfile } from '../src/chem/molfile';
+import { savedMolfile, toMolfile } from '../src/chem/molfile';
 import { newDiagram } from '../src/design/diagrams';
 import { Editor } from '../src/editor/editor';
 import { Doc } from '../src/model';
@@ -38,69 +38,6 @@ function onMethyl(text: string): { doc: Doc; ed: Editor; id: number } {
   return { doc, ed, id };
 }
 
-describe('labels with a mass number', () => {
-  it('is read before a group and before the atom the label ends in', () => {
-    // (the mass number is a left superscript of its own atom's symbol: IUPAC Red Book 2005, IR-3.2)
-    expect(smilesOf(onMethyl('¹³CF₃').doc)).toBe(canonical('C[13C](F)(F)F'));
-    expect(smilesOf(onMethyl('¹³CO₂Me').doc)).toBe(canonical('C[13C](=O)OC'));
-    expect(smilesOf(onMethyl('¹⁸OMe').doc)).toBe(canonical('C[18O]C'));
-    expect(smilesOf(onMethyl('¹⁵NO₂').doc)).toBe(canonical('C[15N+](=O)[O-]'));
-    expect(smilesOf(onMethyl('H₃¹³C').doc)).toBe(canonical('C[13CH3]'));
-    expect(smilesOf(onMethyl('¹³CH₂CH₃').doc)).toBe(canonical('C[13CH2]C'));
-    // (a number before a group's name is no mass number, and H2 on an O with a mass number is a whole water)
-    // (nor is it read where the label joins by another atom, or where it would stand for several)
-    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O', '¹³CH₃CO', '¹³CH₃CH₂', '¹³CF₃C(O)', '¹³C₆H₅', '¹³C₂H₅', '²OMe', '¹⁴¹Pr³⁺', '¹⁴¹Pr⁺', '¹⁴¹PrH', '¹⁸O₂⁻', '¹⁵N₃⁻', '⁵⁷Fe₂³⁺', '¹³CH₃²⁻', '¹⁸O2⁻', '¹⁵N3-', '¹⁵N2+', '¹²⁷I3-', '¹³CH32-', '¹³CH5']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
-  });
-
-  it('is read before a hydrogen count and a charge, and takes the place of a contracted group’s own', () => {
-    // (aqua and ammonio cations: IUPAC Red Book 2005, IR-3.2 for the mass number, IR-5.4 for the charge)
-    const water = onMethyl('¹⁸OH2+');
-    expect(water.doc.atoms.get(water.id)).toMatchObject({ isotope: 18, label: 'OH2+' });
-    expect(smilesOf(onMethyl('¹⁸OH2+').doc)).toBe(canonical('C[18OH2+]'));
-    expect(smilesOf(onMethyl('¹⁵NH3+').doc)).toBe(canonical('C[15NH3+]'));
-    const { doc, ed, id } = onMethyl('');
-    doc.edit('Contract', () => { doc.updateAtom(id, { label: 'OMe', z: 8, group: '[18O]C' }); });
-    doc.edit('Label', () => { ed.applyLabel(id, '¹⁷OMe'); });
-    // (no source needed: the same formula in both, C2H6O)
-    expect(smilesOf(doc)).toBe(canonical('C[17O]C'));
-  });
-
-  it('is read on an ion whose raised charge would mean something else on the line', () => {
-    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['⁵⁷Fe³⁺', 26, 57, 3], ['N²⁻', 7, 0, -2]] as const) {
-      const doc = new Doc(), ed = editorOf(doc);
-      let id = 0;
-      doc.edit('Label', () => { id = doc.addAtom(0, 0, 6).id; ed.applyLabel(id, text); });
-      const block = toMolfile(doc, [id]).molblock;
-      expect(doc.atoms.get(id), text).toMatchObject({ z, isotope: mass });
-      expect(Number(/M {2}CHG +1 +1 +(-?\d+)/.exec(block)?.[1]), text).toBe(charge);
-    }
-  });
-
-  it('keeps the italics and other looks of its letters on the same letters', () => {
-    const { doc, ed, id } = onMethyl('');
-    const type = (ed as unknown as { applyTypedLabel(id: number, text: string, marks?: string): void });
-    doc.edit('Label', () => { type.applyTypedLabel(id, '¹³CF₃', '../..'); });
-    expect(doc.atoms.get(id)).toMatchObject({ isotope: 13, label: 'CF3', labelMarks: '/..' });
-    doc.edit('Label', () => { type.applyTypedLabel(id, '⁰¹³CF₃', '.../..'); });
-    expect(doc.atoms.get(id)!.labelMarks).toBe('/..');
-  });
-
-  it('is read by the Text tool at the end of a bond', () => {
-    const { doc, ed, id } = onMethyl('');
-    const made = (text: string): boolean => {
-      let c = 0;
-      doc.edit('Caption', () => { c = doc.addCaption({ x: 14.4, y: 0, runs: [{ text }], justify: 'left' }).id; });
-      const done = (ed as unknown as { labelFromText(c: number, t: string, at: { x: number; y: number }): boolean }).labelFromText(c, text, { x: 14.4, y: 0 });
-      if (!done) doc.undo();
-      return done;
-    };
-    for (const text of ['²OMe', '¹H', '¹O₂']) expect(made(text), text).toBe(false);
-    expect(made('¹³CH₃')).toBe(true);
-    expect(doc.captions.size).toBe(0);
-    expect(doc.atoms.get(id)!.isotope).toBe(13);
-  });
-});
-
 /** An arrow's text with its raised characters in ^{} and its lowered ones in _{}. */
 const over = (text: string): string => textRuns(text).map((r) => (r.sup ? `^{${r.text}}` : r.sub ? `_{${r.text}}` : r.text)).join('');
 
@@ -111,6 +48,10 @@ describe('charges over an arrow', () => {
     expect(over('[Cu2+]')).toBe('[Cu^{2+}]');
     expect(over('Fe2++H2O2')).toBe('Fe^{2+}+H_{2}O_{2}');
     expect(over('N2+-purged')).toBe('N2+-purged');
+    expect(over('Cu2+-Catalyzed')).toBe('Cu^{2+}-Catalyzed');
+    expect(over('Fe2++2H2O2')).toContain('Fe^{2+}+2');
+    expect(over('Cu2+[OTf]2')).toContain('Cu^{2+}[');
+    expect(over('Ag++Cl-')).toBe('Ag^{+}+Cl^{-}');
   });
 
   it('is raised on Si4+ and Sb5+', () => {
@@ -141,6 +82,12 @@ describe('Expand Label between two bonds', () => {
       const { doc, id } = onMethyl('');
       doc.edit('Draw', () => { doc.updateAtom(id, { label: text, z: 6, ...more }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
       expect(inPlaceSmiles(doc, doc.atoms.get(id)!), text).toBeNull();
+    }
+    // (nor where a charge or an unpaired electron leaves that carbon without the hydrogen written: it would be lost)
+    for (const more of [{ charge: 1 }, { radical: 'doublet' }] as const) {
+      const { doc, id } = onMethyl('');
+      doc.edit('Draw', () => { doc.updateAtom(id, { label: 'CHMe', z: 6, ...more }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
+      expect(inPlaceSmiles(doc, doc.atoms.get(id)!), JSON.stringify(more)).toBeNull();
     }
     // (a CH2 has no room for the second bond)
     const { doc, id } = onMethyl('');
@@ -185,6 +132,8 @@ describe('Expand Label at a stereocenter', () => {
       });
       const before = smilesOf(doc)!, name = `${text} ${turn} ${display}`;
       expect(before, name).not.toContain('@');
+      // (nor an "and" or "or" mark about it: CTfile Formats, V3000 collection block)
+      expect(savedMolfile(doc, [...doc.atoms.keys()], '', { v3000: true }).molblock, name).not.toContain('STEABS');
       const m = RDKit.get_mol(expandSmiles(doc, id, inPlaceSmiles(doc, doc.atoms.get(id)!)!))!, block = m.get_molblock();
       m.delete();
       doc.edit('Expand Label', () => { expandInPlace(doc, id, block); });

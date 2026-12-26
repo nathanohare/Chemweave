@@ -111,7 +111,9 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (!met.size || (!direct && met.size < 2) || (met.size === 1 && !seen.size)) continue;
     // (a name given to only some of them is kept)
     const all = [...met.values()], stay = all[0].grpName ? all[0] : all.find((a) => a.grpName) ?? all[0];
-    joinGroups(doc, stay, new Set([...met.keys()].filter((g) => g !== stay.grp)));
+    // (atoms of no group drawn on one group only: nothing else in the drawing changes, so it isn't looked through)
+    if (met.size === 1) { const { grp, grpName, grpPath } = stay; for (const id of seen) if (doc.atoms.get(id)!.grp === undefined) doc.updateAtom(id, { grp, grpName, grpPath }); }
+    else joinGroups(doc, stay, new Set([...met.keys()].filter((g) => g !== stay.grp)));
   }
 }
 
