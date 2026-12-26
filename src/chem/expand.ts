@@ -215,7 +215,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
-  const k = j || !at ? j?.k ?? null : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
+  const k = j || !at ? j?.k ?? null : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id), undefined, a.group ? g : null);
   if (k === null || k === 0) return read;
   // A contracted label, or one with its own charge, isotope or radical (which the writer keeps on its
   // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
@@ -913,7 +913,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
-  if (!sym || head.charge) return null;
+  if (!sym) return null;
   if (!a.group && !a.label.startsWith(sym)) return null;
   // (one with hydrogens on that atom, CHOH or CHMe, only where they are those it has with these bonds: a drawing doesn't say others)
   if (!a.group && a.label[sym.length] === 'H') {
@@ -930,7 +930,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-    const j = at ? labelJoinAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
+    const j = at ? labelJoinAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id), a.group ? g : null) : null;
     if (j && (j.gives || (j.k !== null && j.k !== 0))) return null;
   }
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
@@ -940,6 +940,13 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
+  // (a charge typed in the label, the C⁺ of CF+: only on an atom with the bonds its charge leaves it, three for a carbocation or a
+  // carbanion and four for an ammonium, or the atom would be drawn with hydrogens the label doesn't have)
+  if (head.charge) {
+    const bonds = valenceOfBonds([...inside, ...outside], head.z) + (head.hCount ?? 0);
+    const most = maxValence(head.z, head.charge), metal = (doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id));
+    return !a.group && !metal && most !== undefined && bonds <= most && !implicitHydrogens(head.z, bonds, head.charge, radicalElectrons(a.radical)) ? smi : null;
+  }
   // (a transition metal, zinc or magnesium has no one number of bonds to keep to)
   if (VALENCE[head.z] === undefined && isMetal(head.z)) return smi;
   const total = valenceOfBonds([...inside, ...outside], head.z);
