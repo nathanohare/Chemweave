@@ -27,20 +27,27 @@ describe('The ion of an HRMS line', () => {
     expect(stored('M−H−CO2 C9H10N− 132.0819')).toMatchObject({ adduct: '[M−H−CO2]−', formula: 'C10H11NO2' });
     expect(stored('M+H C10H12NO2 178.0863')).toMatchObject({ adduct: '[M+H]+', formula: 'C10H11NO2' });
   });
-  it('has its own adduct, not that of an ion given after it', () => {
-    // (C16H16O4 with a proton is C16H17O4+: counted; not its half, C8H8O2)
-    for (const s of ['; 2M+H 545.2170', '; [2M+H]+ 545.2170', ', 545.2170 [2M+H]+', '; [M+Na]+ C16H16NaO4+ 295.0941']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ formula: 'C16H16O4' });
-    for (const s of [' [M+H]+', ' ([M+H]+), 295.0941 [M+Na]+', ', [M+H]+ 273.1118', ', [M+H]+; 2M+H 545.2170', ', [M+H]+, 295.0941 [M+Na]+']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
-    expect(stored('[M+H]+ C16H17O4+ 273.1121; [2M+H]+ 545.2170')).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
-    // (two ions with their adducts and m/z in an order of their own, an ion of the other charge, and a percentage after an adduct)
-    for (const s of ['C16H17O4+ / 2M+H 273.1121 / 545.2170', 'C16H17O4+ 273.1121; 545.2170 2M+H', 'C16H17O4+ 273.1121; [M−H]− 271.0976', 'C16H17O4+ 273.1121; 2M−H 271.0976']) expect(stored(s), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
-    for (const s of ['C16H17O4 273.1121 [M+H]+ (100.00%), 272.1043 [M]+', 'C16H17O4 [M+H]+ 273.1121; [M+Na]+ 295.0941', 'C16H17O4 273.1121 [M+H]+, 295.0941 [M+Na]+']) expect(stored(s), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
-    // (where nothing says whose an adduct is, no formula is taken from the line, and a warning says so)
-    for (const s of ['C16H17O4 273.1121 [M+Na]+ 295.0941', 'C16H17O4 273.1121; [M+H]+, [M+Na]+', 'C16H17O4 / 2M+H 273.1121 / 545.2170']) {
-      const into = I.newCompound('1', 'Example'); I.parseData(`HRMS (ESI) m/z: calcd for ${s}; found 273.1118.`, into);
-      expect(into.values.hrms, s).not.toHaveProperty('formula');
-      expect(into.warnings.join(' '), s).toContain('it is not clear which adduct belongs to C16H17O4');
+  it('has no adduct and no formula where the line gives another ion too, and a warning says so', () => {
+    const read = (s: string) => { const into = I.newCompound('1', 'Example'); I.parseData(`HRMS (ESI) m/z: ${s}`, into); return { hrms: into.values.hrms, said: into.warnings.join(' ') }; };
+    // (C16H16O4 with a proton is C16H17O4+, 273.1121: counted; its other ions [M]+•, [M+Na]+, [M+NH4]+, [2M+H]+ and [M−H]−)
+    for (const s of ['C16H17O4+ 273.1121; 2M+H 545.2170', 'C16H17O4+ 273.1121; 2M+H 545.22', 'C16H17O4+ 273.1121; 2M+H', 'C16H17O4+ 273.1121, 545.2170 [2M+H]+', 'C16H17O4+ [M+H]+ / [2M+H]+ 273.1121 (found 273.1118) / 545.2170',
+      'C16H17O4+ 273.1121; [M+Na]+ C16H16NaO4+ 295.0941', 'C16H17O4 273.1121 [M+Na]+ 295.0941', 'C16H17O4 [M+H]+ 273.1121; [M+Na]+ 295.0941', 'C16H17O4+ 273.1121; 272.1043 [M]+', 'C16H16O4+ 272.1043, 273.1121 [M+H]+',
+      'C16H17O4+ 273.1121; [M−H]− 271.0976', 'C16H20NO4+ 290.1387, [M+NH4]+; [M+H]+ 273.1121']) {
+      const { hrms, said } = read(`calcd for ${s}; found 273.1118.`);
+      expect(hrms, s).not.toHaveProperty('adduct');
+      expect(hrms, s).not.toHaveProperty('formula');
+      expect(said, s).toContain('gives more than one ion');
+      expect(said, s).toContain(/C16H\d+N?O4/.exec(s)![0]);
     }
+    expect(read('calcd 295.0941 [M+Na]+, 311.0680; found 295.0940.').said).toContain('gives more than one ion');
+    // (one ion: its adduct twice, a peak of its isotopes, the value found, a percentage, and a second "calcd" with its own ion)
+    for (const s of ['C16H17O4 [M+H]+ 273.1121, found [M+H]+ 273.1118', 'C16H17O4 [M+H]+ 273.1121, 274.1155 (17.3%), found 273.1118', 'C16H17O4 273.1121 [M+H]+ (100.00%), found 273.1118',
+      'C16H17O4 [M+H]+ 273.1121, found 273.1118; [M+Na]+ calcd for C16H16NaO4 295.0941, found 295.0940', 'C16H17O4 [M+H]+ 273.1121, found 273.1118, calcd for C16H16NaO4 [M+Na]+ 295.0941, found 295.0940']) {
+      const { hrms, said } = read(`calcd for ${s}.`);
+      expect(hrms, s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4', found: '273.1118' });
+      expect(said, s).toBe('');
+    }
+    expect(read('calcd for C32H33O8+ 545.2170, found 545.2168 [2M+H]+.').hrms).toMatchObject({ adduct: '[2M+H]+', formula: 'C16H16O4' });
     // (the metal's H stays where only the second ion is in brackets)
     expect(stored('C33H25IrN3+/[(ppy)3IrH]++ 656.1672')).toEqual(stored('C33H25IrN3+ 656.1672'));
   });
