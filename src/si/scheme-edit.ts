@@ -417,9 +417,10 @@ export async function linkCompound(p: SiProject, k: SiScheme, id: string, compou
 /** Gives a compound without one its structure, and what takes it out again; one that can't be saved is taken out at once. */
 async function drawnFirst(p: SiProject, c: SiCompound, mol: string): Promise<() => Promise<void>> {
   const values = valuesOf(c), was = isObj(values.structure) ? { ...(values.structure as Json) } : undefined;
-  const out = async (): Promise<void> => { await p.dropStructure(c, was).catch(() => { /* (the reason was said already) */ }); };
-  try { await p.setStructure(c, mol); } catch (e) { await out(); throw e; }
-  return out;
+  const out = async (save = true): Promise<void> => { await p.dropStructure(c, was, save).catch(() => { /* (the reason was said already) */ }); };
+  // (refused, its file was not saved: nor is it now, which would replace what another program has there)
+  try { await p.setStructure(c, mol); } catch (e) { await out(false); throw e; }
+  return () => out();
 }
 
 /** The structure of a box's own as a MOL file ('' for none). */

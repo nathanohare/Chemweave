@@ -224,6 +224,15 @@ it('typing over an NMR report that another program deleted leaves the edited one
   fourth.commit();
   await tick(40);
   expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-2 put in', 'n-3 four, typed']);
+  // (and given a label and its parts in another order with it, as the live link writes one)
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'five' }]);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const fifth = (inside(mode).boxes as unknown as SiRichBox[]).at(-1)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-4', nucleus: '13C', text: 'put in' }, { id: 'n-5', label: 'major', text: 'five', nucleus: '1H' }]);
+  fifth.el.textContent = 'five, typed';
+  fifth.commit();
+  await tick(40);
+  expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-4 put in', 'n-5 five, typed']);
 });
 
 describe('text pasted or dropped into an SI text', () => {
@@ -343,6 +352,16 @@ describe('a scheme’s page', () => {
     expect(p.hasStructure(free)).toBe(false);
     await schemeEdit.linkCompound(p, scheme, id, free.id);
     expect(p.hasStructure(free)).toBe(true);
+  });
+  it('does not write over a compound file that is only partly there when it refuses the structure', async () => {
+    const { p, scheme, f } = await page(), free = await p.addSchemeCompound(scheme, 0, 'Another');
+    const id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+    await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+    const path = `${free.folder}/compound.json`, part = decode(f, path).slice(0, 20);
+    await p.folder.writeText(path, part);
+    await expect(schemeEdit.linkCompound(p, scheme, id, free.id)).rejects.toThrow('partly synced');
+    expect(decode(f, path)).toBe(part);
+    expect(p.hasStructure(free)).toBe(false);
   });
   it('and the project’s layout keep another program’s change beside one that could not be saved', async () => {
     const { p, scheme, f } = await page();
