@@ -2639,6 +2639,15 @@ export class SiProject {
     await this.saveCompound(c);
   }
 
+  /** Take out the structure just given to a compound that had none (setStructure), its settings as they were (`was`). */
+  async dropStructure(c: SiCompound, was: Json | undefined): Promise<void> {
+    await this.folder.remove(join(c.folder, STRUCTURE_FILE));
+    this.present.delete(join(c.folder, STRUCTURE_FILE));
+    const values = valuesOf(c);
+    if (was) values.structure = was; else delete values.structure;
+    await this.saveCompound(c);
+  }
+
   /** Copy a file into the compound's folder (spectra/ or files/), under a name no file there has; gives the name used. */
   async addAttachment(c: SiCompound, subdir: string, name: string, bytes: Uint8Array): Promise<string> {
     this.checkWritable();

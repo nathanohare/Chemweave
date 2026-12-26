@@ -6799,7 +6799,10 @@ export class SiMode {
      */
     const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
       const list = cloneJson(reports()) as Json[];
-      const i = list[at] && JSON.stringify(list[at]) === was.now ? at : list.findIndex((x) => JSON.stringify(x) === was.now);
+      // (one that had no id can have got one since, from another program or as it was read again: it is known by the rest of it)
+      const isIt = (x: Json): boolean => JSON.stringify(x) === was.now, bare = (x: Json): string => JSON.stringify({ ...x, id: undefined });
+      const then = JSON.parse(was.now) as Json, isNamed = (x: Json): boolean => !partText(then.id) && !!partText(x.id) && bare(x) === bare(then);
+      const i = [isIt, isNamed].reduce((got, is) => (got >= 0 ? got : list[at] && is(list[at]) ? at : list.findIndex(is)), -1);
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
