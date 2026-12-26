@@ -193,6 +193,10 @@ describe('Import SI', () => {
     expect(read('ee 90% before recrystallization, 97% after.').ee?.value).toBe('97% ee');
     expect(read('dr = 6:1 before recrystallization, 10:1 after.')).toEqual({ ee: undefined, dr: '10:1', left: ['dr = 6:1 before recrystallization'] });
     expect(read('90:10 er before recrystallization, 97:3 after.').ee?.value).toBe('97:3 er');
+    // (an arrow typed after it, and water in the conditions, whose last letters are no er)
+    for (const arrow of ['->', '=>', '→']) expect(read(`er = 90:10 before recrystallization ${arrow} 97:3 after.`).ee?.value, arrow).toBe('97:3 er');
+    expect(read('90% ee before recrystallization (HPLC: Chiralpak IA, acetonitrile/water 60:40), 99% ee after.').left).toEqual(['90% ee before recrystallization (HPLC: Chiralpak IA, acetonitrile/water 60:40)']);
+    expect(read('ee (from 95% ee SM) => 99%').ee?.value ?? '').not.toMatch(/[>≥]/);
     // (a last value with two labels before it is not the first one's)
     expect(read('er = 90:10 before recrystallization, 6:1 dr before recrystallization, 10:1 after.').ee).toBeUndefined();
     // (nor of a label that comes after it)
