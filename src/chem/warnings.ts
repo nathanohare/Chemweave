@@ -378,7 +378,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   }
   if (isotope) out.push(isotope);
   const shared = pairToMetals(doc, a);
-  if (shared) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than one metal' : 'two metals'}.`);
+  if (shared) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than two metals' : 'two metals'}.`);
   return out;
 }
 

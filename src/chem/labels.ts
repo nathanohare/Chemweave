@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, CARBOXYLATE, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, CARBOXYLATE, CHAIN_END, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -802,7 +802,7 @@ export function tokenize(label: string): Token[] {
       // (the O of a sec-butoxide, Al(OsBu)3, not osmium)
       const butoxide = /^Os-?Bu(?![a-z])/.test(rest);
       // (nor the C of an n-butyl or sec-butyl carboxylate copernicium or cesium, PdO2CnBu)
-      const chainC = /^C(?:n-?(?:Pr|Bu)|s-?Bu)(?![a-z])/.test(rest);
+      const chainC = out[out.length - 1]?.text === 'O' && out[out.length - 1].count === 2 && /^C(?:n-?(?:Pr|Bu)|s-?Bu)(?![a-z])/.test(rest);
       if (two.length === 2 && !butoxide && !chainC && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
@@ -5066,16 +5066,19 @@ export function formulaGroups(written: Token[]): Token[] {
   const out: Token[] = [];
   const column = (t: Token | undefined) => (t?.kind === 'el' && !GROUP_LIKE.has(t.text) ? /^(?:La|Ce|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu)$/.test(t.text) ? 3 : groupNumber(elementNumber(t.text) ?? 0) ?? 0 : 0);
   const onMetal = toks.some((t) => column(t) >= 3 && column(t) <= 12), first = column(toks.find((t) => t.kind !== 'other'));
-  // (after a metal that has other ligands before it, Me2Pt(C2H4), only where no chain goes on from it: Ph(C2H4)PdBr and ClHg(C2H4)OH have a CH2CH2)
-  // (nor after any metal where the label ends in one, the CH2CH2 of a glycolate, TiO(C2H4)OH)
-  // (nor between two groups that each hold an end of it, TiO(C2H4)OMe and PdCl2PPh2(C2H4)PPh2)
+  const transition = (t: Token | undefined) => column(t) >= 3 && column(t) <= 11;
+  // (a CH2CH2 after a metal only where a donor on each side holds an end of it, TiO(C2H4)OMe and PdCl2PPh2(C2H4)PPh2; anything else after it is a ligand of its own, NH3 or OH2)
   const holdsEnd = (i: number) => /^[ONPS]$/.test(toks[i]?.text ?? '') ? toks[i].count <= 1 : toks[i]?.kind === 'nick' && toks[i].count === 2 && /^[NP]$/.test(toks[i - 1]?.text ?? '');
-  const goesOn = (i: number) => toks[i]?.text === ')' && toks[i].count <= 1 && /^[ONPS](?:$|[A-Z])/.test(toks[i + 1]?.text ?? '') && toks[i + 1].count <= 1
-    && ((/^[ONS]$/.test(toks[i + 1].text) && toks[i + 2]?.text === 'H' && i + 3 === toks.length) || holdsEnd(i - 4));
-  const transition = (t: Token | undefined) => column(t) >= 3 && column(t) <= 11, ends = (i: number) => !toks[i] || toks[i].text === '(' || (/^(?:F|Cl|Br|I)$/.test(toks[i].text) && (toks[i + 1]?.text !== 'O' || (toks[i + 1].count === 4 && !toks[i + 2])) && !toks.slice(i + 1).some((t) => t.kind !== 'other' && column(t) >= 3 && column(t) <= 12));
-  const ethyleneAt = (i: number) => (column(toks[i + 4]) >= 3 && column(toks[i + 4]) <= 11 && !!toks[i - 1] && oneBond(elementNumber(toks[i - 1].text) ?? 0) && toks[i - 1].text !== 'H') || (first >= 3 && first <= 12 && !goesOn(i + 3)) || (transition(toks[i - 1]) && ends(i + 4))
-    // (or after the metal's other ligands, PhPd(PPh3)(C2H4)Br)
-    || (toks[i - 1]?.text === ')' && toks.slice(0, i).some(transition) && ends(i + 4));
+  const goesOn = (i: number) => {
+    if (toks[i]?.text !== ')' || toks[i].count > 1 || !holdsEnd(i - 4)) return false;
+    const shut = toks.findIndex((t, k) => k > i && t.kind === 'other');
+    return CHAIN_END.test(toks.slice(i + 1, shut < 0 || shut > i + 8 ? i + 9 : shut).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
+  };
+  // (after a metal with other ligands before it, Me2Pt(C2H4)PPh3 or PhPd(PPh3)(C2H4)Br, but not where the chain goes on to another metal)
+  const lastMetal = (i: number) => !toks.slice(i).some((t) => t.kind !== 'other' && column(t) >= 3 && column(t) <= 12);
+  const ends = (i: number) => !toks[i] || toks[i].text === '(' || oneBond(elementNumber(toks[i].text) ?? 0);
+  const ethyleneAt = (i: number) => (transition(toks[i + 4]) && !!toks[i - 1] && oneBond(elementNumber(toks[i - 1].text) ?? 0) && toks[i - 1].text !== 'H') || (first >= 3 && first <= 12 && !goesOn(i + 3))
+    || (lastMetal(i + 4) && (transition(toks[i - 1]) || (toks[i - 1]?.text === ')' && toks.slice(0, i).some(transition) && ends(i + 4))));
   // (between two groups or atoms: not after a bare C, whose ring it may close, nor between a halide and a metal, which holds it as a ligand)
   const between = (a: Token | undefined, b: Token | undefined): boolean => !!a && !!b && a.kind !== 'other' && b.kind !== 'other' && !a.charge && a.text !== 'C'
     && ![[a, b], [b, a]].some(([m, x]) => column(m) >= 3 && column(m) <= 11 && oneBond(elementNumber(x.text) ?? 0));
