@@ -9,7 +9,7 @@ import { kid, kids } from './ooxml';
 import { xmlChars } from './xml';
 import { twips } from './docx-base';
 import { coveringCell } from '../table';
-import { DEFAULT_LOOK, PART_ORDER, resolveTable, type PartName, type StyleEdge, type StylePart, type TableStyleDef } from '../document/table-styles';
+import { DEFAULT_LOOK, PART_ORDER, partTakesOff, resolveTable, type PartName, type StyleEdge, type StylePart, type TableStyleDef } from '../document/table-styles';
 
 const hex6 = (c: string): string => {
   const s = c.startsWith('#') ? c.slice(1) : c;
@@ -261,6 +261,9 @@ export function keepDirectBorders(t: TableData, table: Partial<Record<StyleEdge,
   const base = resolveTable(t, kept);
   // (the lines a style that picks out parts gives without those parts: where they are others, a part has a line of its own, which stays)
   const plain = rich && t.style ? resolveTable({ ...t, style: PLAIN }, { ...kept, [PLAIN]: { ...rich, id: PLAIN, parts: Object.fromEntries(Object.entries(rich.parts).map(([k, p]) => [k, k === 'whole' ? p : { ...p, borders: undefined }])) } }) : null;
+  // (and where it has no line there, whether a part takes it off: that "none" stays too)
+  const ofPart = (dir: 'h' | 'v', r: number, c: number, near: readonly (readonly [{ r: number; c: number } | undefined, BorderSide])[]) =>
+    !!plain && (!same(plain[dir][r][c], base[dir][r][c]) || (!shown(base[dir][r][c]) && near.some(([o, side]) => !!o && partTakesOff(t, rich!, o.r, o.c, side))));
   const shown = (x: BorderLine | null | undefined) => (x && x.style !== 'none' ? x : null);
   const same = (x: BorderLine | null | undefined, y: BorderLine | null | undefined) => {
     const nx = shown(x), ny = shown(y);
@@ -290,7 +293,7 @@ export function keepDirectBorders(t: TableData, table: Partial<Record<StyleEdge,
       const up = r > 0 ? ownOf(r - 1, c) : null, down = r < n ? ownOf(r, c) : null;
       if (up && down && up.o.r === down.o.r && up.o.c === down.o.c) continue;
       const tableH = r === 0 ? table.top : r === n ? table.bottom : table.insideH, x = effective(up?.b?.bottom, down?.b?.top, tableH);
-      if (!x || same(x, base.h[r][c]) || (plain && x === tableH && !same(plain.h[r][c], base.h[r][c]))) continue;
+      if (!x || same(x, base.h[r][c]) || (x === tableH && ofPart('h', r, c, [[up?.o, 'bottom'], [down?.o, 'top']]))) continue;
       if (up) put(up.o, 'bottom', x);
       if (down) put(down.o, 'top', x);
     }
@@ -300,7 +303,7 @@ export function keepDirectBorders(t: TableData, table: Partial<Record<StyleEdge,
       const left = c > 0 ? ownOf(r, c - 1) : null, right = c < m ? ownOf(r, c) : null;
       if (left && right && left.o.r === right.o.r && left.o.c === right.o.c) continue;
       const tableV = c === 0 ? table.left : c === m ? table.right : table.insideV, x = effective(left?.b?.right, right?.b?.left, tableV);
-      if (!x || same(x, base.v[r][c]) || (plain && x === tableV && !same(plain.v[r][c], base.v[r][c]))) continue;
+      if (!x || same(x, base.v[r][c]) || (x === tableV && ofPart('v', r, c, [[left?.o, 'right'], [right?.o, 'left']]))) continue;
       if (left) put(left.o, 'right', x);
       if (right) put(right.o, 'left', x);
     }

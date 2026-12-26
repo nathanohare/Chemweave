@@ -462,7 +462,7 @@ function cmlOrder(b: Element): string {
   return own === '4' && (o === 'T' || o === '3') ? '4' : o;
 }
 /** What a Word file with a hapto complex or a variable attachment in a Chem4Word structure is said to lose. */
-export const C4W_MULTICENTER_NOTE = 'Chem4Word has no bond to several atoms at once: hapto (η) and variable attachment bonds are left out of Chem4Word structures, a complex of a ring such as Cp written as ions (Cp⁻, Fe²⁺) instead.';
+export const C4W_MULTICENTER_NOTE = 'Chem4Word has no bond to several atoms at once: hapto (η) and variable attachment bonds are left out of Chem4Word structures, a complex of Cp, allyl or another ligand bound by an odd number of atoms written as ions (Cp⁻, Fe²⁺) instead.';
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
 /** A CML bond's order as the number it is read as, for File ▸ Open of a CML file (cmlMolecule in chem-formats.ts): 0.5 for a partial bond, 4 for a quadruple one. */
