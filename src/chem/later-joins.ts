@@ -57,6 +57,15 @@ export function laterFits(label: string, own: number, at: Map<number, number>, n
   return !g || [...at].every(([k, takes]) => { if (takes <= (now.get(k) ?? 0)) return true; const x = g.atoms[k], max = x && maxValence(x.z, x.charge); return max === undefined || filled(g, k) + takes <= max + 1e-6; });
 }
 
+/** Does every bond drawn to a later atom of a label still meet it with the valence it is about to take (`takesOf`)? A double bond doesn't at the CH2 of SCH2. */
+export const laterKept = (doc: Doc, id: number, label: string, own: number, takesOf: (b: Bond) => number): boolean =>
+  (doc.adj.get(id) ?? []).every((bid) => {
+    const b = doc.bonds.get(bid), ch = b?.a1 === id ? b.beginAttach : b?.endAttach;
+    if (!b || !ch || outsideValence(b)) return true;
+    const was = joinValence(b), takes = takesOf(b), toMetal = otherIsMetal(doc, b, id);
+    return takes <= was || !labelJoinAt(label, own - takes + was, ch, was, toMetal).k || !!labelJoinAt(label, own, ch, takes, toMetal).k;
+  });
+
 /** A label's bonds as the elements and order of each, to tell two readings of it apart (HSO4 as a sulfate or as a chain of O). */
 const skeleton = (g: MiniGraph): string =>
   g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();

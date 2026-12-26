@@ -223,7 +223,7 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   // (an ion such as S2 2−, or one with no structure, Cl2 −, is no group with a bond to give: read with none)
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
-  if (!bonds.length && a.label && (ionCharge(a) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
+  if (!bonds.length && a.label && (ionCharge(a, doc) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
   // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give; a metal's oxide is below)
   if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });

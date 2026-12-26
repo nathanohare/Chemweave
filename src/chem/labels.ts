@@ -2261,6 +2261,17 @@ function sameNicknameSmiles(a: string, b: string): boolean {
   return same;
 }
 
+/** A group with the hydrogens each atom has filled in where none are written. */
+function withHydrogens(g: MiniGraph, first: number): MiniGraph {
+  const used = g.atoms.map((_, i) => (i === 0 ? first : 0));
+  for (const { a, b, order } of kekuleForms(g, first ? 0 : undefined, 1)[0]) { used[a] += order; used[b] += order; }
+  return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
+}
+
+/** Whether two whole molecules, joined to nothing, are the same one, whatever order their atoms are in. */
+export const sameMolecule = (a: MiniGraph, b: MiniGraph): boolean =>
+  a.atoms.length === b.atoms.length && a.atoms.length <= MAX_LABEL_ATOMS && a.bonds.length === b.bonds.length && sameGroupGraph(withHydrogens(a, 0), withHydrogens(b, 0));
+
 function compareNicknameSmiles(a: string, b: string): boolean {
   // The abbreviation reader does not retain stereo directions.
   if (/[@\/\\]/.test(a) || /[@\/\\]/.test(b)) return false;
@@ -2269,12 +2280,7 @@ function compareNicknameSmiles(a: string, b: string): boolean {
   if (ga.atoms.length !== gb.atoms.length || ga.bonds.length !== gb.bonds.length || ga.atoms.length > MAX_LABEL_ATOMS) return false;
   const kinds = (g: MiniGraph) => g.atoms.map((at) => `${at.dummy ? '*' : at.z}/${at.charge}/${at.iso ?? 0}`).sort().join(',');
   if (kinds(ga) !== kinds(gb)) return false;
-  const graph = (g: MiniGraph): MiniGraph => {
-    const used = g.atoms.map((_, i) => i === 0 ? 1 : 0);
-    for (const { a, b, order } of kekuleForms(g, 0, 1)[0]) { used[a] += order; used[b] += order; }
-    return { ...g, atoms: g.atoms.map((at, i) => ({ ...at, hCount: at.hCount ?? implicitHydrogens(at.z, used[i], at.charge) })) };
-  };
-  const left = graph(ga), right = graph(gb);
+  const left = withHydrogens(ga, 1), right = withHydrogens(gb, 1);
   // (the bonds that move between Kekulé structures marked as such, one ring system at a time: the
   // same for any way round the rings are drawn, so groups with many rings compare in one pass)
   const ka = kekuleClass(left, 0), kb = kekuleClass(right, 0);
@@ -5802,7 +5808,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   // (an ethynyl group with its triple bond left out, HCCPh, HCCSiMe3, HCCCH2OH or HCCPd(PPh3)2: a carbon with no hydrogens
   // of its own written, HC≡C–. Not a ketene's or a nitrile's, HCCO and HCCN, a halide, HCCF3, nor HCCH2 and HCC(O)Me)
-  if (ext <= 1 && !link && !NICKNAMES[label] && /^HCC(?:$|(?=[A-Z])(?!H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
+  if (ext <= 1 && !link && !NICKNAMES[label] && !NICK_NAMES.get('H')?.some((n) => !BUILT_IN.has(n) && label.startsWith(n)) && /^HCC(?:$|(?=[A-Z])(?!H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
     const own = readLabel(`HC≡C${label.slice(3)}`, ext, charge, mass, link);
     // (nor HCCMe2 or HCCPh3, with more groups than the triple bond leaves room for)
     if (!(ext ? readLabel(`HC≡C${label.slice(3)}`, 0, 0) : own).over.length) return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2).map(([at, k]) => [at > 2 ? at - 1 : at, k])) };

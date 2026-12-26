@@ -6,7 +6,7 @@ import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, ty
 import { atomLabelGraph, labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { chargeBeside } from '../label-charge';
-import { laterFits, laterJoinValence } from './later-joins';
+import { laterFits, laterJoinValence, laterKept } from './later-joins';
 import type { Vec } from '../geom';
 import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
@@ -24,7 +24,10 @@ export function takesBonds(a: Atom, bonds: number, doc?: Doc, takesOf?: (b: Bond
   if (a.label) {
     if (a.group || isMetalAtom(a)) return true;
     const at = new Map<number, number>(), now = new Map<number, number>(), later = doc ? laterJoinValence(doc, a.id, a.label, bonds, undefined, at, takesOf) : 0;
-    return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0 && (!doc || !takesOf || (laterJoinValence(doc, a.id, a.label, bonds, undefined, now), laterFits(a.label, bonds - later, at, now)));
+    if (labelOverValent(a.label, bonds - later, chargeBeside(a)).length) return false;
+    if (!doc || !takesOf) return true;
+    laterJoinValence(doc, a.id, a.label, bonds, undefined, now);
+    return laterKept(doc, a.id, a.label, bonds, takesOf) && laterFits(a.label, bonds - later, at, now);
   }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;

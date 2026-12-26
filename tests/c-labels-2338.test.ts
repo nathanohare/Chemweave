@@ -11,6 +11,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { ionCharge, readSpecies, speciesFormula } from '../src/chem/species';
+import { addNicknames, removeNickname } from '../src/chem/labels';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -171,6 +172,29 @@ describe('A protonated base with a + beside it', () => {
     expect(inside('DBUH')).toEqual({ atoms: 11, charges: ['1'], elements: ['6', '7'] });
     expect(inside('DMAPH')).toEqual({ atoms: 9, charges: ['1'], elements: ['6', '7'] });
     expect(inside('HAuCl4')).toEqual({ atoms: 6, charges: ['-1', '1'], elements: ['1', '17', '79'] });
+  });
+  it('is a cation only on its own, with no mass number or unpaired electron', () => {
+    const bonded = label('DBUH', 0, 1);
+    expect([ionCharge(bonded.atom, bonded.doc), ionCharge({ ...label('DBUH', 0, 0).atom, radical: 'doublet' }), ionCharge({ ...label('DMAPH', 0, 0).atom, isotope: 11 })]).toEqual([0, 0, 0]);
+  });
+  it('leaves a hydrogen bond at the O of methanol in a ChemDraw file', () => {
+    for (const text of ['MeOH', 'EtOH', 'PhOH']) {
+      const { doc, id } = label(text, 0, 0);
+      const f = doc.edit('d', () => { const x = doc.addAtom(30, 0, 9).id; doc.updateBond(doc.addBond(x, id, 1)!.id, { display: 'hydrogen' }); return x; });
+      expect(f).toBeGreaterThan(0);
+      const xml = writeCdxml(doc), inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(xml)![0];
+      const point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
+      const bond = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].find((m) => m[1] === point || m[2] === point)!, at = bond[1] === point ? bond[2] : bond[1];
+      expect(inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`)), text).toContain('Element="8"');
+    }
+  });
+  it('is the group a person has named HCC, not an alkyne', () => {
+    addNicknames({ HCCx: 'C1CCCCC1' });
+    try { expect(read('HCCxOMe', 0, 1).smiles).not.toContain('#'); } finally { removeNickname('HCCx'); }
+  });
+  it('has no more atoms in a salt or an adduct than any other label', () => {
+    expect(readSpecies('NaCl·24(PPh4)24(BF4)24')).toBeNull();
+    expect(readSpecies('CuSO4·5H2O')?.graph.atoms.length).toBe(11);
   });
   it('is still platinum with no charge', () => {
     expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
