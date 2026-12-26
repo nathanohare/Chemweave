@@ -52,6 +52,7 @@ describe('charges over an arrow', () => {
     expect(over('Fe2++2H2O2')).toContain('Fe^{2+}+2');
     expect(over('Cu2+[OTf]2')).toContain('Cu^{2+}[');
     expect(over('Ag++Cl-')).toBe('Ag^{+}+Cl^{-}');
+    expect(over('Ag++2Cl-')).toMatch(/^Ag\^\{\+\}\+2/);
   });
 
   it('is raised on Si4+ and Sb5+', () => {

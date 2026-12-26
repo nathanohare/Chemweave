@@ -226,7 +226,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+[A-Z[(]|[-−–][A-Za-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|\+[\dA-Z[(]|[-−–][A-Za-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }

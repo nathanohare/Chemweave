@@ -8,7 +8,7 @@ import { bindNumericStep, setAutoNumber } from './num-range';
 import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
+  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLines, newDiagram, renderDiagramDoc, shownText,
   type DiagramCategory, type DiagramColours, type DiagramData, LANE_LETTERS, laneName,
 } from '../design/diagrams';
 import {
@@ -1238,10 +1238,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       view.innerHTML = passStructs ? o.preview(cur, structs) : o.preview(cur);
       const svg = view.querySelector('svg');
       if (svg && !svg.querySelector('[data-item]')) {
-        const parts = diagramParts(cur);
+        const parts = diagramParts(cur), laneAt = cur.layout === 'swimlane' ? laneLines(cur) : [];
         const ns = 'http://www.w3.org/2000/svg';
         for (const s of parts.shapes) {
-          const lane = heldLane(s), line = lane ? laneLine(cur, lane) : heldLines(s)?.[0];
+          const lane = heldLane(s), line = lane ? laneAt[lane - 1] : heldLines(s)?.[0];
           if (!line) continue;
           const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
           const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
