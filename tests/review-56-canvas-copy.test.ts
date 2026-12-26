@@ -120,7 +120,7 @@ describe('a structure picked by its atoms', () => {
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
     const at = main.indexOf('function selectionContents(');
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const f = new Function('doc', 'copiedDrawing', 'docActive', 'sheetActive', 'chosenStructures', 'chemistryFrom', `${js}; return selectionContents;`)(doc, copiedDrawing, () => false, () => false, () => [new Set(d.atoms)], () => doc);
+    const f = new Function('doc', 'copiedDrawing', 'docActive', 'sheetActive', 'chosenStructures', 'chemistryFrom', 'chemistryLeft', `${js}; return selectionContents;`)(doc, copiedDrawing, () => false, () => false, () => [new Set(d.atoms)], () => doc, (_: unknown, x: Set<number>[]) => x);
     expect(await readContents(f())).toEqual([HEXANE]);
   });
 });
