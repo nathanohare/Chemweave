@@ -47,6 +47,19 @@ describe('review of others’ changes', () => {
     expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
   });
 
+  it('shows what was on this person’s page as the old version when two decisions of someone else’s chain', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    // (B settles it, takes that back and settles it again: two decisions, neither of them seen here)
+    const got = await b.live.review([{ decide: c.id, choice: 'reject' }]);
+    expect((await b.live.review(undoSteps(got.made), true)).isIn).toBe(true);
+    await b.live.review([{ decide: open(b)[0].id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page before any of it: the card says 94 was there, not the version the first decision left)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
   it('puts back what someone changed, and Undo has it again', async () => {
     const t = await two(), { cloud, a, b } = t, was = a.get(C);
     await b.set(C, '82'); await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();

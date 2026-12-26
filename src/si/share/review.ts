@@ -545,10 +545,16 @@ export class Reviewer {
     // the whole thing, so a paragraph or a cell of it is found by the register's own item)
     // (the last of them that decided it, not the first: the one that replaced the version made here)
     const item = regOf(key)?.item;
-    const decided = last(l, (e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
-    const v = this.s.version(key, (decided ?? l[0]).id);
+    const decisions = l.filter((e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
+    let v = this.s.version(key, (decisions.at(-1) ?? l[0]).id), here: Ver | undefined;
+    // (decisions chain: a second one replaced the first one's version, so the version made here is the one the
+    // earliest of them replaced. Stepping back from the last stops at the first that has a version made here.)
     // (a version of one's own that was deleted is one too: `undo` alone says which are of taking something back)
-    const here = decided ? v?.over.find((x) => !!x.entry && this.names.isMine(x.entry) && !x.undo) : undefined;
+    for (let i = decisions.length - 1; i >= 0 && !here; i--) {
+      const at = this.s.version(key, decisions[i].id);
+      here = at?.over.find((x) => !!x.entry && this.names.isMine(x.entry) && !x.undo);
+      if (here) v = at;
+    }
     const was: Ver | undefined = here ?? v?.undo ?? v?.over[0];
     // (a reference that is one with another still says what this one of them says)
     const on = this.view.shown(key)?.value ?? null, isOne = !!on?.startsWith('{') && [...this.s.aliases.values()].some((all) => all.includes(key));
