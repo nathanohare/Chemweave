@@ -27,7 +27,7 @@ function joined(label: string, others: number[]) {
 describe('a counterion with no brackets after a complex', () => {
   it('is an ion beside it', async () => {
     // no source needed: the same compounds as the labels with brackets, [CpRu(MeCN)3]PF6, whose anions are PF6−, ClO4−, BF4−, NO3−, I3− and CF3SO3−
-    for (const [bare, boxed] of [['CpRu(MeCN)3PF6', '[CpRu(MeCN)3]PF6'], ['CpRu(MeCN)3ClO4', '[CpRu(MeCN)3]ClO4'], ['CpRu(MeCN)3NO3', '[CpRu(MeCN)3]NO3'], ['CpRu(MeCN)3OTf', '[CpRu(MeCN)3]OTf'], ['Cp2FeI3', '[Cp2Fe]I3'], ['Cp2FePF6', '[Cp2Fe]PF6'], ['Cu(MeCN)4ClO4', '[Cu(MeCN)4]ClO4'], ['Rh(cod)2BF4', '[Rh(cod)2]BF4']]) {
+    for (const [bare, boxed] of [['CpRu(MeCN)3PF6', '[CpRu(MeCN)3]PF6'], ['CpRu(MeCN)3ClO4', '[CpRu(MeCN)3]ClO4'], ['CpRu(MeCN)3NO3', '[CpRu(MeCN)3]NO3'], ['CpRu(MeCN)3OTf', '[CpRu(MeCN)3]OTf'], ['Cp2FeI3', '[Cp2Fe]I3'], ['Cp2FePF6', '[Cp2Fe]PF6'], ['Cu(MeCN)4ClO4', '[Cu(MeCN)4]ClO4'], ['Rh(cod)2BF4', '[Rh(cod)2]BF4'], ['Co(en)2Cl2NO3', '[Co(en)2Cl2]NO3'], ['Co(en)3NO3', '[Co(en)3]NO3'], ['Fe(bpy)3NO3', '[Fe(bpy)3]NO3']]) {
       const [a, b] = [await read(bare), await read(boxed)];
       expect([a.formula, a.smiles], bare).toEqual([b.formula, b.smiles]);
       expect(a.smiles, bare).toContain('+');
@@ -56,6 +56,9 @@ describe('a counterion with no brackets after a complex', () => {
     // (nor after halides, or alone: cobalt with two ethylenediamines, C2H8N2)
     expect((await read('Co(en)2Cl2NO3')).formula).toBe('C4H16Cl2CoN5O3');
     expect((await read('PdNO3')).formula).toBe('NO3Pd');
+    for (const [label, formula] of [['VClNO3', 'ClNO3V'], ['PdOAcNO3', 'C2H3NO5Pd'], ['PdMeNO3', 'CH3NO3Pd']]) expect((await read(label)).formula, label).toBe(formula);
+    // (one more ligand on a metal with places left is on it: six are taken with it)
+    expect((await read('Ru(bpy)2ClNO3')).smiles).toContain('[O][Ru]');
   });
 });
 
@@ -110,7 +113,7 @@ describe('C5H10NH and C4H8NH on one atom', () => {
 describe('carboxylates in a metal\'s label', () => {
   it('are joined by one oxygen', async () => {
     // no source needed: tin with four formates HCO2, tributyltin with propionate, dibutyltin with acetate and chloride, boron with three formates
-    for (const [label, formula] of [['Sn(O2CH)4', 'C4H4O8Sn'], ['Bu3SnO2CC2H5', 'C15H32O2Sn'], ['Bu3SnO2CH', 'C13H28O2Sn'], ['Bu2SnO2CMeCl', 'C10H21ClO2Sn'], ['B(O2CH)3', 'C3H3BO6'], ['PdO2CH', 'CHO2Pd'], ['PdO2CC2H5', 'C3H5O2Pd'], ['PdO2CCH2CH2CH3', 'C4H7O2Pd'], ['PdO2CtBu', 'C5H9O2Pd'], ['PdClO2CMe', 'C2H3ClO2Pd'], ['Cp2ZrO2CH', 'C11H11O2Zr'], ['Bu2SnO2CMeO2CMe', 'C12H24O4Sn'], ['PdO2CHO2CH', 'C2H2O4Pd'], ['PdO2CMeOAc', 'C4H6O4Pd'], ['PdO2CMeOMe', 'C3H6O3Pd']]) {
+    for (const [label, formula] of [['Sn(O2CH)4', 'C4H4O8Sn'], ['Bu3SnO2CC2H5', 'C15H32O2Sn'], ['Bu3SnO2CH', 'C13H28O2Sn'], ['Bu2SnO2CMeCl', 'C10H21ClO2Sn'], ['B(O2CH)3', 'C3H3BO6'], ['PdO2CH', 'CHO2Pd'], ['PdO2CC2H5', 'C3H5O2Pd'], ['PdO2CCH2CH2CH3', 'C4H7O2Pd'], ['PdO2CtBu', 'C5H9O2Pd'], ['PdO2C(t-Bu)', 'C5H9O2Pd'], ['PdO2CC(CH3)3', 'C5H9O2Pd'], ['PdO2CnBu', 'C5H9O2Pd'], ['PdO2CsBu', 'C5H9O2Pd'], ['PdClO2CMe', 'C2H3ClO2Pd'], ['Cp2ZrO2CH', 'C11H11O2Zr'], ['Bu2SnO2CMeO2CMe', 'C12H24O4Sn'], ['PdO2CHO2CH', 'C2H2O4Pd'], ['PdO2CMeOAc', 'C4H6O4Pd'], ['PdO2CMeOMe', 'C3H6O3Pd']]) {
       const { formula: found, smiles } = await read(label);
       expect(found, label).toBe(formula);
       expect(smiles, label).not.toMatch(/OO|O\]O|O\[O|\]=\[O/);
