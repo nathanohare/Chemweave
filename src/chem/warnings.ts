@@ -10,7 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -309,7 +309,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
-    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
+    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
@@ -379,7 +379,29 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     }
   }
   if (isotope) out.push(isotope);
+  const shared = pairToMetals(doc, a);
+  if (shared) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than two metals' : 'two metals'}.`);
   return out;
+}
+
+/** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more; else 0. */
+function pairToMetals(doc: Doc, a: Atom): number {
+  if (a.charge || a.multi || a.attach || a.radical) return 0;
+  let own = 0;
+  const metals = new Set<number>();
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (isMetalAtom(other)) { if (b.order === 1 && b.display !== 'hydrogen' && b.display !== 'ionic' && (b.display !== 'dative' || b.a1 === a.id)) metals.add(other!.id); } else if (!outsideValence(b)) own += b.order;
+  }
+  if (metals.size < 2) return 0;
+  // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
+  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
+  if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
+  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
+  // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
+  // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
+  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
+  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? metals.size : 0;
 }
 
 /**
@@ -561,7 +583,7 @@ const looseReach = (doc: Doc): number => 2.2 * Math.max(doc.style.bondLength, Ma
 
 /** An atom whose place says something about what it is joined to: not a metal, an ion (one its label writes, SO42−, too), a radical or an attachment point, nor one drawn in color. */
 function placed(doc: Doc, a: Atom): boolean {
-  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a);
+  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a, doc);
 }
 
 /**

@@ -186,11 +186,15 @@ const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|
 /** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
 const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
-/** An institution's name in another language, by its first word: Institut d'Example, Università di Example. */
-const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S/;
+/** An institution's name in another language, by its first word: Institut d'Example, Università di Example; but Banco M. J. is a person's, with initials. */
+const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
+/** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr. (Banco BCP is a bank). */
+const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+/** Whether a name is an institution's by its first word. */
+const isInstitution = (name: string): boolean => INSTITUTION.test(name) && !PERSON_LIKE.test(name);
 
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
-export const groupLike = (name: string): boolean => INSTITUTION.test(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
+export const groupLike = (name: string): boolean => isInstitution(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
 
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, with a word that says it is a group, or an acronym: U.S. EPA). */
 export function surname(author: string): string {
@@ -198,7 +202,7 @@ export function surname(author: string): string {
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
-  if (groupLike(a) && (GROUP_WORD.test(a) || INSTITUTION.test(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
+  if (groupLike(a) && (GROUP_WORD.test(a) || isInstitution(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
   // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
   // (and a suffix or degree after the name)
@@ -562,7 +566,25 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untaggedAll = (text: string): string => withoutTags(text, isTag);
+const untaggedAll = (text: string): string => withoutTags(typedBrackets(text), isTag).replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
+
+/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
+const OPEN = '\uFDD0', CLOSE = '\uFDD1';
+/**
+ * Text with &lt; and &gt; round a word with tags of its own (the mean radius &lt;<named-content>r</named-content>&gt;) marked: brackets
+ * someone typed, which stay when the word's tags have gone and <r> looks like one. Not round what is a title's own tag then
+ * (<i>), which any later reading of the title would take out, nor round a tag written as entities (with a property or a slash).
+ */
+const typedBrackets = (text: string): string => {
+  const bare = text.replace(/[\uFDD0\uFDD1]|&#(?:x0*fdd[01]|0*6497[67]);/gi, '');
+  // (the names of the tags closed in entities: an opening one of those is a tag, not a word in brackets)
+  const closed = new Set(Array.from(bare.matchAll(/&(?:lt|#0*60|#x0*3c);\/([a-z][\w:.-]{0,60})/gi), (m) => m[1].toLowerCase()));
+  return bare.replace(/&(?:lt|#0*60|#x0*3c);((?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}){1,20})(?:&(?:gt|#0*62|#x0*3e);|>)/gi, (all, inside: string) => {
+    const word = `<${plainTitle(inside.replace(/<[^<>]*>/g, ''))}>`;
+    const tag = /^<(?:\/|!--)|=|\/>$/.test(word) || closed.has(tagName(word));
+    return !/<\/|\/>/.test(inside) || tag || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
+  });
+};
 /**
  * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
  * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.

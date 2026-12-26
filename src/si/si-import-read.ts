@@ -86,8 +86,9 @@ function matchingText(runs: Run[]): string {
   let out = '', charge = 0;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i], t = r.text;
+    // (and one raised after an adduct's sign, M+⁷Li)
     const mass = r.valign === 'super' && t.length <= 3 && /^\d+$/.test(t) && i > 0 && i + 1 < runs.length
-      && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
+      && (/[A-Za-z0-9)\]]$/.test(runs[i - 1].text) || (runs[i - 1].valign !== 'super' && /(?:^|[^A-Za-z])M[+\-−–]$/.test(out.slice(-3)))) && /^[A-Z]/.test(runs[i + 1].text);
     // (what is raised from here on, in however many runs: the sign, a radical's dot or a space may be bold, in a run of its own)
     if (r.valign === 'super' && i > 0 && runs[i - 1].valign !== 'super' && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text)) {
       let raised = '';

@@ -13,7 +13,7 @@ import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
-import { chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
+import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
 import { RichInput } from './rich-input';
@@ -90,6 +90,8 @@ export interface SheetViewHost {
   editStructure(row: number, col: number): void;
   /** A key not handled by the grid (menus, hotkeys). True when it did something. */
   key(e: KeyboardEvent): boolean;
+  /** Cut the selected cells. */
+  cut?(): void;
   /** F3 and its variants (names and Insert Function), in a cell or while typing. */
   f3?(e: KeyboardEvent): void;
   /** The selection, the sheet showing or the cell being typed in changed. */
@@ -297,18 +299,7 @@ function selReach(sel: { range: Range; active: Cursor }): { r: number; c: number
   return { r: sel.range.r2 >= MAX_ROWS - 1 ? sel.active.r : sel.range.r2, c: sel.range.c2 >= MAX_COLS - 1 ? sel.active.c : sel.range.c2 };
 }
 
-/** The pieces of a text that `len` of its characters from `from` on are in, cut to them. */
-function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: number): ReturnType<typeof chemPieces> {
-  const out: ReturnType<typeof chemPieces> = [];
-  let at = 0;
-  for (const p of pieces) {
-    const text = p.text.slice(Math.max(0, from - at), Math.max(0, from + len - at));
-    if (text) out.push({ ...p, text });
-    at += p.text.length;
-    if (at >= from + len) break;
-  }
-  return out;
-}
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
 export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
@@ -4086,6 +4077,8 @@ export class SheetView {
       this.editCell('');
       return;
     }
+    // (Shift+Delete is Cut on Windows and Linux, as in Excel)
+    if (k === 'Delete' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !isMac && this.host.cut) { e.preventDefault(); this.host.cut(); return; }
     if (k === 'Delete' && !ctrl && !e.altKey) { e.preventDefault(); this.clearSelection(); return; }
     // menu commands and hotkeys (Ctrl+C, Ctrl+B, Ctrl+D…)
     if (this.host.key(e)) { e.preventDefault(); return; }

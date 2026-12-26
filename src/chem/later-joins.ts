@@ -1,7 +1,7 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
 import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
-import { isMetal, lowestValence, valenceOfBonds } from './elements';
+import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -47,6 +47,24 @@ const DONORS = new Set([7, 8, 15, 16, 34, 52]);
 /** The bonds an atom of a label has in it, its written hydrogens included. */
 const filled = (g: MiniGraph, k: number): number =>
   valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z) + (g.atoms[k].hCount ?? 0);
+
+/**
+ * Do the bonds drawn to later atoms of a label (`at`, laterJoinValence; the label itself read with `own`) leave each of them within its
+ * valence, all together? Only the atoms that take more than they do now (`now`): one that is over it already is not the new bond's doing.
+ */
+export function laterFits(label: string, own: number, at: Map<number, number>, now: Map<number, number>): boolean {
+  const g = at.size ? labelGraph(label, own) : null;
+  return !g || [...at].every(([k, takes]) => { if (takes <= (now.get(k) ?? 0)) return true; const x = g.atoms[k], max = x && maxValence(x.z, x.charge); return max === undefined || filled(g, k) + takes <= max + 1e-6; });
+}
+
+/** Does every bond drawn to a later atom of a label still meet it with the valence it is about to take (`takesOf`)? A double bond doesn't at the CH2 of SCH2. */
+export const laterKept = (doc: Doc, id: number, label: string, own: number, takesOf: (b: Bond) => number): boolean =>
+  (doc.adj.get(id) ?? []).every((bid) => {
+    const b = doc.bonds.get(bid), ch = b?.a1 === id ? b.beginAttach : b?.endAttach;
+    if (!b || !ch || outsideValence(b)) return true;
+    const was = joinValence(b), takes = takesOf(b), toMetal = otherIsMetal(doc, b, id);
+    return takes <= was || !labelJoinAt(label, own - takes + was, ch, was, toMetal).k || !!labelJoinAt(label, own, ch, takes, toMetal).k;
+  });
 
 /** A label's bonds as the elements and order of each, to tell two readings of it apart (HSO4 as a sulfate or as a chain of O). */
 const skeleton = (g: MiniGraph): string =>

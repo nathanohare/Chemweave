@@ -319,9 +319,18 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    const hasSecond = (x: Chart): boolean => x.kind === 'combo' && x.series.some((s, i) => onSecondAxis(s, i)), second = hasSecond(c);
+    const second = c.kind === 'combo' && c.series.some(onSecondAxis), axes = c.series.map(onSecondAxis);
+    /** Whether each series is still on the axis it had: by its place (its values may have moved), or by its values (it may be in another place; the second of two with the same values is the second still). One taken out has none. */
+    const asBefore = (x: Chart): boolean => {
+      if (x.kind !== 'combo') return true;
+      const now = new Map<string, number[]>(), used = new Map<string, number>();
+      x.series.forEach((s, i) => { const at = now.get(s.y); if (at) at.push(i); else now.set(s.y, [i]); });
+      const moved = c.series.map(({ y }) => { const n = used.get(y) ?? 0; used.set(y, n + 1); return now.get(y)?.[n] ?? -1; });
+      const at = moved.every((i) => i >= 0) ? moved : axes.map((_, i) => i);
+      return axes.every((on2, i) => !!x.series[at[i]] && onSecondAxis(x.series[at[i]], at[i]) === on2);
+    };
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, hasSecond(x)])) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, asBefore(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
@@ -703,7 +712,7 @@ export class SheetCharts {
         if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))),
           row('Energies in', select([['', `As in Settings (${fitEnergyUnit()})`], ['kJ/mol', 'kJ/mol'], ['kcal/mol', 'kcal/mol']], isEnergyUnit(f.energy) ? f.energy : '', (v) => setFit({ energy: isEnergyUnit(v) ? v : undefined }))));
         out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
-        out.push(row('Color', colour(f.color ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color ? button('Auto', () => setFit({ color: undefined })) : null));
+        out.push(row('Color', colour(f.color ?? f.themeColor ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color || f.scheme ? button('Auto', () => setFit({ color: undefined, scheme: undefined, themeColor: undefined })) : null));
         out.push(row('Legend', check(f.legend !== false, (v) => setFit({ legend: v ? undefined : false }), 'List it')));
         if (f.labelAt) out.push(row('Equation', button('Reset Position', () => setFit({ labelAt: undefined }))));
         const fit = fits[i];

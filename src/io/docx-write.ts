@@ -29,7 +29,7 @@ import { fieldInstr } from '../document/fields';
 import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
-import { RepeatCache, textKey } from './repeat-cache';
+import { RepeatCache, TextAnswers, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
@@ -3501,19 +3501,15 @@ function textEffects(r: TextRun, color: string | undefined): string {
 
 /** Whether a kept text effect can be written back: it can be read, and holds nothing Word calls damaged (a document saved before that was looked at on reading may). */
 function soundW14(xml: string): boolean {
-  let ok = w14Checked.get(xml);
-  if (ok === undefined) {
+  return w14Checked.get(xml, () => {
     try {
       // (Chromium puts a parsererror among what it could read; a DOCTYPE would be cut off here, but not from what is written)
       const doc = parseNoDoctype(`<x xmlns:w14="${W14_NS}">${xml}</x>`), root = doc.documentElement, el = root.firstElementChild;
-      ok = !!el && root.childElementCount === 1 && el.namespaceURI === W14_NS && !/<!(?:doctype|entity)/i.test(xml) && !doc.getElementsByTagName('parsererror').length && Array.from(el.getElementsByTagName('*')).every((e) => e.namespaceURI === W14_NS) && !badW14(el);
-    } catch { ok = false; }
-    if (w14Checked.size > 500) w14Checked.clear();
-    w14Checked.set(xml, ok);
-  }
-  return ok;
+      return !!el && root.childElementCount === 1 && el.namespaceURI === W14_NS && !/<!(?:doctype|entity)/i.test(xml) && !doc.getElementsByTagName('parsererror').length && Array.from(el.getElementsByTagName('*')).every((e) => e.namespaceURI === W14_NS) && !badW14(el);
+    } catch { return false; }
+  });
 }
-const w14Checked = new Map<string, boolean>();
+const w14Checked = new TextAnswers<boolean>();
 
 /** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
 function fillStill(r: TextRun, fill: string | undefined): boolean {
