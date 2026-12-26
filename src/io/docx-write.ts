@@ -290,7 +290,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
   const from = apart.from;
   // (a paragraph that starts a new page starts at its first column here, also with Start a New Column on: Word would take its text to the second)
-  const one = apart.t.paras.some((p) => p?.pageBreak && p.colBreak) ? { ...apart.t, paras: apart.t.paras.map((p) => (p?.pageBreak && p.colBreak ? { ...p, colBreak: undefined } : p)) } : apart.t;
+  const both = (p?: ParaStyle) => !!p?.colBreak && (!!p.pageBreak || (!!p.section && p.section.kind !== 'continuous')), one = apart.t.paras.some(both) ? { ...apart.t, paras: apart.t.paras.map((p) => (both(p) ? { ...p, colBreak: undefined } : p)) } : apart.t;
   return new DocxWriter(marksOnce(one), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 

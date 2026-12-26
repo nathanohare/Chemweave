@@ -502,10 +502,11 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
     Object.assign(out, x);
     delete out.tog;
     // (a single strikethrough turned off under a style's double one)
-    if (had && x.strike === false && !('dstrike' in x)) { out.strike = out.dstrike = true; out.under = false; }
+    const keeps = had && x.strike === false && !('dstrike' in x);
+    if (keeps) { out.strike = out.dstrike = true; out.under = false; }
     for (const k of off ?? []) out[k] = false;
     if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
-    if (!out.dstrike) delete out.under; else if (single && x.under === undefined) out.under = true;
+    if (!out.dstrike) delete out.under; else if (single && x.under === undefined && !keeps) out.under = true;
   }
   return out;
 }
@@ -1122,7 +1123,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) { out.strike = out.under; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) { out.strike = out.under; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (!out.strike) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;

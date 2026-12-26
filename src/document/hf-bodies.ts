@@ -169,17 +169,17 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
 /**
  * The total (pageTotalOf) of a document less the paragraphs taken out of it on saving: `pages`, each paragraph's page
  * label with them there, and `from` and `held`, which of the paragraphs are left and which have text left (parasAfterCuts: one
- * whose text is joined to the paragraph before it is still on its page). A page that none of them starts on is not counted. A label comes up again in a
+ * whose text is joined to the paragraph before it is still on its page, but where its own break in `paras`, gone with the join, put it there). A page that none of them starts on is not counted. A label comes up again in a
  * section that starts its numbers over, so the pages are told apart by where the label changes.
  */
-export function pagesLeft(pages: string[] | undefined, from: number[] | undefined, pageCount: number | undefined, held?: ReadonlySet<number>): number | undefined {
+export function pagesLeft(pages: string[] | undefined, from: number[] | undefined, pageCount: number | undefined, held?: ReadonlySet<number>, paras?: readonly ParaStyle[]): number | undefined {
   const all = pageTotalOf(pages, pageCount);
   if (all === undefined || !pages || !from) return all;
   const left = new Set(from), kept = new Set<number>();
   let page = 0;
   pages.forEach((x, p) => {
     if (p && x !== pages[p - 1]) page++;
-    if (left.has(p) || held?.has(p)) kept.add(page);
+    if (left.has(p) || (held?.has(p) && !paras?.[p]?.pageBreak && !paras?.[p]?.section)) kept.add(page);
   });
   return Math.max(1, all - (page + 1 - kept.size));
 }

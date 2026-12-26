@@ -42,6 +42,7 @@ describe('a Rich Text index with separators of its own', () => {
   it('opens as a live index', () => {
     expect(live('\\\\l "; "', 'aspirin, 1; 3; 5')).toBe(1);
     expect(live('\\\\e " - " \\\\l "; "', 'aspirin - 1; 3')).toBe(1);
+    expect(live('\\\\e " " \\\\l "; "', 'aspirin 1; 3')).toBe(1);
     expect(live('\\\\e ""', 'aspirin4')).toBe(1);
     expect(live('\\\\e ""', 'aspirin12, 14')).toBe(1);
     expect(live('\\\\e "" \\\\l " "', 'vitamin B1212 14', 'vitamin B12')).toBe(1);
@@ -55,15 +56,20 @@ describe('a Rich Text index with separators of its own', () => {
 });
 
 describe('the count of pages where only the end of a paragraph is deleted', () => {
-  it('keeps the page the joined text is on', async () => {
+  const count = async (own = {}) => {
     const t = newDocument(), cut = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
     t.runs = [{ text: 'one' }, { text: '\n', rev: cut }, { text: 'two\n' }, { text: 'three\n', rev: cut }, { text: 'four' }];
-    t.paras = [{}, {}, {}, {}];
+    t.paras = [{}, own, {}, {}];
     t.objects = { 9: { kind: 'field', code: 'numpages' } as never };
     t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
     const odt = unzipSync(await writeOdt(t, { pages: ['1', '2', '3', '4'], pageCount: 4 } as never));
+    return /<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1];
+  };
+  it('keeps the page the joined text is on', async () => {
     // (page 2 has "two" on it, joined to "one"; page 3 had only the deleted "three")
-    expect(/<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1]).toBe('3');
+    expect(await count()).toBe('3');
+    // (a page break of the joined paragraph's own goes with the join: "two" is then on page 1)
+    expect(await count({ pageBreak: true })).toBe('2');
   });
 });
 
@@ -77,6 +83,9 @@ describe('a column break first in a section that starts on a new page', () => {
       expect([!!t.paras[1]?.section, !!t.paras[1]?.colBreak, !!t.paras[2]?.section, !!t.paras[2]?.colBreak]).toEqual([true, false, false, true]);
       t = await again(t);
     }
+    // (a paragraph with both here starts at the page's first column, and stays one paragraph)
+    const both: DocText = { ...newDocument(), runs: [{ text: 'one\ntwo' }], paras: [{}, { section: { kind: 'nextPage' }, colBreak: true }] };
+    expect(lines(await again(both))).toEqual(['one', 'two']);
     // (one that goes on on the same page has its column break in the column it is at)
     expect(lines(await read(wordFile(body('continuous')))).slice(0, 2)).toEqual(['one', 'two']);
   });
@@ -84,13 +93,15 @@ describe('a column break first in a section that starts on a new page', () => {
 
 // 17.3.2.9 (dstrike) and 17.3.2.37 (strike): two settings, each its own
 describe('a single strikethrough turned off beside a double one', () => {
-  const ST = style('paragraph', 'Struck', '<w:strike/>') + style('paragraph', 'Twice', '<w:dstrike/>') + style('character', 'Off', '<w:strike w:val="0"/><w:dstrike/>') + style('character', 'NoSingle', '<w:strike w:val="0"/>');
+  const ST = style('paragraph', 'Struck', '<w:strike/>') + style('paragraph', 'Twice', '<w:dstrike/>') + style('character', 'Off', '<w:strike w:val="0"/><w:dstrike/>') + style('paragraph', 'Chain', '<w:dstrike/>', 'Struck') + style('paragraph', 'Cut', '<w:strike w:val="0"/>', 'Chain') + style('character', 'Neither', '<w:strike w:val="0"/><w:dstrike w:val="0"/>') + style('character', 'NoSingle', '<w:strike w:val="0"/>');
   it('leaves the double one, and stays off when that is turned off', async () => {
     const t = await read(wordFile(
       p('left', '<w:pStyle w:val="Twice"/>', '<w:strike w:val="0"/>') + p('styled', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="NoSingle"/>')
-      + p('both', '<w:pStyle w:val="Struck"/>', '<w:strike w:val="0"/><w:dstrike/>') + p('none', '<w:pStyle w:val="Struck"/>', '<w:rStyle w:val="Off"/><w:dstrike w:val="0"/>'), ST));
+      + p('both', '<w:pStyle w:val="Struck"/>', '<w:strike w:val="0"/><w:dstrike/>') + p('none', '<w:pStyle w:val="Struck"/>', '<w:rStyle w:val="Off"/><w:dstrike w:val="0"/>')
+      + p('bare', '<w:pStyle w:val="Twice"/>', '<w:strike w:val="0"/><w:dstrike w:val="0"/>') + p('plain', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="Neither"/>') + p('chain', '<w:pStyle w:val="Cut"/>', '<w:dstrike w:val="0"/>'), ST));
     const look = (s: string) => [!!runWith(t, s).strike, !!runWith(t, s).dstrike];
     expect([look('left'), look('styled'), look('both'), look('none')]).toEqual([[true, true], [true, true], [true, true], [false, false]]);
+    expect([look('bare'), look('plain'), look('chain')]).toEqual([[false, false], [false, false], [false, false]]);
   });
 });
 

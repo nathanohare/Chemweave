@@ -856,9 +856,10 @@ class RtfReader {
       const own = o.kind === 'index' && (o.between !== undefined || sep === '') ? pageSep(o) : '';
       const listedOwn = (line: string): boolean => {
         // (what is left as each number goes, the last few kept: with a space between the pages the entry's own number can go too)
+        const before = o.kind === 'index' && o.right ? '\t' : sep ?? ', ';
         let x = line.trimEnd(), left = [x];
         for (let i = x.lastIndexOf(own); i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
-          if (!isPageLabel(x.slice(i + own.length).trim()) || (sep !== '' && x.slice(0, i + own.length).endsWith(sep ?? (o.kind === 'index' && o.right ? '\t' : ', ')))) break;
+          if (!isPageLabel(x.slice(i + own.length).trim()) || (before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
           x = x.slice(0, i).trimEnd();
           left = [x, ...left.slice(0, 2)];
         }
@@ -3138,7 +3139,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   const held = new Set<number>(), from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed), held), pages = pagesApart(deps.pages, from);
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held) };
+  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held, t.paras) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
