@@ -5,6 +5,7 @@
 // The Review tab (si-review.ts) shows conflicts and who changed what. To look into a problem without
 // sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
 
+import { pushAll } from '../io/min-max';
 import { DiskFolder, type SiFolder } from '../si/folder';
 import { isEarlier, isFromManuscript, plainFiles, READ_BEFORE } from '../si/merge/history';
 import { ChangeCounter, packSkips, type SiWorking } from '../si/packed';
@@ -69,7 +70,7 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
 export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>): Promise<boolean> {
   const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
   const made: string[] = [];
-  for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) made.push(...(await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
+  for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) pushAll(made, (await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
   // (findings dismissed stay in the project: a copy that leaves them out is written another way, below)
   const isOnlyRead = made.every((p) => p === READ_BEFORE);
   // (what was read of a manuscript, maybe one deleted since: it is read again when it is needed)
