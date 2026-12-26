@@ -308,18 +308,21 @@ export class SiAttachmentPage {
       return;
     }
     let pages: { src: string }[] | null = null;
-    if (MIME[ext]) {
+    // (a TIFF by what is in it, whatever its name)
+    const isTiff = ext === 'tif' || ext === 'tiff' || /^(?:II\*\0|MM\0\*)/.test(String.fromCharCode(...bytes.subarray(0, 4)));
+    if (MIME[ext] && !isTiff) {
       const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[ext] }));
       this.urls.push(u);
       pages = [{ src: u }];
     }
-    if (!pages?.length) { stage.append(el('p', 'muted si-note', ext === 'tif' || ext === 'tiff' ? 'TIFF pictures can’t be shown here or placed in the document. Save the picture as PNG and attach that.' : `${file} could not be shown.`)); return; }
+    if (!pages?.length) { stage.append(el('p', 'muted si-note', isTiff ? 'TIFF pictures can’t be shown here or placed in the document. Save the picture as PNG and attach that.' : `${file} could not be shown.`)); return; }
     pages.forEach((pg, i) => {
       const paper = el('div', 'si-attach-paper');
       const img = el('img');
       img.src = pg.src;
       img.alt = `Page ${i + 1} of ${file}`;
       if (ext !== 'pdf') img.classList.add('natural');
+      img.addEventListener('error', () => { if (!this.disposed) paper.replaceWith(el('p', 'muted si-note', `${file} could not be shown.`)); });
       paper.append(img);
       stage.append(paper);
     });

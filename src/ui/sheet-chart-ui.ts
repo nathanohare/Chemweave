@@ -319,10 +319,18 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    // (a series added after them moves none)
-    const onSecond = (x: Chart): boolean[] => (x.kind === 'combo' ? x.series.slice(0, c.series.length).map((s, i) => onSecondAxis(s, i)) : []), second = onSecond(c).includes(true);
+    const second = c.kind === 'combo' && c.series.some(onSecondAxis), axes = c.series.map(onSecondAxis);
+    /** Whether each series is still on the axis it had: by its place (its values may have moved), or by its values (it may be in another place; the second of two with the same values is the second still). One taken out has none. */
+    const asBefore = (x: Chart): boolean => {
+      if (x.kind !== 'combo') return true;
+      const now = new Map<string, number[]>(), used = new Map<string, number>();
+      x.series.forEach((s, i) => { const at = now.get(s.y); if (at) at.push(i); else now.set(s.y, [i]); });
+      const moved = c.series.map(({ y }) => { const n = used.get(y) ?? 0; used.set(y, n + 1); return now.get(y)?.[n] ?? -1; });
+      const at = moved.every((i) => i >= 0) ? moved : axes.map((_, i) => i);
+      return axes.every((on2, i) => !!x.series[at[i]] && onSecondAxis(x.series[at[i]], at[i]) === on2);
+    };
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, onSecond(x)])) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, asBefore(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
