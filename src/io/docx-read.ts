@@ -21,7 +21,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries } from '../document/toc';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -77,6 +77,7 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
+import { effectsIn } from './pptx-effects';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, customDash, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
@@ -95,7 +96,7 @@ import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, symbolSign } from './doc-build';
+import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
@@ -505,12 +506,17 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
   }
   return out;
 }
-/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European. */
-const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
+/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European; and Japanese (its half-width kana are single bytes), Korean and Chinese. */
+const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0x80: 'shift_jis', 0x81: 'euc-kr', 0x86: 'gbk', 0x88: 'big5', 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
+const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x82, 0x86, 0x88]);
 /** The character at a code of a font's character set. */
 function inCharset(code: number, charset: number): string {
+  if (code < 0x80) return String.fromCharCode(code);
   const page = CHARSET_PAGES[charset];
-  return page ? new TextDecoder(page).decode(new Uint8Array([code])) : fromCp1252(code);
+  const ch = page ? new TextDecoder(page).decode(new Uint8Array([code])) : '\ufffd';
+  // (half of a two-byte character there, or a code with no letter, so none by itself: the font's own sign)
+  if (/[\ufffd\u0080-\u009f]/.test(ch) && (page || EAST_ASIAN.has(charset))) return String.fromCharCode(0xf000 + code);
+  return ch === '\ufffd' ? fromCp1252(code) : ch;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** The widest a table or a column of one is in Word, in points: 22 inches. */
@@ -734,14 +740,14 @@ class DocxReader {
    * (\b). Any other is live whatever its lines say, as headings may have changed since Word last updated it.
    */
   contentsKept(doc: DocText): Set<number> {
-    const known = new Map<number, ReadonlySet<string>>();
+    const known = new Map<number, ReadonlySet<string>>(), docs = withAndWithoutEquations(doc);
     const items = (n: number): ReadonlySet<string> => {
-      const got = known.get(n) ?? listItems(tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]));
+      const got = known.get(n) ?? listItems(docs.flatMap((d) => tocEntries(d, n)).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]));
       known.set(n, got);
       return got;
     };
     // (a label's table of figures is live again, whatever its lines said; one of the Caption style, only where its lines are captions with a number here)
-    const figures = (name: string, lines: string[]): boolean => !name && !listsAll(lines.filter((l) => !/no table of figures entries/i.test(l)), listItems(tofEntries(doc, name).map((e) => e.text)));
+    const figures = (name: string, lines: string[]): boolean => !name && !listsAll(lines.filter((l) => !/no table of figures entries/i.test(l)), listItems(docs.flatMap((d) => tofEntries(d, name)).map((e) => e.text)));
     return new Set(this.contents.filter((c) => (c.figures !== undefined && !c.part ? figures(c.figures, c.lines) : c.part ? c.lines.some((l) => l.trim()) : c.deep || ((c.others || !c.styled) && !listsAll(c.lines, items(c.levels))))).map((c) => c.at));
   }
 
@@ -1110,7 +1116,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { delete out.strike; out.dstrike = false; } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -1585,7 +1591,8 @@ class DocxReader {
       const val = (tag: string) => f.getElementsByTagNameNS(W_NS, tag)[0]?.getAttributeNS(W_NS, 'val');
       // (its character set, 17.8.3.2: 02 is a symbol font's)
       const set = parseInt(val('charset') ?? '', 16);
-      if (set === 2) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
+      // (a font of signs is one whatever the file says: other programs write 00 for Wingdings)
+      if (set === 2 || SIGN_FONT.test(name)) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
       const alt = val('altName');
       const cls = wordFontClass(val('family')) ?? (alt ? fontClass(alt) : null);
       if (cls) hintFontClass(name, cls);
@@ -2684,8 +2691,11 @@ class DocxReader {
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
     // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
     if (ctx.pieces[0]?.pageBreak && (p.pageBreak || carried === 'pageBreak')) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
+    let lead = 0;
+    for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = { ...ps };
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -2701,6 +2711,8 @@ class DocxReader {
       } else {
         if (pc.pageBreak || carried === 'pageBreak') q.pageBreak = true;
         if (pc.colBreak || carried === 'colBreak') q.colBreak = true;
+      }
+      if (i === lead) {
         if (cont) q.cont = true;
         if (this.pendingMarks.size) { q.marks = [...this.pendingMarks]; this.pendingMarks = new Set(); }
       }
@@ -2710,9 +2722,9 @@ class DocxReader {
       q = cleanPara(q);
       // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark; on another the break after it)
       const mr = i === ctx.pieces.length - 1 ? markRevOf : ctx.pieces[i + 1].rev;
-      const num = i === 0 && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
+      const num = i === lead && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
       const indEl = num ? kid(pPr, 'ind') : null;
-      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
+      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: i < lead ? 'Normal' : ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
     });
     this.pageNext = popped && 'pageBreak';
     sectionBreak();
@@ -3068,8 +3080,8 @@ class DocxReader {
     for (const c of kids(root, 'comment')) {
       const id = Number(this.a(c, 'id'));
       if (!Number.isInteger(id) || id < 0) continue;
-      const paras = [...c.getElementsByTagNameNS(this.W, 'p')];
-      const texts = paras.map((p) => [...p.getElementsByTagNameNS(this.W, 'r')].map((r) => this.commentWords(r)).join(''));
+      const paras = this.commentPieces(c, 'p');
+      const texts = paras.map((p) => this.commentPieces(p).map((r) => this.commentWords(r)).join(''));
       const text = texts.join('\n');
       const last = paras[paras.length - 1];
       const kept = this.commentParas(c, path!);
@@ -3122,6 +3134,21 @@ class DocxReader {
     return { comments, replies };
   }
 
+  /** The runs of a comment's paragraph (or a comment's paragraphs, those of a text box in one after it): of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
+  private commentPieces(p: Element, name: 'r' | 'p' = 'r'): Element[] {
+    const out: Element[] = [], stack: Element[] = [];
+    pushReversed(stack, kids(p));
+    // bounded: each element once
+    while (stack.length) {
+      const e = stack.pop()!;
+      const found = e.localName === name && e.namespaceURI === this.W;
+      if (found) out.push(e);
+      if (found && name === 'r') continue;
+      if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
+    }
+    return out;
+  }
+
   /** What a run of a comment says: its text, and the symbols put in it (Insert > Symbol) that are letters or signs in any font (a comment has no font of its own here). */
   private commentWords(r: Element): string {
     let out = '';
@@ -3150,7 +3177,7 @@ class DocxReader {
     const out: NoteRun[] = [];
     paras.forEach((p, i) => {
       if (i) out.push({ text: '\n' });
-      for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
+      for (const r of this.commentPieces(p)) {
         const pr = kid(r, 'rPr');
         const pos = kid(pr, 'vertAlign')?.getAttributeNS(W, 'val');
         const look: Omit<NoteRun, 'text'> = { bold: on(kid(pr, 'b')), italic: on(kid(pr, 'i')), underline: on(kid(pr, 'u')), strike: on(kid(pr, 'strike')), sub: pos === 'subscript', sup: pos === 'superscript' };
@@ -3231,7 +3258,7 @@ class DocxReader {
     this.endSeq = null;
     if (ctx.cell) return;
     const pc = this.piece(ctx);
-    if (!pc.runs.length && !pc.soft && !(column ? pc.colBreak : pc.pageBreak)) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
+    if (!pc.runs.length && !pc.soft && !pc.colBreak && !pc.pageBreak) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
     // (after text: the rest of the paragraph carries on after the break, on the next page, as
     // after a line break, and is saved back in the same Word paragraph; a second break straight
     // after the first: the page or column between them is empty)
@@ -6523,7 +6550,7 @@ export function readLook(spPr: Element | null, colour?: (ln: Element) => string 
       if (clr && /^[0-9a-f]{6}$/i.test(clr) && clr.toLowerCase() !== '000000') look.frameColor = `#${clr.toLowerCase()}`;
     }
   }
-  const sh = kid(spPr, 'effectLst', 'outerShdw');
+  const sh = kid(effectsIn(spPr), 'outerShdw');
   if (sh) look.shadow = fromEmu(sh.getAttribute('blurRad') ?? '0') >= 1.5 ? 'soft' : 'hard';
   return look.frame || look.shadow ? look : null;
 }

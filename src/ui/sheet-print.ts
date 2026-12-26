@@ -359,16 +359,20 @@ function textRuns(s: Sheet, r: number, blocks: [number[], number, number][], siz
         if (shows[i] >= first && shows[i + 1] <= end && !s.shownStyleAt(r, shows[i])?.borders?.right && !s.shownStyleAt(r, shows[i + 1])?.borders?.left) joined.add(shows[i]);
       }
     };
-    if (least >= 0 && shows.length && freeForText(s, r, lo)) {
-      let from = lo - 1;
+    let taken = -1, from = lo - 1;
+    if (least >= 0 && shows.length) {
       while (from > least && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
+      // (the cells of the page before that its last text runs over: text of this page doesn't)
+      const reach = sizes.colW(from) > 0 ? textRun(s, r, from, sizes.colW, textWidth) : from;
+      if (reach > from) taken = reach;
+    }
+    if (least >= 0 && shows.length && freeForText(s, r, lo)) {
       if (sizes.colW(from) > 0 && canRunOn(s, r, from)) add(from, shows[0]);
       else if (sizes.colW(from) > 0 && runsAs(s, r, from) === 'center') {
         const span = textSpan(s, r, from, sizes.colW, textWidth), end = Math.min(span.c2, hi);
         if (end >= shows[0]) aligned(from, shows[0], lo, end, 'center', span);
       }
     }
-    let taken = -1;
     for (const c of shows) {
       if (at.has(c)) { taken = Math.max(taken, textRun(s, r, at.get(c)!.from, sizes.colW, textWidth)); continue; }
       const as = runsAs(s, r, c);

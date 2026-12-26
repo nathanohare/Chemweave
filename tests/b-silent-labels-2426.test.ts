@@ -209,14 +209,14 @@ describe('a label that may be read wrongly, however it was taken apart', () => {
     for (const text of ['MeC=O', 'MeCH=CH2', 'EtO2CCH=CH2', 'HCO2H', 'NCOMe', 'CPh2', 'CMe', 'S=C=NPh', 'CHPh', 'CHMe', 'CHCl', 'PhCH', 'SiHMe']) expect(warned(label(text, 6)), text).not.toBe('');
   });
   it('is flagged when two oxygens are joined that it does not write so', () => {
-    for (const text of ['O4P', 'O4Os', 'O2CCH=CH2', 'Cu(O2CH)2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
+    for (const text of ['O4P', 'O4Os', 'O2CCH=CH2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
     // (on a bond to each of two metals too, where its first atom has a bond too many)
     for (const text of ['O4P', 'O2CCH=CH2', 'NaH2PO4']) {
       const doc = label(text, 46);
       doc.edit('Bond', () => { doc.addBond([...doc.atoms.values()].find((a) => a.label)!.id, doc.addAtom(-20, 3, 46).id, 1); });
       expect(warned(doc), text).not.toBe('');
     }
-    for (const text of ['tBuOOH', 'OOH', 'H2O2', 'O2', 'O3', 'Bz2O2', 'Pt(O2)(PPh3)2', 'tBuO2H', 'AcO2H', 'tBuO2tBu', 'O2H', 'HO2', 'Ti(O2tBu)', 'O=O', 'KO2', 'KHSO5', 'MeO2C', 'HO2C', 'O2CPh', 'O2SPh', 'HO3S', 'O2N']) expect(warned(label(text)), text).not.toMatch(/oxygens are joined/);
+    for (const text of ['tBuOOH', 'OOH', 'H2O2', 'O2', 'O3', 'Bz2O2', 'Pt(O2)(PPh3)2', 'tBuO2H', 'AcO2H', 'tBuO2tBu', 'O2H', 'HO2', 'Ti(O2tBu)', 'O=O', 'KO2', 'KHSO5', 'MeO2C', 'HO2C', 'O2CPh', 'O2SPh', 'HO3S', 'O2N', 'Cu(O2CH)2']) expect(warned(label(text)), text).not.toMatch(/oxygens are joined/);
   });
   it('is flagged on a metal it would join by a carbon with no bond or pair to give', () => {
     for (const text of ['HO2CCH2CO2Me', 'Me4Si', 'CH2Cl2', 'MeCH=CH2', 'MeC≡CMe', 'PhC≡CPh', 'PhCH=CH2', 'PhN3', 'PhNO2', 'TsN3', 'PhSO2Me', 'Me3SiCH=N2']) expect(warned(label(text, 46)), text).not.toBe('');
