@@ -312,17 +312,32 @@ export class Session {
 
   /** AutoSave: this person's changes to their change file, the others' into the working copy. Null, with nothing written: `isOff` (asked once the copy is read, and before it is written) says this is not to be done any more. */
   keep(isOff?: () => boolean): Promise<Got | null> {
-    return this.inTurn(async () => {
+    return this.inTurn(() => this.unlessOff(isOff, async () => {
       if (!(await this.record(isOff)) || isOff?.()) return null;
       await this.writeOwn(isOff);
       return isOff?.() ? null : this.takeIn(true, isOff);
-    });
+    }));
+  }
+
+  /** What `run` does; one that `isOff` stopped leaves this person's change file as it was before it. */
+  private async unlessOff<T>(isOff: (() => boolean) | undefined, run: () => Promise<T | null>): Promise<T | null> {
+    if (!isOff) return run();
+    const name = this.ownFile, was = await this.store.readChange(name).catch(() => undefined);
+    let got: T | null = null;
+    try { got = await run(); } finally {
+      if (got === null && isOff() && was !== undefined) {
+        const now = await this.store.readChange(name).catch(() => null);
+        if (now && !was) await this.store.removeChange(name).catch(() => {});
+        else if (now && was && hashOf(now) !== hashOf(was)) await this.store.writeChange(name, was).catch(() => {});
+      }
+    }
+    return got;
   }
 
   /** Save: as AutoSave, and then the project file with everyone's changes in it. Null: `isOff` said meanwhile that this is not to be done any more, and nothing was written after that. */
   save(): Promise<Saved>;
   save(isOff: (() => boolean) | undefined): Promise<Saved | null>;
-  save(isOff?: () => boolean): Promise<Saved | null> { return this.inTurn(() => this.saveNow(isOff)); }
+  save(isOff?: () => boolean): Promise<Saved | null> { return this.inTurn(() => this.unlessOff(isOff, () => this.saveNow(isOff))); }
 
   private async saveNow(isOff?: () => boolean): Promise<Saved | null> {
     if (!(await this.record(isOff)) || isOff?.()) return null;

@@ -162,6 +162,27 @@ describe('Don’t Save while a shared project is saved by itself', () => {
     expect(await a.live.sync(() => isOver)).toBeNull();
     expect([...a.pc.here.keys()].filter((p) => p.startsWith('changes/'))).toEqual([]);
   });
+  it('takes back what it had written for the others by then', async () => {
+    const { a, b, cloud } = await two();
+    const mine = (): string[] => [...a.pc.here].filter(([p, x]) => p.endsWith('.chemchanges') && x.value).map(([p]) => p);
+    let isOver = false; const write = a.pc.writeProject.bind(a.pc);
+    a.pc.writeProject = async () => { isOver = true; return null; };
+    await a.set(C, '71');
+    expect([await a.live.save(() => isOver), mine()]).toEqual([null, []]);
+    // (one that was there before is as it was)
+    isOver = false; a.pc.writeProject = write;
+    expect((await a.live.save(() => isOver))!.saved).toBe(true);
+    const [name] = mine(), was = text((await a.pc.readChange(name.split('/').pop()!))!);
+    a.pc.writeProject = async () => { isOver = true; return null; };
+    await a.set(C, '72');
+    expect([await a.live.save(() => isOver), text((await a.pc.readChange(name.split('/').pop()!))!) === was]).toEqual([null, true]);
+    settle(cloud); await b.live.sync();
+    expect(b.get(C)).toBe('71');
+    // (and the next save has it)
+    isOver = false; a.pc.writeProject = write;
+    await a.live.save(() => isOver); settle(cloud); await b.live.sync();
+    expect(b.get(C)).toBe('72');
+  });
   it('stops after the file is packed', async () => {
     const sent: string[] = [], store = new DiskStore('/x/P.chemsi', (async (cmd: string) => { sent.push(cmd); return '1:1'; }) as ConstructorParameters<typeof DiskStore>[1]);
     const write = store.writeProject.bind(store) as (f: Files, over: null, isOff: () => boolean) => Promise<string | null>;
