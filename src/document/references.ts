@@ -186,8 +186,8 @@ const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|
 /** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
 const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
-/** An institution's name in another language, by its first word: Institut d'Example, Università di Example. */
-const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S/;
+/** An institution's name in another language, by its first word: Institut d'Example, Università di Example; but Banco MJ is a person's, with initials. */
+const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico|[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband) (?!(?:\p{Lu}\.?-?){1,3}$)\S/u;
 
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
 export const groupLike = (name: string): boolean => INSTITUTION.test(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
@@ -726,7 +726,8 @@ function ensuredMath(t: string): string {
   // bounded: each turn starts after the sign or command the one before found
   for (let m; (m = next.exec(t)); ) {
     // (two prices, $5 and $10, are no math)
-    if (m[0].startsWith('$') && isTwoPrices(m[0], t[next.lastIndex])) { next.lastIndex = m.index + 1; continue; }
+    // (nor is a price before \ensuremath, which is written outside math)
+    if (m[0].startsWith('$') && (isTwoPrices(m[0], t[next.lastIndex]) || /^\$\d[^$]*\s\S*\\ensuremath/.test(m[0]))) { next.lastIndex = m.index + 1; continue; }
     const start = m.index + m[0].length, end = close.get(start - 1);
     if (m[0].startsWith('$') || m.index < from || end === undefined || t.slice(start, end).includes('$')) continue;
     out += `${t.slice(from, m.index)}\ue010${t.slice(start, end)}\ue011`;
