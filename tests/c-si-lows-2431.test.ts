@@ -167,16 +167,16 @@ it('spaces round a formula formatted in a text box stay as they were: a non-brea
   putHtml(box, 'H<sub>2</sub>O');
   expect(box.textContent).toBe('at\u00a0H2O here');
   // (Redo: with the spaces at the edges of the selection put in too)
-  box.textContent = 'at H2O here';
+  box.textContent = 'at H2O here, 5\u00a0mL';
   document.execCommand = exec(' ', ' ');
   select(2, 7);
   spell.changeSelected(box, () => document.execCommand('insertHTML', false, ' H<sub>2</sub>O '));
   const now = box.innerHTML;
-  box.innerHTML = 'at H2O here';
+  box.innerHTML = 'at H2O here, 5&nbsp;mL';
   box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
-  box.innerHTML = now.replace(" H", "&nbsp;H").replace("O ", "O&nbsp;");
+  box.innerHTML = now.replace(" H", "&nbsp;H").replace("O ", "O&nbsp;").replace('5&nbsp;', '5 ');
   box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyRedo' }));
-  expect(box.textContent).toBe('at H2O here');
+  expect(box.textContent).toBe('at H2O here, 5\u00a0mL');
 });
 
 it('a formatted paste held while the page is drawn again keeps the plain spaces of the box that is there then', async () => {
