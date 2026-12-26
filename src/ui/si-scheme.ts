@@ -595,7 +595,10 @@ export class SiSchemePage {
                 // (nothing typed before: the conditions as they are now, another program's when it changed them)
                 box.set(was === before && now !== undefined ? now : was);
                 // (typed before and not saved yet: saved with what is typed next, or when the box is left)
-                if (was !== before) box.unsaved();
+                if (was !== before && was !== now) {
+                  // (refused over another program's change: not until something is typed, or leaving the box would replace that)
+                  if (e instanceof ChangedOutsideError) box.el.addEventListener('input', () => box.unsaved(), { once: true }); else box.unsaved();
+                }
                 throw e;
               }
             });
