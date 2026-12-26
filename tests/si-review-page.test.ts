@@ -239,6 +239,19 @@ describe('comments, marks and the width of the Reviewing Pane', () => {
     expect(b.live.session.state.entries.some((e) => e.note?.text === 'Checked the trace')).toBe(true);
   });
 
+  it('leaves the marks another window made after a decision, when that decision is undone', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C }); await tick();
+    await press('.si-review-card', 'Accept');
+    const key = `chemweave-si-seen:${a.live.session.historyId}`;
+    // (another window of the same project marked something as seen after the decision was made here)
+    const mine = JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number>; cards: Record<string, number> };
+    localStorage.setItem(key, JSON.stringify({ ...mine, base: { ...mine.base, 'other.1': 7 } }));
+    await at.undo();
+    expect(tabs()[0]).toBe('Conflicts (1)');
+    expect((JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number> }).base['other.1']).toBe(7);
+  });
+
   it('keeps the marks of the projects opened most recently only, and not another window\u2019s', async () => {
     for (let i = 0; i < 60; i++) localStorage.setItem(`chemweave-si-seen:old-${i}`, JSON.stringify({ base: {}, cards: {}, at: i }));
     const { a, page: at } = await changed();
