@@ -19,6 +19,8 @@ export interface SparkHost {
   /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
   edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const KIND_NAMES: Record<SparkKind, string> = { line: 'Line', column: 'Column', winloss: 'Win/Loss' };
@@ -195,8 +197,11 @@ export class SheetSparklines {
     const got = await ask(`Sparkline Vertical Axis Setting`, [{ name: 'v', label: `${label} value`, value: typeof cur === 'number' ? String(cur) : which === 'minAxis' ? '0' : '', type: 'number' }]);
     this.view.focus();
     if (!got) return;
-    const n = Number(got.v);
-    if (!got.v.trim() || !Number.isFinite(n)) { this.host.flash('Give a number.'); return; }
+    // (a workbook closed or a sheet deleted meanwhile is said before anything about the number)
+    const there = !on || ((this.host.isOpen?.(on.sheet.wb) ?? true) && on.sheet.wb.sheets.includes(on.sheet)), n = Number(got.v);
+    if (there && (!got.v.trim() || !Number.isFinite(n))) { this.host.flash('Give a number.'); return; }
+    // (deleted, or its cells cleared, while the window was open: nothing to change, so no step of Undo)
+    if (on && there && !on.sheet.sparklines.some((g) => g.id === h?.group.id)) { this.host.flash('Sparkline Axis was not done: the sparklines were deleted meanwhile.', 6000); return; }
     this.setGroup('Sparkline Axis', { [which]: n }, h, on);
   }
 
@@ -305,9 +310,11 @@ export class SheetSparklines {
     const got = await ask('Edit Sparkline Data', [{ name: 'd', label: 'Data range', value: it.data, type: 'text' }]);
     this.view.focus();
     if (!got) return;
-    const d = readRef(wb, got.d, s);
-    if (!d) { this.host.flash('That isn\'t a block of cells.'); return; }
-    const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
+    const there = (this.host.isOpen?.(wb) ?? true) && wb.sheets.includes(s), d = readRef(wb, got.d, s);
+    if (there && !d) { this.host.flash('That isn\'t a block of cells.'); return; }
+    // (rows or columns put in before it, or an Undo, make it another one)
+    if (there && !s.sparklines.some((g) => g.id === h.group.id && g.items.includes(it))) { this.host.flash('Edit Sparkline Data was not done: the sparkline was moved or changed meanwhile.', 6000); return; }
+    const text = !d ? '' : (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
     this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))), on);
   }
 }

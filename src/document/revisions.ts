@@ -24,6 +24,8 @@ export interface Revision {
    * it was (moved from) and the insertion where it went (moved to), so Word shows them as one move.
    */
   move?: string;
+  /** Deleted text that was itself put in with changes tracked, by someone else: who put it in, and when. Rejecting the deletion leaves it put in; rejecting every change takes it away. */
+  over?: { author: string; date: string };
 }
 
 /** The name put on changes made here (Edit ▸ Settings, or asked the first time tracking is turned on). */
@@ -45,14 +47,15 @@ export const revisionDate = (d = new Date()): string => d.toISOString().replace(
 
 /** A revision as stored on a run. */
 export function revText(r: Revision): string {
-  return `${r.kind}|${r.author.replace(/\|/g, '/')}|${r.date}${r.move ? `|${r.move.replace(/\|/g, '/')}` : ''}`;
+  const safe = (s: string) => s.replace(/\|/g, '/');
+  return `${r.kind}|${safe(r.author)}|${safe(r.date)}${r.move || r.over ? `|${safe(r.move ?? '')}` : ''}${r.over ? `|${safe(r.over.author)}|${safe(r.over.date)}` : ''}`;
 }
 
 /** A run's revision, or null. */
 export function parseRev(s: string | undefined): Revision | null {
   if (!s) return null;
-  const [kind, author = '', date = '', move] = s.split('|');
-  return kind === 'ins' || kind === 'del' ? { kind, author, date, ...(move ? { move } : {}) } : null;
+  const [kind, author = '', date = '', move, putBy, putAt = ''] = s.split('|');
+  return kind === 'ins' || kind === 'del' ? { kind, author, date, ...(move ? { move } : {}), ...(kind === 'del' && putBy !== undefined ? { over: { author: putBy, date: putAt } } : {}) } : null;
 }
 
 /** The deletion a paragraph went with as a whole, its text (`runs`) and its mark (`end`: its tracked change); undefined for any other paragraph. */
@@ -327,7 +330,7 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   if (!runs.some((r) => r.rev)) return { ...t, runs, paras };
   // one walk over the runs: a change kept loses its mark, one decided against goes (deleted text
   // when accepting, inserted text when rejecting); a change only partly inside is cut at the edge
-  const lo = Math.max(0, start), hi = Math.min(text.length, end);
+  const lo = Math.max(0, start), hi = Math.min(text.length, end), all = start <= 0 && end === Infinity;
   const out: TextRun[] = [];
   const gone: Cut[] = [];
   let at = 0, cuts = 0;
@@ -338,7 +341,10 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
     if (!rev) { out.push(r); at += len; continue; }
     if (a > at) out.push({ ...r, text: r.text.slice(0, a - at) });
     cuts++;
-    if ((rev.kind === 'del') === accept) gone.push([a, b, !accept]);
+    // (deleted text that was itself put in: gone too once every change is rejected, and put in again when only its deletion is)
+    const over = accept ? undefined : rev.over;
+    if ((rev.kind === 'del') === accept || (over && all)) gone.push([a, b, !accept]);
+    else if (over) out.push({ ...r, rev: revText({ kind: 'ins', ...over }), text: r.text.slice(a - at, b - at) });
     else { const { rev: _r, ...rest } = r; out.push({ ...rest, text: r.text.slice(a - at, b - at) }); }
     if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
     at += len;
@@ -867,7 +873,7 @@ const revertFmt = (r: TextRun, old: rt.RunStyle): TextRun => {
 };
 
 export function fmtText(f: FormatChange): string {
-  return `${f.author.replace(/\|/g, '/')}|${f.date}|${JSON.stringify(lookOf(f.old))}`;
+  return `${f.author.replace(/\|/g, '/')}|${f.date.replace(/\|/g, '/')}|${JSON.stringify(lookOf(f.old))}`;
 }
 
 export function parseFmt(s: string | undefined): FormatChange | null {
@@ -991,7 +997,7 @@ export function goneInView(r: TextRun, view: ReviewView): boolean {
   const v = parseRev(r.rev);
   if (!v) return false;
   const marked = view.mode === 'all' && view.insDel !== false && !view.hidden?.includes(v.author);
-  return !marked && (view.mode === 'original' ? v.kind === 'ins' : v.kind === 'del');
+  return !marked && (view.mode === 'original' ? v.kind === 'ins' || !!v.over : v.kind === 'del');
 }
 
 /** The runs as a markup view shows them: changes marked, hidden (laid out with no width) or plain. */
@@ -1006,7 +1012,7 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
     if (v) {
       const marked = view.mode === 'all' && view.insDel !== false && !view.hidden?.includes(v.author);
       // the text as it will read (deleted text hidden), or as it was (inserted text hidden)
-      const gone = view.mode === 'original' ? v.kind === 'ins' : v.kind === 'del';
+      const gone = view.mode === 'original' ? v.kind === 'ins' || !!v.over : v.kind === 'del';
       if (marked) out = markedRuns([out], colours)[0];
       else if (gone) out = { ...out, hide: true };
     }

@@ -22,7 +22,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { SiProject, type SiCompound } from '../src/si/project';
 import { readReportBytes, summary } from '../src/si/ms-reports';
-import { pictureDpi } from '../src/si/compile-doc';
+import { shownDpi } from '../src/render/images';
 import { misplacedObjects, parseMarkup } from '../src/si/markup';
 import { markupSrc } from '../src/si/preview-edit';
 import { projectWarnings } from '../src/si/project-warnings';
@@ -70,16 +70,16 @@ describe('a picture whose file gives a resolution no picture has', () => {
 
   it('is not sized by it in the SI', () => {
     // 1 pixel a meter is 0.0254 dpi; 4 billion a meter is 101.6 million
-    expect(pictureDpi(png(1), 'image/png')).toBeNull();
-    expect(pictureDpi(png(4_000_000_000), 'image/png')).toBeNull();
-    expect(pictureDpi(jpeg(1, 2), 'image/jpeg')).toBeNull();
-    expect(pictureDpi(jpeg(2, 60000), 'image/jpeg')).toBeNull();
+    expect(shownDpi(png(1), 'image/png')).toBeNull();
+    expect(shownDpi(png(4_000_000_000), 'image/png')).toBeNull();
+    expect(shownDpi(jpeg(1, 2), 'image/jpeg')).toBeNull();
+    expect(shownDpi(jpeg(2, 60000), 'image/jpeg')).toBeNull();
     // 11811 pixels a meter is 299.9994 dpi (11811 × 0.0254); 118 a centimeter is 299.72 (118 × 2.54)
-    expect(pictureDpi(png(11811), 'image/png')).toBeCloseTo(299.9994, 3);
-    expect(pictureDpi(jpeg(1, 300), 'image/jpeg')).toBe(300);
+    expect(shownDpi(png(11811), 'image/png')?.x).toBeCloseTo(299.9994, 3);
+    expect(shownDpi(jpeg(1, 300), 'image/jpeg')?.x).toBe(300);
     // (film and drum scans are made at thousands of dots an inch)
-    for (const dpi of [6400, 9600, 12000]) expect(pictureDpi(jpeg(1, dpi), 'image/jpeg')).toBe(dpi);
-    expect(pictureDpi(jpeg(2, 118), 'image/jpeg')).toBeCloseTo(299.72, 5);
+    for (const dpi of [6400, 9600, 12000]) expect(shownDpi(jpeg(1, dpi), 'image/jpeg')?.x).toBe(dpi);
+    expect(shownDpi(jpeg(2, 118), 'image/jpeg')?.x).toBeCloseTo(299.72, 5);
   });
 });
 

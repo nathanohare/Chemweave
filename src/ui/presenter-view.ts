@@ -188,7 +188,7 @@ export class PresenterView {
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i, pos) => this.go(i, false, pos), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out, at, id) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out, ...(id !== undefined ? { id } : {}) }),
+      zoomed: (i, rect, out, at, id, played) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out, ...(id !== undefined ? { id } : {}), ...(played ? { played } : {}) }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
       grid: () => this.openGrid(),

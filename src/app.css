@@ -6237,6 +6237,8 @@ dialog.si-import .ask-buttons { margin: 0; }
 /* (Chromium writes a subscript put in at the end of a paragraph as a style, with the size of the line beside it: here the size of the <sub> it is saved as) */
 .si-rich span:is([style*='vertical-align: sub'], [style*='vertical-align: super']) { font-size: smaller !important; }
 .si-rich .si-h1, .si-rich .si-h2, .si-rich .si-h3 { font-weight: 700; }
+/* (and gives it the weight of plain text at the end of a heading) */
+.si-rich :is(.si-h1, .si-h2, .si-h3) span:is([style*='vertical-align: sub'], [style*='vertical-align: super']) { font-weight: inherit !important; }
 .si-rich .si-h1 { font-size: 1.2em; }
 .si-rich .si-object { color: var(--muted); font-style: italic; }
 .si-rich .si-object-line { font-style: normal; }
@@ -6712,7 +6714,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-news { flex: none; min-width: 14px; padding: 0 4px; box-sizing: border-box; border-radius: 7px; background: var(--muted); color: var(--panel); font-size: var(--fs-xs); line-height: 14px; text-align: center; }
 .si-news.conflict { background: var(--danger); }
 .si-row > .si-news:first-of-type { margin-left: auto; }
-.si-field.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
+.si-field.si-flash, .si-struct.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
 @keyframes si-flash-fade { to { outline-color: transparent; } }
 
 /* ---- Side panel: one header row (grip, the sections as tabs, padlock, close) wherever it sits ----

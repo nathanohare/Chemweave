@@ -19,7 +19,7 @@ import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData
 import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
-import { believableDpi, dataUrl, imageSize, pictureMime, pngCutShort } from '../render/images';
+import { dataUrl, imageSize, pictureMime, pngCutShort, shownDpi } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
@@ -147,6 +147,8 @@ const REF_TYPES = new Set<RefType>(['article', 'book', 'chapter', 'thesis', 'web
 const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => partText(v);
+/** Why a TIFF is left out, in the note that says so. */
+const noTiff = (name: string): string => (/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : '');
 const joinPath = (...parts: string[]): string => parts.filter(Boolean).join('/');
 
 /** A bookmark name for a compound's block (letters, digits and _ as Word wants, starting with a letter). */
@@ -220,27 +222,6 @@ function textObjects(text: string): TextObject[] {
 
 // ---------------------------------------------------------------- pictures
 
-/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say, or says one no picture has). */
-export function pictureDpi(b: Uint8Array, mime: string): number | null {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (mime === 'image/png') {
-    for (let i = 8; i + 12 <= b.length;) {
-      const len = dv.getUint32(i);
-      const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
-      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return believableDpi(ppm * 0.0254); }
-      if (type === 'IDAT' || type === 'IEND') break;
-      i += 12 + len;
-    }
-  }
-  if (mime === 'image/jpeg' && b.length > 18 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = dv.getUint16(14);
-    if (unit === 1) return believableDpi(x);
-    if (unit === 2) return believableDpi(x * 2.54);
-  }
-  return null;
-}
-
 /** A picture file as a document picture, at its own size (its dpi, or 96), no bigger than the room; null when it isn't one. */
 function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: number }, widthPt?: number): Extract<DocObject, { kind: 'picture' }> | null {
   const mime = pictureMime(name, bytes);
@@ -248,8 +229,8 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
   const px = imageSize(bytes, mime);
   if (!px || px.w <= 0 || px.h <= 0) return null;
   // (an SVG's size is in CSS pixels, 96 to the inch: imageSize)
-  const dpi = mime === 'image/svg+xml' ? 96 : pictureDpi(bytes, mime) ?? 96;
-  let w = (px.w / dpi) * PT, h = (px.h / dpi) * PT;
+  const dpi = shownDpi(bytes, mime) ?? { x: 96, y: 96 };
+  let w = (px.w / dpi.x) * PT, h = (px.h / dpi.y) * PT;
   if (widthPt) { h *= widthPt / w; w = widthPt; }
   const k = Math.min(1, room.w / w, room.h / h);
   w *= k; h *= k;
@@ -750,7 +731,7 @@ class Compiler {
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt, undefined, left) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
-      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
+      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(name)}; ${left}.`);
       return false;
     }
     // (the file to replace, not the cropped picture made of it)
@@ -1288,7 +1269,7 @@ class Compiler {
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
-    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
+    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(name)}; omitted.`);
     if (pic && pngCutShort(bytes)) this.noteCutShort(name, where);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
@@ -1471,7 +1452,7 @@ class Compiler {
           this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
-          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`); continue; }
+          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(file)}; omitted.`); continue; }
           if (pngCutShort(bytes)) this.noteCutShort(file, where);
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
@@ -1698,7 +1679,7 @@ class Compiler {
     }
     if (kind === 'picture') {
       const pic = pictureObject(file, bytes, room);
-      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; omitted.`); return; }
+      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(file)}; omitted.`); return; }
       if (pngCutShort(bytes)) this.noteCutShort(file, where);
       start();
       title();

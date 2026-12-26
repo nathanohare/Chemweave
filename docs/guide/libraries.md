@@ -12,7 +12,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 
 **Insert ▸ Reference Manager…** (in a document, **References** tab ▸ **Manage References…**) opens the references window. **My Library** is the first group in it, above the references of each open file. Copy references from the library into a file, or from a file into the library, with **Copy to…** or by dragging them onto a group's name. A file keeps its own copy, so a file sent to someone else still has its references.
 
-- **Add by DOI…** looks a reference up on Crossref. **Add by PubMed ID…** looks it up on PubMed (type the number, `PMID: 31234567`, or paste the PubMed link; several at once is fine). Both need the internet.
+- **Add by DOI…** looks a reference up on Crossref. **Add by PubMed ID…** looks it up on PubMed (type the number, `PMID: 31234567`, or paste the PubMed link; several at once is fine, on lines of their own too). Both need the internet.
 - **Add by Hand…**, **Import BibTeX / RIS…** and **Paste BibTeX / RIS…** work as they do for a file.
 - With My Library selected, **Show** filters the list by collection or tag. **Collections…** makes, renames, nests and deletes collections. **Tags and Collections…** sets them for the references selected.
 - **Attach PDF…** keeps a PDF with a reference (a 📎 shows in the list), and **Open PDF** opens it in your PDF reader.

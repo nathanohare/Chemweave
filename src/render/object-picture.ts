@@ -5,7 +5,8 @@
 import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
-import { turnedLine } from '../sheet/cell-text';
+import { cutPieces, showsChem, turnedLine } from '../sheet/cell-text';
+import { looksOf, lookPieces, runsOf, type RunLook } from '../sheet/rich-text';
 import type { Value } from '../sheet/values';
 import type { CellStyle, Workbook } from '../sheet/workbook';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
@@ -82,6 +83,7 @@ export function iconPicture(name: string): ObjectPicture {
   return { src: svgUrl(svg), w, h };
 }
 
+type LookPart = ReturnType<typeof lookPieces>[number];
 const MAX_ROWS = 40, MAX_COLS = 15;
 const COL_PX = 64, ROW_PX = 20;
 /** The tallest a row can be (Excel's 409 points). */
@@ -106,13 +108,14 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   /** A cell's font, the theme's body font where it has none, as in the grid. */
   const body = book.theme ? themeOf(book.theme).minor : 'Calibri';
   const familyOf = (st: CellStyle | undefined) => `${cssFamily(st?.font || body)}, Carlito, Arial, sans-serif`;
-  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st), familyOf(st), `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
+  // (a cell set to Subscript or Superscript is smaller)
+  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st) * (st?.pos ? 0.7 : 1), familyOf(st), `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
   const padOf = (st: CellStyle | undefined, align: string) => 3 + (align === 'center' ? 0 : 9 * (st?.indent ?? 0));
   const wrapped = new Map<string, string[]>();
   /** The lines of a cell with Wrap Text on, `w` wide. */
   const linesIn = (text: string, st: CellStyle | undefined, w: number) => {
     // (kept: the row's height and the drawing need the same lines)
-    const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, text]);
+    const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, st?.pos, text]);
     let got = wrapped.get(key);
     if (!got) wrapped.set(key, got = wrapWords(text, w, widthIn(st), true));
     return got;
@@ -126,7 +129,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       const st = s.shownStyleAt(r, c);
       if (st?.rotate && !s.mergeAt(r, c)) {
         const text = turnedLine(s.shownText(r, c)), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
-        if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn(st)(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
+        if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn({ ...st, pos: undefined })(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
       }
       if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && s.shownText(r, c)) h = Math.max(h, linesOf(s.value(r, c), s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
     }
@@ -146,7 +149,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
     return !!m && m === s.mergeAt(r2, c2);
   };
   // gridlines, left out inside merged blocks and round cells with a fill, and altogether when they are turned off
-  const lines: string[] = [];
+  const lines: string[] = [], runOver = new Set<string>();
   const grid = s.viewOpts?.gridlines !== false;
   const filledIn = (r: number, c: number) => {
     if (r < 0 || c < 0 || r >= rows || c >= cols) return false;
@@ -155,12 +158,6 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   };
   const plain = Array.from({ length: grid ? rows : 0 }, (_, r) => Array.from({ length: cols }, (_x, c) => !filledIn(r, c)));
   const bare = (r: number, c: number) => plain[r]?.[c] ?? true;
-  if (grid) for (let c = 0; c <= cols; c++) {
-    for (let r = 0; r < rows; r++) if (bare(r, c - 1) && bare(r, c) && (c === 0 || c === cols || !sameBlock(r, c - 1, r, c))) lines.push(`M${xs[c] + 0.5} ${ys[r]}V${ys[r + 1]}`);
-  }
-  if (grid) for (let r = 0; r <= rows; r++) {
-    for (let c = 0; c < cols; c++) if (bare(r - 1, c) && bare(r, c) && (r === 0 || r === rows || !sameBlock(r - 1, c, r, c))) lines.push(`M${xs[c]} ${ys[r] + 0.5}H${xs[c + 1]}`);
-  }
   const fills: string[] = [], texts: string[] = [], borders: string[] = [], clips: string[] = [];
   const limits: SparkLimitsKept = new Map();
   /** Does a cell stop text running into it: it shows something, or is in a merged block? */
@@ -188,7 +185,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       let text = shown.text;
       if (!text) continue;
       const align = st?.align ?? shown.align;
-      const size = sizeOf(st), lineH = lineOf(st), pad = padOf(st, align), widthOf = widthIn(st);
+      const size = sizeOf(st), lineH = lineOf(st), pad = padOf(st, align), widthOf = widthIn(st?.rotate ? { ...st, pos: undefined } : st);
       const x = align === 'right' ? right - pad : align === 'center' ? (left + right) / 2 : left + pad;
       const deco = [st?.underline ? 'underline' : '', st?.strike ? 'line-through' : ''].filter(Boolean).join(' ');
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${deco ? ` text-decoration="${deco}"` : ''}`;
@@ -211,14 +208,38 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         texts.push(`<g ${clip}>${words.join('')}</g>`);
         continue;
       }
-      const anchor = `text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} ${clip}`;
+      // part of the text bold, red or raised, and the numbers of a formula lowered, as the grid shows them
+      const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined, own = runs && runs.map((q) => q.text).join('') === text ? runs : undefined;
+      const chem = typeof v === 'string' && showsChem(st?.chem, v, book.autoChem, runs);
+      const parts = own || chem ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
+      /** The parts of one line of the text, which starts at `from` in it (a number's or a date's as it is fitted to its cell). */
+      const lineParts = (line: string, from: number) => (parts ? cutPieces(parts, from, line.length) : st?.pos ? lookPieces(line, { ...st, chem: false }, []) : null);
+      const faceOf = ({ bold, italic, font, size: pt, pos }: RunLook): CellStyle => ({ bold, italic, font, size: (pt ?? 11) * (pos === 'sub' || pos === 'sup' ? 0.7 : 1) });
+      const spans = (line: LookPart[]) => {
+        let down = 0;
+        return line.map(({ text: t, look: l }) => {
+          const px = sizeOf(l), dy = l.pos === 'sub' ? px * 0.25 : l.pos === 'sup' ? -px * 0.38 : 0, by = dy - down, f = faceOf(l);
+          down = dy;
+          const under = [l.underline ? 'underline' : '', l.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+          return `<tspan${by ? ` dy="${by.toFixed(2)}"` : ''} font-family="${esc(familyOf(f))}" font-size="${sizeOf(f).toFixed(2)}"${l.bold ? ' font-weight="bold"' : ''}${l.italic ? ' font-style="italic"' : ''}${under ? ` text-decoration="${under}"` : ''}${l.color && l.color !== st?.color ? ` fill="${esc(l.color)}"` : ''}>${esc(t)}</tspan>`;
+        }).join('');
+      };
+      const anchorOf = (inParts: boolean) => `text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${inParts ? '' : look} ${clip}`, anchor = anchorOf(false);
+      /** A line of the text at a baseline. */
+      const lineAt = (line: string, from: number, base: number, fit = '') => { const own1 = lineParts(line, from); return `<text x="${x}" y="${base}" ${face} ${own1 ? anchorOf(true) : anchor}${fit}>${own1 ? spans(own1) : esc(line)}</text>`; };
       const rowsOf = st?.wrap ? linesOf(v, text, st, cw - 2 * pad) : [];
       // (a number on one line is fitted below)
       if (st?.wrap && (typeof v !== 'number' || rowsOf.length > 1)) {
         clipTo(left, right);
         const y0 = st.valign === 'top' ? top + 2 : st.valign === 'middle' ? (top + bottom - rowsOf.length * lineH) / 2 : bottom - rowsOf.length * lineH - 2;
         // (only the lines the cell shows, not those of a long text above or below it)
-        rowsOf.forEach((line, i) => { const y = y0 + i * lineH; if (line && y + lineH > top && y < bottom) texts.push(`<text x="${x}" y="${y + lineH * 0.78}" ${face} ${anchor}>${esc(line)}</text>`); });
+        let at = 0;
+        rowsOf.forEach((line, i) => {
+          // (where the line is in the text, for the look of its parts)
+          const y = y0 + i * lineH, from = Math.max(at, text.indexOf(line, at));
+          at = from + line.length;
+          if (line && y + lineH > top && y < bottom) texts.push(lineAt(line, from, y + lineH * 0.78));
+        });
         continue;
       }
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
@@ -239,8 +260,23 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         if (align !== 'left') while (from > 0 && !filled(r, from - 1)) from--;
       }
       clipTo(xs[from], xs[to + 1]);
-      texts.push(`<text x="${x}" y="${y}" ${face} ${anchor}${fit}>${esc(text)}</text>`);
+      if (grid && (from < c || to > c)) {
+        const own1 = lineParts(text, 0), tw = own1 ? own1.reduce((n, p) => n + widthIn(faceOf(p.look))(p.text), 0) : widthOf(text);
+        const start = align === 'right' ? x - tw : align === 'center' ? x - tw / 2 : x, end = start + tw + 1;
+        // (a cell with a bar, an icon or a sparkline keeps its lines)
+        const drawnIn = (k: number) => !!cellMarks(s, r, k, xs[k + 1] - xs[k], ch, limits);
+        for (let k = c + 1; k <= to && xs[k] < end; k++) if (!drawnIn(k)) runOver.add(`${r} ${k}`);
+        for (let k = c; k > from && xs[k] > start - 1; k--) if (!drawnIn(k - 1)) runOver.add(`${r} ${k}`);
+      }
+      texts.push(lineAt(text, 0, y, fit));
     }
+  }
+  // (none under text that runs on into the next cells, as in the grid)
+  if (grid) for (let c = 0; c <= cols; c++) {
+    for (let r = 0; r < rows; r++) if (bare(r, c - 1) && bare(r, c) && (c === 0 || c === cols || !sameBlock(r, c - 1, r, c)) && !runOver.has(`${r} ${c}`)) lines.push(`M${xs[c] + 0.5} ${ys[r]}V${ys[r + 1]}`);
+  }
+  if (grid) for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c < cols; c++) if (bare(r - 1, c) && bare(r, c) && (r === 0 || r === rows || !sameBlock(r - 1, c, r, c))) lines.push(`M${xs[c]} ${ys[r] + 0.5}H${xs[c + 1]}`);
   }
   out.push(clips.length ? `<defs>${clips.join('')}</defs>` : '', lines.length ? `<path d="${lines.join('')}" stroke="#d4d4d4" stroke-width="1" fill="none"/>` : '', ...fills, ...borders, ...texts, '</svg>');
   return { src: svgUrl(out.join('')), w: W * 0.75, h: H * 0.75 };

@@ -425,14 +425,23 @@ export class Reviewer {
         return { ...out, here: { text: 'The order on your page', isNote: true }, other: { text: moved ? `Moved ${moved}` : 'Another order', isNote: true }, base: null };
       }
       const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
-      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l)) : this.sayPut(first(l), both));
+      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l), [...c.accept, ...c.reject]) : this.sayPut(first(l), both));
       return { ...out, here: safely(() => shown(mine), UNREADABLE), other: safely(() => shown(theirs), UNREADABLE), base: isDeletion || c.base === null ? null : safely(() => this.say(c.accept[0][0], c.base, undefined, both), null) };
     });
   }
   /** One side of a deletion that someone changed something in meanwhile. */
-  private sayDeleted(p: Put | undefined): Said {
+  private sayDeleted(p: Put | undefined, all: readonly Put[], isDecided = false): Said {
     if (!p) return { text: 'Deleted', isNote: true };
     const v = this.valueOf(p), r = regOf(p[0])!;
+    // (a resolved comment opened again goes from the resolved ones, and is a flag again in the same step: that is no deletion)
+    const flag = r.type === 'value' && threadOn(p[0]) === null && r.item.startsWith(THREADS) ? flagOf(r.item) : '', opens = flag ? all.find(([key, entry]) => key === p[0] && !!entry && this.valueOf([key, entry]) === null && (this.s.version(flag, entry)?.value ?? null) !== null)?.[1] : null;
+    // (decided for the resolved one, it can still be open: then it is only said to be kept)
+    if (opens && (v === null || !isDecided || this.view.val(flag) === null)) {
+      const at = `${r.item}@resolved`, by = this.entry(opens);
+      // (as the other side wrote it, who had not seen it opened)
+      const is = last(this.s.versions(at), (x) => x.value !== null && !x.undo && !!x.entry && !!by && !hasSeen(by, x.entry))?.value ?? this.stood(at, undefined, (x) => x !== null);
+      return v === null ? this.say(at, null) : this.say(at, is, undefined, [is, is]);
+    }
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
     return r.type === 'in' || isHolder(r, v) ? { text: 'Kept, with what was changed in it', isNote: true } : this.sayPut(p);
   }
@@ -551,7 +560,10 @@ if (threads.has(thread)) continue;
         const flag = flagOf(thread), p = this.resolution(thread, Math.min(...keys.filter(([k]) => k === thread || k === `${thread}@resolved` || k === flag).map(([k, x]) => this.s.version(k, x[0].id)!.ord)));
         // (unless it was this person who did that)
         const on = this.view.shown(this.view.val(flag) !== null ? flag : this.view.val(thread) === null ? thread : `${thread}@resolved`);
-        if (p && !(on?.entry && !on.undo && this.names.isMine(on.entry))) out.push(p);
+        // (or who did the same while the other did: the first of the two is shown)
+        const same = on?.value && this.view.val(flag) === null ? flagIn(on.value) : '';
+        const isMine = [on, ...(same ? this.view.heads(`${thread}@resolved`).filter((h) => h.value !== null && flagIn(h.value) === same) : [])].some((v) => v?.entry && !v.undo && this.names.isMine(v.entry));
+        if (p && !isMine) out.push(p);
         continue;
       }
       // (what is kept of a text or a list that is another kind of file now)
@@ -560,6 +572,8 @@ if (threads.has(thread)) continue;
       const { old, now: on } = this.before(key, l);
       // (a reply is there only with its thread)
       const now = r.item.startsWith(THREADS) && this.view.val(r.item) === null ? null : on;
+      // (one that is part of another now: what became of it is said there)
+      if (this.view.shown(key)?.value?.startsWith('=') && [...this.s.aliases.values()].some((all) => all.includes(key))) continue;
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)
@@ -600,13 +614,13 @@ if (threads.has(thread)) continue;
       const d = c.decisions.at(-1);
       if (c.state === 'open' || !d) continue;
       const place = this.placeOfConflict(c);
-      const puts = c.state === 'accepted' ? c.accept : c.reject, isDeletion = c.id.endsWith('|deleted'), both = !isDeletion && puts[0] && regOf(puts[0][0])?.type === 'col' ? [c.accept, c.reject].map((l) => (l[0] ? this.textOf(l[0]) : null)) : [];
+      const puts = c.state === 'accepted' ? c.accept : c.reject, isDeletion = c.id.endsWith('|deleted'), both = !isDeletion && puts[0] && ['col', 'resolved'].includes(regOf(puts[0][0])?.type ?? '') ? [c.accept, c.reject].map((l) => (l[0] ? this.textOf(l[0]) : null)) : [];
       out.push({
         ...this.card(place, d, c.id), type: 'done', of: 'conflict', choice: c.state, isMine: this.names.isMine(d),
         remarks: inOrder([...c.decisions.flatMap((x) => (x.note ? [{ by: x.by, at: x.at, text: x.note }] : [])), ...mineOn(place.id)]),
         // (what a comment on it is about: the register it was about, so that everyone sees the comment on this card)
         about: [c.key].filter((k) => regOf(k) && this.place(k)?.id === place.id),
-        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0]) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
+        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0], [...c.accept, ...c.reject], true) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
     const back = new Map<string, { p: Place; l: Entry[] }>();
@@ -641,6 +655,12 @@ if (threads.has(thread)) continue;
       if (got) return got;
       // (it is about the comment itself, or else about a reply)
       const flag = flagOf(thread), on = its.some((x) => x.key === flag) ? flag : its.find((x) => regOf(x.key)!.type === 'reply')?.key;
+      if (!on || on === flag) {
+        const here = this.view.val(thread), at = `${thread}@resolved`, is = here === null ? null : this.view.val(at);
+        if (this.view.val(flag) !== null) return this.sayNow(flag);
+        if (here === null) return { text: 'Deleted', isNote: true };
+        if (is && flagIn(is)) return this.say(at, is);
+      }
       if (on) return this.view.val(on) === null || (on !== flag && this.view.val(thread) === null) ? { text: 'Deleted', isNote: true } : this.sayNow(on);
     }
     const [{ e, key }] = its, r = regOf(key)!, v = this.view.val(key);

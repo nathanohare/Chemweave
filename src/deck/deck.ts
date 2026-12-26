@@ -221,6 +221,9 @@ export interface Master {
   /** What else a PowerPoint file's Notes Master and Handout Master hold (a logo, a line), kept as it is and saved back. */
   notesMasterShapes?: KeptXmlPart[];
   handoutMasterShapes?: KeptXmlPart[];
+  /** Their own themes, which the colors of those are from. */
+  notesTheme?: KeptXmlPart;
+  handoutTheme?: KeptXmlPart;
   /** Size and colour of the slide numbers and footer. */
   footerSize: number;
   footerColor: string;
@@ -248,6 +251,8 @@ export interface Master {
   itemsUnlocked?: boolean;
   /** The rest of each kind of placeholder's look on the master (italic, paragraph spacing, bullets; see masterFmt). */
   phFmt?: Partial<Record<Placeholder, Pick<PlaceholderFmt, 'bold' | 'italic' | 'lineSpacing' | 'spaceBefore' | 'spaceAfter' | 'bullet'>>>;
+  /** How large PowerPoint's levels 2 to 9 of the body text are beside the first (0.8: 80%), as an opened file's master has them, for lines typed there later. */
+  bodyScale?: number[];
   /** Where the master's own title and text boxes are (Slide Master view); layouts whose boxes are there follow them. Title and Content's when not set. */
   phBoxes?: PlaceholderBox[];
   /** What is drawn on the master itself (Slide Master view): on every slide, behind its layout's things. */
@@ -898,9 +903,12 @@ export function contentArea(layout: LayoutId, size: SlideSize, m?: Master): Rect
   return box(x1, y1, x2 - x1, y2 - y1);
 }
 
+/** A box whose text starts at its very top and sides: a title made smaller to stay on its band is put there again as its size changes. */
+const NO_MARGINS: BoxText = { l: 0, t: 0, r: 0, b: 0 };
+
 /** Where a layout's placeholders go on a slide of this size, in points (the master's own layouts when given). */
 export function layoutFrames(layout: LayoutId, size: SlideSize, m?: Master): Frame[] {
-  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true } : {}) }));
+  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true, text: b.text ?? NO_MARGINS } : {}) }));
 }
 
 /** A layout's or the master's box in slide points. */
@@ -2603,8 +2611,8 @@ export class Deck {
     const texts = was ? layoutFrames(was.layout, this.size, was.master) : [];
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
-      const own = c && c.ph === f.ph && was ? boxTextOf(c) : undefined;
-      const fields = frameFields(own && !texts.some((x) => x.ph === f.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
+      const own = c && was ? boxTextOf(c) : undefined;
+      const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
@@ -2653,18 +2661,22 @@ export class Deck {
   private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
     const on = titleOnBand(m);
     // (on a layout with no title, Blank, the band is where Title and Content has its own title: decorShapes)
-    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title') ?? { ...boxFrame(builtinLayout('title-content').boxes[0], this.size), shrink: on };
+    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title') ?? { ...boxFrame(builtinLayout('title-content').boxes[0], this.size), shrink: on, ...(on ? { text: NO_MARGINS } : {}) };
     const band = decorShapes(this.size, m, layout)[0];
     const styles = textStyles(m, layout);
     let first = true;
     for (const c of [...d.captions.values()]) {
       if (c.ph !== 'title') continue;
-      if (!on) { if (c.fit) d.updateCaption(c.id, { fit: undefined }); continue; }
+      if (!on) {
+        const r = placeholderRect(c, styles.title), own = !sameData(boxTextOf(c), NO_MARGINS);
+        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, y: r.y1 + ASCENT * (styles.title.size ?? 18) }) });
+        continue;
+      }
       if (!first || band?.kind !== 'rect') continue;
       first = false;
       const r = placeholderRect(c, styles.title);
       const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
-      d.updateCaption(c.id, there ? { fit: 'shrink' } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - r.y1 } } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
     }
   }
 
@@ -3797,11 +3809,15 @@ export class Deck {
     }
   }
 
+  /** Whether `asSaved` is doing its work now with Slide Master view open. */
+  viewSaved = false;
+
   /**
    * Do `fn` with the deck as it is saved: in Slide Master view, the deck's own slides with the
    * master and layouts as the view's pages now have them (as Close Master View would make them),
    * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
    * master from before the view opened would lose its changes once the file counts as saved.)
+   * So are the pictures of the slide zooms that `fn` draws again (`viewSaved` is true for it): the view's own steps, undone later, must not hold them.
    */
   asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
@@ -3816,9 +3832,13 @@ export class Deck {
       try {
         this.applyMaster(next, undefined, styles);
         const step = this.undoList.pop();
+        const zooms = this.slides.map((_, i) => this.docOf(i)).flatMap((doc) => [...doc.shapes.values()].filter((x) => x.kind === 'picture' && x.zoom).map((x) => ({ doc, id: x.id, src: x.src, px: x.px })));
+        this.viewSaved = true;
         try {
           return fn();
         } finally {
+          this.viewSaved = false;
+          for (const { doc, id, src, px } of zooms) if (doc.shapes.has(id) && doc.shapes.get(id)!.src !== src) doc.bulk(() => doc.updateShape(id, { src, px }));
           if (step?.kind === 'deck') step.undo();
         }
       } finally {

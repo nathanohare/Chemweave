@@ -11,8 +11,10 @@ import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksTe
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
+import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -147,7 +149,7 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
 
 /**
  * A text node's text as stored. The browser writes a non-breaking space for a space at the
- * start or end of a line and next to another space, so those are spaces again; one between two
+ * start or end of a line (before Shift+Enter too) and next to another space, so those are spaces again; one between two
  * words ("400\u00a0MHz", typed or pasted) is the writer's own and is kept.
  */
 function spaces(t: string, first: boolean, last: boolean): string {
@@ -187,6 +189,15 @@ function splitObjectLine(box: HTMLElement): void {
   }
 }
 
+/**
+ * Whether an element with a data-ref is a link of the SI text: one whose id the text can hold, or an empty one that
+ * the text had already, as a box drew it. Any other was dropped in from another page: its words count, not its id.
+ */
+function isLink(el: HTMLElement): boolean {
+  const ref = el.dataset.ref!;
+  return isWritableRef(ref) || (/^(?:c|struct|cite):[ \t,]*$/.test(ref) && /^si-(?:mention|cite|inline-struct)$/.test(el.className));
+}
+
 /** The editor's HTML as paragraphs (`multiline` false: a line break is a space). */
 function read(box: HTMLElement, multiline = true): Paragraph[] {
   const out: Paragraph[] = [];
@@ -215,13 +226,12 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   const walk = (node: Node, f: { bold?: boolean; italic?: boolean; underline?: boolean; valign?: VAlign }): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       // (U+FFFC stands for a picture or an equation in the Live Preview's text: never kept in a field, however it got there)
-      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node));
+      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node, true));
       if (t) begin().runs.push({ text: t, ...f });
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    // (an id no SI text can hold, dropped in from another page: its words, not a link)
-    if (node.dataset.ref && isWritableRef(node.dataset.ref)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    if (node.dataset.ref && isLink(node)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -230,22 +240,18 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (k === 'sub') g.valign = 'sub';
     else if (k) (g as Record<string, unknown>)[k] = true;
     // a browser's own formatting (bold set with a style rather than a tag)
-    const st = node.style;
-    if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
-    else if (st.fontWeight === 'normal' || (st.fontWeight && Number(st.fontWeight) < 600)) delete g.bold;
-    if (st.fontStyle === 'italic') g.italic = true;
-    else if (st.fontStyle === 'normal') delete g.italic;
-    if (/underline/.test(st.textDecoration)) g.underline = true;
-    if (st.verticalAlign === 'super') g.valign = 'super';
-    else if (st.verticalAlign === 'sub') g.valign = 'sub';
+    const css = cssLook(node);
+    for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
+    if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
-  /** Whether anything shows after `node` in its paragraph (text or a link). */
-  const following = (node: Node): boolean => {
+  /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
+  const following = (node: Node, line = false): boolean => {
     for (let n: Node | null = node; n && n !== box; n = n.parentNode) {
       if (n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P') && n.parentNode === box) return false;
       for (let s = n.nextSibling; s; s = s.nextSibling) {
         if (s instanceof HTMLElement && (s.tagName === 'DIV' || s.tagName === 'P') && s.parentNode === box) return false;
+        if (line && s instanceof HTMLElement && s.tagName === 'BR') return false;
         if (s.nodeType === Node.TEXT_NODE ? !!s.textContent : s instanceof HTMLElement && (!!s.dataset.ref || !!s.textContent || !!s.querySelector('[data-ref]'))) return true;
       }
     }
@@ -380,7 +386,7 @@ export class SiRichBox {
     el.addEventListener('contextmenu', (e) => { if (!spellingMenu(el, e)) this.objectMenu(e); });
     if (multiline && host.objectTitle) for (const ev of ['copy', 'cut'] as const) el.addEventListener(ev, (e) => this.copyFigures(e));
     el.addEventListener('keydown', (e) => this.key(e));
-    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); }
+    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); this.pickLine(); }
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
@@ -410,7 +416,7 @@ export class SiRichBox {
       const left = { out: false };
       const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
       // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
-      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (clean && (hasFormatting(clean) || left.out)) { putHtml(el, clean); return; }
       if (left.out) return;
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
       if (!raw && !html && pasteLacksText(e.clipboardData)) {
@@ -480,6 +486,31 @@ export class SiRichBox {
       addEventListener('pointerup', up);
       addEventListener('pointercancel', cancel);
       addEventListener('keydown', esc, true);
+    });
+  }
+
+  /**
+   * A triple-click takes its paragraph alone: the browser ends the selection at the start of the line
+   * after it, and with a figure's or table's tag there nothing could be typed over the paragraph.
+   */
+  private pickLine(): void {
+    this.el.addEventListener('mouseup', (e) => {
+      const sel = getSelection();
+      if (e.detail < 3 || !sel?.rangeCount || sel.isCollapsed) return;
+      const r = sel.getRangeAt(0), n = r.endContainer;
+      let tag = (n instanceof Element ? n : n.parentElement)?.closest('.si-object-line');
+      // (or at the start of the line after the tag, which can't be typed in: ends there in Chrome)
+      if (!tag) { let at: Element | null = n instanceof Element ? n : n.parentElement; while (at && at.parentElement !== this.el) at = at.parentElement; if (at?.previousElementSibling?.matches('.si-object-line')) tag = at.previousElementSibling; } // bounded: up to the box
+      const line = tag?.previousSibling;
+      if (!tag || !line || r.endOffset || !this.el.contains(tag)) return;
+      // (the first line of a box can stand in no paragraph of its own)
+      const own = line.nodeName === 'DIV';
+      if (own && !line.contains(r.startContainer)) return;
+      const to = document.createRange();
+      to.setStart(r.startContainer, r.startOffset);
+      if (own) to.setEnd(line, line.childNodes.length); else to.setEndBefore(tag);
+      sel.removeAllRanges();
+      sel.addRange(to);
     });
   }
 
@@ -745,7 +776,7 @@ export class SiRichBox {
     render(this.el, ps, this.host, this.multiline);
   }
 
-  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it). */
+  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it); */
   load(text: Promise<string>): void {
     this.el.contentEditable = 'false';
     this.el.setAttribute('aria-busy', 'true');
@@ -775,7 +806,7 @@ export class SiRichBox {
 
   /** Mentions show their compounds' IDs as they are now. */
   relabel(): void {
-    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (!s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
+    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (isLink(s) && !s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
   }
 
   /**

@@ -19,6 +19,8 @@ import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { contentsIn } from '../sheet/cell-holds';
+import { whyAway } from './sheet-away';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
 import { formatValue } from '../sheet/numfmt';
 import { isError, type Value } from '../sheet/values';
@@ -39,6 +41,8 @@ import { readOds, isOds } from '../io/ods';
 export interface QueryUiHost {
   readonly view: SheetView;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const desktop = isTauri();
@@ -171,7 +175,7 @@ export function sheetsRead(book: Workbook, item: string): Sheet[] | null {
       let tokens;
       try { tokens = tokenize(text.slice(1)); } catch { return null; }
       for (const t of tokens) {
-        if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(t.v.toUpperCase()))) return null;
+        if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(nameParts(t.v).name.toUpperCase()))) return null;
         if (t.t === 'name' && named.has(nameParts(t.v).name.toUpperCase())) return null;
         if (t.t !== 'ref' || t.v.sheet === undefined) continue;
         const o = byName.get(t.v.sheet.toLowerCase());
@@ -445,7 +449,7 @@ export class SheetQueries {
   /** A new query on a source just read: its first steps (headers, types), then the editor. It is for `wb`, the workbook showing when Get Data was chosen. */
   private start(source: QuerySource, got: Fetched, name: string, wb: Workbook): void {
     // (the file or page took time to read: with another workbook showing now, the query is not made in that one)
-    if (this.wb !== wb) { this.host.flash('The query was not made: another workbook is showing now.', 6000); return; }
+    if (this.wb !== wb) { this.host.flash(`The query was not made: ${whyAway(this.host, wb)}.`, 6000); return; }
     let raw: { table: QTable; headed: boolean };
     try {
       raw = sourceTable(source, got);
@@ -827,7 +831,7 @@ export class SheetQueries {
   private async load(q: Query, t: QTable, fresh: boolean, where: 'default' | 'ask'): Promise<string | false | null> {
     // (the questions below may be open while the person goes to another workbook: nothing is written into that one)
     const wb = this.wb;
-    const moved = `${q.name} was not loaded: another workbook is showing now.`;
+    const moved = (): string => `${q.name} was not loaded: ${whyAway(this.host, wb)}.`;
     const v = this.host.view;
     const old = fresh ? null : wb.queries.find((x) => x.id === q.id) ?? null;
     // (a query taken out of the workbook while its editor was open, by Undo say, is put in again as a new one)
@@ -842,7 +846,7 @@ export class SheetQueries {
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
       ], { ok: 'Load', note: 'The data is loaded as a table that updates when you click Refresh.' });
       if (!a) return false;
-      if (this.wb !== wb) return moved;
+      if (this.wb !== wb) return moved();
       if (a.where === 'none') target = { kind: 'none' };
       else if (a.where === 'new') target = { kind: 'new' };
       else {
@@ -881,7 +885,7 @@ export class SheetQueries {
         if (p) return p;
         const cover = wouldCover(sheet, R, own) || wouldReplaceProperty(sheet, at, t, own, loaded);
         const trim = wouldTrimAdded(sheet, own, t, loaded);
-        const asks = JSON.stringify([cover, trim, R, own?.range]);
+        const asks = JSON.stringify([cover, trim, R, own?.range, contentsIn(sheet, R, own?.range), trim && own ? contentsIn(sheet, own.range) : '']);
         if ((!cover && !trim) || asks === agreed) break;
         const note = cover && trim
           ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
@@ -890,7 +894,7 @@ export class SheetQueries {
             : 'The shorter results would remove data in columns added to this table by hand. Remove it?';
         const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Remove', note });
         if (!ok) return false;
-        if (this.wb !== wb) return moved;
+        if (this.wb !== wb) return moved();
         v.commitEdit();
         agreed = asks;
       }
@@ -986,7 +990,7 @@ export class SheetQueries {
     const trim = wouldTrimAdded(place.sheet, place.table, t, cur);
     return {
       // (`asks`: what a question about it is about, so one whose answer comes after the table changed is asked again)
-      label: `Refresh ${q.name}`, cover, trim, asks: JSON.stringify([cover, trim, R, place.table.range]),
+      label: `Refresh ${q.name}`, cover, trim, asks: JSON.stringify([cover, trim, R, place.table.range, contentsIn(place.sheet, R, place.table.range), trim ? contentsIn(place.sheet, place.table.range) : '']),
       write: () => {
         const got = writeResult(place.sheet, at, t, place.table, cur);
         wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
@@ -1004,14 +1008,14 @@ export class SheetQueries {
     // numbers repeat from file to file, so its results must not go into that one)
     const wb = this.wb;
     const token = this.beginRefresh(wb, q);
-    const moved = `${q.name} was not refreshed: another workbook is showing now.`;
+    const moved = (): string => `${q.name} was not refreshed: ${whyAway(this.host, wb)}.`;
     let t: QTable;
     try {
       t = await runQuery(q, wb);
     } catch (e) {
       return `${q.name}: ${(e as Error).message}`;
     }
-    if (this.wb !== wb) return moved;
+    if (this.wb !== wb) return moved();
     // typing still open (begun while the source was read) goes in first: what the refresh would
     // cover or remove is judged with it
     const v = this.host.view;
@@ -1033,7 +1037,7 @@ export class SheetQueries {
       const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Remove', note });
       if (!ok) return `${q.name} was not refreshed.`;
       // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
-      if (this.wb !== wb) return moved;
+      if (this.wb !== wb) return moved();
       if (!this.stillCurrent(wb, q, token)) return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
       // worked out again: the table may have been resized or moved meanwhile (asked again when it was)
       v.commitEdit();
@@ -1159,7 +1163,7 @@ export class SheetQueries {
         const wb = this.wb;
         const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
         if (!ok) return;
-        if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
+        if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: ${whyAway(this.host, wb)}.`, 6000); return; }
         wb.edit('Delete Query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
         this.queriesPane();
       });

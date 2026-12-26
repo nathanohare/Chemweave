@@ -319,6 +319,11 @@ export class SiProject {
     if (!this.stickyWarnings.includes(warning)) this.stickyWarnings.push(warning);
     if (!this.warnings.includes(warning)) this.warnings.push(warning);
   }
+  /** Take such a warning off again: what it told of is over (another person's changes have arrived since). */
+  dropOpenWarning(warning: string): void {
+    this.stickyWarnings = this.stickyWarnings.filter((x) => x !== warning);
+    this.warnings = this.warnings.filter((x) => x !== warning);
+  }
   /** Chemweave's additions to the flags (flag-threads.ts): replies, resolved flags, flags on section headings. */
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
@@ -1157,8 +1162,13 @@ export class SiProject {
   async saveScheme(k: SiScheme): Promise<void> {
     this.checkWritable();
     this.checkThere(k, str(k.data.name) || 'This scheme page');
+    const had = k.data.children;
     Object.assign(k.data, { id: k.id, children: this.mergeIds(k.children.map((c) => c.id), k.data.children) });
-    await this.writeJson(join(k.folder, SCHEME_FILE), k.data, () => this.takeOrder(k.children, k.data.children));
+    try { await this.writeJson(join(k.folder, SCHEME_FILE), k.data, () => this.takeOrder(k.children, k.data.children)); } catch (e) {
+      // (the order in the file still, for the next save to compare with)
+      if (!(e instanceof ChangedOutsideError)) { if (had === undefined) delete k.data.children; else k.data.children = had; }
+      throw e;
+    }
   }
 
   /** Every scheme page of the project. */
@@ -1187,10 +1197,10 @@ export class SiProject {
     return k;
   }
 
-  /** A new compound page of a scheme page (a box marked as a compound), at `index` among its compounds. */
-  addSchemeCompound(k: SiScheme, index: number, name = ''): Promise<SiCompound> { return this.exclusive(() => this.addSchemeCompoundNow(k, index, name)); }
+  /** A new compound page of a scheme page (a box marked as a compound), at `index` among its compounds, with the structure `mol`. `show` links it to its box in the same save, and gives what takes the link back. */
+  addSchemeCompound(k: SiScheme, index: number, name = '', mol = '', show?: (c: SiCompound) => () => void): Promise<SiCompound> { return this.exclusive(() => this.addSchemeCompoundNow(k, index, name, mol, show)); }
 
-  private async addSchemeCompoundNow(k: SiScheme, index: number, name = ''): Promise<SiCompound> {
+  private async addSchemeCompoundNow(k: SiScheme, index: number, name = '', mol = '', show?: (c: SiCompound) => () => void): Promise<SiCompound> {
     this.checkWritable();
     const s = this.dataSection(k.sectionId);
     const id = newId('c');
@@ -1199,8 +1209,20 @@ export class SiProject {
     for (const e of defaultFieldsOf(s)) this.addFieldEntry(c, e);
     if (name) valuesOf(c).name = { text: name };
     await this.saveCompound(c);
-    k.children.splice(Math.max(0, Math.min(index, k.children.length)), 0, c);
-    await this.saveScheme(k);
+    let back: (() => void) | undefined;
+    try {
+      if (mol) await this.setStructure(c, mol);
+      k.children.splice(Math.max(0, Math.min(index, k.children.length)), 0, c);
+      back = show?.(c);
+      await this.saveScheme(k);
+    } catch (e) {
+      // (not in the saved scheme: not in this one either, and no file of it is left)
+      if (!(e instanceof ChangedOutsideError)) back?.();
+      if (k.children.includes(c)) k.children.splice(k.children.indexOf(c), 1);
+      for (const x of [COMPOUND_FILE, STRUCTURE_FILE]) await this.folder.remove(join(folder, x)).catch(() => {});
+      this.present.delete(join(folder, STRUCTURE_FILE));
+      throw e;
+    }
     return c;
   }
 
@@ -2615,6 +2637,18 @@ export class SiProject {
     old.from_scheme = false;
     values.structure = old;
     await this.saveCompound(c);
+  }
+
+  /**
+   * Take out the structure just given to a compound that had none (setStructure), its settings as they were (`was`).
+   * Without `save` its compound.json is not touched: one that refused the structure (partly synced) still has them.
+   */
+  async dropStructure(c: SiCompound, was: Json | undefined, save = true): Promise<void> {
+    await this.folder.remove(join(c.folder, STRUCTURE_FILE));
+    this.present.delete(join(c.folder, STRUCTURE_FILE));
+    const values = valuesOf(c);
+    if (was) values.structure = was; else delete values.structure;
+    if (save) await this.saveCompound(c);
   }
 
   /** Copy a file into the compound's folder (spectra/ or files/), under a name no file there has; gives the name used. */
