@@ -1983,7 +1983,11 @@ export class Workspace {
    * file or printout is made of it; false when some could not be worked out in time.
    */
   labelsReady(tab: Tab): Promise<boolean> {
-    if (tab.deck) return masterLabelsReady(tab.deck, stereoReady(tab.deck.outOfView(() => tab.deck!.slides.map((_, i) => tab.deck!.docOf(i)))));
+    if (tab.deck) {
+      const deck = tab.deck;
+      // (in Slide Master view, copies of the slides as they are saved: a drawing style picked there may redraw their structures)
+      return masterLabelsReady(deck, stereoReady(deck.inMasterView ? deck.asSaved(() => deck.slides.map((_, i) => frozenCopy(deck.docOf(i)))) : deck.slides.map((_, i) => deck.docOf(i))));
+    }
     if (tab.book) {
       const drawn: Contents[] = [];
       for (const s of tab.book.sheets) for (const c of s.cells.values()) if (c.structure) drawn.push(c.structure.contents);
@@ -2001,8 +2005,10 @@ export class Workspace {
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
-      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures loaded first)
+      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures and stereo labels loaded first)
+      await this.labelsReady(tab);
       await zoomsReady(deck);
+      // (again for what was drawn while the pictures loaded; nothing to wait for otherwise)
       const labels = await this.labelsReady(tab);
       if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to

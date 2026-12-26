@@ -484,7 +484,9 @@ export function soundTable(t: unknown): boolean {
 }
 
 /** A chart with what it can't be drawn without: its kind, its axes, and its series, each with the cells it charts. */
-const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
+/** Whether the looks of a title, where it has them, each have their words. */
+const wordedTitle = (t: unknown): boolean => !obj(t) || t.titleRuns === undefined || (Array.isArray(t.titleRuns) && t.titleRuns.every((r) => obj(r) && typeof r.text === 'string'));
+const wholeChart = (c: unknown): boolean => obj(c) && [c, c.x, c.y, c.y2].every(wordedTitle) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
 
 /** Whether a dashboard stored in a workbook saved here is sound: its grid, and each tile with what its kind can't be shown without, every value of the kind a new one's is. */
 export function soundDashboard(v: unknown): v is Dashboard {

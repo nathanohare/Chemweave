@@ -6711,7 +6711,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-news { flex: none; min-width: 14px; padding: 0 4px; box-sizing: border-box; border-radius: 7px; background: var(--muted); color: var(--panel); font-size: var(--fs-xs); line-height: 14px; text-align: center; }
 .si-news.conflict { background: var(--danger); }
 .si-row > .si-news:first-of-type { margin-left: auto; }
-.si-field.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
+.si-field.si-flash, .si-struct.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
 @keyframes si-flash-fade { to { outline-color: transparent; } }
 
 /* ---- Side panel: one header row (grip, the sections as tabs, padlock, close) wherever it sits ----

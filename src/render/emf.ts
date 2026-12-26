@@ -425,8 +425,11 @@ function sharesOf(c: Cells): { cell: number; part: number }[][] {
 
 /** A part of a picture made smaller: each pixel the average of the picture's own it stands for. */
 function reduced(px: EmfPixels, across: Cells, down: Cells): EmfPixels {
-  const w = across.n, h = down.n, from = px.rgba, sums = new Float32Array(w * h * 4), row = new Float64Array(w * 4);
+  const w = across.n, h = down.n, from = px.rgba, rgba = new Uint8Array(w * h * 4), row = new Float64Array(w * 4);
   const xs = sharesOf(across), ys = sharesOf(down);
+  // (only the rows being added up are kept, at most the few one of the picture's own counts in; each is written once its last one is in)
+  const last = new Int32Array(h).fill(-1), adding = new Map<number, Float64Array>(), spare: Float64Array[] = [];
+  ys.forEach((parts, sy) => { for (const { cell } of parts) last[cell] = sy; });
   for (let sy = 0; sy < ys.length; sy++) {
     if (!ys[sy].length) continue;
     row.fill(0);
@@ -437,14 +440,19 @@ function reduced(px: EmfPixels, across: Cells, down: Cells): EmfPixels {
         row[o] += from[i] * v; row[o + 1] += from[i + 1] * v; row[o + 2] += from[i + 2] * v; row[o + 3] += v;
       }
     }
-    for (const { cell, part } of ys[sy]) for (let x = 0, o = cell * w * 4; x < row.length; x++, o++) sums[o] += row[x] * part;
-  }
-  const rgba = new Uint8Array(w * h * 4);
-  for (let o = 0; o < sums.length; o += 4) {
-    const A = sums[o + 3];
-    if (A <= 0) continue;
-    for (let k = 0; k < 3; k++) rgba[o + k] = Math.round(sums[o + k] / A);
-    rgba[o + 3] = Math.round(A);
+    for (const { cell, part } of ys[sy]) {
+      const sums = adding.get(cell) ?? spare.pop()?.fill(0) ?? new Float64Array(w * 4);
+      for (let x = 0; x < row.length; x++) sums[x] += row[x] * part;
+      if (last[cell] > sy) { adding.set(cell, sums); continue; }
+      for (let x = 0, o = cell * w * 4; x < sums.length; x += 4, o += 4) {
+        const A = sums[x + 3];
+        if (A <= 0) continue;
+        for (let k = 0; k < 3; k++) rgba[o + k] = Math.round(sums[x + k] / A);
+        rgba[o + 3] = Math.round(A);
+      }
+      adding.delete(cell);
+      spare.push(sums);
+    }
   }
   return { ...px, w, h, rgba };
 }
@@ -479,22 +487,24 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
     // (one drawn with as many pixels as it has is left sharp: a crop leaves part of a pixel, half at most)
     if (straight && all > n + 0.5 + 1e-6 && hi > lo) return { from, step: all / n, n, lo, hi, soft: true };
     const times = !straight && own1 / k > 3 + 1e-9 ? Math.floor(own1 / k + 1e-9) : 1;
-    if (times === 1) return { from: 0, step: 1, n: size, lo: 0, hi: size, soft: false };
     const x0 = Math.min(size - 1, Math.floor(lo + 1e-6)), x1 = Math.min(size, Math.max(x0 + 1, Math.ceil(hi - 1e-6)));
     return { from: x0, step: times, n: Math.ceil((x1 - x0) / times), lo: x0, hi: x1, soft: false };
   };
   const across = cells(c.l, fw, px.w, ownX, quarter ? H : W), down = cells(c.t, fh, px.h, ownY, quarter ? W : H);
-  const src = across.step > 1 || down.step > 1 ? reduced(px, across, down) : px;
-  const inCell = (c: Cells, v: number) => Math.min(c.n - 1, Math.max(0, Math.floor((v - c.from) / c.step)));
+  // (a side not made smaller holds only the part shown; with neither made smaller it is the picture's own pixels)
+  const fewer = across.step > 1 || down.step > 1, src = fewer ? reduced(px, across, down) : px;
+  const inCell = (c: Cells, v: number, size: number) => (fewer ? Math.min(c.n - 1, Math.max(0, Math.floor((v - c.from) / c.step))) : Math.min(size - 1, Math.max(0, Math.floor(v))));
   const ss = Math.max(1, Math.min(3, Math.ceil(own / k - 1e-9)));
-  const n = ss * ss;
+  // (one sample is enough along a side that has a cell for each pixel drawn; the rounded corners and an inset's edge take them all)
+  const every = r > 0 || Math.min(c.l, c.t, c.r, c.b) < 0, oneX = !every && (quarter ? down : across).soft, oneY = !every && (quarter ? across : down).soft;
+  const ssx = oneX ? 1 : ss, ssy = oneY ? 1 : ss, n = ssx * ssy;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       let R = 0, G = 0, B = 0, A = 0;
-      for (let sy0 = 0; sy0 < ss; sy0++) {
-        for (let sx0 = 0; sx0 < ss; sx0++) {
+      for (let sy0 = 0; sy0 < ssy; sy0++) {
+        for (let sx0 = 0; sx0 < ssx; sx0++) {
           // this sample, from the picture's middle, turned back and flipped back
-          const ox = ((x + (sx0 + 0.5) / ss) / W - 0.5) * bw, oy = ((y + (sy0 + 0.5) / ss) / H - 0.5) * bh;
+          const ox = ((x + (sx0 + 0.5) / ssx) / W - 0.5) * bw, oy = ((y + (sy0 + 0.5) / ssy) / H - 0.5) * bh;
           let lx = ox * cos + oy * sin, ly = -ox * sin + oy * cos;
           if (it.flipH) lx = -lx;
           if (it.flipV) ly = -ly;
@@ -508,7 +518,7 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
           // (a side cropped by a negative amount is an inset: outside the picture's own pixels, see-through)
           const fx = c.l + (u / it.w) * fw, fy = c.t + (v / it.h) * fh;
           if (fx < 0 || fy < 0 || fx > 1 || fy > 1) continue;
-          const from = (inCell(down, fy * px.h) * src.w + inCell(across, fx * px.w)) * 4, al = src.rgba[from + 3];
+          const from = (inCell(down, fy * px.h, px.h) * src.w + inCell(across, fx * px.w, px.w)) * 4, al = src.rgba[from + 3];
           R += src.rgba[from] * al; G += src.rgba[from + 1] * al; B += src.rgba[from + 2] * al; A += al;
         }
       }

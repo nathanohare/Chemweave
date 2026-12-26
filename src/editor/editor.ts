@@ -9206,7 +9206,8 @@ export class Editor {
     doc.edit('Show/Hide Lone Pairs', () => {
       const bare = gone.map((s) => pairOwner(doc, s)!);
       for (const s of gone) doc.removeShape(s.id);
-      const m = this.measure();
+      // (with the labels measured however many atoms are selected: measure() leaves them out for a big selection)
+      const m = this.fullMeasure();
       // (and the charges that made way for the pairs go back in their labels)
       chargesBack(doc, m, bare);
       for (const id of missing) added += drawPairs(doc, m, id, pairsMissing(doc, id)).length;

@@ -550,7 +550,7 @@ export function sameDr(a: string, b: string): boolean {
 }
 
 type Col = 'yield' | 'ee' | 'dr';
-const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.r\./i]];
+const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.\s?r\./i]];
 
 /**
  * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
