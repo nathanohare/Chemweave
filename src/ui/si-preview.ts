@@ -1754,6 +1754,8 @@ export class SiPreview {
 
   /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
   private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also = ''): Promise<number> {
+    // (one at a time: a second would start from words the first is changing)
+    if ([...this.replaced.values()].includes(Infinity)) { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return 0; }
     try { return await this.replaceEachNow(items, what, also); } finally {
       // (a field that was not written after all can be typed in again)
       for (const [src, gen] of this.replaced) if (gen === Infinity) this.replaced.delete(src);

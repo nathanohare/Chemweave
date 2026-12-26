@@ -8,6 +8,7 @@ import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './value
 
 /** Excel's longest text in a cell. */
 const MAX_TEXT = 32767;
+const tooLong = (): CellError => ERR.value('The text is longer than a cell can hold');
 
 const cut = (args: Arg[], from: 'left' | 'right'): Value => {
   const s = textArg(args, 0);
@@ -111,7 +112,11 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       if (isError(from)) return from;
       if (isError(to)) return to;
       if (from === '') return s;
-      if (omitted(args, 3)) return s.split(from).join(to);
+      if (omitted(args, 3)) {
+        // (the length told before the text is made: a few formulas on one another would make text of a gigabyte)
+        const parts = s.split(from);
+        return s.length + (parts.length - 1) * (to.length - from.length) > MAX_TEXT ? tooLong() : parts.join(to);
+      }
       const k = numArg(args, 3);
       if (isError(k)) return k;
       if (k < 1) return ERR.value('Instance number must be 1 or greater');
@@ -120,7 +125,7 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
         i = s.indexOf(from, i + (n ? from.length : 1));
         if (i < 0) return s;
       }
-      return s.slice(0, i) + to + s.slice(i + from.length);
+      return s.length + to.length - from.length > MAX_TEXT ? tooLong() : s.slice(0, i) + to + s.slice(i + from.length);
     },
   },
   // REPLACE(text, start, how many, new text)
@@ -135,7 +140,8 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       if (st < 1) return ERR.value('The start must be 1 or more');
       if (n < 0) return ERR.value('The number of characters can\'t be negative');
       const a = Math.trunc(st) - 1;
-      return s.slice(0, a) + to + s.slice(a + Math.trunc(n));
+      const out = s.slice(0, a) + to + s.slice(a + Math.trunc(n));
+      return out.length > MAX_TEXT ? tooLong() : out;
     },
   },
   // TEXT(value, format): the value written in a number format, as a cell would show it
