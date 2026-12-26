@@ -7,9 +7,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
-import { readSpecies, speciesFormula } from '../src/chem/species';
+import { ionCharge, readSpecies, speciesFormula } from '../src/chem/species';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,9 +164,21 @@ describe('A protonated base with a + beside it', () => {
   it('is its cation on its own with no charge typed too', () => {
     alone('DBUH', 'C1CCC2=[NH+]CCCN2CC1', 0);
     alone('HDMAP', 'CN(C)c1cc[nH+]cc1', 0);
+    expect(['DBUH', 'DMAPH'].map((x) => ionCharge(label(x, 0, 0).atom))).toEqual([1, 1]);
+  });
+  it('is it in a ChemDraw file, as chloroauric acid is its two ions there', () => {
+    const inside = (text: string): { atoms: number; charges: string[]; elements: string[] } => {
+      const xml = writeCdxml(label(text, 0, 0).doc), nodes = (/<n [^>]*>\s*<fragment[\s\S]*?<\/fragment>/.exec(xml)?.[0].match(/<n [^>]*>/g) ?? []).slice(1).filter((x) => !x.includes('ExternalConnectionPoint'));
+      return { atoms: nodes.length, charges: nodes.flatMap((x) => / Charge="(-?\d+)"/.exec(x)?.[1] ?? []).sort(), elements: [...new Set(nodes.map((x) => / Element="(\d+)"/.exec(x)?.[1] ?? '6'))].sort() };
+    };
+    // (no source needed: the atoms of the SMILES above, C9H17N2+ and C7H11N2+)
+    expect(inside('DBUH')).toEqual({ atoms: 11, charges: ['1'], elements: ['6', '7'] });
+    expect(inside('DMAPH')).toEqual({ atoms: 9, charges: ['1'], elements: ['6', '7'] });
+    expect(inside('HAuCl4')).toEqual({ atoms: 6, charges: ['-1', '1'], elements: ['1', '17', '79'] });
   });
   it('is still platinum with no charge', () => {
     expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
+    expect(readSpecies('PtBu3H')?.expected).toBeUndefined();
   });
 });
 
@@ -174,6 +187,7 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     alone('Zn(OH)4', 'O[Zn-2](O)(O)O', -2);
     alone('Sn(OH)6', 'O[Sn-2](O)(O)(O)(O)O', -2);
     alone('Pb(OH)4', 'O[Pb-2](O)(O)O', -2);
+    expect([expanded('Sn(OH)6', -2), expanded('Zn(OH)4', -2)]).toEqual([canon('O[Sn-2](O)(O)(O)(O)O'), canon('O[Zn-2](O)(O)O')]);
     expect([tip('Zn(OH)4', -2), tip('Ga(OH)4', -1), tip('Sn(OH)6', -2)]).toEqual(['H4O4Zn 2−', 'GaH4O4−', 'H6O6Sn 2−']);
   });
   it('goes on the oxygen or sulfur of the acid, not on carbon or a metal', () => {
@@ -181,6 +195,7 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     alone('CH2COSH', 'CC(=O)[S-]', -1);
     alone('CH2SO2H', 'C[S-](=O)=O', -1);
     alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
+    alone('Cu(CH2)3CS2H', '[Cu]CCCC(=S)[S-]', -1);
     joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);
     expect([expanded('Cu(CH2)3SO3', -1, 1), expanded('Zn(OH)3', -1, 1)]).toEqual([read('Cu(CH2)3SO3', -1).smiles, read('Zn(OH)3', -1).smiles]);
   });
@@ -189,6 +204,7 @@ describe('A minus beside a hydroxide complex or an acid', () => {
 describe('A thiol between two atoms', () => {
   it('is flagged: its S has four bonds with its hydrogen', () => {
     for (const x of ['HSCH2CH2NH2', 'HSPh', 'HSCH2CH2SMe']) expect(read(x, 0, 2).warnings, x).toEqual([`S in “${x}” has 4 bonds (max 3)`]);
+    expect(read('HSCH2CH2NH2', 0, 3).warnings).toEqual(['S in “HSCH2CH2NH2” has 5 bonds (max 4)']);
     joined('HSCH2CH2NH2', 'CSCCN');
   });
 });

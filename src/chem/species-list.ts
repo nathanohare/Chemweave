@@ -138,7 +138,9 @@ const IONS: SpeciesEntry[] = [
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
   { names: ['HNEt3', 'Et3NH', 'NHEt3'], smiles: 'CC[NH+](CC)CC', name: 'triethylammonium', kind: 'cation' },
   { names: ['PPh4', 'Ph4P'], smiles: `[P+](${PH})(${PH})(${PH})${PH}`, name: 'tetraphenylphosphonium', kind: 'cation' },
-  { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'PtBu3H', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
+  { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
+  // (with no + it is a platinum hydride by its letters)
+  { names: ['PtBu3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation', needsSign: true },
   { names: ['PPN', '(Ph3P)2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
   { names: ['pyH', 'PyH', 'HPy'], smiles: 'c1cc[nH+]cc1', name: 'pyridinium', kind: 'cation' },
   // (each with its H on the nitrogen that holds no groups: the amidine's N=C, and the ring's)

@@ -2,6 +2,7 @@
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { metalZ } from './given-pairs';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -81,7 +82,12 @@ function donorRank(g: MiniGraph, k: number, bondsOf: (k: number) => { to: number
 }
 
 /** Can this atom share d electrons with a π bond: a metal of groups 3 to 11, a lanthanide or an actinide? (Mg, Al, Zn and B have none to give.) */
-const sharesD = (a: Atom): boolean => (a.z >= 21 && a.z <= 29) || (a.z >= 39 && a.z <= 47) || (a.z >= 57 && a.z <= 79) || (a.z >= 89 && a.z <= 111) || (!!a.label && isMetalAtom(a));
+function sharesD(a: Atom): boolean {
+  const z = metalZ(a);
+  return (z >= 21 && z <= 29) || (z >= 39 && z <= 47) || (z >= 57 && z <= 79) || (z >= 89 && z <= 111);
+}
+/** Does an acceptor take the pair of an N or an O before an S's? Those with no d electrons to share do, but for cadmium and mercury, soft acids too (Miessler, Inorganic Chemistry, 5th ed., ch. 6). */
+const isHard = (a: Atom): boolean => !sharesD(a) && ![48, 80].includes(metalZ(a));
 
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
@@ -139,13 +145,13 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor; a P keeps its pair beside a C=O)
     const shares = (k: number, by: (z: number) => boolean) => g.atoms[k].z !== 15 && !bondsOf(k).some((x) => x.order >= 2) && bondsOf(k).some((x) => by(g.atoms[x.to].z) && bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z)));
     const free = donors.filter((k) => !shares(k, () => true));
-    const hard = !sharesD(doc.atoms.get(metal(lines[0]))!), rank = (k: number) => donorRank(g, k, bondsOf, hard);
-    const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
+    const hard = isHard(doc.atoms.get(metal(lines[0]))!), rank = (k: number) => donorRank(g, k, bondsOf, hard);
+    // (not the S of a sulfoxide written from its O, OSMe2: S-bound DMSO is written with its S or its Me first)
+    const oxide = !drawn && g.atoms[0].z === 8 ? bondsOf(0).find((x) => x.order === 2 && g.atoms[x.to].z === 16)?.to : undefined;
+    const others = free.filter((k) => at || k !== oxide), first = Math.min(...others.map(rank)), best = others.filter((k) => rank(k) === first);
     // (the atom the label is drawn by, where none is better: a sulfonamide's N too, an acid's OH, as AcOH is
     // drawn, but not an ester's or an amide's own)
-    // (and a sulfoxide's O where it is written first, OSMe2: S-bound DMSO is written with its S or its Me first)
-    const oxide = !drawn && g.atoms[0].z === 8 && rank(0) === 2 && bondsOf(0).some((x) => x.order === 2 && g.atoms[x.to].z === 16);
-    const own = donors.includes(drawn) && (at || oxide || (rank(drawn) <= first && ((g.atoms[drawn].z === 8 && !!g.atoms[drawn].hCount) || !shares(drawn, (z) => z === 6 || z === 7 || g.atoms[drawn].z === 8))));
+    const own = donors.includes(drawn) && (at || (rank(drawn) <= first && ((g.atoms[drawn].z === 8 && !!g.atoms[drawn].hCount) || !shares(drawn, (z) => z === 6 || z === 7 || g.atoms[drawn].z === 8))));
     // (two that are the same, as the oxygens of a sulfone or of a diether: the first of them. Two that differ: a dative bond is from the
     // first, as it is from no carbon; a plain line is left as it was, with its note. CO2, CS2 or SO3 on a metal is bound by its C or S,
     // and a plain line from a sulfone, a poor donor, may stand for a bond of its carbon)

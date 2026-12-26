@@ -2466,7 +2466,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
     // (an alkoxide of a dioxovanadium(V) with other ligands, VO3Me(py): VO2(OMe)(py))
     const alkoxide = !ext && i === 1 && metal.text === 'V' && plainItem(it, 'O', 3) ? organyl(items, 2) : 0;
-    if (alkoxide && !isBond(it) && 'tok' in it && items.length > 2 + alkoxide && items.slice(2 + alkoxide).every((x) => !isBond(x) && 'group' in x && !/^(?:F|Cl|Br|I|N3|CN|NCS|acac|O(?!P))/.test(x.group.map(itemText).join('')))) {
+    if (alkoxide && !isBond(it) && 'tok' in it && items.length > 2 + alkoxide && items.slice(2 + alkoxide).every((x) => !isBond(x) && 'group' in x && isPairLigand(x.group.map(itemText).join('')))) {
       out.push({ tok: { ...it.tok, count: 2 } }, { group: [{ tok: { ...it.tok, count: 1, explicit: false } }, ...items.slice(2, 2 + alkoxide)], count: 1, charge: '' });
       i = 1 + alkoxide;
       continue;
@@ -2549,6 +2549,9 @@ const LOWER_HALIDES: Record<string, readonly number[] | undefined> = Object.assi
 
 /** The metals whose hydroxides are not the ordinary compound a bare MOH2 means, Mg(OH)2 or Cu(OH)2: on these OH2 is water. */
 const PRECIOUS: ReadonlySet<string> = new Set(['Ru', 'Rh', 'Pd', 'Os', 'Ir', 'Pt', 'Ag', 'Au']);
+
+/** Whether a ligand in brackets after a metal is a neutral one that gives its pair by the atom it starts with, py, NH3, H2O or OPPh3. */
+const isPairLigand = (name: string): boolean => L_LIGANDS.has(name) || (/^(?:H[23]?[NO]|N|O|P|As|S)/.test(name) && labelDonates(name));
 
 /** The charges a ligand written after a metal gives it: 1 for each halide, alkyl, cyanide, alkoxide or carboxylate, 2 for an oxo, and 0 for a phosphine, an ether or CO. */
 function ligandCharge(items: Item[], i: number): number {
@@ -5951,8 +5954,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (r.g && s && ext >= 1 && !charge && !s.charge && !s.dummy && [16, 34, 52].includes(s.z) && !r.over.some((o) => o.atom === 0)) {
       const used = ext + kekulize(r.g).reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
       if (!s.hCount && used > ext && (used === 3 || (used === 5 && ext > 1))) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
-      // (nor a thiol's between two atoms, HSCH2CH2NH2 with two bonds: four bonds, one of them to its hydrogen)
-      if (s.hCount === 1 && ext === 2 && used === 3) r.over = [...r.over, { atom: 0, z: s.z, used: 4, max: 3, h: 1 }];
+      // (nor a thiol's between two atoms or more, HSCH2CH2NH2 with two bonds: four bonds, one of them to its hydrogen)
+      if (s.hCount === 1 && ext >= 2 && (used === 3 || used === 4)) r.over = [...r.over, { atom: 0, z: s.z, used: used + 1, max: used, h: 1 }];
     }
     // (a phosphonium typed without its +, HPCy3 or MePPh3, has four bonds; with H on a carbon it has five, which no one draws)
     const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
