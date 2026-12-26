@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference, withoutReferenceShift } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -639,6 +639,24 @@ function onlyReference(before: string, after: string): boolean {
   const named = preferredSolvent(`${before} ${after}`);
   // (77.0, 77.16 and 77.23 are all printed for CDCl3)
   return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
+}
+/** A reference's own shift after its δ, "ref. δ 77.16", "reference: CDCl3 δ 77.16"; [1] what stands before it, [2] the words, [3] the shift, [4] its number. Not "TMS as reference: δ 170.5", which starts the list. */
+const REFERENCE_DELTA = /(^|[^A-Za-z\d-])((?:[Rr]ef(?:erence[d]?)?)\.?(?:\s{0,3}(?:to|at|is|[:=,])){0,2}\s{0,3}(?:[A-Z][A-Za-z\d]{1,9}(?:-d\d)?\s{0,3}(?:at\s|[,:=])?\s{0,3})?)(δ\s{0,3}[CH]?\s{0,3}[=:]?\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?)(?![\d.]\d|\s{0,3}\()/g;
+/** What a reference that is named before its word is: "TMS as internal reference", "H3PO4 reference", "CDCl3 δ 77.16 as reference". */
+const NAMED_BEFORE = /(?:\bas\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:in|ex)ternal\s{1,3})?|(?:TMS|DSS|TSP|H3PO4|CFCl3|CCl3F|standard|silane)\s{0,3},?\s{0,3}(?:(?:in|ex)ternal\s{1,3})?)$/i;
+/**
+ * A report without the shift of what it was referenced to, "ref. δ 77.16; δ 170.5, 21.0" or "referenced to TMS (0.00)" (as many
+ * characters). Only a shift the solvent named there or in the header has, or 0.00: "ref. TMS, δ 170.5; 21.0" starts the list.
+ */
+function withoutReferenceShift(text: string): string {
+  return text
+    .replace(REFERENCE_DELTA, (m, before: string, words: string, shift: string, value: string, at: number) => {
+      if (NAMED_BEFORE.test(text.slice(Math.max(0, at - 40), at + before.length))) return m;
+      const v = Number(value), solvent = /TMS|DSS|TSP|H3PO4|CFCl3/.test(words) ? null : preferredSolvent(words) ?? preferredSolvent(text.slice(Math.max(0, at - 120), at));
+      const its = Math.abs(v) <= 0.05 || (!!solvent && (residualPeaks(solvent.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || residualPeaks(solvent.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
+      return its ? before + words + ' '.repeat(shift.length) : m;
+    })
+    .replace(/((?:TMS|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,2}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
 }
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",

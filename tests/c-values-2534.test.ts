@@ -52,7 +52,7 @@ describe('boiling points (coordinators issue 2534)', () => {
 describe('densities (coordinators issue 2534)', () => {
   // (hydrogen sulfide, hydrogen chloride and sulfur hexafluoride are gases at 0 °C and 1 atm: CRC Handbook of Chemistry and Physics, 97th edition, section 4)
   it('a density against another gas is a gas\'s', () => {
-    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
+    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (HCl gas = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
     expect([readDensity(['0.98 (water = 1)']), densityCell('0.98 (water = 1)')?.value]).toEqual([0.98, 0.98]);
   });
   it('the Lab Calculator reads the density of a liquid below zero or against water at 15.56 °C', () => {
@@ -64,6 +64,9 @@ describe('densities (coordinators issue 2534)', () => {
 describe('ee, er and dr (coordinators issue 2534)', () => {
   it('the ee after an arrow is taken, not the starting material\'s before it', () => {
     for (const t of ['ee (starting material 95% ee) => 99% ee.', 'ee (SM: 95% ee) => 99% ee', 'ee (from 95% ee SM) -> 99%']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
+    for (const t of ['99% ee (SM 95% ee)', 'ee 99% (from 95% ee)', 'ee (starting material 95% ee): 99% ee']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
+    // (only the starting material's is given: none is the product's)
+    for (const t of ['ee (starting material) 95%, ee (product) 99%', 'ee (S.M.) 95%', 'dr (starting material) 5:1']) expect([t, parseEe(t).value === '95% ee', parseDr(t).value]).toEqual([t, false, undefined]);
   });
   it('a value after how it was measured is read', () => {
     expect(parseEe('ee (HPLC) =>99%.')).toMatchObject({ value: '>99% ee', method: 'HPLC' });
@@ -71,6 +74,10 @@ describe('ee, er and dr (coordinators issue 2534)', () => {
     expect(parseEe('er (Chiralpak IA, hexane/iPrOH 90:10) 97:3').value).toBe('97:3 er');
     expect(parseDr('dr (from crude NMR) =>20:1').value).toBe('>20:1');
     expect(parseDr('dr (1H NMR of the crude) 10:1').value).toBe('10:1');
+    expect(parseEe('ee (HPLC of the benzoate, hexane/iPrOH 90:10) =>99%').value).toBe('>99% ee');
+    // (a value before its label stays its own; a yield or an eluent after the bracket is none)
+    for (const [t, v] of [['97:3 er (HPLC) 85% yield', '97:3 er'], ['97:3 er (HPLC) 90:10 hexane/iPrOH', '97:3 er'], ['95% ee (HPLC) 90:10 hexane/iPrOH', '95% ee'], ['ee (HPLC): 90:10 hexanes/iPrOH, 1 mL/min', undefined], ['ee (Chiralpak AD-H) 5% iPrOH in hexane', undefined], ['er (HPLC): 90:10, hexane/iPrOH', undefined], ['ee (HPLC 95%) => 80% yield', '95% ee']] as const) expect([t, parseEe(t).value]).toEqual([t, v]);
+    for (const [t, v] of [['10:1 dr (HPLC) 90:10 hexane/iPrOH', '10:1'], ['5:1 dr (crude NMR) 20:1 after chromatography', '5:1']]) expect([t, parseDr(t).value]).toEqual([t, v]);
   });
   it('an er and a dr in brackets with their methods are both read', () => {
     expect([parseEe('er (HPLC: 97:3) dr (NMR: 10:1)').value, parseDr('er (HPLC: 97:3) dr (NMR: 10:1)').value]).toEqual(['97:3 er', '10:1']);
@@ -87,6 +94,7 @@ describe('NMR reports (coordinators issue 2534)', () => {
     for (const t of [' ref. δ 77.16; δ 170.5, 21.0', ' reference: δ 77.16, δ 170.5, 21.0', ', ref. CDCl3 δ 77.16; 170.5, 21.0', ' δ 170.5, 21.0, ref. δ 77.16']) expect([t, carbons(t)]).toEqual([t, BOTH]);
     // (a δ after "reference" that starts the list stays)
     for (const t of [' reference δ 170.5, 21.0', ', TMS as reference: δ 170.5, 21.0', ', TMS ref. δ 170.5, 21.0']) expect([t, carbons(t)]).toEqual([t, BOTH]);
+    for (const t of [' TMS as internal reference: δ 170.5; 128.4; 21.0', ' referenced to CDCl3, δ 170.5; 128.4; 21.0', ' TMS reference, δ 170.5; δ 128.4; δ 21.0']) expect([t, carbons(t)[0]?.[0], carbons(t)[1]?.[0]]).toEqual([t, 170.5, 170.5]);
   });
   it('TMS with its 0.00 in brackets is no shift of the list', () => {
     expect(carbons(', referenced to TMS (0.00) 170.5, 21.0')).toEqual(BOTH);
@@ -98,5 +106,7 @@ describe('NMR reports (coordinators issue 2534)', () => {
     // (no source needed: made-up shifts, the same list as after "Product")
     expect(carbons(' δ product 28, 21, 14.5')).toEqual(carbons(' δ Product 28, 21, 14.5'));
     expect(carbons(': product 28, 21, 14.5')[0]).toEqual([28, 21, 14.5]);
+    // (a compound's number later in the text is no shift)
+    for (const t of [' δ 170.5, 21.0; from compound 3, 25 mg', ' δ 170.5, 21.0. Spectra of compound 12, 13 and 14 are in the SI.']) expect([t, carbons(t)[0]]).toEqual([t, BOTH[0]]);
   });
 });

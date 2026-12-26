@@ -145,8 +145,8 @@ interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pre
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
 const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?:e-?\d{1,3})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|cm ?Hg|in\.? ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
-/** The text without such pressures. */
-export const withoutVaporAfter = (text: string): string => text.replace(VAPOR_AFTER, '; ');
+/** The text without such pressures (as many characters). */
+export const withoutVaporAfter = (text: string): string => text.replace(VAPOR_AFTER, (m) => '; '.padEnd(m.length));
 /** A pressure after a comma that a colon gives to the next temperature: the ", 10 mm Hg: " of "100 °C, 10 mm Hg: 120 °C". */
 const AHEAD_OF_NEXT = /^ ?\)? ?, ?\(?(?:\d{1,6}(?:\.\d{1,8})?(?:e-?\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?[a-z µμ.]{2,12}\)? ?: ?$/i;
 /** The boiling points one text gives, each with the pressure written with it. */

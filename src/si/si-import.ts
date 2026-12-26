@@ -918,21 +918,34 @@ export function parseEa(textIn: string): Values {
 
 /** The label of an ee, er or dr that has no value yet, with how it was measured in brackets: what stands before the "=>" of "ee =>99%", "ee (HPLC) =>99%" and "dr (from crude NMR) =>20:1", not of "95% ee =>", "ee (95%) =>" or "ee (starting material 95% ee) =>", whose arrow leads from one value to the next. */
 const LABEL_WAITS = /(?:^|[^A-Za-z\d%\s])\s*(?:[A-Za-z]+\s)*(?:[ed][er]|[ed]\.\s?r\.|enantiomeric\s(?:excess|ratio)|diastereomeric\sratio)\s?(?:\(([^()]{1,80})\)\s?)?$/i;
+/** A solvent's share in how a value was measured, "iPrOH 10%", "hexane/iPrOH 90:10": no ee, er or dr. */
+const SOLVENT_SHARE = /(?:[A-Za-z]OH|anes?|anol|ether|MTBE|TBME|DCM|MeCN|EtOAc|water|H2O|acid|TFA|CO2)\s?[(=:,]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|[:/]\s?\d{1,3}(?:\.\d{1,3})?)/gi;
 /** A bracket after such a label that gives a value, "(95%)", "(HPLC: 95% ee)", "(starting material 95:5)", and not only how it was measured, "(Chiralpak IA, hexane/iPrOH 90:10)". */
-const GIVES_VALUE = /^\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?%\s?(?:$|[,;]|(?:[ed][er]|[ed]\.\s?[er]\.)(?![A-Za-z]))|\b(?:was|from|before|prior|start(?:ing|ed)?|SM|substrate|crude|initial(?:ly)?|racem[a-z]{1,8}|for|of)\b[^()]{0,60}\d\s?[%:]/i;
-/** How a value after such a label was measured, in brackets between the two: the "(HPLC)" of "ee (HPLC) 99%"; [1] the label. */
-const HOW_BETWEEN = /((?:^|[^A-Za-z\d])(?:[ed][er]|[ed]\.\s?r\.)\s?)\(([^()]{1,80})\)(?=\s{0,3}(?:=|:|is|was)?\s{0,3}[<≤>≥]?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}[%:])/g;
-/** The method before a value in the label's bracket: the "(HPLC: " of "er (HPLC: 97:3)"; [1] the label. */
-const HOW_BEFORE = /((?:^|[^A-Za-z\d])(?:[ed][er]|[ed]\.\s?r\.)\s?)(\(\s?(?:(?:chiral|crude|1H|¹H|19F|¹⁹F)\s)?(?:HPLC|SFC|GC|NMR)\s?[:=,]?\s?)(?=[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:[ed][er]\s?)?[),;])/g;
-/** What a label's value was before, in brackets, and the arrow to the one it has: the "(starting material 95% ee) →" of "ee (starting material 95% ee) → 99%"; [1] the label. */
-const WAS_BETWEEN = /((?:^|[^A-Za-z\d])(?:[ed][er]|[ed]\.\s?r\.)\s?)\(\s?[A-Za-z][^()]{0,80}\d\s?[%:][^()]{0,20}\)\s{0,3}→(?=\s{0,3}[<≤>≥]?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}[%:])/g;
-/** A text with each value straight after its label, "ee (HPLC) 99%" as "ee        99%". As many characters. */
+const VALUE_IN_BRACKET = /^\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?%\s?(?:$|[,;]|(?:[ed][er]|[ed]\.\s?[er]\.)(?![A-Za-z]))|\b(?:was|from|before|prior|start(?:ing|ed)?|SM|substrate|crude|initial(?:ly)?|racem[a-z]{1,8})\b[^()]{0,60}\d\s?[%:]/i;
+const givesValue = (bracket: string): boolean => VALUE_IN_BRACKET.test(bracket.replace(SOLVENT_SHARE, ' '));
+/** A bracket that gives the value of what was started from, with the arrow after it: the "(starting material 95% ee) →" of "ee (starting material 95% ee) → 99%", the "(from 95% ee)" of "99% ee (from 95% ee)". */
+const STARTED_FROM = /\(\s?(?:(?:the )?start(?:ing|ed)|S\.?M\b\.?|substrate|from|was|before|prior|initially|crude)(?![A-Za-z-])[^()]{0,80}\d\s?[%:][^()]{0,40}\)(?:\s{0,3}→)?/gi;
+/** What makes a bracket say of what a value is, not only how it was measured: "(starting material)", "(HPLC, before recrystallization)", "(lit.)". */
+const OF_ANOTHER_VALUE = /\b(?:start(?:ing|ed)?|S\.?M\b|substrate|before|prior|initial(?:ly)?|racem[a-z]{1,8}|lit|literature|reported|minor)\b/i;
+/** A method an ee, er or dr is measured by. */
+const HOW_WORD = /\b(?:HPLC|SFC|GC|UPLC|NMR|chiral(?:pak|cel)?|determined|measured|Mosher)/i;
+/**
+ * How a value after its label was measured, in brackets between the two: the "(HPLC)" of "ee (HPLC) 99%"; [1] what stands before the label,
+ * [2] the label. An ee has a percentage after it and an er or dr a ratio, which ends there: "ee (HPLC): 90:10 hexane/iPrOH" gives none.
+ */
+const HOW_BETWEEN = /(^|[^A-Za-z\d])((?:ee|(?=[ed]\.?\s?r)(?:[ed]r|[ed]\.\s?r\.))\s?)\(([^()]{1,80})\)(?=\s{0,3}(?:=|:|is|was)?\s{0,3}[<≤>≥]?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}(%|:\s{0,3}\d{1,3}(?:\.\d{1,3})?)\s?(?:(?:ee|er|dr)(?![A-Za-z]))?\s?(?:$|[.;)]|,(?!\s?[A-Za-z\d.%\s-]{0,12}(?:OH|ane|anol|ether|MTBE|CO2|mL))|and\b|[ed][er]\b))/g;
+/** The method before a value in the label's bracket: the "(HPLC: " of "er (HPLC: 97:3)"; [1] what stands before the label, [2] the label. */
+const HOW_BEFORE = /(^|[^A-Za-z\d])((?:[ed][er]|[ed]\.\s?r\.)\s?)\(\s?(?:(?:chiral|crude|1H|¹H|19F|¹⁹F)\s)?(?:HPLC|SFC|GC|NMR)\s?[:=,]?\s?(?=[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:(?:ee|er|dr)\s?)?\))/g;
+/** Whether a value stands right before the label at `at`, "97:3 er (HPLC)", "95% ee (SFC)": what follows its bracket is another's. */
+const hasItsValue = (text: string, at: number): boolean => /\d\s?%?\s?$/.test(text.slice(Math.max(0, at - 6), at + 1));
+/** A text with each value straight after its label, "ee (HPLC) 99%" as "ee        99%", and without the value of what was started from. As many characters. */
 const valuesBeside = (text: string): string => text
-  .replace(WAS_BETWEEN, (m, label: string) => label.padEnd(m.length))
-  .replace(HOW_BEFORE, (m, label: string) => label.padEnd(m.length))
-  .replace(HOW_BETWEEN, (m, label: string, how: string) => (GIVES_VALUE.test(how) ? m : label.padEnd(m.length)));
+  .replace(STARTED_FROM, (m) => ' '.repeat(m.length))
+  .replace(HOW_BEFORE, (m, before: string, label: string, at: number, all: string) => (hasItsValue(all, at) ? m : (before + label).padEnd(m.length)))
+  .replace(HOW_BETWEEN, (m, before: string, label: string, how: string, unit: string, at: number, all: string) =>
+    (hasItsValue(all, at) || !HOW_WORD.test(how) || OF_ANOTHER_VALUE.test(how) || givesValue(how) || /^ee/.test(label) !== (unit === '%') ? m : (before + label).padEnd(m.length)));
 /** Whether the text before a typed arrow ends in such a label with no value. */
-const labelWaits = (before: string): boolean => { const m = LABEL_WAITS.exec(before); return !!m && !(m[1] && GIVES_VALUE.test(m[1])); };
+const labelWaits = (before: string): boolean => { const m = LABEL_WAITS.exec(before); return !!m && !(m[1] && givesValue(m[1])); };
 /** A text with each typed arrow, "->", "-->" or "=>", as →, whose ">" is no "more than" ("starting material (95% ee) -> 99% ee"); not the one of "ee =>99%". As many characters. */
 const arrowsRead = (text: string): string => text
   .replace(/[-–—=]{1,3}>/g, (m, at: number, all: string) => (m === '=>' && labelWaits(all.slice(Math.max(0, at - 120), at)) ? m : `→${' '.repeat(m.length - 1)}`));
@@ -1023,7 +1036,7 @@ export function parseEe(textIn: string): Values {
   const col = columnIn(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion|before|after)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
+  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion|before|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
