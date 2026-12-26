@@ -65,6 +65,8 @@ describe('A DEPT list', () => {
       expect(lists(t), t).toEqual([['13C', 2]]);
     for (const t of ['δC 170.5, 21.0 (assigned by DEPT-135 NMR); δH 7.26 (s, 1H), 2.10 (s, 3H)', 'Assignments by COSY and DEPT-135 NMR. δC 170.5, 21.0; δH 7.26 (s, 1H), 2.10 (s, 3H)'])
       expect(lists(t), t).toEqual([['13C', 2], ['1H', 2]]);
+    // (a DEPTQ shows every carbon, and a heading can go on over a line's end)
+    for (const t of ['13C DEPTQ NMR (101 MHz, CDCl3) δ 170.5, 21.0', '13C NMR and\nDEPT NMR (101 MHz, CDCl3) δ 170.5, 21.0']) expect(lists(t), t).toEqual([['13C', 2]]);
     expect(lists('DEPT-135 NMR (101 MHz, CDCl3) δ 21.0. δH (400 MHz, CDCl3) 7.26 (s, 1H), 2.10 (s, 3H)')).toEqual([['1H', 2]]);
   });
 });
@@ -104,6 +106,7 @@ describe('An ee beside a dr', () => {
   it('is not worked out from the dr', () => {
     expect(['94 (dr 10:1)', '94, 10:1 dr', '95 (d.r. = 10:1)', '97:3 (dr 10:1)', '10:1 dr'].map(eeValue)).toEqual([['', 94, false], ['', 94, false], ['', 95, false], ['', 94, true], null]);
     for (const t of ['94 (dr ca. 10:1)', '94 (dr of 10:1)', '94 (dr (anti/syn) 10:1)', '10:1:1 dr, 94', '94 (dr = 10:1, crude 8:1)']) expect(eeValue(t), t).toEqual(['', 94, false]);
+    for (const t of ['97:3 dr = 10:1', '97:3 (dr = 10:1)', '97/3 (dr 10:1)']) expect(eeValue(t), t).toEqual(['', 94, true]);
     expect(eeValue('rac (dr 1:1)')).toEqual(['', 0, false]);
   });
 });
@@ -116,6 +119,10 @@ describe('The yields of a sentence', () => {
   };
   it('are the isolated one where an NMR yield is given first', () => {
     for (const t of [' in 95% NMR yield, 85% isolated yield.', ' in 95% NMR yield and, after a column on silica gel, in 85% isolated yield.', ' in 95% ¹H NMR yield and was isolated in 85% yield.', ' in 95% 1H NMR yield; isolated yield 85%.', ' in 85% yield after HPLC, with 10% isolated starting material.', ' in 85% yield and HPLC showed 99% purity; the 70% isolated figure is for the gram scale.']) expect([noted(t, '85'), noted(t, '80')], t).toEqual([[], ['85%']]);
+    // (an isolated yield with HPLC beside it, and a byproduct's yield)
+    for (const t of [' in 85% yield (HPLC purity 99%).', ' and it was isolated in 85% yield by HPLC.']) expect(noted(t, '85'), t).toEqual([]);
+    expect(noted(' in 85% yield (HPLC purity 99%).', '80')).toEqual(['85%']);
+    expect(noted(' in 95% NMR yield with 10% isolated 3a.', '85')).toEqual([]);
     expect([noted(' in 95% NMR yield.', '85'), noted(' in 95% yield.', '85')]).toEqual([[], ['95%']]);
   });
 });
@@ -132,7 +139,8 @@ describe('A picture of a Word file', () => {
   const pictures = (body: string, target = 'media/image1.png') => readSiDocx('a.docx', word(body, target)).paras.flatMap((p) => p.objects).length;
   const vml = '<w:pict><v:shape style="width:72pt"><v:imagedata r:id="rId5"/></v:shape></w:pict>', drawing = '<w:drawing><a:blip r:embed="rId5"/></w:drawing>';
   it('is found however its place in the file is written', () => {
-    for (const target of ['media/image1.png', './media/image1.png', '../word/media/image1.png', 'media\\image1.png', '/word/media/image1.png', 'word/media/image1.png']) expect(pictures(`<w:r>${drawing}</w:r>`, target), target).toBe(1);
+    for (const target of ['media/image1.png', './media/image1.png', '../word/media/image1.png', 'media\\image1.png', '/word/media/image1.png', 'word/media/image1.png', 'word\\media\\image1.png', './word/media/image1.png']) expect(pictures(`<w:r>${drawing}</w:r>`, target), target).toBe(1);
+    expect(pictures(`<w:r>${drawing}</w:r>`, '../constructor')).toBe(0);
   });
   it('is found where only the copy for older programs has one, and once where both have it', () => {
     const both = (choice: string) => `<w:r><mc:AlternateContent><mc:Choice Requires="wps">${choice}</mc:Choice><mc:Fallback>${vml}</mc:Fallback></mc:AlternateContent></w:r>`;
@@ -144,6 +152,10 @@ describe('Small faults of an SI project', () => {
   it('a zip whose folder is written with capitals for some files keeps them all', () => {
     const zip = zipSync({ 'Example/project.json': strToU8('{}'), 'example/notes.txt': strToU8('a') });
     expect([...unpackToMemory(zip, 'p.chemsi').files.keys()].sort()).toEqual(['notes.txt', 'project.json']);
+  });
+  it('a file named __proto__ in the project folder is refused, as at the top of the zip', () => {
+    const zip = zipSync({ 'Example/project.json': strToU8('{}'), ['Example/__proto__']: strToU8('a') });
+    expect(() => unpackToMemory(zip, 'p.chemsi')).toThrow('__proto__');
   });
   it('references with only "doi:" typed are not taken for one', () => {
     const add = (id: string, title: string) => (p: Person) => p.json('references.json', (o) => { o.push({ id, type: 'article', title, doi: 'doi:' }); }).save();

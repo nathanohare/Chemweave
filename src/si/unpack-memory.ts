@@ -289,6 +289,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   for (const [p, v] of byPath) {
     if (!under(p)) continue;
     const rel = p.slice(root.length);
+    // (refused as at the top of the zip, above: it could be saved, and not opened again)
+    if (rel === '__proto__') throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${rel}". Open it in the desktop app.`);
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }

@@ -156,10 +156,12 @@ export { plainDigits };
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(text).lists;
 
-/** The heading of a DEPT list: "13C DEPT-135 NMR (…)", "DEPT-135 13C NMR (…)", "13C NMR DEPT-135 (…)" or "DEPT-90 δ". */
-const DEPT_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\b((?:DEPT|Dept)Q?)(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/g;
+/** The heading of a DEPT list: "13C DEPT-135 NMR (…)", "DEPT-135 13C NMR (…)", "13C NMR DEPT-135 (…)" or "DEPT-90 δ" (a DEPTQ has every carbon, as a ¹³C list). */
+const DEPT_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\b(DEPT|Dept)(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/g;
 /** Where a heading starts: the text's start, a new line or the end of a sentence; not "13C NMR and DEPT NMR" or "from DEPT NMR", which only name it. */
 const HEADS_ITS_LIST = /(?:^|\n|[.;])\s{0,3}$/;
+/** A heading that goes on over a line's end, "13C NMR and⏎DEPT NMR". */
+const GOES_ON = /(?:[&+/]|\b(?:and|or|from|with|by|via|using|the))\s{0,3}$/i;
 
 /** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
 export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
@@ -195,7 +197,7 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // (a DEPT leaves some carbons out, so its list is no 13C list, and neither its heading nor the δC right after that starts one)
-  const depts = [...t.matchAll(DEPT_LIST)].filter((d) => !inside(d.index!) && HEADS_ITS_LIST.test(t.slice(Math.max(0, d.index! - 4), d.index!)));
+  const depts = [...t.matchAll(DEPT_LIST)].filter((d) => !inside(d.index!) && HEADS_ITS_LIST.test(t.slice(Math.max(0, d.index! - 4), d.index!)) && !GOES_ON.test(t.slice(Math.max(0, d.index! - 9), d.index!)));
   for (const d of depts) {
     const end = d.index! + d[0].length;
     for (let k = marks.length - 1; k >= 0; k--) {

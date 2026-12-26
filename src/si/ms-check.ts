@@ -508,11 +508,13 @@ const pct = (value: string): string => percentText(String(value));
 const DR = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i;
 /** A value's text without its diastereomers' ratio: the brackets that name it, "(dr ca. 10:1)", the part between commas that does, "10:1:1 dr", or only the ratio. */
 const withoutDr = (text: string): string => {
-  const t = text.replace(/[([][^()[\]]{0,80}(?:\([^()]{0,40}\)[^()[\]]{0,80})?[)\]]/g, (part) => (DR.test(part) ? ' ' : part));
+  const t = text.replace(/[([][^()[\]]{0,80}(?:\([^()]{0,40}\)[^()[\]]{0,80})?[)\]]/g, (part) => (DR.test(part) && /\d/.test(part) ? ' ' : part));
   if (!DR.test(t)) return t.trim();
   const parts = t.split(/[,;](?!\d)/), kept = parts.filter((part) => !DR.test(part));
   return (kept.length ? kept.join(', ') : t
-    .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?d\.?\s?r\.?(?![A-Za-z])/gi, ' ')
+    // ("97:3 dr = 10:1": the dr is the one after its sign)
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?[=:]\s?\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')
+    .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?\(?d\.?\s?r\.?(?![A-Za-z])\)?/gi, ' ')
     .replace(/(^|[^A-Za-z])d\.?\s?r\.?[^\d]{0,24}\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')).trim();
 };
 
@@ -525,7 +527,7 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
   const named = DR.test(text), beside = named ? P.parseValues(text) : {};
   // (with neither named, "94 (dr 10:1)", the value is what is there without the dr)
-  const bare = named && !beside.er && !beside.ee ? withoutDr(text) : text;
+  const bare = named && !beside.er && !beside.ee ? slashErs(withoutDr(text), true) : text;
   if (bare !== text && P.isRacemic(bare)) return ['', 0, false];
   const r = ratioOf(str(beside.er ?? (beside.ee ? '' : bare)));
   if (r) {

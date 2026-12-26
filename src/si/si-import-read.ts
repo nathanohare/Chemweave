@@ -296,8 +296,8 @@ function member(z: Record<string, Uint8Array>, name: string): Uint8Array | null 
   if (!name || name.includes('://')) return null;
   // ("/word/media/image1.png" from the top, and "./media/image1.png" and "../word/media/image1.png" from word/; one from
   // the top that starts with no "/", "word/media/image1.png", too)
-  const n = name.replace(/^\/+/, '');
-  return z[partName(name)] ?? z[partName(n.startsWith('word/') ? `/${n}` : n)] ?? null;
+  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => (Object.hasOwn(z, part) ? z[part] : null);
+  return at(partName(name)) ?? at(partName(n.startsWith('word/') ? `/${n}` : n));
 }
 
 /** A VML shape's width on the page in inches ("width:123.4pt" in its style). */
