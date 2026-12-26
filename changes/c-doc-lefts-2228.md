@@ -5,6 +5,5 @@ Fixed: Document: the picture of an embedded workbook lowers and raises the figur
 Fixed: Document: the picture of an embedded workbook shows formatting on part of a cell's text, such as one bold word.
 Fixed: Document: the picture of an embedded workbook shows a whole cell set to Subscript or Superscript lowered or raised.
 Fixed: Document: the picture of an embedded workbook has no gridlines through text that runs on into the next cells.
-Fixed: Document: a figure dragged to another page takes all of its group there, also a figure of the group that was on a page of its own.
 Fixed: Document: a figure moved within its page brings the figures of its group that were on another page to its page, where they keep their places. They were thrown out of place.
 Fixed: Document: Position puts a whole group on the page of the selected figure, also when part of the group was on another page.
