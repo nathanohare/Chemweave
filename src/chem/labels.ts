@@ -2613,6 +2613,12 @@ export function countedInBrackets(label: string, ext = 0, charge = 0): string {
 
 /** Metals whose oxides RMO3 have the organic group on the metal: methyltrioxorhenium and its technetium and manganese kin. */
 const ORGANYL_TRIOXO: ReadonlySet<string> = new Set(['Re', 'Tc', 'Mn']);
+/** Whether the atom that the halogen `items[k]` is on was written as a C (CHCl₂, COCl), not as the name of a group, whose carbon has hydrogens nobody wrote (CyBr, iPrCl). */
+function writtenCarbon(items: Item[], k: number): boolean {
+  const on = items.slice(0, k).reverse().find((it) => 'tok' in it && !(it.tok.kind === 'el' && /^(?:[HDFIO]|Cl|Br)$/.test(it.tok.text)));
+  return !!on && 'tok' in on && on.tok.kind === 'el' && on.tok.text === 'C';
+}
+
 /** Whether an item is one abbreviation joined by an atom of element `z`, not a ligand that bonds a metal some other way (Cp, COD, IPr, salen). */
 const nickOn = (it: Item | undefined, z: number): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && Math.max(1, it.tok.count) === 1
   && nickGraph(it.tok.text).atoms[0]?.z === z && !/^Cp/.test(it.tok.text) && !L_LIGAND_NAMES.has(it.tok.text) && !twoAcidH(it.tok.text);
@@ -3324,7 +3330,7 @@ class LabelBuilder {
       made();
       // (a charge after deuteriums is the atom's they are on, as after hydrogens: OD⁻, ND₄⁺, BD₄⁻)
       // (and one after the halogens of a carbon with three bonds is the carbon's, a carbocation or a carbanion: CF₃⁺, CHCl₂⁺, COCl⁺, CCl₃⁻)
-      this.setCharge(b >= 0 && ((z === 1 && this.g.atoms[b].z > 1) || (t.charge && k === items.length - 1 && this.threeBondCarbon(b, last))) ? b : last, t.charge);
+      this.setCharge(b >= 0 && ((z === 1 && this.g.atoms[b].z > 1) || (t.charge && k === items.length - 1 && writtenCarbon(items, k) && this.threeBondCarbon(b, last))) ? b : last, t.charge);
     });
   }
 
@@ -3332,6 +3338,8 @@ class LabelBuilder {
   private threeBondCarbon(c: number, x: number): boolean {
     if (this.g.atoms[c].z !== 6 || ![9, 17, 35, 53].includes(this.g.atoms[x].z)) return false;
     const on = this.g.bonds.filter((e) => e.a === c || e.b === c);
+    // (O=CX2 written from its O, as OCF2 is: its charge is not on the carbon)
+    if (!this.ext && c > 0 && this.g.atoms[0].z === 8 && !this.g.atoms[0].hCount && on.some((e) => e.a === 0 || e.b === 0)) return false;
     return on.some((e) => e.a === x || e.b === x) && on.reduce((n, e) => n + e.order, (this.g.atoms[c].hCount ?? 0) + (c === 0 ? this.ext : 0)) === 3;
   }
 

@@ -20,7 +20,7 @@ function charges(label: string, bonded = false): string[] {
 
 describe('a halogenated carbocation or carbanion typed as a formula', () => {
   it('has its charge on the carbon, not on the last halogen', () => {
-    // (Source: IUPAC Gold Book, "carbenium ion" and "carbanion": a carbon with three bonds that bears the charge; "acylium ions" for ClCO+)
+    // (Source: IUPAC Gold Book, "carbenium ion" and "carbanion": a carbon with three bonds that bears the charge; "acylium ions" for COCl+)
     for (const label of ['CF3+', 'CCl3+', 'CHF2+', 'CHCl2+', 'CH2F+', 'COCl+']) expect(charges(label), label).toEqual(['C+1']);
     for (const label of ['CF3-', 'CCl3-', 'CHCl2-']) expect(charges(label), label).toEqual(['C-1']);
     expect(labelSmiles({ label: 'CF3+' } as never, 0)).toBe('[C+](F)(F)F');
@@ -33,5 +33,7 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
     expect(charges('CF3CH2+')).toEqual(['C+1']);
     expect(charges('BF4-')).toEqual(['B-1']);
     expect(charges('SCl3+')).toEqual(['S+1']);
+    // (a group's name, whose carbon has hydrogens of its own, and a carbonyl written from its O)
+    for (const label of ['CyBr+', 'iPrI+', 'PhBr+', 'OCF2+']) expect(labelSmiles({ label } as never, 0), label).toMatch(/\[(?:Br|I|F)\+\]/);
   });
 });
