@@ -532,17 +532,7 @@ function looseAnchors(text: string): Set<number> {
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
  */
-export const plainTitle = (text: string): string => shownBrackets(markedTitle(typedBrackets(text)));
-
-/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
-const OPEN = '\uFDD0', CLOSE = '\uFDD1';
-/** Text with &lt; and &gt; round something with tags of its own in it (the mean radius &lt;<i>r</i>&gt;): brackets someone typed, which stay when the tags in them have gone and <r> looks like one. */
-const typedBrackets = (text: string): string => text.replace(/[\uFDD0\uFDD1]/g, '')
-  .replace(/&(?:lt|#0*60|#x0*3c);([^<>&]*(?:<[^<>]*>[^<>&]*)+)&(?:gt|#0*62|#x0*3e);/gi, (all, inside: string) => (inside.includes('</') ? `${OPEN}${inside}${CLOSE}` : all));
-const shownBrackets = (text: string): string => text.replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
-
-/** plainTitle with the brackets of typedBrackets still marked. */
-function markedTitle(text: string): string {
+export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
   // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
@@ -572,7 +562,20 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untaggedAll = (text: string): string => withoutTags(text, isTag);
+const untaggedAll = (text: string): string => withoutTags(typedBrackets(text), isTag).replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
+
+/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
+const OPEN = '\uFDD0', CLOSE = '\uFDD1';
+/**
+ * Text with &lt; and &gt; round a word with tags of its own (the mean radius &lt;<named-content>r</named-content>&gt;) marked: brackets
+ * someone typed, which stay when the word's tags have gone and <r> looks like one. Not round what is a title's own tag then
+ * (<i>), which any later reading of the title would take out, nor round a tag written as entities (with a property or a slash).
+ */
+const typedBrackets = (text: string): string => text.replace(/[\uFDD0\uFDD1]/g, '')
+  .replace(/&(?:lt|#60|#x3c);((?:[^<>&]|&(?!(?:lt|gt|#60|#62|#x3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#60|#62|#x3[ce]);)#?\w{1,30};){0,100}){1,20})&(?:gt|#62|#x3e);/gi, (all, inside: string) => {
+    const word = `<${plainTitle(inside.replace(/<[^<>]*>/g, ''))}>`;
+    return !inside.includes('</') || word.startsWith('</') || word.includes('=') || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
+  });
 /**
  * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
  * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.
@@ -583,7 +586,7 @@ const tagName = (t: string): string => /^<\/?([a-z][\w:.-]*)/i.exec(t)?.[1].toLo
 
 function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>) => boolean): string {
   // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the app up
-  let bare = markedTitle(typedBrackets(text));
+  let bare = plainTitle(text);
   for (let was = '', n = 0; was !== bare && n < 20; n++) {
     was = bare;
     const starts = new Set<string>(), ends = new Set<string>();
@@ -592,7 +595,7 @@ function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>
     for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
     bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
   }
-  return shownBrackets(bare.replace(/\s+/g, ' ').trim());
+  return bare.replace(/\s+/g, ' ').trim();
 }
 
 /**

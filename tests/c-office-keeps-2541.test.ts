@@ -65,13 +65,16 @@ describe('a PowerPoint file whose texts have the same damaged effect', () => {
 
 describe('a title with brackets typed round a marked-up word', () => {
   it('keeps them, and loses the tags', () => {
+    const crossref = (title: string) => fromCrossref({ title: [title] }).title;
     const title = 'The mean radius &lt;<named-content content-type="variable">r</named-content>&gt; of a droplet';
-    expect(fromCrossref({ title: [title] }).title).toBe('The mean radius <r> of a droplet');
-    expect(untagged(title)).toBe('The mean radius <r> of a droplet');
-    expect(plainTitle('the index &lt;<i>i</i>&gt;')).toBe('the index <i>');
-    expect(plainTitle('&lt;<i>r</i><sub>e</sub>&gt; and &#60;<i>r</i><sup>2</sup>&#x3E;')).toBe('<re> and <r²>');
-    // (tags written as entities still go, and so does one cut in two)
-    expect(fromCrossref({ title: ['CO&lt;sub&gt;2&lt;/sub&gt; and <<i>i>water</i>'] }).title).toBe('CO2 and water');
-    expect(untagged('n &lt; 5 and <b>m</b> &gt; 3')).toBe('n < 5 and m > 3');
+    expect(crossref(title)).toBe('The mean radius <r> of a droplet');
+    // (and read again from the project it was saved in)
+    expect(untagged(plainTitle(crossref(title)))).toBe('The mean radius <r> of a droplet');
+    expect(crossref('&lt;<i>r</i><sub>e</sub>&gt; and &#60;<i>r</i><sup>2</sup>&#x3E; and &lt;<i>r</i>&nbsp;&gt;')).toBe('<re> and <r²> and <r >');
+    // (tags written as entities still go, also with one inside, and so does one cut in two)
+    expect(crossref('CO&lt;sub&gt;2&lt;/sub&gt; and <<i>i>water</i>')).toBe('CO2 and water');
+    expect(crossref('A &lt;span class="<b>x</b>"&gt;word&lt;/span&gt;')).not.toContain('<span class="x">');
+    expect(crossref('n &lt; 5 and <b>m</b> &gt; 3')).toBe('n < 5 and m > 3');
+    expect(crossref(`&lt;${'<i>x</i>'.repeat(200_000)}`).length).toBe(200_001);
   });
 });
