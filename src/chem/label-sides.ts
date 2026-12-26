@@ -180,7 +180,7 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
   const told = keys.map((key, i) => (same(i).length > 1 && same(i).some((j) => parts[j].some((k) => g.atoms[k].chiral || g.atoms[k].dbl?.length)) && same(i).every(alone) ? `${key}/${waysOf(parts[i])}` : key));
   if (!settled) return true;
   // (too many ways to try: as the numbers say, alike)
-  if (picks > MOST_PICKS) told.splice(0, told.length, ...keys);
+  if (picks > MOST_PICKS) keys.forEach((key, i) => { told[i] = key; });
   const different = new Set(told).size;
   return drawn === 1 ? different === groups.length : different > 1;
 }
