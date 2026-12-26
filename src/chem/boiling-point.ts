@@ -140,13 +140,13 @@ function mmHgPer(unit: string): number {
 const toC = (v: number, unit: string): number => (unit === 'F' ? ((v - 32) * 5) / 9 : unit === 'K' ? v - 273.15 : v);
 const toNum = (s: string): number => Number(s.replace('−', '-').replace(/,/g, ''));
 
-/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 102", 10² or 102, is left and not read), subscript digits as plain ones ("bp₁₀"), and a number that starts at its point with its zero (".5" as 0.5). */
+/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 105 Pa", whose raised digits were lost, as 1e5), subscript digits as plain ones ("bp₁₀"), and a number that starts at its point with its zero (".5" as 0.5). */
 function tidy(text: string): string {
   return joinedMinus(plainDegrees(text).replace(/\s+/g, ' '))
     .replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050))
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, '$10.')
     .replace(/ ?(?:±|\+ ?\/? ?[-−]|\+ ?or ?[-−]|plus or minus) ?[\d,]{1,9}(?:\.\d{1,8})?/gi, '')
-    .replace(/(\d) ?[x×] ?10 ?(?:\^ ?([-−+]?)|([-−+]))(?!0)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, up: string | undefined, bare: string | undefined, e: string) => `${a}e${(up || bare) && (up || bare) !== '+' ? '-' : ''}${e}`);
+    .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(?!0)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
 }
 
 /** What stands between a temperature and the same one in another unit: "100 °C (212 °F", "100 °C or 212 °F", "(212 °F); 373 K". */
@@ -160,7 +160,7 @@ function endsInC(m: RegExpExecArray): number[] {
   const unit = m[3].toUpperCase(), lo = toC(toNum(m[1]), unit);
   return m[2] === undefined ? [lo] : [lo, toC((/(?:to|[-–−]) ?[-−]$/.test(m[0].slice(0, m[0].indexOf(m[2], m[1].length))) ? -1 : 1) * toNum(m[2]), unit)];
 }
-/** Whether the temperature at `k` has a pressure before it, "760 mm Hg: 100 °C" or "760 mm Hg; 100 °C", also with itself in another unit between, "760 mm Hg: 100 °C (212 °F)". */
+/** Whether the temperature at `k` has a pressure before it, "760 mm Hg: 100 °C" or "760 mm Hg; 100 °C", also with itself in another unit between, "760 mm Hg: 100 °C (212 °F)". With ";" only a normal pressure that starts the text: after another temperature it is that one's. */
 function hasItsOwn(text: string, all: RegExpExecArray[], k: number): boolean {
   let i = k;
   // bounded: a temperature is written in at most three units
@@ -170,7 +170,9 @@ function hasItsOwn(text: string, all: RegExpExecArray[], k: number): boolean {
     i--;
   }
   const from = i > 0 ? all[i - 1].index + all[i - 1][0].length : 0, a = all[i];
-  return pressureBefore(text.slice(Math.max(from, a.index - 80), a.index).replace(/; ?$/, ': '), i > 0, a[2] !== undefined) !== null;
+  const before = text.slice(Math.max(from, a.index - 80), a.index);
+  return pressureBefore(before, i > 0, a[2] !== undefined) !== null
+    || (i === 0 && nearNormal(pressureBefore(before.replace(/; ?$/, ': '), false, a[2] !== undefined) ?? 0));
 }
 /**
  * A text without the same temperature in a second (and third) unit where a reduced pressure follows it, "100 °C (212 °F), (10 mm Hg)" as
@@ -206,10 +208,15 @@ interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pre
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
 const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b)/gi;
-/** A pressure after a comma with the temperature it is at, which makes it a vapor pressure: ", 10 mm Hg at 25 °C", ", 10 mm Hg (approx. 25 °C)"; not ", 10 mm Hg at 25 °C (760 mm Hg)". */
-const VAPOR_AT = /, ?\d{1,6}(?:\.\d{1,4})? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?(?:(?:at|@) ?|\( ?(?:(?:at|@|about|approx[a-z.]{0,8}|ca\.?|~|≈) ?))[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b(?! ?(?:at\b|@|[(,/=]|or\b))\)?/gi;
+/** A pressure after a comma with about room temperature after it, ", 10 mm Hg at 25 °C", ", 10 mm Hg (approx. 25 °C)": a vapor pressure and what it was measured at. Not where that temperature has a pressure too. */
+const VAPOR_AT = /, ?\d{1,6}(?:\.\d{1,4})? ?(?:mm(?: ?| of )(?:Hg|mercury)|mm|torr|mbar|[hkM]?Pa|atm|bar|psi) ?(?:(?:at|@) ?|\( ?(?:at|@|about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)(\d{1,3}(?:\.\d{1,3})?) ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?\d{1,3}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?\)?(?! ?(?:[,(/=]? ?(?:at\b|@|under\b|or\b)|[,([]? ?\d))/gi;
+/** The text without such vapor pressures: those at 15 to 30 °C, after a boiling point well above that. */
+const withoutVaporAt = (text: string): string => text.replace(VAPOR_AT, (all: string, v: string, unit: string, at: number) => {
+  const c = toC(Number(v), unit.toUpperCase()), last = [...text.slice(Math.max(0, at - 60), at).matchAll(TEMPERATURE)].pop();
+  return c >= 15 && c <= 30 && last && Math.min(...endsInC(last)) > c + 10 ? '; ' : all;
+});
 /** A pressure after a comma that a colon gives to the next temperature: the ", 10 mm Hg: " of "100 °C, 10 mm Hg: 120 °C". */
-const AHEAD_OF_NEXT = /^ ?\)? ?, ?\(?(?:\d{1,4}(?:\.\d{1,4})? ?[x×] ?)?(?:\d{1,6}(?:\.\d{1,8})?(?:e-?\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?[a-z µμ.]{2,12}\)? ?: ?$/i;
+const AHEAD_OF_NEXT = /^ ?\)? ?, ?\(?(?:\d{1,6}(?:\.\d{1,8})?(?:e-?\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?[a-z µμ.]{2,12}\)? ?: ?$/i;
 /** Whether the text between two temperatures gives its pressure to the next one, also after a size: " (2 mm × 5 mm), 10 mm Hg: ". */
 const forNext = (between: string): boolean => AHEAD_OF_NEXT.test(between) || AHEAD_OF_NEXT.test(withoutLengths(between).replace(/^ ?\)? ?(?:[([]\s{0,3}[)\]]|, )\s{0,2}/, ''));
 /** The boiling points one text gives, each with the pressure written with it. */
@@ -217,7 +224,7 @@ function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
-  for (const clause of inOneUnit(tidy(text)).replace(VAPOR_AFTER, '; ').replace(VAPOR_AT, '; ').split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
+  for (const clause of withoutVaporAt(inOneUnit(tidy(text))).replace(VAPOR_AFTER, '; ').split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
@@ -231,8 +238,6 @@ function readings(text: string): Reading[] {
       // ("10 mm Hg at 25 °C", "specific gravity 1.03 at 20 °C/4 °C", "loses water at 100 °C": the
       // temperature something else was measured at or happens at, not a boiling point; "decomposes at 200 °C" is read, as the Physical Constants table reads it)
       if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
-      // (nor the one in "10 mm Hg (approx. 25 °C)", which a vapor pressure is given at)
-      if (k && /\d ?[A-Za-zµμ. ]{2,12} ?\( ?(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?$/i.test(before) && pressureIn(before)) continue;
       // (nor "triple point (graphite-liquid-gas), 4492 °C")
       if (/triple point/i.test(before) || denied) continue;
       if (k && /^ ?\/ ?$/.test(before) && all[k - 1][3].toUpperCase() === unit) continue;
@@ -252,7 +257,9 @@ function readings(text: string): Reading[] {
       const ahead = pressuresAhead(before), sub = BP_SUBSCRIPT.exec(before);
       // (of two between one temperature and the next, "118 °C at 10 mm Hg, 760 mm Hg: 245 °C", the first is the earlier one's)
       const lead = first || k === 0 || ahead.length > 1 || forNext(before) ? ahead[ahead.length - 1] : undefined;
-      const found1 = first ? null : pressureNotLength(own), after = found1 && !(k < found.length - 1 && forNext(toNext)) ? found1 : null, p = after ?? lead;
+      // (the last pressure before the next temperature can be that one's; one before it is still this one's, "118 °C at 10 mm Hg (244 °F), 5 mm Hg: 100 °C")
+      const mine = k < found.length - 1 && forNext(toNext) ? own.slice(0, own.length - toNext.length) : own;
+      const after = first ? null : pressureNotLength(mine), p = after ?? lead;
       let mmHg: number | null = null, pressure = '';
       const raised = after || (k > 0 && !/: ?$/.test(before)) ? null : raisedBefore(before);
       if (raised !== null) {
@@ -265,11 +272,11 @@ function readings(text: string): Reading[] {
         mmHg = hi < lo ? NaN : (m[2] === undefined ? (lo + hi) / 2 : lo) * mmHgPer(p[3]);
         pressure = p[0].replace(/[[\]]/g, '').trim();
         // (a gauge pressure isn't the pressure it boiled at; nor is the end of a longer number one)
-        if (GAUGE_AFTER.test(text.slice(p.index + p[0].length)) || /(?:\d[.,]?|[+^*×⁻−-]|\d ?[x×] ?)$/.test(text.slice(0, p.index))) mmHg = NaN;
+        if (GAUGE_AFTER.test(text.slice(p.index + p[0].length)) || /(?:\d[.,]?|[+^*×⁻−-])$/.test(text.slice(0, p.index))) mmHg = NaN;
       } else if (sub) {
         mmHg = toNum(sub[1]);
         pressure = `${sub[1]} mmHg`;
-      } else if ((REDUCED.test(withoutLengths(own)) && !(k < found.length - 1 && forNext(toNext))) || /vacuum|vacuo|reduced pressure/i.test(before)) mmHg = NaN;
+      } else if (REDUCED.test(withoutLengths(mine)) || /vacuum|vacuo|reduced pressure/i.test(before)) mmHg = NaN;
       // (said before the temperature, "decomposes at 200 °C", or right after it, "200 °C (decomposes)", "290 °C with
       // decomposition"; the end of a range has what its start has, "Decomposes at >225 °C and <235 °C")
       const beside = k && /^ ?(?:and|to|or|[-–]) ?[<>~]? ?$/i.test(before) ? was : changeAt(before, rest);
