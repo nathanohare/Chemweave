@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rig, stubBrowser } from './review-batch12-harness';
+import { textToColumnsMerge } from '../src/sheet/data-tools';
 import type { Chart } from '../src/sheet/chart';
 import type { SparklineGroup } from '../src/sheet/sparklines';
 
@@ -79,6 +80,24 @@ describe('Text to Columns', () => {
     await vi.waitFor(() => expect(said).toEqual(['Text to Columns was not done: the cells to split were changed meanwhile.']));
     expect(sheet.cell(0, 0)?.input).toBe('1234');
   });
+  it('nor one whose value was changed where it shows the same', async () => {
+    const number = (input: string) => ({ input, style: { numFmt: '#,##0' } });
+    const { sheet, said } = split((s) => s.wb.edit('typed meanwhile', () => { s.sheet.setInput(0, 1, ''); s.sheet.setCell(0, 0, number('1234.2')); }), (s) => s.sheet.setCell(0, 0, number('1234.1')));
+    await vi.waitFor(() => expect(said).toEqual(['Text to Columns was not done: the cells to split were changed meanwhile.']));
+    expect(sheet.cell(0, 0)?.input).toBe('1234.2');
+  });
+  it('looks at the lines there are only, where they and a merged block are far apart', () => {
+    const { sheet } = setup(), o = { mode: 'delimited' as const, delimiters: ',' }, R = { r1: 0, c1: 0, r2: 1048575, c2: 0 };
+    sheet.setInput(0, 0, 'a,b'); sheet.setInput(1048575, 0, 'c,d');
+    sheet.setMerges([{ r1: 1, c1: 1, r2: 1048574, c2: 16000 }]);
+    const looked = vi.spyOn(sheet, 'cell');
+    expect(textToColumnsMerge(sheet, R, o, { row: 0, col: 0 }, [{ r: 0, parts: ['a', 'b'] }, { r: 1048575, parts: ['c', 'd'] }])).toBeNull();
+    expect(looked).not.toHaveBeenCalled();
+    // (one that would hide a piece, or only its empty ones)
+    sheet.setMerges([{ r1: 5, c1: 1, r2: 9, c2: 3 }]);
+    const at = (parts: string[], r = 7) => textToColumnsMerge(sheet, R, o, { row: 0, col: 0 }, [{ r: 0, parts: ['a', 'b'] }, { r, parts }]);
+    expect([at(['a', 'b']), at(['a', '', '']), at(['a', 'b'], 5), at(['a', 'b', 'c'], 5), at(['a', 'b'], 10)]).toEqual([sheet.merges[0], null, null, sheet.merges[0], null]);
+  });
 });
 
 it('Axes of a combination chart are changed after its series were put in another order, each on the axis it had', async () => {
@@ -98,6 +117,14 @@ it('Axes of a combination chart are changed after its series were put in another
   s.wb.edit('same', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [b, { ...b, secondary: true }] } as unknown as Chart]));
   await charts.axes();
   expect([s.said, s.sheet.charts[0].y2?.min]).toEqual([[], 2]);
+  // (one taken out, or two that changed places and axes, is a chart that changed)
+  for (const series of [[b], [{ ...d, secondary: false }, { ...b, secondary: true }]]) {
+    s.wb.edit('two', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [b, d] } as unknown as Chart]));
+    asked.during = [() => s.wb.edit('other', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series } as unknown as Chart]))];
+    s.said.length = 0;
+    await charts.axes();
+    expect(s.said).toEqual([expect.stringMatching(/the chart was changed meanwhile/)]);
+  }
 });
 
 it('Custom Value and Edit Sparkline Data say that the workbook was closed before anything about what was typed', async () => {

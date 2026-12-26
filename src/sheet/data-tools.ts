@@ -1055,8 +1055,18 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
 export function textToColumnsMerge(s: Sheet, R: Range, o: SplitOptions, dest: { row: number; col: number }, lines: SplitLine[] = splitLines(s, R, o)): Range | null {
   const out = textToColumnsRange(s, R, o, dest, lines);
   if (!out) return null;
-  const pieces = new Map(lines.map(({ r, parts }) => [r - R.r1, parts.filter((_, i) => (o.formats?.[i] ?? 'general') !== 'skip')]));
-  return coveredMerges(s, out, (i, j) => !!pieces.get(i)?.[j])[0] ?? null;
+  const kept = lines.map(({ r, parts }) => ({ row: dest.row + r - R.r1, parts: parts.filter((_, i) => (o.formats?.[i] ?? 'general') !== 'skip') }));
+  // (by the lines there are, not the rows between: a merged block may reach down the whole sheet)
+  return s.merges.find((m) => {
+    if (!rangesOverlap(m, out)) return false;
+    let lo = 0, hi = kept.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (kept[mid].row < m.r1) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < kept.length && kept[i].row <= m.r2; i++) {
+      const { row, parts } = kept[i], from = Math.max(m.c1 + (row === m.r1 ? 1 : 0), dest.col);
+      if (parts.slice(from - dest.col, Math.max(from, m.c2 + 1) - dest.col).some(Boolean)) return true;
+    }
+    return false;
+  }) ?? null;
 }
 
 // ---------------------------------------------------------------- Remove Duplicates

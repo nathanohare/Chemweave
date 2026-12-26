@@ -9,7 +9,7 @@ import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { whyAway } from './sheet-away';
-import { calculatedAt, contentsIn } from '../sheet/cell-holds';
+import { calculatedAt, calculatedIn, contentsIn } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
@@ -144,7 +144,16 @@ export function copyMeetsList(dest: { row: number; col: number }, L: Range): boo
 }
 
 /** What the cells of a block hold, and what they show with nothing of their own (an array's or a property column's results), to tell whether that changed while a question was open. */
-const shownIn = (s: Sheet, area: Range | null): string => (area ? JSON.stringify([area, contentsIn(s, area), [...s.values].filter(([k]) => inRange(area, rowOf(k), colOf(k)) && calculatedAt(s, k)).sort((a, b) => a[0] - b[0])]) : '');
+function shownIn(s: Sheet, area: Range | null): string {
+  if (!area) return '';
+  const keys: number[] = [], isShown = (k: number): boolean => calculatedAt(s, k) || s.spills.has(k);
+  if (calculatedIn(s, area)) {
+    // (each cell of a small block, or each value of the sheet where those are fewer)
+    if ((area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1) > s.values.size) { for (const k of s.values.keys()) if (inRange(area, rowOf(k), colOf(k)) && isShown(k)) keys.push(k); }
+    else for (let r = area.r1; r <= area.r2; r++) for (let c = area.c1; c <= area.c2; c++) if (isShown(keyOf(r, c))) keys.push(keyOf(r, c));
+  }
+  return JSON.stringify([area, contentsIn(s, area), keys.sort((a, b) => a - b).map((k) => [k, s.values.get(k)])]);
+}
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
 const readRange = (t: string): Range | null => typedRange(t);
@@ -607,8 +616,9 @@ export class SheetData {
       const t = s.currentRegion(R.r1, R.c1);
       R = { r1: t.r1, c1: R.c1, r2: t.r2, c2: R.c1 };
     }
-    const texts: string[] = [];
+    const texts: string[] = [], isUnder = s.underMerge(R);
     for (let r = R.r1; r <= R.r2 && texts.length < 8; r++) {
+      if (isUnder(r, R.c1)) continue;
       const val = s.values.get(keyOf(r, R.c1));
       if (val !== undefined && val !== null && val !== '' && !s.cell(r, R.c1)?.input?.startsWith('=')) texts.push(typeof val === 'string' ? val : s.shownText(r, R.c1));
     }
@@ -701,17 +711,17 @@ export class SheetData {
         const lines = splitLines(s, R, o), out = textToColumnsRange(s, R, o, at, lines), under = textToColumnsMerge(s, R, o, at, lines);
         const why = out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.'
           : under ? `${rangeName(under)} is merged, so a piece put there would be hidden. Unmerge it first (Home, Merge) or choose another destination.` : undefined;
-        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: JSON.stringify(lines), out };
+        return { why, over: textToColumnsOverwrites(s, R, o, at, lines), split: `${JSON.stringify(lines)} ${contentsIn(s, R)}`, out, isCut: lines.some((x) => x.parts.length > 1) };
       };
       const first = plan();
       if (first.why) return first.why;
-      const go = () => {
+      const go = (isCut: boolean) => {
         let n = 0;
         if (this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) })) === false) return;
-        this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
+        this.host.flash(n > 1 ? `Split into ${n} columns.` : isCut ? 'Split, with one column kept: the others are set to Skip.' : 'Nothing was split: no delimiter was found in the cells.');
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
-      if (!first.over) { go(); return undefined; }
+      if (!first.over) { go(first.isCut); return undefined; }
       // (asked again when those cells, which more text in the source makes wider, were changed while the question was open)
       const question = (now: ReturnType<typeof plan>, changed = false): void => { const before = shownIn(s, now.out); void askChoice('Text to Columns', `${changed ? 'The cells to split were changed meanwhile, and there' : 'There'}'s already data here. Do you want to replace it?`, [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
         .then((c) => {
@@ -722,7 +732,7 @@ export class SheetData {
           if (next.why) this.host.flash(next.why, 6000);
           else if (next.over && (other || shownIn(s, next.out) !== before)) question(next, other);
           else if (other) this.host.flash('Text to Columns was not done: the cells to split were changed meanwhile.', 6000);
-          else go();
+          else go(next.isCut);
         }); };
       question(first);
       return undefined;

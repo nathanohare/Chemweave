@@ -320,12 +320,14 @@ export class SheetCharts {
     ];
     const numeric = isXY(c.kind);
     const second = c.kind === 'combo' && c.series.some(onSecondAxis), axes = c.series.map(onSecondAxis);
-    /** Whether each series is still on the axis it had: by its place (its values may have moved), or by its values (it may be in another place; the second of two with the same values is the second still). */
+    /** Whether each series is still on the axis it had: by its place (its values may have moved), or by its values (it may be in another place; the second of two with the same values is the second still). One taken out has none. */
     const asBefore = (x: Chart): boolean => {
       if (x.kind !== 'combo') return true;
-      const nth = (all: Series[], y: string, n: number): number => all.map((_, i) => i).filter((i) => all[i].y === y)[n] ?? -1;
-      const moved = c.series.map((was, i) => nth(x.series, was.y, c.series.slice(0, i).filter((s) => s.y === was.y).length));
-      return axes.every((on2, i) => !x.series[i] || onSecondAxis(x.series[i], i) === on2) || axes.every((on2, i) => moved[i] < 0 || onSecondAxis(x.series[moved[i]], moved[i]) === on2);
+      const now = new Map<string, number[]>(), used = new Map<string, number>();
+      x.series.forEach((s, i) => { const at = now.get(s.y); if (at) at.push(i); else now.set(s.y, [i]); });
+      const moved = c.series.map(({ y }) => { const n = used.get(y) ?? 0; used.set(y, n + 1); return now.get(y)?.[n] ?? -1; });
+      const at = moved.every((i) => i >= 0) ? moved : axes.map((_, i) => i);
+      return axes.every((on2, i) => !!x.series[at[i]] && onSecondAxis(x.series[at[i]], at[i]) === on2);
     };
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
     if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, asBefore(x)])) return;
