@@ -158,6 +158,8 @@ export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(
 
 /** The heading of a DEPT list: "13C DEPT-135 NMR (…)", "DEPT-135 13C NMR (…)", "13C NMR DEPT-135 (…)" or "DEPT-90 δ" (a DEPTQ has every carbon, as a ¹³C list). */
 const DEPT_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\b(DEPT|Dept)(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/g;
+/** The heading of a DEPTQ list, "DEPTQ (…)", "13C DEPTQ NMR (…)" or "DEPTQ-135 13C NMR (…)": it shows every carbon, so it is read as "13C NMR (…)". */
+const DEPTQ_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\bDEPT-?Q(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/gi;
 /** Where a heading starts: the text's start, a new line or the end of a sentence; not "13C NMR and DEPT NMR" or "from DEPT NMR", which only name it. */
 const HEADS_ITS_LIST = /(?:^|\n|[.;])\s{0,3}$/;
 /** A heading that goes on over a line's end, "13C NMR and⏎DEPT NMR". */
@@ -189,7 +191,8 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
-    .replace(LITERATURE_SQUARE, ' '))));
+    .replace(LITERATURE_SQUARE, ' '))))
+    .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")

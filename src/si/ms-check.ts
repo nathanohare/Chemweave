@@ -512,8 +512,8 @@ const withoutDr = (text: string): string => {
   if (!DR.test(t)) return t.trim();
   const parts = t.split(/[,;](?!\d)/), kept = parts.filter((part) => !DR.test(part));
   return (kept.length ? kept.join(', ') : t
-    // ("97:3 dr = 10:1": the dr is the one after its sign)
-    .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?[=:]\s?\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')
+    // ("97:3 dr = 10:1", "97:3 dr >20:1": the dr is the one after its sign)
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?(?:[=:]\s?[<>≤≥~≈]?|[<>≤≥~≈]=?)\s?\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')
     .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?\(?d\.?\s?r\.?(?![A-Za-z])\)?/gi, ' ')
     .replace(/(^|[^A-Za-z])d\.?\s?r\.?[^\d]{0,24}\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')).trim();
 };

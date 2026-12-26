@@ -67,6 +67,8 @@ describe('A DEPT list', () => {
       expect(lists(t), t).toEqual([['13C', 2], ['1H', 2]]);
     // (a DEPTQ shows every carbon, and a heading can go on over a line's end)
     for (const t of ['13C DEPTQ NMR (101 MHz, CDCl3) δ 170.5, 21.0', '13C NMR and\nDEPT NMR (101 MHz, CDCl3) δ 170.5, 21.0']) expect(lists(t), t).toEqual([['13C', 2]]);
+    for (const d of ['DEPTQ', 'DEPTQ NMR', '13C DEPTQ NMR', '13C{1H} DEPTQ-NMR', 'DEPTQ-135 13C NMR'])
+      expect(lists(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 2.10 (s, 3H). ${d} (101 MHz, CDCl3) δ 170.5, 128.4, 21.0`), d).toEqual([['1H', 2], ['13C', 3]]);
     expect(lists('DEPT-135 NMR (101 MHz, CDCl3) δ 21.0. δH (400 MHz, CDCl3) 7.26 (s, 1H), 2.10 (s, 3H)')).toEqual([['1H', 2]]);
   });
 });
@@ -106,7 +108,7 @@ describe('An ee beside a dr', () => {
   it('is not worked out from the dr', () => {
     expect(['94 (dr 10:1)', '94, 10:1 dr', '95 (d.r. = 10:1)', '97:3 (dr 10:1)', '10:1 dr'].map(eeValue)).toEqual([['', 94, false], ['', 94, false], ['', 95, false], ['', 94, true], null]);
     for (const t of ['94 (dr ca. 10:1)', '94 (dr of 10:1)', '94 (dr (anti/syn) 10:1)', '10:1:1 dr, 94', '94 (dr = 10:1, crude 8:1)']) expect(eeValue(t), t).toEqual(['', 94, false]);
-    for (const t of ['97:3 dr = 10:1', '97:3 (dr = 10:1)', '97/3 (dr 10:1)']) expect(eeValue(t), t).toEqual(['', 94, true]);
+    for (const t of ['97:3 dr = 10:1', '97:3 dr >20:1', '97:3 dr = >20:1', '97:3 dr ≥ 20:1', '97:3 (dr = 10:1)', '97/3 (dr 10:1)']) expect(eeValue(t), t).toEqual(['', 94, true]);
     expect(eeValue('rac (dr 1:1)')).toEqual(['', 0, false]);
   });
 });
