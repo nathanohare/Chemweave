@@ -8,6 +8,7 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
+import { contentsIn } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
@@ -697,8 +698,11 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
-      void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
-        .then((c) => { if (c === 'ok') go(); });
+      // (asked again when the cells were changed while the question was open)
+      const held = (): string => (outRange ? contentsIn(s, outRange) : '');
+      const question = (): void => { const before = held(); void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+        .then((c) => { if (c !== 'ok') return; if (held() === before) go(); else question(); }); };
+      question();
       return undefined;
     });
     open(w, null);
@@ -944,7 +948,7 @@ export class SheetData {
     };
     for (const r of action.inputs.values()) r.addEventListener('change', sync);
     sync();
-    // (`agreed`: the block of cells in use the person said to write over)
+    // (`agreed`: the block of cells in use the person said to write over, and what they held)
     const run = (agreed: string): string | false | void => {
       const typed = readRange(list.value);
       // (whole rows: the columns in use, not 16,384 empty ones copied for each)
@@ -966,11 +970,12 @@ export class SheetData {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
-          if (block !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
-            const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+          const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
+          const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => contentsIn(s, x))].join(' ');
+          if (held !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
             void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected || v.sheet !== s) return;
-              const msg = run(block);
+              const msg = run(held);
               if (msg) w.fail(msg); else if (msg !== false) w.close();
             });
             return false;

@@ -10,7 +10,7 @@ import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { angleOf, dist, fromAngle, inPolygon, normAngle, passParam, sub } from '../geom';
 import { doubleBondGap } from '../style';
 import { ringsThroughBond } from './rings-through-bond';
-import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, symbolAtom, withoutCharge } from './mechanism';
+import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, undrawn, withoutCharge } from './mechanism';
 import { makePin } from './pins';
 import { isHidden } from '../live/visible';
 import { carbonCharge } from '../render/carbon-charge';
@@ -22,10 +22,6 @@ const apart = (a: Rect, b: Rect) => Math.hypot(Math.max(a.x1 - b.x2, b.x1 - a.x2
 
 /** The size of a sign taken out of a label whose charge fills this box. */
 export const signSize = (box: Rect): number => Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) * 0.8);
-
-/** Is this a sign, dot or shape of a structure that isn't drawn, a hidden figure's: stuck to an atom or bond of it, or with only its atoms near? */
-const undrawn = (doc: Doc, s: Shape): boolean =>
-  (s.pin ? s.pin.ref.slice(0, s.pin.on === 'atom' ? 1 : 2).some((id) => doc.atoms.has(id) && !atomDrawn(doc, id)) : s.kind === 'symbol' && symbolAtom(doc, s).unseen);
 
 /** Every shown symbol, sign or shape with its middle within `r` of a point. */
 const shown = (doc: Doc, p: Vec, r: number): Shape[] => {

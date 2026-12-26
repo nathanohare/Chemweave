@@ -225,9 +225,9 @@ describe('F1030: changing a conditional formatting rule', () => {
     expect(rule.look).toEqual({ fill: '#ffc7ce', underline: true });
   });
   it('a custom format can have no text color', async () => {
-    const { host } = setUp();
+    const { host, s } = setUp();
     asked.answer = (_t, fields) => ({ ...Object.fromEntries(fields.map((f) => [f.name, f.value ?? ''])), nocolor: 'true' });
-    const look = await (new SheetFormatting(host) as unknown as { pickLook(v: Record<string, string>): Promise<Record<string, unknown> | null> }).pickLook({ look: 'custom' });
+    const look = await (new SheetFormatting(host) as unknown as { pickLook(v: Record<string, string>, s: Sheet, label: string): Promise<Record<string, unknown> | null> }).pickLook({ look: 'custom' }, s, 'Highlight Cells');
     expect(look).toEqual({ fill: '#ffeb9c' });
   });
 });

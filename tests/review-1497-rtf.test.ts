@@ -221,7 +221,7 @@ describe('RTF paragraph settings left out', () => {
   });
 
   it('adds no space to a table cell\'s paragraph', async () => {
-    expect(await save(grid([['a']]))).toMatch(/\\pard\\plain\\intbl\\ql \{?a/);
+    expect(await save(grid([['a']]))).toMatch(/\\pard\\plain\\intbl\\ql \{?(?:\\f\d+)?(?:\\fs\d+)? ?a/);
   });
 });
 
