@@ -290,6 +290,7 @@ export class SheetMode {
       key: (e) => this.outlineKey(e) || this.host.key(e),
       headerFooter: () => void this.page.headerFooter(),
       fileName: () => this.tab?.name ?? '',
+      cut: () => this.run('cut'),
       f3: (e) => this.f3(e),
       changed: () => this.selectionChanged(),
       contextMenu: (x, y, where) => (where === 'chart' ? this.charts.contextMenu(x, y) : where === 'tile' ? this.dashUi.contextMenu(x, y) : where === 'object' ? this.objects.contextMenu(x, y) : this.contextMenu(x, y, where)),
@@ -361,6 +362,7 @@ export class SheetMode {
       pasteSpecial: (o) => void this.pasteWith(o),
       undo: () => this.undo(),
       redo: () => this.redo(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.objects = new SheetObjects({
       view: this.view,
@@ -389,7 +391,7 @@ export class SheetMode {
     this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
     this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
-    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
+    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms), isOpen: (book: Workbook) => this.host.isOpen(book) };
     this.look = new SheetLook(basic);
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), editSheet: (s, label, fn, sel) => this.editSheet(s, label, fn, sel), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
@@ -628,7 +630,9 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
+    // (Data!Results: the name or the table Results as the sheet Data has it)
+    const on = m ? wb.sheetNamed(sheetName!) : undefined;
+    if ((!m || on) && !typedRange(m ? ref : text) && this.formulas.goToName(m ? ref : text, on)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }

@@ -13,7 +13,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { GROUP_LIKE, boxedLabel, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { chargeText } from './formula';
 import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
@@ -723,7 +723,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     }
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
-    const metals = readMetalSalt(body) ?? readComplexSalt(body);
+    // (with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
+    const salted = bracketedSalt(body), ofSalt = salted ? readComplexSalt(salted) : null;
+    const metals = readMetalSalt(body) ?? (ofSalt ? { ...ofSalt, body } : readComplexSalt(body));
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
     const oxide = NICKNAMES[body] ? undefined : metalCompound(body);

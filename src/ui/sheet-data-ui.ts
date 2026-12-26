@@ -7,7 +7,8 @@ import { withInfo, addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { whyAway } from './sheet-away';
 import { contentsIn } from '../sheet/cell-holds';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
@@ -39,6 +40,8 @@ export interface DataUiHost {
   /** Undo and Redo, for the Find and Replace window after a Replace. */
   undo?(): void;
   redo?(): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -89,8 +92,8 @@ function radios<T extends string>(name: string, legend: string, options: [T, str
   return { box, value: () => ([...inputs].find(([, r]) => r.checked)?.[0] ?? picked), set: (v) => { const r = inputs.get(v); if (r) r.checked = true; }, inputs };
 }
 
-/** A window with a title, a form, a line for problems and OK and Cancel; `ok` returns a problem to show, or nothing to close. */
-function windowOf(title: string, cls: string, okLabel = 'Apply'): {
+/** A window with a title, a form, a line for problems, its button and Cancel. `away` says why its sheet is not the one showing any more: its answer is then not carried out there, and the window says so. */
+function windowOf(title: string, cls: string, okLabel = 'Apply', away?: () => string | null): {
   d: HTMLDialogElement; form: HTMLFormElement; problem: HTMLElement; buttons: HTMLElement; fail: (msg: string) => void; /** What the button does: a problem to show, false to keep the window open (a question is showing), or nothing to close it. */ onOk: (fn: () => string | false | void) => void; close: () => void;
 } {
   const d = el('dialog', `ask ${cls}`);
@@ -110,7 +113,7 @@ function windowOf(title: string, cls: string, okLabel = 'Apply'): {
   let fn: () => string | false | void = () => {};
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const msg = fn();
+    const gone = away?.(), msg = gone ? `${title} was not done: ${gone}.` : fn();
     if (msg === false) return;
     if (msg) { problem.textContent = msg; problem.hidden = false; return; }
     close();
@@ -440,7 +443,7 @@ export class SheetData {
     if (!s || s.dashboard) return;
     v.commitEdit();
     if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
-    const w = windowOf('Go To Special', 'sd-special', 'Select');
+    const w = windowOf('Go To Special', 'sd-special', 'Select', () => whyAway(this.host, s));
     const kinds: [SpecialKind | 'objects', string][] = [
       ['notes', 'Notes and comments'], ['constants', 'Constants'], ['formulas', 'Formulas'], ['blanks', 'Blanks'],
       ['region', 'Current region'], ['objects', 'Objects (charts)'], ['structures', 'Structures'],
@@ -504,7 +507,7 @@ export class SheetData {
     v.commitEdit();
     if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
-    const w = windowOf('Series', 'sd-series', 'Fill');
+    const w = windowOf('Series', 'sd-series', 'Fill', () => whyAway(this.host, s));
     const tall = R.r2 - R.r1 >= R.c2 - R.c1;
     const by = radios('sd-by', 'Series in', [['rows', 'Rows'], ['cols', 'Columns']], tall ? 'cols' : 'rows');
     const type = radios<SeriesOptions['type']>('sd-type', 'Type', [['linear', 'Linear'], ['growth', 'Growth'], ['date', 'Date'], ['auto', 'AutoFill']], 'linear');
@@ -558,10 +561,11 @@ export class SheetData {
   /** Paste Special (Ctrl+Alt+V): which part of the copied cells to paste, and how. */
   pasteSpecial(): void {
     const v = this.view;
-    if (!v.sheet || v.sheet.dashboard) return;
+    const s = v.sheet;
+    if (!s || s.dashboard) return;
     v.commitEdit();
     if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
-    const w = windowOf('Paste Special', 'sd-paste', 'Paste');
+    const w = windowOf('Paste Special', 'sd-paste', 'Paste', () => whyAway(this.host, s));
     const what = radios<PasteWhat>('sd-what', 'Paste', [
       ['all', 'All'], ['formulas', 'Formulas'], ['values', 'Values'], ['formats', 'Formats'], ['notes', 'Notes and comments'], ['validation', 'Validation'],
       ['no-borders', 'All except borders'], ['widths', 'Column widths'], ['formulas-numfmt', 'Formulas and number formats'], ['values-numfmt', 'Values and number formats'],
@@ -606,7 +610,7 @@ export class SheetData {
       if (val !== undefined && val !== null && val !== '' && !s.cell(r, R.c1)?.input?.startsWith('=')) texts.push(typeof val === 'string' ? val : s.shownText(r, R.c1));
     }
     if (!texts.length) { this.host.flash('The selected cells hold no text to split.'); return; }
-    const w = windowOf('Text to Columns', 'sd-ttc', 'Finish');
+    const w = windowOf('Text to Columns', 'sd-ttc', 'Finish', () => whyAway(this.host, s));
     // a first guess at the separator, as Excel's wizard makes
     const guess = texts.some((t) => t.includes('\t')) ? '\t' : texts.some((t) => t.includes(';')) ? ';' : texts.some((t) => t.includes(',')) ? ',' : ' ';
     const mode = radios<SplitOptions['mode']>('sd-mode', 'Original data type', [['delimited', 'Delimited: characters such as commas or tabs separate each field'], ['fixed', 'Fixed width: fields are aligned in columns']], 'delimited');
@@ -689,8 +693,12 @@ export class SheetData {
       if (o.mode === 'fixed' && !o.breaks!.length) return 'Enter where to break each line (character positions from the start, such as 10, 18).';
       const at = readCell(dest.value);
       if (!at) return `"${dest.value}" isn't a cell (for example $B$2).`;
-      const outRange = textToColumnsRange(s, R, o, at);
-      if (outRange && !fitsOnSheet(outRange)) return 'The split columns do not fit on the sheet: choose a destination further up or to the left.';
+      const noRoom = (): string | undefined => {
+        const out = textToColumnsRange(s, R, o, at);
+        return out && !fitsOnSheet(out) ? 'The split columns do not fit on the sheet: choose a destination further up or to the left.' : undefined;
+      };
+      const tooWide = noRoom();
+      if (tooWide) return tooWide;
       const go = () => {
         let n = 0;
         if (this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) })) === false) return;
@@ -698,10 +706,17 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!textToColumnsOverwrites(s, R, o, at)) { go(); return undefined; }
-      // (asked again when the cells were changed while the question was open)
-      const held = (): string => (outRange ? contentsIn(s, outRange) : '');
-      const question = (): void => { const before = held(); void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
-        .then((c) => { if (c !== 'ok') return; if (held() === before) go(); else question(); }); };
+      // (asked again when the cells it writes to now, which more text in the source makes wider, were changed while the question was open)
+      const held = (): string => { const out = textToColumnsRange(s, R, o, at); return out ? JSON.stringify([out, contentsIn(s, out), textToColumnsOverwrites(s, R, o, at), source()]) : ''; }, source = (): string => contentsIn(s, R);
+      const question = (): void => { const before = held(), split = source(); void askChoice('Text to Columns', "There's already data here. Do you want to replace it?", [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+        .then((c) => {
+          if (c !== 'ok') return;
+          const gone = whyAway(this.host, s), full = gone ? undefined : noRoom(), same = held() === before;
+          if (full) this.host.flash(full, 6000);
+          else if (!gone && !same && textToColumnsOverwrites(s, R, o, at)) question();
+          else if (gone || (!same && source() !== split)) this.host.flash(`Text to Columns was not done: ${gone ?? 'the cells to split were changed meanwhile'}.`, 6000);
+          else go();
+        }); };
       question();
       return undefined;
     });
@@ -720,7 +735,7 @@ export class SheetData {
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['remove-duplicates']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Remove Duplicates', 'sd-dups', 'Remove Duplicates');
+    const w = windowOf('Remove Duplicates', 'sd-dups', 'Remove Duplicates', () => whyAway(this.host, s));
     const header = check('My data has headers', t.header !== null);
     const list = el('div', 'sd-cols');
     const boxes: HTMLInputElement[] = [];
@@ -823,7 +838,7 @@ export class SheetData {
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
     if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
-    const w = windowOf('Sort', 'sd-sort', 'Sort');
+    const w = windowOf('Sort', 'sd-sort', 'Sort', () => whyAway(this.host, s));
     const header = check('My data has headers', t.header !== null);
     const caseBox = check('Case sensitive');
     const across = check('Sort left to right (sort the columns, by rows)');
@@ -929,7 +944,7 @@ export class SheetData {
     if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     const listRange = t ? { ...t.data, r1: t.header ?? t.data.r1 } : null;
-    const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter');
+    const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter', () => whyAway(this.host, s));
     const action = radios('sd-adv-action', 'Action', [['place', 'Filter the list, in place'], ['copy', 'Copy to another location']], 'place');
     const list = el('input');
     list.value = listRange ? absName(listRange) : '';
@@ -974,8 +989,8 @@ export class SheetData {
           const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => contentsIn(s, x))].join(' ');
           if (held !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
             void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
-              if (!ok || !w.d.isConnected || v.sheet !== s) return;
-              const msg = run(held);
+              if (!ok || !w.d.isConnected) return;
+              const gone = whyAway(this.host, s), msg = gone ? `Advanced Filter was not done: ${gone}.` : run(held);
               if (msg) w.fail(msg); else if (msg !== false) w.close();
             });
             return false;
