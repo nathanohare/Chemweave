@@ -11,6 +11,8 @@ describe('the pressure of a boiling point (coordinators issue 2534)', () => {
   it('a pressure with a colon after a size is the next temperature\'s', () => {
     expect(read('100 °C (2 mm × 5 mm), 10 mm Hg: 50 °C')).toBe(100);
     expect(read('100 °C, capillary 3 mm, 10 mm Hg: 50 °C')).toBe(100);
+    expect(read('100 °C (212 °F), 10 mm Hg: 50 °C')).toBe(100);
+    expect(read('100 °C, 1 x 102 mm: 50 °C')).toBe(100);
     // (with no colon it is this one's)
     expect(read('100 °C (2 mm × 5 mm), 10 mm Hg')).toBe('100 at 10 mm Hg');
   });
@@ -26,11 +28,15 @@ describe('the pressure of a boiling point (coordinators issue 2534)', () => {
     // (a vapor pressure's temperature still does)
     expect(inOneUnit('100 °C (212 °F), 10 mm Hg at 25 °C')).toBe('100 °C (212 °F), 10 mm Hg at 25 °C');
   });
-  it('the temperature of a pressure in brackets is no boiling point', () => {
-    expect(read('100 °C, 10 mm Hg (approx. 25 °C)')).not.toBe(25);
+  it('the temperature a vapor pressure is given at is no boiling point', () => {
+    expect(read('100 °C, 10 mm Hg (approx. 25 °C)')).toBe(100);
+    expect(read('100 °C, 10 mm Hg at 25 °C')).toBe(100);
+    // (with "at" the pressure is the boiling point's)
+    expect(read('100 °C at 10 mm Hg (approx. 25 °C)')).toBe('100 at 10 mm Hg');
   });
   it('a power of ten that lost its raised digits is not read', () => {
     expect(read('50 °C at 1 x 102 mm')).toBeNull();
+    expect(read('50 °C (122 °F) at 1 x 102 mm')).toBeNull();
     expect(read('50 °C at 1 x 10^2 mm')).toBe('50 at 1e2 mm');
     expect(read('50 °C at 1X10+2 mm')).toBe('50 at 1e2 mm');
   });
