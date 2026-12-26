@@ -312,7 +312,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*(?:\\d+\\s*)?M\\s*(?:[+\\-−–]\\s*(?:\\d+\\s*)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*){0,20}[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b){0,8}(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|\\s\\+(?=\\s?(?:$|[,;:)\\]]|found|calc|\\d{2,5}\\.\\d))|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·](?!\\s?[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs)(?![A-Za-z0-9]))');
+export const ADDUCT = rx('[\\[(]\\s*(?:\\d+\\s*)?M\\s*(?:[+\\-−–]\\s*(?:\\d+\\s*)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9]*\\s*){0,20}[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b){0,8}(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|\\s\\+(?=\\s?(?:$|[,;:)\\]]|found|calc|\\d{2,5}\\.\\d))|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM(?:\\s?[•·]\\s?[+⁺⁻−]|\\s?[•·]-(?![A-Za-z\\d])|\\s?[+⁺⁻−]\\s?[•·]|-\\s?[•·](?![A-Za-z\\d]))|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -437,7 +437,7 @@ function balanced(t: string): boolean {
   return open === 0;
 }
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
-const COMPLEX_ION = /\bcalc(?:m\s?\/\s?z|(?!\d\.\d)[^[{/,;]){0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
+const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
 const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a-z]?/g) ?? []).some((e) => !/^(?:H|D|C|N|O|F|P|S|Cl|Br|I|Si|B|Se|Te|As|Na|K|Li)$/.test(e));
 /**
@@ -452,7 +452,7 @@ function chargeNotCount(ion: string, q: string, after: string): boolean {
 }
 
 /** "calcd for", with what may stand between it and the formula: "exact mass", and the adduct where the ion's formula comes after it, "calcd for [M+H]+ C10H12NO2+". */
-const CALCD_FOR = String.raw`\bcalc(?:ulate)?d\.?\s*(?:(?:exact|accurate|monoisotopic)\s+)?(?:mass\s*)?(?:for\s*)?(?:(?:the\s+)?(?:exact|accurate|monoisotopic)\s+mass\s+(?:(?:of|for)\s+)?)?(?:(?:[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]|\d?M\s?[+\-−–]\s?(?:[2-9]?(?:H|Na|K|NH4|Li|Cl|HCOO)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))(?![A-Za-z0-9])(?:\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b){0,8})\s?[•·]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]?[•·]?(?:[+⁺\-−–⁻](?!\s?(?:H2O|NH3|CO2)\b))?[•·]?[\s,:;]{0,3}(?:(?:of|for)\s)?(?!found|obs|meas|calc|req)(?=[[(]{0,2}(?:\[?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})?(?:(?:[ημκ]\d{0,2}|tert|sec|[ntisopm])-)?(?:[A-Z][a-z]?){1,4}(?:[\d\][(]|\)[\d+⁺\-−–⁻A-Z([])))?`;
+const CALCD_FOR = String.raw`\bcalc(?:ulate)?d\.?\s*(?:(?:exact|accurate|monoisotopic)\s+)?(?:mass\s*)?(?:for\s*)?(?:(?:the\s+)?(?:exact|accurate|monoisotopic)\s+mass\s+(?:(?:of|for)\s+)?)?(?:(?:[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]|M\s?[+\-−–]\s?(?:H|Na|K|NH4|Li|Cl|HCOO|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))(?![A-Za-z0-9])(?:\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b){0,8}(?!\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b)|\d?M[+\-−](?:H|Na|K|NH4|Li|Cl|HCOO|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:H|Na|K|NH4|Li|Cl|Br|Ag|Cs))(?![A-Za-z0-9])(?!\s?[+\-−–]\s?(?:H2O|NH3|CO2)\b))\s?[•·]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]?[•·]?[+⁺\-−–⁻]?[•·]?[\s,:]{0,3}(?:(?:of|for)\s)?(?!found|obs|meas|calc|req)(?=[[(]{0,2}(?:\[?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})?(?:(?:[ημκ]\d{0,2}|tert|sec|[ntisopm])-)?(?:[A-Z][a-z]?){1,4}(?:[\d\][(]|\)[\d+⁺\-−–⁻A-Z([])))?`;
 const CALCD_HEAD = rx(CALCD_FOR, 'i');
 /**
  * Whether a metal's ion is printed after "calcd" with groups in brackets, Fe(η5-C5H5)2+, (η5-C5H5)2Fe+ or Pd(P(CH3)3)2+, however deep
@@ -556,8 +556,10 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\b\d?M\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
-  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adductIn(search(ADDUCT, read)?.[0] ?? ''));
+  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  // (no adduct stays none: adductIn('') would name one)
+  const adduct = search(ADDUCT, read)?.[0];
+  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adduct ? adductIn(adduct) : '');
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;

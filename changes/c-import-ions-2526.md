@@ -2,4 +2,4 @@ Fixed: Import SI: M+₁₅NH₄ without brackets, its mass number below the line
 Fixed: Import SI: a metal hydride printed with two pluses, as [(ppy)3IrH]++, keeps its hydrogens.
 Fixed: Import SI: where two ions stand after "calcd for", parted by a slash or a comma, the second no longer changes how the first is read.
 Fixed: Import SI: in "calcd for M+H−H2O C10H12NO+" the formula is C10H12NO+, not the water that is lost.
-Fixed: Import SI: M–H with an en dash and M+2H, without brackets, are read as those adducts.
+Fixed: Import SI: in "calcd for M–H C10H10NO2−" with an en dash and no brackets, the ion is [M−H]−.
