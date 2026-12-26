@@ -123,7 +123,7 @@ describe('the other windows of the Spreadsheet answered with another sheet showi
     expect([first.sparklines[0].minAxis, second.sparklines[0].minAxis]).toEqual([5, undefined]);
   });
 
-  it('Chart Titles changes nothing, and says so, when its chart is no longer selected', async () => {
+  it('Chart Titles changes nothing, and says so, when another sheet than the one of its chart is showing', async () => {
     const { mode, wb, first } = two(), said: string[] = [];
     wb.edit('chart', () => first.setCharts([{ id: 7, kind: 'column', x: {}, y: {}, series: [], w: 200, h: 100, at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as Chart]));
     mode.view.pickChart(7);
@@ -132,7 +132,7 @@ describe('the other windows of the Spreadsheet answered with another sheet showi
     asked.answer = { title: 'Yields', titleBold: 'false', titleItalic: 'false', x: '', y: '' };
     await charts.titles();
     expect(first.charts[0].title).toBeUndefined();
-    expect(said).toEqual(['Chart Titles was not done: the chart is no longer selected.']);
+    expect(said).toEqual(['Chart Titles was not done: another sheet is showing now.']);
   });
 });
 

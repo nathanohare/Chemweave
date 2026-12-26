@@ -4,7 +4,7 @@ import { DocLayouter } from '../src/document/doc-layout';
 import { recordPages } from '../src/document/doc-paint';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 import { fitFonts } from '../src/cli/png-fonts';
-import { pictureDpi } from '../src/si/compile-doc';
+import { shownDpi } from '../src/render/images';
 import { pastedPictureToRead } from '../src/ui/import-structures';
 import { Doc } from '../src/model';
 import { framesSavedText } from '../src/morph/frame';
@@ -77,10 +77,10 @@ describe('SI picture with a pixel density of 0', () => {
   it('reads no resolution from a pHYs chunk of 0 pixels a meter (so the picture is at 96 an inch)', () => {
     // (PNG 1.2 section 4.2.4.2: pHYs is pixels per unit, X then Y, then the unit, 1 = meter)
     const b = png([['IHDR', [...u32(10), ...u32(10), 8, 6, 0, 0, 0]], ['pHYs', [...u32(0), ...u32(0), 1]], ['IEND', []]]);
-    expect(pictureDpi(b, 'image/png')).toBeNull();
+    expect(shownDpi(b, 'image/png')).toBeNull();
     // (and 3780 pixels a meter is 96 an inch: 3780 × 0.0254 = 96.012)
     const c = png([['IHDR', [...u32(10), ...u32(10), 8, 6, 0, 0, 0]], ['pHYs', [...u32(3780), ...u32(3780), 1]], ['IEND', []]]);
-    expect(pictureDpi(c, 'image/png')).toBeCloseTo(96.012, 3);
+    expect(shownDpi(c, 'image/png')?.x).toBeCloseTo(96.012, 3);
   });
 });
 

@@ -60,7 +60,7 @@ function base64(bytes: Uint8Array): string {
  * A PNG file marked with its resolution (dots per inch), so journals' and Word's checks read it
  * at the size it was made for. The mark goes just after the header, replacing any there.
  */
-export function pngWithDpi(png: Uint8Array, dpi: number): Uint8Array {
+export function pngWithDpi(png: Uint8Array, dpi: number, down = dpi): Uint8Array {
   if (png.length < 33 || png[1] !== 0x50) return png;
   const dv0 = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const parts: Uint8Array[] = [png.subarray(0, 33)];
@@ -71,13 +71,12 @@ export function pngWithDpi(png: Uint8Array, dpi: number): Uint8Array {
     if (type !== 'pHYs') parts.push(png.subarray(i, i + 12 + len));
     i += 12 + len;
   }
-  const ppm = Math.round(dpi / 0.0254);
   const phys = new Uint8Array(21);
   const dv = new DataView(phys.buffer);
   dv.setUint32(0, 9);
   phys.set([0x70, 0x48, 0x59, 0x73], 4);
-  dv.setUint32(8, ppm);
-  dv.setUint32(12, ppm);
+  dv.setUint32(8, Math.round(dpi / 0.0254));
+  dv.setUint32(12, Math.round(down / 0.0254));
   phys[16] = 1; // metres
   dv.setUint32(17, crc32(phys.subarray(4, 17)));
   parts.splice(1, 0, phys);

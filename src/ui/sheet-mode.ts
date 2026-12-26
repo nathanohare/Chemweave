@@ -50,6 +50,7 @@ import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, 
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
 import { addInfo, infoIcon } from './info-tip';
+import { whyAway } from './sheet-away';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
@@ -326,12 +327,14 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.charts = new SheetCharts({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       openPanel: () => this.host.openPanel?.(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
       if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
@@ -364,6 +367,7 @@ export class SheetMode {
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       pickPicture: () => this.host.pickPicture?.() ?? Promise.resolve(null),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.page = new SheetPage({
       view: this.view,
@@ -373,6 +377,7 @@ export class SheetMode {
     this.formulas = new SheetFormulas({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
+      isOpen: (book) => this.host.isOpen(book),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.analysis = new SheetAnalysis({
@@ -381,8 +386,8 @@ export class SheetMode {
       editSheet: (s, label, fn, sel, keepTyping) => this.editSheet(s, label, fn, sel, keepTyping),
       flash: (m, ms) => this.host.flash(m, ms),
     });
-    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
-    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
+    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
+    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
     const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
     this.look = new SheetLook(basic);
@@ -1178,7 +1183,7 @@ export class SheetMode {
     // the sources are read first; then the queries' tables and the PivotTables are written as one step
     const read = await this.queries.readQueries();
     // (the sources take time to read: with another workbook showing now, nothing is written, and the cursor of this edit is not its)
-    if (this.book !== wb) { this.host.flash('Refresh All was not done: another workbook is showing now.', 6000); return; }
+    if (this.book !== wb) { this.host.flash(`Refresh All was not done: ${whyAway({ view: { wb: this.book, sheet: null }, isOpen: (book) => this.host.isOpen(book) }, wb)}.`, 6000); return; }
     const problems = [...read.problems];
     let piv: ReturnType<SheetPivots['refreshAll']> = { count: 0, problems: [] };
     this.view.commitEdit();
