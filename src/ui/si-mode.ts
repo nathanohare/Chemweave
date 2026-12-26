@@ -953,7 +953,7 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
     if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
     if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
     let size = [...words[0].data][0].length, end: [Text, number] = at;
-    for (const n of words.slice(0, other)) {
+    for (const [i, n] of words.slice(0, other).entries()) {
       while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
       const from = place();
       if (from) end = [from[0], from[1] + size];
@@ -963,18 +963,17 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
       // (what is then empty goes, or the browser would put a blank paragraph in for it)
       let x: Node = n;
       while (x.parentNode && x.parentNode !== copy && x.parentNode !== line && x.parentNode.childNodes.length === 1) x = x.parentNode; // bounded: up to the paragraph
-      const next = x.nextSibling;
+      const breaks = breaksBetween(n, words[i + 1], copy).length;
       x.parentNode?.removeChild(x);
       size = 0;
-      if (startsWithBreak(next)) break;
+      if (breaks) break;
     }
     const left = textIn(copy)[0], to = place();
     if (!left || !to) return true;
     if (lineAt(left, copy) === line) {
-      // (a line break right after it is put back with the rest)
-      // (in the bold it is in, too)
-      const begins = startsWithBreak(line ?? copy) ? end : to;
-      r.setStart(begins[0], begins[1]);
+      // (a line break right after it stays with it: put back at the start of a paragraph, the browser makes two of it)
+      const [stay] = breaksBetween(end[0], to[0], r.commonAncestorContainer);
+      if (stay) { breaksBetween(null, left, copy)[0]?.remove(); r.setStartAfter(stay); } else r.setStart(to[0], to[1]);
       return true;
     }
     let top: Node = left;
@@ -984,11 +983,10 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
   }
 }
 
-/** Whether a line break is the first thing in `n` (in bold or italics at its start, too). */
-function startsWithBreak(n: Node | null): boolean {
-  let first = n;
-  while (first?.firstChild) first = first.firstChild; // bounded: down to the first thing in it
-  return first?.nodeName === 'BR';
+/** The line breaks in `root` after `from` (its start when null) and before `to`. */
+function breaksBetween(from: Node | null, to: Node, root: Node): HTMLElement[] {
+  const is = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return root instanceof HTMLElement ? [...root.querySelectorAll('br')].filter((x) => (!from || is(from, x)) && is(x, to)) : [];
 }
 
 /** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
@@ -6816,7 +6814,7 @@ export class SiMode {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
         // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list.length === lines.filter((x) => !x.isGone).length && !(id && partText(list[at]?.id)) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: '' }, part);
         if (!to) list.push(next);

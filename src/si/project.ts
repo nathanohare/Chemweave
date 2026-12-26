@@ -1162,8 +1162,13 @@ export class SiProject {
   async saveScheme(k: SiScheme): Promise<void> {
     this.checkWritable();
     this.checkThere(k, str(k.data.name) || 'This scheme page');
+    const had = k.data.children;
     Object.assign(k.data, { id: k.id, children: this.mergeIds(k.children.map((c) => c.id), k.data.children) });
-    await this.writeJson(join(k.folder, SCHEME_FILE), k.data, () => this.takeOrder(k.children, k.data.children));
+    try { await this.writeJson(join(k.folder, SCHEME_FILE), k.data, () => this.takeOrder(k.children, k.data.children)); } catch (e) {
+      // (the order in the file still, for the next save to compare with)
+      if (!(e instanceof ChangedOutsideError)) { if (had === undefined) delete k.data.children; else k.data.children = had; }
+      throw e;
+    }
   }
 
   /** Every scheme page of the project. */
@@ -1192,10 +1197,10 @@ export class SiProject {
     return k;
   }
 
-  /** A new compound page of a scheme page (a box marked as a compound), at `index` among its compounds. */
-  addSchemeCompound(k: SiScheme, index: number, name = ''): Promise<SiCompound> { return this.exclusive(() => this.addSchemeCompoundNow(k, index, name)); }
+  /** A new compound page of a scheme page (a box marked as a compound), at `index` among its compounds, with the structure `mol`. `show` links it to its box in the same save, and gives what takes the link back. */
+  addSchemeCompound(k: SiScheme, index: number, name = '', mol = '', show?: (c: SiCompound) => () => void): Promise<SiCompound> { return this.exclusive(() => this.addSchemeCompoundNow(k, index, name, mol, show)); }
 
-  private async addSchemeCompoundNow(k: SiScheme, index: number, name = ''): Promise<SiCompound> {
+  private async addSchemeCompoundNow(k: SiScheme, index: number, name = '', mol = '', show?: (c: SiCompound) => () => void): Promise<SiCompound> {
     this.checkWritable();
     const s = this.dataSection(k.sectionId);
     const id = newId('c');
@@ -1204,8 +1209,20 @@ export class SiProject {
     for (const e of defaultFieldsOf(s)) this.addFieldEntry(c, e);
     if (name) valuesOf(c).name = { text: name };
     await this.saveCompound(c);
-    k.children.splice(Math.max(0, Math.min(index, k.children.length)), 0, c);
-    await this.saveScheme(k);
+    let back: (() => void) | undefined;
+    try {
+      if (mol) await this.setStructure(c, mol);
+      k.children.splice(Math.max(0, Math.min(index, k.children.length)), 0, c);
+      back = show?.(c);
+      await this.saveScheme(k);
+    } catch (e) {
+      // (not in the saved scheme: not in this one either, and no file of it is left)
+      if (!(e instanceof ChangedOutsideError)) back?.();
+      if (k.children.includes(c)) k.children.splice(k.children.indexOf(c), 1);
+      for (const x of [COMPOUND_FILE, STRUCTURE_FILE]) await this.folder.remove(join(folder, x)).catch(() => {});
+      this.present.delete(join(folder, STRUCTURE_FILE));
+      throw e;
+    }
     return c;
   }
 

@@ -1,8 +1,8 @@
 // The formatting an element's own style gives text pasted or dropped into an SI text box.
 
-export interface CssLook { bold?: boolean; italic?: boolean; underline?: boolean; valign?: 'sub' | 'super' | 'normal' }
+export interface CssLook { bold?: boolean; italic?: boolean; underline?: boolean; valign?: 'sub' | 'super' }
 
-/** What the style says of each: true or false (a position, or 'normal'), and nothing where it says nothing. */
+/** What the style says of each: true or false (a position by its name), and nothing where it says nothing: on the baseline is that of the subscript it is in. */
 export function cssLook(el: HTMLElement): CssLook {
   const st = el.style as CSSStyleDeclaration | undefined, out: CssLook = {};
   if (!st) return out;
@@ -14,6 +14,5 @@ export function cssLook(el: HTMLElement): CssLook {
   // (a link's own underline is its look, not the text's)
   if (/underline/.test(deco)) { if (el.tagName !== 'A') out.underline = true; } else if (/\bnone\b/.test(deco)) out.underline = false;
   if (st.verticalAlign === 'sub' || st.verticalAlign === 'super') out.valign = st.verticalAlign;
-  else if (st.verticalAlign === 'baseline') out.valign = 'normal';
   return out;
 }

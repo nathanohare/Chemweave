@@ -6,7 +6,7 @@ Fixed: SI Project: an attachment that is a TIFF named .png, or a picture that ca
 Fixed: SI Project: the note on an HRMS report left out because it is a TIFF says that TIFF pictures are not placed yet.
 Fixed: SI Project: typing in an NMR report that another program deleted no longer replaces the next report that program edited.
 Fixed: SI Project: text pasted or dropped with a link from another page keeps its words.
-Fixed: SI Project: bold, underline and subscripts that the style of dropped text takes off are taken off in the text box too, as with pasted text, and a subscript that a page lowers its own way stays one.
+Fixed: SI Project: bold, italics and underline that the style of dropped text takes off are taken off in the text box too, as with pasted text, and a subscript that a page lowers its own way stays one.
 Fixed: SI Project: italics that start or end inside a superscript are stored so that other programs read them, too.
 Fixed: Schemes: a structure drawn for the conditions is no longer refused while the page is being drawn again.
 Fixed: Schemes: a structure whose conditions can't be saved leaves no file behind.

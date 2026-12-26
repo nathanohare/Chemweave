@@ -169,6 +169,14 @@ async function readTrashedJson(p: SiProject, path: string): Promise<Json> {
   }
 }
 
+/** Files moved out of the Trash (`moves`: from where, to where) go back there when `save`, which lists them again, fails: the item stays one that can be restored. */
+async function orBack<T>(p: SiProject, moves: readonly (readonly [string, string])[], save: () => Promise<T>): Promise<T> {
+  try { return await save(); } catch (e) {
+    for (const [from, to] of [...moves].reverse()) await p.folder.move(to, from).catch(() => {});
+    throw e;
+  }
+}
+
 const RESTORE: Record<string, Restore> = {
   async section(p, e, folder, item) {
     const all = [item, ...names(e.info, 'companions')];
@@ -369,18 +377,19 @@ const RESTORE: Record<string, Restore> = {
     const box: Json = isObj(e.info.box) ? structuredClone(e.info.box) : {};
     box.id = newId('b');
     delete box.picture; delete box.structure;
-    const files = isObj(e.info.files) ? e.info.files : {};
+    const files = isObj(e.info.files) ? e.info.files : {}, moves: [string, string][] = [];
+    const move = async (from: string, to: string): Promise<void> => { await p.folder.move(from, to); moves.push([from, to]); };
     for (const key of ['picture', 'structure'] as const) {
       const name = files[key];
       if (!safeName(name) || !(await p.folder.exists(join(folder, name)))) continue;
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
       let pick = `${box.id}${ext}`;
       for (let n = 2; await p.folder.exists(join(k.folder, 'editor', pick)); n++) pick = `${box.id} (${n})${ext}`;
-      await p.folder.move(join(folder, name), join(k.folder, 'editor', pick));
+      await move(join(folder, name), join(k.folder, 'editor', pick));
       box[key] = `editor/${pick}`;
       if (key === 'picture') {
         const stem = name.slice(0, name.lastIndexOf('.'));
-        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await p.folder.move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
+        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
       }
     }
     const ed = editorData(k);
@@ -395,10 +404,10 @@ const RESTORE: Record<string, Restore> = {
       }
     }
     // (not saved: not in the scheme shown either, to go in with its next change)
-    await savedOr(p, k, () => {
+    await orBack(p, moves, () => savedOr(p, k, () => {
       for (const l of [ed.starting, ...ed.steps.map((st) => st.products)]) if (l.includes(box)) l.splice(l.indexOf(box), 1);
       if (ed.steps.length > steps.length && !steps.length && !ed.steps[0].products.length) ed.steps.pop();
-    });
+    }));
     return `Restored a structure of the scheme “${str(k.data.name)}”.`;
   },
 };

@@ -210,7 +210,7 @@ describe('a text box', () => {
 
   it('keeps one line break inside bold text that Formula Style changes', async () => {
     const { mode } = await onPage(firstCompound);
-    for (const line of ['<b>C<br>H2</b>', 'C<b><br>H2</b>', '<b>C</b><i><br>H2</i>']) {
+    for (const line of ['<b>C<br>H2</b>', 'C<b><br>H2</b>', '<b>C</b><i><br>H2</i>', '<b>C</b><i></i><br>H2', 'C<br>H2']) {
       document.body.replaceChildren();
       const b = box('C\nCH4');
       b.el.innerHTML = `<div>${line}</div><div>CH4</div>`;
@@ -220,17 +220,18 @@ describe('a text box', () => {
       sel.removeAllRanges();
       sel.addRange(r);
       Object.assign(inside(mode), { plainSelection: () => r });
-      let cut = 0;
+      let cut = -1;
       document.execCommand = ((_c: string, _ui?: boolean, html = '') => {
         const back = document.createElement('div');
         back.innerHTML = html;
-        // (the line breaks taken out of the box, and those put back)
+        // (the line breaks taken out of the box and those put back: none, as Chromium makes two of one put back at the start)
         cut = sel.getRangeAt(0).cloneContents().querySelectorAll('br').length;
-        expect(back.querySelectorAll('br'), line).toHaveLength(1);
+        expect(back.querySelectorAll('br'), line).toHaveLength(0);
+        expect(back.textContent, line).toBe('H2CH4');
         return true;
       }) as never;
       (inside(mode).formulaStyle as Fn).call(mode);
-      expect(cut, line).toBe(1);
+      expect(cut, line).toBe(0);
     }
   });
 });
