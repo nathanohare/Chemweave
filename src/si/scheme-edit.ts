@@ -367,27 +367,31 @@ export async function setConditionsAlign(p: SiProject, k: SiScheme, stepId: stri
   await savedOr(p, k, () => { if (st[key] === now) { if (was) st[key] = was; else delete st[key]; } });
 }
 
-/** A structure for the conditions (a MOL file): its id, for the text (@struct{s-…}). */
-export async function addInlineStructure(p: SiProject, k: SiScheme, molblock: string): Promise<string> {
-  const sid = newId('s');
-  const rel = await freePath(p, k, sid, '.mol');
+/**
+ * A structure for the conditions (a MOL file), put in with the conditions that show it: both are
+ * saved at once, so another program's change to the conditions refuses both. `textWith`: the
+ * conditions with the structure `sid` in them (@struct{s-…}). When it can't be saved the structure
+ * and its file go again, unless `kept` says that text typed meanwhile, saved later, shows it. Its id.
+ */
+export async function insertInlineStructure(p: SiProject, k: SiScheme, stepId: string, which: 'top' | 'bottom', molblock: string, textWith: (sid: string) => string, kept: () => boolean = () => false): Promise<string> {
+  const sid = newId('s'), rel = await freePath(p, k, sid, '.mol');
   await p.folder.writeText(join(k.folder, rel), stored(molblock));
-  editorData(k).inline[sid] = { structure: rel };
-  try { await p.saveScheme(k); } catch (e) {
-    delete editorData(k).inline[sid];
-    await p.folder.remove(join(k.folder, rel)).catch(() => {});
+  try {
+    const st = findStep(k, stepId);
+    if (!st) throw new Error('its arrow is no longer in the scheme.');
+    const was = st[which], markup = textWith(sid);
+    editorData(k).inline[sid] = { structure: rel };
+    st[which] = markup;
+    await savedOr(p, k, () => { if (st[which] === markup) st[which] = was; });
+    return sid;
+  } catch (e) {
+    if (kept()) editorData(k).inline[sid] = { structure: rel };
+    else {
+      delete editorData(k).inline[sid];
+      await p.folder.remove(join(k.folder, rel)).catch(() => {});
+    }
     throw e;
   }
-  return sid;
-}
-
-/** A structure put in for conditions that then could not be saved with it: taken out again, with its file. */
-export async function dropInlineStructure(p: SiProject, k: SiScheme, sid: string): Promise<void> {
-  const inl = editorData(k).inline, rel = isObj(inl[sid]) ? text((inl[sid] as Json).structure) : '';
-  delete inl[sid];
-  // (what can't be saved or removed now is only unused: the reason was said already)
-  await p.saveScheme(k).catch(() => {});
-  if (rel) await p.folder.remove(join(k.folder, rel)).catch(() => {});
 }
 
 /** A structure in the conditions drawn again (a MOL file). */
