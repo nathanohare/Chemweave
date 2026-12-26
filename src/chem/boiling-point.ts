@@ -51,6 +51,8 @@ export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from
 // (a number is up to 6 digits, or thousands with commas, and up to 8 decimals, so a long run of digits costs little)
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
 const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
+/** The same at the start of a text. */
+const TEMPERATURE_FIRST = /^[-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?: ?(?:to|[-–−]) ?[-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)?(?: ?°| ?deg(?:rees?)?\.?)? ?[CFK](?![A-Za-z])/;
 /** A pressure or a range of them: "10 mm Hg", "10-12 Torr", "1.5e-3 mbar". */
 const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg|(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick)))|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|barg?|psi[ag]?|mm(?! ?(?!pressure)[a-z]))(?![A-Za-z])\]?/gi;
 /** The first pressure in a text, or null. */
@@ -143,6 +145,35 @@ function tidy(text: string): string {
     .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
 }
 
+/** What stands between a temperature and the same one in another unit: "100 °C (212 °F", "100 °C or 212 °F", "(212 °F); 373 K". */
+const SAME_AGAIN = /^\)?\s?(?:[(/=,;]|\bor\b)\s?$/i;
+/** What stands between that and its pressure: "(212 °F), (10 mm Hg)", "or 212 °F at 10 mm Hg". No ";": what follows one is another value. */
+const TO_PRESSURE = /^\)?\s?,?\s?(?:(?:at|@|under)\s)?[([]?\s?/i;
+/**
+ * A text without the same temperature in a second (and third) unit where a reduced pressure follows it, "100 °C (212 °F), (10 mm Hg)" as
+ * "100 °C, (10 mm Hg)", so that it reads as with one unit; the °C is kept. One reader for the Analysis panel and the Physical Constants table.
+ */
+export function inOneUnit(text: string): string {
+  let out = text;
+  const all = [...text.matchAll(TEMPERATURE)], same = (a: string | undefined, u: string, b: string | undefined, v: string): boolean => (a === undefined ? b === undefined : b !== undefined && Math.abs(toC(toNum(a), u) - toC(toNum(b), v)) <= 1.5);
+  // (from the last back, so that the places before stay what they were; bounded: once for each temperature)
+  for (let k = all.length - 1; k > 0; k--) {
+    const a = all[k - 1], b = all[k], end = a.index + a[0].length, between = text.slice(end, b.index), u = a[3].toUpperCase(), v = b[3].toUpperCase();
+    if (u === v || !SAME_AGAIN.test(between) || /[\w.,]/.test(text.charAt(a.index - 1)) || !same(a[1], u, b[1], v) || !same(a[2], u, b[2], v)) continue;
+    // (what stands there now: the one after it can have been taken out before)
+    const now = TEMPERATURE_FIRST.exec(out.slice(b.index)), rest = out.slice(b.index + (now?.[0].length ?? 0));
+    if (!now) continue;
+    const past = rest.slice(TO_PRESSURE.exec(rest)![0].length), p = pressureAtStart(past);
+    // ("10 mm Hg at 25 °C" and "10 mm Hg vapor pressure" are its vapor's)
+    if (p !== null && /^[^;]{0,20}?(?:\bvapou?r|(?:\bat|@) ?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b))/i.test(past.slice(p.length))) continue;
+    if (p === null && !/^(?:in )?(?:vacuo|(?:high )?vacuum|reduced pressure)/i.test(past)) continue;
+    // ("(212 °F, 10 mm Hg)": its bracket goes on around the pressure)
+    const open = between.trimEnd().endsWith('('), after = open ? (rest.startsWith(')') ? rest.slice(1) : ` (${rest.replace(/^[\s,]{1,3}/, '')}`) : rest;
+    out = out.slice(0, a.index) + (v === 'C' ? now[0] : a[0]) + (between.startsWith(')') ? ')' : '') + after;
+  }
+  return out;
+}
+
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
@@ -154,7 +185,7 @@ function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
-  for (const clause of tidy(text).replace(VAPOR_AFTER, '; ').split(/;|\bvapou?r\b/i)) {
+  for (const clause of inOneUnit(tidy(text)).replace(VAPOR_AFTER, '; ').split(/;|\bvapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
