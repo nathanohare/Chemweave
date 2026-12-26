@@ -523,6 +523,8 @@ function fix(box: HTMLElement, found: Found): void {
   if (!issue) return;
   applyEdits(box, block, issue.edits, was);
   caretAfter(box, block, issue.end + growth(issue.edits));
+  // (its underline goes with it, not after the wait for typing)
+  checkSpelling(box);
 }
 
 /** The caret put after character `index - 1` of a paragraph just changed, where Redo puts it again. */

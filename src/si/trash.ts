@@ -18,7 +18,7 @@ import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { isAppFile } from './folder';
-import { editorData, findStep, START, syncChildren } from './scheme-edit';
+import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 import { CAPTION_KEY, leadMarkerKept, storedCaption } from './object-captions';
 import { parseMarkup } from './markup';
@@ -384,7 +384,7 @@ const RESTORE: Record<string, Restore> = {
       }
     }
     const ed = editorData(k);
-    const where = str(e.info.where) || START;
+    const where = str(e.info.where) || START, steps = [...ed.steps];
     if (where === START) ed.starting.push(box);
     else {
       const st = findStep(k, where);
@@ -394,7 +394,11 @@ const RESTORE: Record<string, Restore> = {
         ed.steps[ed.steps.length - 1].products.push(box);
       }
     }
-    await p.saveScheme(k);
+    // (not saved: not in the scheme shown either, to go in with its next change)
+    await savedOr(p, k, () => {
+      for (const l of [ed.starting, ...ed.steps.map((st) => st.products)]) if (l.includes(box)) l.splice(l.indexOf(box), 1);
+      if (ed.steps.length > steps.length && !steps.length && !ed.steps[0].products.length) ed.steps.pop();
+    });
     return `Restored a structure of the scheme “${str(k.data.name)}”.`;
   },
 };

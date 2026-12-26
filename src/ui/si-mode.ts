@@ -78,6 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
+import { putHtml } from './si-insert';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -130,7 +131,7 @@ import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
-import { allBoxes } from '../si/scheme-edit';
+import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
 import { trimEndWhere } from '../text/space-runs';
@@ -6791,18 +6792,17 @@ export class SiMode {
       return p.setValue(c, 'nmr', list);
     };
     // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
-    const lines: { now: string }[] = [];
+    const lines: { now: string; isGone: boolean }[] = [];
     reports().forEach((r, at) => {
-      let gone = false;
-      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '' };
+      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
       lines.push(shown);
       const nucleus = (json: string): string => partText((JSON.parse(json) as Json).nucleus);
       // (typed in a line and the line then removed: its box, saved as the page goes, has no report to change)
-      const edit = (part: Json): Promise<void> => (gone ? Promise.resolve() : change(at, shown, (list, i) => {
+      const edit = (part: Json): Promise<void> => (shown.isGone ? Promise.resolve() : change(at, shown, (list, i) => {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
-        // none there, or one another line shows, it is a new one)
+        // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list[at] && !(id && partText(list[at].id)) && partText(list[at].nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const there = list.length === lines.filter((x) => !x.isGone).length && !(id && partText(list[at]?.id)) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: '' }, part);
         if (!to) list.push(next);
@@ -6822,7 +6822,7 @@ export class SiMode {
       rm.type = 'button';
       rm.title = 'Remove this report';
       // (a second click before the page is drawn again finds the report gone: it removes nothing, not the last one)
-      rm.addEventListener('click', () => void this.act(() => { if (gone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { gone = true; }); }));
+      rm.addEventListener('click', () => void this.act(() => { if (shown.isGone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { shown.isGone = true; }); }));
       line.append(sel, box.el, rm);
       body.append(line);
     });
@@ -7531,7 +7531,7 @@ export class SiMode {
     const got = await ask(k ? 'Rename Scheme Page' : 'Rename Section', [{ name: 'name', label: 'Name', value: now }], { ok: 'Rename' });
     if (!got || !got.name.trim() || got.name.trim() === now) return;
     await this.act(async () => {
-      if (k) { k.data.name = got.name.trim(); await p.saveScheme(k); } else await p.renameSection(sec!.id, got.name);
+      if (k) await renameScheme(p, k, got.name); else await p.renameSection(sec!.id, got.name);
     });
     this.shownKey = '';
     this.refresh();
@@ -8996,7 +8996,8 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
+  const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**

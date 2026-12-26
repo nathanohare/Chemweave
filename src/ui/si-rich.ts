@@ -11,8 +11,10 @@ import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksTe
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
+import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -221,7 +223,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     }
     if (!(node instanceof HTMLElement)) return;
     // (an id no SI text can hold, dropped in from another page: its words, not a link)
-    if (node.dataset.ref && isWritableRef(node.dataset.ref)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    // (an empty link the text had already, as this box drew it, stays as it was)
+    if (node.dataset.ref && (isWritableRef(node.dataset.ref) || (/^(?:c|struct|cite):[\s,]*$/.test(node.dataset.ref) && /^si-(?:mention|cite|inline-struct)$/.test(node.className)))) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -230,14 +233,10 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (k === 'sub') g.valign = 'sub';
     else if (k) (g as Record<string, unknown>)[k] = true;
     // a browser's own formatting (bold set with a style rather than a tag)
-    const st = node.style;
-    if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
-    else if (st.fontWeight === 'normal' || (st.fontWeight && Number(st.fontWeight) < 600)) delete g.bold;
-    if (st.fontStyle === 'italic') g.italic = true;
-    else if (st.fontStyle === 'normal') delete g.italic;
-    if (/underline/.test(st.textDecoration)) g.underline = true;
-    if (st.verticalAlign === 'super') g.valign = 'super';
-    else if (st.verticalAlign === 'sub') g.valign = 'sub';
+    const css = cssLook(node);
+    for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
+    // (a subscript that a page's style sets on the baseline is lowered another way there: it stays one)
+    if (css.valign === 'normal') { if (k !== 'sub' && k !== 'sup') delete g.valign; } else if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
@@ -411,7 +410,7 @@ export class SiRichBox {
       const left = { out: false };
       const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
       // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
-      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (clean && (hasFormatting(clean) || left.out)) { putHtml(el, clean); return; }
       if (left.out) return;
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
       if (!raw && !html && pasteLacksText(e.clipboardData)) {
