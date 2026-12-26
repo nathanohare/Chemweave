@@ -44,6 +44,8 @@ export interface SiSchemeHost {
   chosen(page: SiSchemePage): void;
   /** Run `f` as one named step of Undo ("Undo Move Box"), after the saves on their way have landed. */
   step?<T>(label: string, f: () => Promise<T>): Promise<T>;
+  /** A structure drawn here was changed by another program too: ask whose stays (`mine`: save this one again). */
+  whose?(e: ChangedOutsideError, mine: () => void): void;
   /** The tree and the page are drawn again (the scheme's compounds changed). */
   redraw(): void;
   /** The scheme has another name: the tree shows it (the page stays, as a command may be about to act on it). */
@@ -227,7 +229,9 @@ export class SiSchemePage {
     const side = (boxes: Json[], where: string): void => {
       for (let i = 0; i < boxes.length; i++) {
         if (i) parts.push(el('div', 'si-scheme-plus', '+'));
-        parts.push(this.boxEl(boxes[i], where, boxMols.get(boxes[i]) ?? ''));
+        const mol = boxMols.get(boxes[i]) ?? '';
+        this.shownMols.set(str(boxes[i].id), mol);
+        parts.push(this.boxEl(boxes[i], where, mol));
       }
     };
     side(d.starting, E.START);
@@ -406,12 +410,31 @@ export class SiSchemePage {
     return j ? j.step(label, f) : f();
   }
 
+  /** Each box's structure as it is shown (its id → the MOL file). */
+  private shownMols = new Map<string, string>();
+  /** A refusal the person is being asked about: not said as well. */
+  private asked: unknown = null;
+  /** Save a box's structure drawn or pasted here over `was`, the one it showed (another program's by now: whose stays is asked), then say the `notes` on it. */
+  private async putStructure(label: string, id: string, mol: string, was: string | undefined, linked: boolean, notes: string[]): Promise<void> {
+    const ok = await this.act(label, async () => {
+      try { await E.setBoxStructure(this.p, this.k, id, mol, was); } catch (e) {
+        if (e instanceof ChangedOutsideError && e.path.endsWith('.mol') && this.host.whose) {
+          this.asked = e;
+          this.host.whose(e, () => void this.putStructure(label, id, mol, was, linked, notes));
+        }
+        throw e;
+      }
+      this.shownMols.set(id, mol);
+    }, linked);
+    if (ok && notes.length) this.host.flash(notes.join(' '), 8000);
+  }
+
   /** A change to the scheme, as one step of Undo called `label`. */
   private async act(label: string, f: () => Promise<unknown>, redraw = false): Promise<boolean> { return await this.tried(label, f, false, redraw) === 'saved'; }
   /** The same, giving how it went. `quiet`: only the preview is drawn again. */
   private async tried(label: string, f: () => Promise<unknown>, quiet: boolean, redraw = false): Promise<Saved> {
     let got: Saved = 'saved';
-    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    try { await this.step(label, f); } catch (e) { got = e instanceof ChangedOutsideError ? 'refused' : 'failed'; if (e !== this.asked) this.host.flash(`The scheme could not be changed: ${e instanceof Error ? e.message : String(e)}`, 8000); }
     if (redraw) { this.host.redraw(); return got; }
     if (quiet) await this.drawPreview(); else await this.paint();
     this.host.chosen(this);
@@ -464,13 +487,14 @@ export class SiSchemePage {
           if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-          void this.act('Draw Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!c).then((ok) => { if (ok && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
+          void this.putStructure('Draw Structure', str(b.id), m.molblock, mol, !!c, m.notes ?? []);
         });
         return;
       }
       case 'paste': {
         const b = box();
         if (!b) return;
+        const shown = this.shownMols.get(str(b.id));
         let got: Pasted;
         try { got = await this.host.readClipboard(); } catch (e) { this.host.flash(`The clipboard could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
         if (got.kind !== 'drawing') { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first.'); return; }
@@ -479,7 +503,7 @@ export class SiSchemePage {
         if (listed) { this.host.flash(listed, 8000); return; }
         const m = this.host.molfileOf(got.doc.contents());
         if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.'); return; }
-        if (await this.act('Paste Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!E.boxCompound(k, b)) && m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
+        await this.putStructure('Paste Structure', str(b.id), m.molblock, shown, !!E.boxCompound(k, b), m.notes ?? []);
         return;
       }
       case 'add-start': {

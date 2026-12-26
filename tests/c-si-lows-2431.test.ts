@@ -24,38 +24,14 @@ import { SiSpectraPage } from '../src/ui/si-spectra';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import * as spell from '../src/ui/si-spell';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { browserParts, button, failing, inside, set, type Any, type Fn } from './c-si-helpers';
 import './doc-mode-harness';
 import { decode, makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
-type Any = Record<string, unknown>;
-type Fn = (...a: unknown[]) => unknown;
-/** Something's private parts, to run the one under test. */
-const inside = (x: unknown): Record<string, Fn> & Any => x as Record<string, Fn> & Any;
-
-beforeAll(() => {
-  const g = globalThis as unknown as Any;
-  g.CSS = { highlights: new Map(), escape: (x: string) => x };
-  g.Highlight = class extends Set<Range> {};
-  const proto = HTMLDialogElement.prototype as unknown as Any;
-  proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
-  proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
-  HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: () => () => {}, set: () => true })) as never;
-  (HTMLCanvasElement.prototype as unknown as Any).setPointerCapture = () => {};
-});
+beforeAll(browserParts);
 const realExec = document.execCommand;
 beforeEach(() => { document.body.replaceChildren(); });
 afterEach(() => { document.execCommand = realExec; vi.restoreAllMocks(); });
-
-const set = (el: HTMLInputElement, value: string): void => { el.value = value; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); };
-const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === text).at(-1)!;
-/** Every write of a file whose path ends so fails, until the function given back is called. */
-const failing = (p: SiProject, end: string): (() => void) => {
-  const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
-  const mine = vi.spyOn(folder, 'writeText').mockImplementation(function (this: unknown, ...a: unknown[]) {
-    return String(a[0]).endsWith(end) ? Promise.reject(new Error('The disk is full.')) : real.apply(folder, a);
-  });
-  return () => mine.mockRestore();
-};
 
 describe('Project Settings', () => {
   const settings = async (page: string, styles = ''): Promise<void> => {

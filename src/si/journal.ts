@@ -18,7 +18,7 @@
 import { UNDO_HOLDING, isAppFile, isTrashPath, type FolderEntry, type SiFolder } from './folder';
 
 type Change =
-  | { kind: 'write'; path: string; before: Uint8Array | null; after: string }
+  | { kind: 'write'; path: string; before: Uint8Array | null; after: string; /** The first file of a new Trash entry: the whole entry is the step's own. */ alone?: boolean }
   | { kind: 'move'; from: string; to: string };
 
 /** Thrown by a step of `did` that can't be taken back, now or later. */
@@ -50,6 +50,37 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+/**
+ * Whether a step left everything as it was: each file it wrote holds what it held before, or was made by it and taken out again, and
+ * each thing it moved is back in its place (a change that failed and was put right). Undo would do nothing to see.
+ */
+function leftNothing(changes: readonly Change[]): boolean {
+  // (each thing the step made, `was` null, wrote over or moved: where it is now, and of one written over what it held and holds)
+  const places: { was: string | null; now: string; held?: string; holds?: string }[] = [];
+  // (a file in a folder the step moved: where it was before that)
+  const moves: { from: string; to: string }[] = [];
+  const origin = (path: string): string => moves.reduceRight((at, m) => (under(at, m.to) ? m.from + at.slice(m.to.length) : at), path);
+  for (const c of changes) {
+    if (c.kind === 'write') {
+      if (c.before === null) { places.push({ was: null, now: c.path }); continue; }
+      let at = places.find((x) => x.now === c.path);
+      if (!at) places.push(at = { was: origin(c.path), now: c.path });
+      at.held ??= fingerprint(c.before);
+      at.holds = c.after;
+      continue;
+    }
+    // (a Trash entry the step made, with its description, goes as a whole)
+    let known = changes.some((x) => x.kind === 'write' && x.alone && x.path === `${c.from}/entry.json`);
+    for (const x of places) {
+      if (x.now === c.from) known = true;
+      if (under(x.now, c.from)) x.now = c.to + x.now.slice(c.from.length);
+    }
+    if (!known) places.push({ was: origin(c.from), now: c.to });
+    moves.push(c);
+  }
+  return places.every((x) => (x.was === null ? under(x.now, UNDO_HOLDING) : x.now === x.was && x.held === x.holds));
 }
 
 /** Undo can't go ahead (a file changed outside Chemweave since, or something failed). */
@@ -161,6 +192,13 @@ export class JournalFolder implements SiFolder {
     const s = this.open;
     this.open = null;
     if (!s?.changes.length && !s?.act) return;
+    // (no step of Undo for it, and what was to be redone stays)
+    if (!s.act && leftNothing(s.changes)) {
+      this.empty.add(s);
+      this.forget([s]);
+      this.onChange?.();
+      return;
+    }
     this.undos.push(s);
     const gone = this.redos;
     this.redos = [];
@@ -210,6 +248,8 @@ export class JournalFolder implements SiFolder {
 
   /** The Redo steps the last step ended, kept so takeBack can give them back with it. */
   private dropped: { step: UndoStep; redos: UndoStep[] } | null = null;
+  /** Steps that ended with everything as it was (leftNothing), so not in the history. */
+  private empty = new WeakSet<UndoStep>();
   /** Steps that may be taken back (mayTakeBack). */
   private takeable = new WeakSet<UndoStep>();
 
@@ -252,7 +292,8 @@ export class JournalFolder implements SiFolder {
   /** The name of the step Undo (or Redo) would take back; null with none. */
   history(redo: boolean): string | null {
     const list = redo ? this.redos : this.undos;
-    if (!redo && this.open?.changes.length && this.depth === 0) return this.open.label;
+    // (one that comes to nothing is no step: Undo takes back the one before it)
+    if (!redo && this.open?.changes.length && this.depth === 0 && !leftNothing(this.open.changes)) return this.open.label;
     return list.length ? list[list.length - 1].label : null;
   }
 
@@ -282,6 +323,7 @@ export class JournalFolder implements SiFolder {
   async takeBack(step: UndoStep): Promise<boolean> {
     while (this.busy) await this.busy;
     this.settle();
+    if (this.empty.has(step)) return true;
     if (this.undos[this.undos.length - 1] !== step) return false;
     const redos = this.redos.length;
     if (await this.undo() !== step.label || this.undos.includes(step)) return false;
@@ -353,6 +395,8 @@ export class JournalFolder implements SiFolder {
         const moved: [string, string | true][] = [];
         for (const k of [...expect.keys()]) if (under(k, c.from)) { moved.push([c.to + k.slice(c.from.length), expect.get(k)!]); expect.delete(k); }
         for (const k of [...expect.keys()]) if (under(k, c.to)) expect.delete(k);
+        // (a folder the step brought, and took the last file out of again, may be gone with it)
+        for (const [k, v] of [...expect]) if (v === true && k !== c.from && under(c.from, k)) expect.delete(k);
         for (const [k, v] of moved) if (v !== true) expect.set(k, v);
         if (!expect.has(c.to)) expect.set(c.to, true);
       }
@@ -478,6 +522,8 @@ export class JournalFolder implements SiFolder {
     // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
     let unreadable = false;
     const got = await (this.inner.readOrLink?.(path) ?? this.inner.readBytes(path)).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
+    // (the description of a new Trash entry: the entry is all the step's own)
+    const alone = path.startsWith('trash/') && path.endsWith('/entry.json') && await this.inner.entries(parentOf(path), { hidden: true }).then((all) => !all.length, () => false);
     await write();
     // (nor one reached through a link below the project folder, never read through (folder.ts
     // DiskFolder.readOrLink), that still reads so once written: a file in a linked folder, there
@@ -495,7 +541,7 @@ export class JournalFolder implements SiFolder {
     if (unreadable) { this.written++; return; }
     // (a file saved as it was is no change: a text box saved on leaving it, say)
     if (before && sameBytes(before, bytes)) return;
-    this.record().changes.push({ kind: 'write', path, before, after: fingerprint(bytes) });
+    this.record().changes.push({ kind: 'write', path, before, after: fingerprint(bytes), ...(alone ? { alone } : {}) });
     this.written++;
   }
 

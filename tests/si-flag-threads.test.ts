@@ -41,7 +41,9 @@ describe('the flag file', () => {
     expect(parseFlagFile('{oops')).toBeNull();
     expect(parseFlagFile(JSON.stringify({ version: 9, threads: {} }))).toBeNull();
     const got = parseFlagFile(JSON.stringify({ version: 1, threads: { 'c:x/yield': { replies: [{ text: 'ok', by: 'A', at: '1' }, { text: '' }, 5] }, bad: {} }, notes: { 's:s1/f1': { comment: 'look', by: 'B' }, 'n:x/yield/f2': { comment: 'note', flag: false }, 'c:x/rf': { comment: 'SI Assistant\u2019s, not here' }, 's:s1/f3': 'x' } }));
-    expect(got).toEqual({ threads: { 'c:x/yield': { replies: [{ text: 'ok', by: 'A', at: '1' }] } }, notes: { 's:s1/f1': { comment: 'look', by: 'B', at: '' }, 'n:x/yield/f2': { comment: 'note', by: '', at: '', flag: false } } });
+    expect(got).toEqual({ threads: { 'c:x/yield': { replies: [{ text: 'ok', by: 'A', at: '1' }] } }, notes: { 's:s1/f1': { comment: 'look', by: 'B', at: '' }, 'n:x/yield/f2': { comment: 'note', by: '', at: '', flag: false } },
+      // (not shown, and written back as they are)
+      other: { top: {}, threads: { bad: {} }, notes: { 'c:x/rf': { comment: 'SI Assistant\u2019s, not here' }, 's:s1/f3': 'x' } } });
   });
 });
 

@@ -13225,10 +13225,12 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
   const title = tab.si?.title ?? 'the SI project';
   const open = (id: string) => ({ label: 'Open', run: () => openSiCompound(tab, id) });
   if (replace) {
+    const there = tab.si?.compounds.find((c) => c.id === replace);
+    const was = there && await tab.si?.readStructure(there).catch(() => undefined);
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
-    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile)) {
+    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {
       const notes = molNoteSentences(got[0].molSource ? [got[0].molSource] : [], { v3000: false });
       flash([`Put on ${number} in “${title}”.`, ...notes].join(' '), notes.length ? 9000 : 6000, open(replace));
     }
