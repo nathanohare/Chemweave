@@ -324,6 +324,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
   label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
+  // (a CH2CH2 between two donors, TiO(C2H4)OMe or PdCl2PPh2(C2H4)PPh2, is part of one ligand, not an ethylene: not counted)
+  const chain = /(?:[ONS]|[NP](?:Me|Et|Ph|Cy)2)\(C2H4\)[ONPS](?:[A-Z]|$)/.exec(label), before = chain ? label.slice(0, chain.index) : '';
+  if (chain && before.split('(').length === before.split(')').length) return null;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);

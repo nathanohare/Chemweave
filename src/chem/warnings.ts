@@ -397,8 +397,8 @@ function pairToMetals(doc: Doc, a: Atom): number {
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
-  // (nor C5H10NH, which between two metals is a chain, joined by its carbon)
-  if (!g || n?.z !== 7 || /^C[45]H(?:8|10)NH$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
+  // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
+  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
   return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? metals.size : 0;
 }
 
