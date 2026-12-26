@@ -19,11 +19,11 @@ import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pai
 import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
-import { shownValence } from './molfile';
+import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
 import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound } from './species';
-import { labelWithoutCharge } from './hydrogen-count';
+import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -192,9 +192,12 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
+  // (or whose + is a carbon's on one bond, CF2+, and a halogen's on two, CH2=CF2+: read with the bonds it has)
+  const cation = (n: number) => labelGraph(a.label!, n)?.atoms.some((x) => x.z === 6 && x.charge) ?? false;
+  const wide = !!b && !double && !a.group && !!a.label && joinValence(b) > 1 && /[+\-−–⁺⁻]$/.test(a.label.trim()) && cation(1) !== cation(joinValence(b));
   // (an ammonium or oxonium has no bond left for the second line of a double bond: left as it is)
   if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
-  let smi = labelSmiles(a, double ? 2 : deg, deg, !b || joinValence(b) === 1);
+  let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
@@ -202,7 +205,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group && !isChargedN2(a, deg) && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
   // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
   if (!a.group && a.isotope && !NICKNAMES[a.label]) {
-    const plain = labelGraph(a.label, deg), g = (a.charge === 1 && joinValence(b) === 1 && oniumGraph(a.label, plain)) || plain;
+    const plain = labelGraph(a.label, wide ? joinValence(b) : deg), g = (a.charge === 1 && joinValence(b) === 1 && oniumGraph(a.label, plain)) || plain;
     const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z), a.isotope) : -1;
     if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
   }
@@ -677,9 +680,9 @@ function givesEZ(a: Atom, ext: number): boolean {
   return /[/\\]/.test(a.group ?? (a.label ? NICKNAMES[a.label] : undefined) ?? '') || !!atomLabelGraph(a, ext)?.atoms.some((x) => x.dbl?.length);
 }
 
-/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. */
-export function plainWedges(doc: Doc, id: number): void {
-  const wedges = unsaidWedges(doc, doc.atoms.get(id));
+/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. `more`: other wedges from it to make plain too. */
+export function plainWedges(doc: Doc, id: number, more: readonly number[] = []): void {
+  const wedges = [...unsaidWedges(doc, doc.atoms.get(id)), ...more];
   for (const bid of wedges) doc.updateBond(bid, { display: 'solid' });
   // (nor an and/or mark, which says how sure an R or S is, unless a wedge stays on the label's first atom: the CHMe of CHMeCMe(OH))
   const far = labelBridge(doc, doc.atoms.get(id))?.second;
@@ -924,7 +927,14 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
   if (!sym || head.charge) return null;
-  if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
+  if (!a.group && !a.label.startsWith(sym)) return null;
+  // (one with hydrogens on that atom, CHOH or CHMe, only where they are those it has with these bonds: a drawing doesn't say others)
+  if (!a.group && a.label[sym.length] === 'H') {
+    const written = Number(/^H(\d*)/.exec(a.label.slice(sym.length))![1] || 1), bound = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)) + own;
+    if ((doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id)) || implicitHydrogens(head.z, bound, a.charge, radicalElectrons(a.radical)) !== written || labelOverValent(a.label, own).length) return null;
+    // (nor one whose mass number is a later atom's, the ¹⁸O of CHOH: it would be lost)
+    if (a.isotope && !labelMarksGoTo(a.z, head.z, a.label, a.isotope)) return null;
+  }
   // (nor one whose bonds meet other atoms of it, by the label characters they meet: ChemDraw's
   // BeginAttach and EndAttach, which the molfile writer follows; F–CH2CH2–Cl has F and Cl on
   // different carbons, whether or not the label keeps a group from its file)
@@ -994,7 +1004,22 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const ideal = (2 * Math.PI) / (taken.length + groups.length);
   const crowdR = L * 1.5;
   const step = groups.length > 2 ? 15 : 5;
-  const angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
+  let angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
+  // (a wedge from the label says the R or S of its one group, the OH of CHOH, by the side of the bonds it is on, which stays: between the same two
+  // bonds as in a file of the label.)
+  const unkept = groups.length === 1 ? extraMarks(doc, a.id, elementNumber(o.sym) ?? 0) : [];
+  const sided = groups.length === 1 && doc.degree(a.id) > 1 ? sideBonds(doc, a.id).filter((bid) => !unkept.includes(bid) && wedgeEnd(doc, doc.bonds.get(bid)!)?.at === a.id) : [];
+  if (sided.length) {
+    const side = groupSide(doc, a.id);
+    if (side) {
+      const round = (t: number): number => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), way = angleOf({ x: side.x, y: -side.y });
+      const lines = sideBonds(doc, a.id).map((bid) => { const b = doc.bonds.get(bid)!, q = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!; return round(angleOf({ x: q.x - a.x, y: q.y - a.y }) - way); });
+      // (the angle from the group to the next line on either side of it: less than half a turn where there are two, or the wedge is read the other way round)
+      const next = Math.min(...lines), last = 2 * Math.PI - Math.max(...lines), most = lines.length === 2 ? Math.PI - 0.05 : Infinity;
+      const free = angles.filter((t) => { const u = round(t - way), off = u > Math.PI ? u - 2 * Math.PI : u; return off < next && -off < last && next - off < most && last + off < most; });
+      angles = free.length ? free : [way];
+    }
+  }
   // (`reach`: how much longer than usual the bonds to groups of more than three atoms are drawn)
   const placed = (reach: number): { at: Vec[]; flipped: boolean }[] => {
     // per group and angle: where its atoms go (the less crowded flip) and how crowded that is
@@ -1073,7 +1098,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
-  plainWedges(doc, a.id);
+  // (of two wedges that say the same, or that contradict each other, a file of the label keeps one or none: with the group drawn they would be read otherwise)
+  plainWedges(doc, a.id, unkept);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
   const head = elementNumber(o.sym) ?? 6;

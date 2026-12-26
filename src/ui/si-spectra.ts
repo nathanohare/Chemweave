@@ -407,8 +407,8 @@ export class SiSpectraPage {
   move(step: number): Promise<void> { return (this.moves = this.moves.then(() => this.moveNow(step), () => this.moveNow(step))); }
 
   private async moveNow(step: number): Promise<void> {
-    // (an order kept now would leave out the files still being read)
-    if (this.loading) return;
+    // (an order kept now would leave out the files still being read; a page drawn anew since, after a move that failed, has another order)
+    if (this.loading || !this.el.isConnected) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;
@@ -682,12 +682,14 @@ export class SiSpectraPage {
         if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
           const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
           void this.write((page) => {
-            Object.assign(page, { x: eff.x, y: eff.y }, ofFile ? {} : { struct_scale: scale });
-            if (ofFile) item.layout = { ...(isObj(item.layout) ? item.layout : {}), struct_scale: scale };
+            Object.assign(page, { x: eff.x, y: eff.y });
+            const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
+            this.setScale(own, ofFile ? 'file' : 'page', scale, e);
+            if (ofFile) { if (Object.keys(own).length) item.layout = own; else delete item.layout; }
           }, 'page');
         }
         else if (resizing) void this.resized(scale);
-        else void this.write((page) => { Object.assign(page, result); }, 'page');
+        else void this.write((page) => { Object.assign(page, result); if (result.struct_scale !== undefined) this.setScale(page, 'page', scale, e); }, 'page');
       };
       box.addEventListener('pointermove', move);
       box.addEventListener('pointerup', up);
@@ -696,9 +698,14 @@ export class SiSpectraPage {
     return box;
   }
 
+  /** The structure's size among a page's or a file's own settings (`own`): the size it has anyway is none of its own, as in set(). */
+  private setScale(own: Json, scope: 'file' | 'page', scale: number, e: SiSpectraPage['current']): void {
+    if (same(this.inherited(scope, e ?? undefined).struct_scale, scale)) delete own.struct_scale; else own.struct_scale = scale;
+  }
+
   /** Resized by a corner: as typing the structure size (a page with a size of its own keeps it there, so the box keeps its new size). */
   private async resized(scale: number): Promise<void> {
-    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) await this.write((page) => { page.struct_scale = scale; }, 'page');
+    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) { const e = this.current; await this.write((page) => { this.setScale(page, 'page', scale, e); }, 'page'); }
     else await this.set('struct_scale', scale);
   }
 
