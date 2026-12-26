@@ -5108,11 +5108,11 @@ export function formulaGroups(written: Token[]): Token[] {
   const transition = (t: Token | undefined) => column(t) >= 3 && column(t) <= 11;
   // (a CH2CH2 after a metal only where a donor on each side holds an end of it, TiO(C2H4)OMe and PdCl2PPh2(C2H4)PPh2; anything else after it is a ligand of its own, NH3 or OH2)
   const holdsEnd = (i: number) => (toks[i]?.text === 'H' && toks[i].count <= 1 && /^[NP]$/.test(toks[i - 1]?.text ?? '') && toks[i - 1].count <= 1) || (/^[ONPS]$/.test(toks[i]?.text ?? '') ? toks[i].count <= 1 : toks[i]?.kind === 'nick' && toks[i].count === 2 && /^[NP]$/.test(toks[i - 1]?.text ?? ''));
-  const goesOn = (i: number): boolean => {
-    if (toks[i]?.text !== ')' || toks[i].count > 1 || !holdsEnd(i - 4)) return false;
+  const goesOn = (i: number, turns = 6): boolean => {
+    if (turns < 1 || toks[i]?.text !== ')' || toks[i].count > 1 || !holdsEnd(i - 4)) return false;
     const shut = toks.findIndex((t, k) => k > i && t.kind === 'other');
     // (one after another, O(C2H4)O(C2H4)OMe, and an alkoxide in brackets of its own, O(i-Pr))
-    if (shut === i + 2 && toks[shut].text === '(') return /^C2H4$/.test(toks.slice(shut + 1, shut + 3).map((t) => t.text + t.count).join('')) ? goesOn(shut + 3) : /^[OS]$/.test(toks[i + 1].text) && toks[shut + 1]?.kind === 'nick' && toks[shut + 2]?.text === ')' && toks[shut + 2].count <= 1;
+    if (shut === i + 2 && toks[shut].text === '(') return /^C2H4$/.test(toks.slice(shut + 1, shut + 3).map((t) => t.text + t.count).join('')) ? goesOn(shut + 3, turns - 1) : /^[OS]$/.test(toks[i + 1].text) && toks[shut + 1]?.kind === 'nick' && toks[shut + 2]?.text === ')' && toks[shut + 2].count <= 1;
     return CHAIN_END.test(toks.slice(i + 1, shut < 0 || shut > i + 8 ? i + 9 : shut).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   };
   // (after a metal with other ligands before it, Me2Pt(C2H4)PPh3 or PhPd(PPh3)(C2H4)Br, but not where the chain goes on to another metal)
@@ -5123,8 +5123,10 @@ export function formulaGroups(written: Token[]): Token[] {
   // (between two groups or atoms: not after a bare C, whose ring it may close, nor between a halide and a metal, which holds it as a ligand)
   const between = (a: Token | undefined, b: Token | undefined, c0 = false): boolean => !!a && !!b && a.kind !== 'other' && b.kind !== 'other' && !a.charge && (a.text !== 'C' || c0)
     && ![[a, b], [b, a]].some(([m, x]) => column(m) >= 3 && column(m) <= 11 && oneBond(elementNumber(x.text) ?? 0));
-  // (nor is the C of an acid or nitrile written first bare: HO2C(C2H4)CO2H, NC(C2H4)CN)
-  const acidOrNitrile = (done: Token[]) => /^(?:HO2|HOO|N)C$/.test(done.slice(-4).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
+  // (nor is the C of a nitrile written first bare: NC(C2H4)CN)
+  const nitrileFirst = (done: Token[]) => /^NC$/.test(done.slice(-4).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
+  // (the last atom of a ring as often, HN(C2H4)2NH, piperazine: not an open chain)
+  const ringEnds = (i: number) => toks.length - i < 3 && /^(?:[NOS]|NH)$/.test(toks.slice(i).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   let depth = 0;
   for (let i = 0; i < toks.length; i++) {
     let done = false;
@@ -5206,7 +5208,7 @@ export function formulaGroups(written: Token[]): Token[] {
     }
     // ((C2H4) between two groups, HO(C2H4)OH and Ph2P(C2H4)PPh2: a chain of that many CH2, not a CHMe with both on one carbon)
     if (!done && o1.kind === 'other' && o1.text === '(' && n1?.kind === 'el' && n1.text === 'C' && n1.count > 1 && n1.count <= 20 && !n1.charge && !n1.mass && c1?.kind === 'el' && c1.text === 'H' && c1.count === 2 * n1.count && !c1.charge && !c1.mass
-      && o2?.kind === 'other' && o2.text === ')' && o2.count >= 1 && n1.count * o2.count <= 20 && !o2.charge && between(out[out.length - 1], toks[i + 4], acidOrNitrile(out))) {
+      && o2?.kind === 'other' && o2.text === ')' && o2.count >= 1 && n1.count * o2.count <= 20 && !(o2.count > 1 && ringEnds(i + 4)) && !o2.charge && between(out[out.length - 1], toks[i + 4], nitrileFirst(out))) {
       // budget: 20 at most (above)
       for (let k = 0; k < n1.count * o2.count; k++) out.push({ ...n1, count: 1, ...(k ? { at: undefined } : {}) }, { ...c1, count: 2, ...(k ? { at: undefined } : {}) });
       i += 3;

@@ -354,7 +354,11 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
   // (hydrogen cyanide written from its N)
   label = label.replace(/\(NCH\)/g, '(HCN)');
-  // (a CH2CH2 between two donors, TiO(C2H4)OMe or PdCl2PPh2(C2H4)PPh2, is part of one ligand, not an ethylene: not counted)
+  // (a diphosphine written out, PPh2(C2H4)PPh2, is one ligand)
+  label = label.replace(/\(PPh2\(C([234])H([468])\)PPh2\)|PPh2\(C([234])H([468])\)PPh2(?![a-z\d])/g, (all, a: string | undefined, b: string, c: string, d: string) => (Number(b ?? d) === 2 * Number(a ?? c) ? `(dpp${'epb'[Number(a ?? c) - 2]})` : all));
+  // (and an alkoxide with a CH2CH2 in it, TiO(C2H4)OMe)
+  if (/O\(C2H4\)/.test(label)) label = metalFormula(label);
+  // (a CH2CH2 between two other donors, PdCl2NH(C2H4)NH2 or VO(C2H4)OMe, is part of one ligand, not an ethylene: not counted)
   const chain = /(?:[ONS]|[NP](?:H|(?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2))\(C(?:2H4|3H6|4H8|5H10|6H12)\)([ONPS][^()]{1,12})(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
   if (chain && CHAIN_END.test(chain[1]) && before.split('(').length === before.split(')').length) return null;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
