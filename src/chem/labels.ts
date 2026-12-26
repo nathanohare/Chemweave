@@ -5818,10 +5818,12 @@ const smallNamed = (label: string): boolean => {
   const rest = label.startsWith('HCC') ? label.slice(3).replace(/^\(([^()]+)\)$/, '$1') : '';
   return /^[a-z]/.test(rest) && !!(NICKNAMES[rest] || NICKNAMES[rest.replace('-', '')]);
 };
-/** Whether a label is a name a person has defined, DMP for a group of their own. */
-export const isOwnName = (label: string): boolean => !!NICKNAMES[label] && !BUILT_IN.has(label);
+/** Whether a name is one a person has defined, not one built in or that an opened file brought (its atoms keep their own group). */
+const isTheirs = (name: string): boolean => !!NICKNAMES[name] && !BUILT_IN.has(name) && !FROM_FILE.has(name);
+/** Whether a label is a name a person has defined, DMP for a group of their own, with a charge typed after it or none. */
+export const isOwnName = (label: string): boolean => { const name = label.trim(); return isTheirs(name) || isTheirs(trimEndChars(name, '-+–−⁻⁺')); };
 /** Whether a name a person has defined starts at this character of a label. */
-const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => !BUILT_IN.has(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
+const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };

@@ -11,7 +11,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { ionCharge, readSpecies, speciesFormula } from '../src/chem/species';
-import { addNicknames, removeNickname } from '../src/chem/labels';
+import { addFileNicknames, addNicknames, removeNickname } from '../src/chem/labels';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -245,6 +245,34 @@ describe('A protonated base with a + beside it', () => {
     addNicknames({ DMP: 'c1ccccc1' });
     try { const { doc } = label('DMP', 0, 0); expect([engine(doc), writeCdxml(doc).includes('Element="53"')]).toEqual([canon('c1ccccc1'), false]); } finally { removeNickname('DMP'); }
   });
+  it('is the listed reagent where only a file opened before had a group of that name', () => {
+    // (Source: Dess-Martin periodinane, PubChem CID 159087: one iodine; the group is the phenyl the test itself defines)
+    addFileNicknames({ DMP: 'c1ccccc1' });
+    try { const { doc } = label('DMP', 0, 0); expect([toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock.includes(' I '), writeCdxml(doc).includes('Element="53"')]).toEqual([true, true]); } finally { removeNickname('DMP'); }
+  });
+  it('is the group a person has named DBUH with its + typed, in a molfile, drawn out and in the tooltip as in a ChemDraw file', () => {
+    // (no source needed: the group is the ethyl the test itself defines)
+    addNicknames({ DBUH: 'CC' });
+    try {
+      for (const text of ['DBUH+', ' DBUH', 'DBUH⁺']) {
+        const { doc, id } = label(text, 0, 0), out = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock;
+        expect([out.includes(' N '), /Element="7"/.test(writeCdxml(doc)), oneBondSmiles(doc, doc.atoms.get(id)!)?.includes('N') ?? false, tip(text)?.includes('N') ?? false], text).toEqual([false, false, false, false]);
+      }
+    } finally { removeNickname('DBUH'); }
+  });
+  it('has a hydrogen bond at the OH of acetic acid, not its C=O, and keeps its numbers on its own first atom drawn out', () => {
+    // (no source needed: an OH is the oxygen with one bond and the hydrogen)
+    for (const [text, beginAttach] of [['AcOH', 2], ['HOAc', 1], ['TfOH', 2]] as const) {
+      const { doc, id } = label(text, 0, 0);
+      doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', { beginAttach }); });
+      expect(oneBondSmiles(doc, doc.atoms.get(id)!), text).toMatch(/^O[CS]/);
+    }
+    const { doc, id } = label('AgCl', 0, 0);
+    doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', { beginAttach: 2 }); doc.updateAtom(id, { mapNo: 7 }); });
+    const mb = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!)).get_molblock();
+    doc.edit('Expand Label', () => { expandWithMolblock(doc, id, mb); });
+    expect([...doc.atoms.values()].filter((x) => x.mapNo).map((x) => x.z)).toEqual([47]);
+  });
   it('is the group a person has named HCC, not an alkyne', () => {
     addNicknames({ HCCx: 'C1CCCCC1' });
     try { expect(read('HCCxOMe', 0, 1).smiles).not.toContain('#'); } finally { removeNickname('HCCx'); }
@@ -283,6 +311,8 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     for (const x of ['HOCH2CO2H', 'CH2(NH2)CO2H', 'HSCH2CO2H', 'MeCO2H']) expect(read(x, -1, 0).warnings, x).toEqual([]);
     expect(read('CH2(OH)CO2H', -1).smiles).toBe(canon('COC(=O)C[O-]'));
     expect(expanded('CH2(OH)CO2H', -1, 1)).toBe(canon('COC(=O)C[O-]'));
+    // (joined by its S, whose hydrogen is the bond's)
+    for (const [x, smiles] of [['HSCH2CH2OH', 'CSCC[O-]'], ['HO2CCH2SH', 'CSCC(=O)[O-]']]) expect([read(x, -1), expanded(x, -1, 1)], x).toEqual([{ smiles: canon(smiles), warnings: [] }, canon(smiles)]);
     alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
     alone('Cu(CH2)3CS2H', '[Cu]CCCC(=S)[S-]', -1);
     joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);

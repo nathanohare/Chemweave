@@ -182,8 +182,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const alone = aloneOf(doc, a);
   if (alone) {
     // (from the atom its hydrogen or ionic bond is drawn to, the Cl of AgCl: expandWithMolblock joins it to the first)
-    const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
-    return miniSmiles(b ? fromAtom(alone, contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach)) : alone);
+    return miniSmiles(fromAtom(alone, contactOf(doc, a, alone)));
   }
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
   if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
@@ -244,6 +243,20 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const given = givenPairs(text, a.label, { ext: first, later });
   const lg = given ? drawnComplex(text, a.label, first, later) ?? given : text;
   return miniSmiles(fromAtom(lg, at0));
+}
+
+/** The atom of a lone compound's graph that its one bond is drawn to; 0 with none. */
+function contactOf(doc: Doc, a: Atom, alone: MiniGraph): number {
+  const bonds = doc.adj.get(a.id) ?? [], b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
+  return b ? contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach) : 0;
+}
+
+/** Where a graph's own first atom is in the SMILES written from its atom `k`. */
+function firstOf(g: MiniGraph, k: number): number {
+  const turned = fromAtom(g, k), order: number[] = [], seen = new Set<number>();
+  const visit = (i: number): void => { seen.add(i); order.push(i); for (const b of turned.bonds) { const to = b.a === i ? b.b : b.b === i ? b.a : i; if (!seen.has(to)) visit(to); } };
+  turned.atoms.forEach((_, i) => { if (!seen.has(i)) visit(i); });
+  return order.indexOf(k);
 }
 
 /** A graph with its atom `k` first, so its SMILES starts there. */
@@ -811,7 +824,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     void _id;
     // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
     // in-place expansion below keeps them on the atom it keeps)
-    passNumbers(doc, from, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
+    // (the Ag's of AgCl still, where the bond is drawn to its Cl)
+    const contact = alone ? contactOf(doc, a, alone) : 0, own = contact && dummy < 0 ? firstOf(alone!, contact) : f;
+    passNumbers(doc, from, ids[own] >= 0 ? ids[own] : ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)

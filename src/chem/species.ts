@@ -20,7 +20,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, nicknameVersion, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -1181,7 +1181,7 @@ export function loneIonAsFiled(label: string, charge: number): MiniGraph | null 
 /** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
 function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
   // (a name the person has defined is that group, DBUH too)
-  if (isOwnName(label.trim()) || isOwnName(trimEndChars(label.trim(), '-+–−⁻⁺'))) return null;
+  if (isOwnName(label)) return null;
   // (a charge typed raised, NO3⁻ or SO4²⁻, written as the label is read; and an en dash for the sign, SO42– or SO4––)
   if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
@@ -1216,16 +1216,22 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
  * elements (deuterium, boron and uranium; a metal M) say nothing, so on its own it is that cation.
  */
 export const abbreviatedCation = (label: string, read: Species | null): boolean =>
-  read?.kind === 'cation' && !!read.name && !read.written && !isOwnName(label.trim()) && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
+  read?.kind === 'cation' && !!read.name && !read.written && !isOwnName(label) && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
 
+let lastCation = { key: '', is: false };
 /**
  * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond drawn to character `at` of its label meets: the
  * first of that letter's element, the Cl of AgCl, in the part of a hydrate that has the letter, the O of the water of
  * CuSO4·H2O. An abbreviated cation, whose letters are no elements: its N with the +. 0: none told.
  */
 export function contactAtom(label: string, g: MiniGraph, at: number | undefined): number {
-  const name = label.trim().replace(/[-+⁺]$/, '');
-  if (abbreviatedCation(name, readSpecies(name, { fragments: true }))) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
+  const plus = g.atoms.findIndex((x) => x.charge > 0);
+  if (plus >= 0) {
+    // (one name at a time: a label can have many such bonds, one after another)
+    const name = label.trim().replace(/[-+⁺]$/, ''), key = `${nicknameVersion} ${name}`;
+    if (lastCation.key !== key) lastCation = { key, is: abbreviatedCation(name, readSpecies(name, { fragments: true })) };
+    if (lastCation.is) return plus;
+  }
   if (!at) return 0;
   const letter = [...label.matchAll(/[A-Z][a-z]?/g)].filter((m) => m.index <= at).pop();
   const z = letter ? elementNumber(letter[0]) : undefined;
@@ -1234,6 +1240,12 @@ export function contactAtom(label: string, g: MiniGraph, at: number | undefined)
   // (the atoms of that element in the parts written before)
   const dot = Math.max(...['·', '•', '∙', '*', '.'].map((c) => label.lastIndexOf(c, letter.index)));
   const before = dot > 0 ? readSpecies(label.slice(0, dot), { fragments: true })?.graph.atoms.filter((x) => x.z === z).length ?? 0 : 0;
+  // (the O of an OH, not the acid's other one: AcOH and HOAc)
+  const end = letter.index + letter[0].length;
+  if (label[end] === 'H' && !/[a-z]/.test(label[end + 1] ?? '') || (label[letter.index - 1] === 'H' && letter.index === Math.max(dot, 0) + (dot > 0 ? 2 : 1))) {
+    const bonds = kekulize(g), oh = same.slice(before).find((i) => (g.atoms[i].hCount ?? implicitHydrogens(z, bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0), g.atoms[i].charge)) > 0);
+    if (oh !== undefined) return oh;
+  }
   return same[before] ?? same[0] ?? 0;
 }
 
