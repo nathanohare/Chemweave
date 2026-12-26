@@ -129,6 +129,13 @@ export function replaces(a: Ver, b: Ver): boolean {
   }
   return false;
 }
+/** The versions of one register that stood for whoever made the entry `e`: of those that they had seen and that `isIn` keeps, what is left when all that was taken back or replaced is left out. */
+export function stoodFor(versions: readonly Ver[], e: Entry, isIn: (v: Ver) => boolean): Ver[] {
+  const l = versions.filter((v) => (!v.entry || v.entry === e || hasSeen(e, v.entry)) && isIn(v)), back = new Set<Ver>();
+  for (let i = l.length - 1; i >= 0; i--) if (l[i].undo && !back.has(l[i])) back.add(l[i].undo!);
+  const left = l.filter((v) => !v.undo && !back.has(v));
+  return left.filter((v) => !left.some((x) => x !== v && replaces(x, v)));
+}
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */
@@ -982,6 +989,19 @@ export function shownText(s: State, v: Ver | undefined): string | null {
   if (r.type === 'value' && ['@lines', '@rows', '@thread'].includes(t)) return view.whole(r.item, t).value;
   if (r.type === 'value' && t === '@list') return JSON.stringify(view.there(s.file(r.file)?.kids.get(r.item)).map((k) => jsonValue(view.val(k)!).v));
   return s.aliases.size ? view.renamed(t, r) : t;
+}
+/** The file that one side of a question is, of those kept in parts, and the project as whoever put it there has it (null: something else, or in nobody's). */
+export function fileOfPut(s: State, [key, entry, text]: Put): { file: string; view: View } | null {
+  const v = entry === null || text !== undefined ? undefined : s.version(key, entry);
+  if (v?.reg.type !== 'file' || (v.value !== 'text' && v.value !== 'json')) return null;
+  const { file } = v.reg, view = [v.entry?.who, v.origin.entry?.who, null].filter((x) => x !== undefined).map((x) => s.view(x)).find((x) => x.form(file) === v.value);
+  return view ? { file, view } : null;
+}
+/** What one side of a question says, each piece by itself: of a file kept in parts, all that is in it. */
+export function saidByPut(s: State, p: Put): string[] {
+  const [key, entry, text] = p, of = fileOfPut(s, p), t = text ?? (entry === null ? null : s.version(key, entry)?.value);
+  if (!of) return t ? [t] : [];
+  return t === 'text' ? [of.view.text(of.file)] : [...of.view.build(new Map([[of.file, 'json']]))].filter(([k]) => fileKeyOf(k) === of.file).map(([, it]) => it.value);
 }
 /** The last version two others both came from. */
 function baseOf(a: Ver, b: Ver): Ver | undefined {

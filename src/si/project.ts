@@ -38,7 +38,7 @@ import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayou
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
 import { EDIT_KEY, isPlain, pictureEditOf } from './picture-edit';
 import { figureKey, ownPlacement, storeOwnPlacement } from './placement';
-import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
+import { compoundAnchor, emptyFlagFile, FLAGS_FILE, flagFileJson, flagRecord, newFlagId, noteAnchor, parseAnchor, parseFlagFile, sectionAnchor, setOlderApart, threadOf, type FlagFile, type FlagRecord, type FlagThread } from './flag-threads';
 import { pushAll } from '../io/min-max';
 
 /** A flag or comment as the project lists it (`isFlag` false: a comment only). */
@@ -2325,6 +2325,7 @@ export class SiProject {
       const was = this.flagFile.threads[anchor];
       await this.changeFlagFile((f) => { if (was.resolved) f.threads[noteAnchor(c.id, key, newFlagId())] = was; delete f.threads[anchor]; });
     }
+    await this.keepOlder(anchor);
     if (flagged) {
       const old = isObj(flags[key]) ? flags[key] : {};
       flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
@@ -2378,6 +2379,7 @@ export class SiProject {
   }
 
   private listFlags(): FlagEntry[] {
+    this.olderApart(this.flagFile);
     const out: FlagEntry[] = [];
     const seen = new Set<string>();
     const add = (anchor: string, open: FlagRecord | null): void => {
@@ -2501,6 +2503,8 @@ export class SiProject {
       } else await this.changeFlagFile((f) => { threadOf(f, anchor).resolved = { ...stamp(), flag: open }; delete f.notes[anchor]; });
       return;
     }
+    // (another one is open there now: it stays)
+    await this.keepOlder(anchor);
     const was = this.flagFile.threads[anchor]?.resolved;
     if (!was) return;
     if (at.kind === 'compound') {
@@ -2521,12 +2525,29 @@ export class SiProject {
     const at = parseAnchor(anchor);
     if (!at) return;
     if (at.kind === 'compound') {
+      await this.keepOlder(anchor);
       const c = this.compoundById(at.id);
       if (c && isObj(c.data.flags) && at.field in c.data.flags) { delete flagsOf(c)[at.field]; await this.saveCompound(c); }
       if (this.flagFile.threads[anchor]) await this.changeFlagFile((f) => { delete f.threads[anchor]; });
       return;
     }
     await this.changeFlagFile((f) => { delete f.threads[anchor]; delete f.notes[anchor]; });
+  }
+
+  /** The older, resolved comments of fields that have another one open: each in a thread of its own (`f` is changed). Whether there were any. */
+  private olderApart(f: FlagFile): boolean {
+    let byId: Map<string, SiCompound> | null = null;
+    return setOlderApart(f, (id, field) => {
+      byId ??= new Map(this.compounds.map((c) => [c.id, c]));
+      const flags = byId.get(id)?.data.flags;
+      return isObj(flags) && Object.hasOwn(flags, field) ? flagRecord(flags[field]) : null;
+    });
+  }
+  /** (before the open comment of a field goes, or another takes its place: an older one in its thread would go with it, or take its answers) */
+  private async keepOlder(anchor: string): Promise<void> {
+    if (this.flagFileUnread || !this.openFlag(anchor)) return;
+    const now = parseFlagFile(await this.folder.readText(FLAGS_FILE));
+    if (now && this.olderApart(now)) await this.changeFlagFile(() => {});
   }
 
   private flagFileToChange(): FlagFile {
@@ -2541,6 +2562,7 @@ export class SiProject {
     const text = await this.folder.readText(FLAGS_FILE), now = parseFlagFile(text);
     if (!now) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
     const next = JSON.parse(JSON.stringify(now)) as FlagFile;
+    this.olderApart(next);
     f(next);
     await this.folder.writeText(FLAGS_FILE, flagFileJson(next));
     this.flagFile = next;

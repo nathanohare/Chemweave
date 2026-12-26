@@ -2,11 +2,12 @@
 // be lost, or two computers could end up with different projects (src/si/merge).
 
 import { describe, expect, it } from 'vitest';
+import { lostIn } from '../src/si/merge/check';
 import { viewOf } from '../src/si/merge/engine';
 import { restoring, undoing } from '../src/si/merge/record';
 import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, rankAll, readEntry, SameEntryError, stateAt } from '../src/si/merge/history';
 import { printedIds } from '../src/si/merge/id-changes';
-import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
+import { atKey, filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
 import { apart, C, C2, clone, dec, emptyTrash, enc, GP, inApp, ownCopy, Person, read, reopen, S, sameItems, shared, trash } from './si-merge-helpers';
 
@@ -631,4 +632,29 @@ describe('a compound brought back or moved by the one whose deletion or order wa
     expect(children(shared(s))).toEqual(mine);
     expect(kinds(s)).toEqual([]);
   });
+});
+
+it('taking back one\u2019s own change in something that is in the Trash already doesn\u2019t keep two copies apart', () => {
+  for (const what of ['row', 'yield'] as const) {
+    const [a, b, s] = ['a', 'b', 's'].map((w) => new Person(w, fixture()));
+    if (what === 'row') b.json(b.path(S, 'section.json'), (o) => { o.id_table[3] = '9z'; }); else b.compound(C, (o) => { o.values.yield = { percent: '9.9' }; });
+    b.save(); const own = b.h.state.entries[0];
+    trash(S)(b); b.save(); trash(S)(a); a.save();
+    b.get(a); s.get(a);
+    const u = undoing(b.h.state, 'b', own);
+    addEntry(b.h.state, b.me, u); b.show();
+    expect(() => s.get(b)).not.toThrow();
+    sameItems(s.h.state.items, b.h.state.items);
+  }
+});
+it('a change made after something came back from the Trash counts as lost when it goes there again unasked', () => {
+  const [a, b] = ['a', 'b'].map((w) => new Person(w, fixture()));
+  trash(C)(a); a.save(); b.get(a); const gone = a.h.state.entries[0];
+  addEntry(a.h.state, a.me, undoing(a.h.state, 'a', gone)); a.show(); b.get(a);
+  y('9.9')(b); b.save(); trash(C, '20260102-again')(a); a.save(); a.get(b);
+  // (it is asked about; if merging took it for settled, the change would be in the Trash with nobody having put it there)
+  const { state } = a.h;
+  expect([state.conflicts.some((c) => c.state === 'open'), lostIn(state)]).toEqual([true, []]);
+  Object.defineProperty(state, 'items', { value: new Map(state.items).set(atKey(C), { ...state.items.get(atKey(C))!, value: ':trash/20260102-again/compound' }) });
+  expect(lostIn(state).join()).toContain('yield');
 });

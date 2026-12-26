@@ -13,6 +13,8 @@
 // Assistant's warnings clear too) and kept here with who resolved it; reopening puts it back.
 // Deleting a flag deletes its thread too.
 
+import { hashLong } from '../long-hash';
+
 export const FLAGS_FILE = 'chemweave-flags.json';
 const VERSION = 1;
 
@@ -99,6 +101,36 @@ export function flagFileJson(f: FlagFile): string {
 
 let counter = 0;
 export const newFlagId = (): string => `f-${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Whether two are one comment, whatever it says now: written by the same person at the same time (with no time, only one that says the same). */
+const isOne = (a: FlagRecord, b: FlagRecord): boolean => a.by === b.by && a.at === b.at && (a.comment === b.comment || !Number.isNaN(Date.parse(a.at)));
+
+/**
+ * Sets apart each resolved comment in the thread of a field that has another one open now (`open`):
+ * two people can comment on one field at once. It goes to a thread of its own, where a new flag on
+ * the field puts it too. An answer goes with the comment that was the only one open when it was
+ * written; when that can't be told, both have it, so that it stays when either is deleted. The
+ * thread's ID comes from the comment, so that every copy that does this makes the same one.
+ * Whether there were any.
+ */
+export function setOlderApart(f: FlagFile, open: (compound: string, field: string) => FlagRecord | null): boolean {
+  let any = false, notes: Map<string, FlagThread[]> | null = null;
+  for (const [main, t] of Object.entries(f.threads)) {
+    const old = t.resolved, at = old ? parseAnchor(main) : null, now = at?.kind === 'compound' ? open(at.id, at.field) : null;
+    if (!old || at?.kind !== 'compound' || !now || isOne(old.flag, now)) continue;
+    any = true;
+    // (after both were written: the open one's once the other was resolved. With a time that can't be read, or before both: with both)
+    const [from, until, since] = [old.flag.at, old.at, now.at].map((x) => Date.parse(x)), isAfter = (r: FlagNote, x: number): boolean => !(Date.parse(r.at) < x), forOld = (r: FlagNote): boolean => isAfter(r, from) && !(isAfter(r, since) && Date.parse(r.at) > until), forNow = (r: FlagNote): boolean => isAfter(r, since);
+    const answers = t.replies.filter((r) => forOld(r) || !forNow(r)), left = t.replies.filter((r) => forNow(r) || !forOld(r));
+    if (!notes) { notes = new Map(); for (const [a, x] of Object.entries(f.threads)) { const on = x.resolved ? parseAnchor(a) : null; if (on?.kind === 'note') { const k = compoundAnchor(on.id, on.field), l = notes.get(k); if (l) l.push(x); else notes.set(k, [x]); } } }
+    // (a copy that flagged the field again has put it in one already)
+    const there = notes.get(main)?.find((x) => isOne(x.resolved!.flag, old.flag) && x.resolved!.flag.comment === old.flag.comment);
+    if (there) for (const r of answers) { if (!there.replies.some((x) => x.text === r.text && x.by === r.by && x.at === r.at)) there.replies.push(r); }
+    else f.threads[noteAnchor(at.id, at.field, `f-${hashLong(JSON.stringify([old.flag.by, old.flag.at, old.flag.comment])).replaceAll(':', '-')}`)] = { replies: answers.map((r) => ({ ...r })), resolved: old };
+    if (left.length) f.threads[main] = { replies: left }; else delete f.threads[main];
+  }
+  return any;
+}
 
 /** The thread of a flag, made when missing. */
 export function threadOf(f: FlagFile, anchor: string): FlagThread {

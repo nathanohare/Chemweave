@@ -17,6 +17,8 @@ const later = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystem
 afterEach(() => { vi.useRealTimers(); });
 /** Every comment and answer that the program shows. */
 const said = (p: Program): string[] => p.project.allFlags().flatMap((f) => [f.flag.comment ?? '', ...f.thread.replies.map((r) => r.text)]).filter(Boolean);
+/** What is shown twice, but for an answer that is with two comments of the field because both were there when it was written (flag-threads.ts, `setOlderApart`). */
+const twice = (p: Program): string[] => { const l = said(p), all = p.project.allFlags(); return l.filter((x, i) => l.indexOf(x) !== i && all.filter((f) => f.thread.replies.filter((r) => r.text === x && r.at >= f.flag.at).length === 1).length !== 2); };
 /** One thing that someone does with the comments of the field. */
 async function change({ project }: Program, next: () => number, pick: <T>(l: readonly T[]) => T, names: { n: number }): Promise<void> {
   later();
@@ -29,9 +31,11 @@ async function change({ project }: Program, next: () => number, pick: <T>(l: rea
 }
 /** What is in the files that no comment should be: open and resolved at once, or answers without their comment. */
 async function broken(p: Program): Promise<string[]> {
-  const o = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: unknown; replies?: unknown[] }>; notes?: Record<string, unknown> };
-  const c = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, unknown> };
-  return Object.entries(o.threads ?? {}).flatMap(([k, t]) => { const isOpen = k === at ? !!c.flags?.yield : !!o.notes?.[k]; return isOpen === !!t.resolved && (isOpen || t.replies?.length) ? [k] : []; });
+  const o = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: { flag: { by?: string; at?: string } }; replies?: unknown[] }>; notes?: Record<string, unknown> };
+  const c = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, { by?: string; at?: string }> };
+  /** (another one that is open in the same thread is listed beside it) */
+  const isOther = (k: string, r: { by?: string; at?: string }): boolean => k === at && !!c.flags?.yield && (r.by !== c.flags.yield.by || r.at !== c.flags.yield.at);
+  return Object.entries(o.threads ?? {}).flatMap(([k, t]) => { const isOpen = k === at ? !!c.flags?.yield : !!o.notes?.[k]; return isOpen === !!t.resolved && !(t.resolved && isOther(k, t.resolved.flag)) && (isOpen || t.replies?.length) ? [k] : []; });
 }
 
 for (let seed = FROM; seed < FROM + RUNS; seed++) it(`comments, answers and rejections, one after another: ${seed}`, async () => {
@@ -48,11 +52,11 @@ for (let seed = FROM; seed < FROM + RUNS; seed++) it(`comments, answers and reje
       const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0), done = reviewer(q).done(seen).filter((c): c is DoneCard => !!c.reopen);
       const steps = way < 0.4 && cards.length ? pick(cards).reject : way < 0.6 && done.length ? pick(done).reopen! : [{ undo: es[Math.max(0, es.length - 1 - Math.floor(next() * 3))].id }];
       await q.live.review(steps);
-      const now = said(q); await sync();
+      const now = said(q), isTwice = twice(q); await sync();
       // everything is there once, and only what one of these saves made go or come did the opposite
       const around = steps.map((x) => { const i = es.findIndex((e) => 'undo' in x && e.id === x.undo); return [i, i + 1].map((count) => [...stateAt(state, count).view(es[i].who).items.values()].map((it) => String(it.value)).join(' ')); });
       const did = (text: string, isGone: boolean): boolean => around.some((l) => { const [was, then] = l.map((x) => x.includes(`"${text}"`)); return isGone ? !was && then : was && !then; });
-      expect({ twice: now.filter((x, i) => now.indexOf(x) !== i), lost: before.filter((x) => !now.includes(x) && !did(x, true)), back: now.filter((x) => !before.includes(x) && !did(x, false)), other: said(a).sort().join() === said(b).sort().join() }).toEqual({ twice: [], lost: [], back: [], other: true });
+      expect({ twice: isTwice, lost: before.filter((x) => !now.includes(x) && !did(x, true)), back: now.filter((x) => !before.includes(x) && !did(x, false)), other: said(a).sort().join() === said(b).sort().join() }).toEqual({ twice: [], lost: [], back: [], other: true });
     }
     for (const q of [a, b]) expect([await broken(q), (await q.live.save()).problems]).toEqual([[], []]);
     // (nobody did anything at the same time)
@@ -64,19 +68,20 @@ for (let seed = FROM; seed < FROM + RUNS / 2; seed++) it(`comments, answers and 
   const next = random(seed * 104729), t = await two(), { a, b } = t, pick = <T,>(l: readonly T[]): T => l[Math.floor(next() * l.length)];
   const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id);
   const sync = async (): Promise<void> => { const l = pick([[a, b], [b, a]]); for (let i = 0; i < 3; i++) for (const p of l) { expect((await p.live.save()).problems).toEqual([]); settle(t.cloud); } };
-  const names = { n: 0 };
+  /** (one that somebody reopened while the other set it apart is kept as both: rejecting a later change to one of them brings that text back) */
+  const both = new Set<string>(), names = { n: 0 }, note = (): void => { for (const p of [a, b]) for (const x of twice(p)) both.add(x); };
   for (let round = 0; round < 4; round++) {
     const seen = seenAll(a.live.session.state);
     for (const p of pick([[a, b], [b, a]])) for (let k = 1 + Math.floor(next() * 2); k > 0; k--) await change(p, next, pick, names);
-    await sync();
+    await sync(); note();
     for (const q of pick([[a], [b], [a, b]])) {
-      const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0), before = said(q);
+      const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0);
       if (cards.length) await q.live.review(pick(cards).reject);
-      const now = said(q); expect(now.filter((x, i) => now.indexOf(x) !== i && before.filter((y) => y === x).length < 2)).toEqual([]);
+      expect(twice(q).filter((x) => !both.has(x))).toEqual([]);
     }
     await sync();
     // (every question can be decided, and then both have the same)
-    for (let l = open(), k = 0; l.length; l = open(), k++) { expect(k).toBeLessThan(20); expect(await pick([a, b]).live.review([{ decide: pick(l), choice: pick(['accept', 'reject'] as const) }])).toMatchObject({ isIn: true }); await sync(); }
+    for (let l = open(), k = 0; l.length; l = open(), k++) { expect(k).toBeLessThan(20); expect(await pick([a, b]).live.review([{ decide: pick(l), choice: pick(['accept', 'reject'] as const) }])).toMatchObject({ isIn: true }); await sync(); note(); }
     expect(said(a).sort()).toEqual(said(b).sort());
   }
 }, 30_000);

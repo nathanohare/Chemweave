@@ -3,7 +3,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, stoodFor, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
@@ -507,10 +507,10 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
   if (c.id.endsWith('|deleted')) {
     const first = puts[0]?.[0], now = first ? all.shown(first) : undefined, there = !!first && isThere(regOf(first)!, now?.value ?? null);
     // (it is there already, wherever it was put since)
-    // (a file that someone else put there waits still, whichever of these it is)
+    // (a file that someone else put there waits still, whichever of these it is, and so does that someone else deleted it)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
+        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && !(v.value === null && valueOf(p) !== null && waiting.includes(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
         // (also what a decision about another of these was made over, which was taken back)
         if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
@@ -644,16 +644,21 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
+/** Whether two of those are one comment, whatever it says: written by the same person at the same time. */
+function isOneComment(a: string, b: string): boolean { const [x, y] = [a, b].map((t) => JSON.parse(t) as unknown); return Array.isArray(x) && Array.isArray(y) && x[1] === y[1] && x[2] === y[2] && (x[0] === y[0] || !Number.isNaN(Date.parse(String(x[2])))); }
 /** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
 function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
 /** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there, or that it moved back from there. */
 function movedFrom(s: State, e: Entry, main: string): string[] {
   const saidOn = (t: string): string[] => s.versions(`${t}@resolved`).flatMap((x) => (x.value !== null ? [saidIn(x.value, true) ?? ''] : [])), said = new Set(saidOn(main));
   // (only what went out of the field's thread with that save, or into it: another one deleted in the same save is no part of it)
-  // bounded: what was taken back, and what that was written over, is older each time
-  const ord = s.entries.indexOf(e), valueOf = (v: Ver | undefined): string | null => { let x = v; while (x?.undo) x = x.undo.undo ?? x.undo.over[0]; return x?.value ?? null; };
-  const at = (key: string, until: number): string | null => valueOf(s.versions(key).filter((v) => v.ord < until).reduce<Ver | undefined>((m, v) => (m && m.ord > v.ord ? m : v), undefined));
+  const ord = s.entries.indexOf(e);
+  /** What a register was for whoever made that save, just before it or just after it. */
+  const at = (key: string, until: number): string | null => stoodFor(s.versions(key), e, (v) => v.ord < until).at(-1)?.value ?? null;
   const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
+  // (or that was open there until that save, which resolved it and wrote the new one)
+  const opened = saidIn(at(flagOf(main), ord), false);
+  if (opened) said.add(opened);
   return !said.size ? [] : e.changes.flatMap(({ key }) => {
     if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
     const v = s.version(key, e.id)!, made = v.undo ?? v, done = s.version(`${key}@resolved`, e.id);
@@ -708,7 +713,8 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
     const isThere = (x: View, t: string): boolean => x.form(FLAGS_FILE) !== null && x.val(t) !== null, resolvedIn = (x: View, t: string): string | null => (isThere(x, t) ? saidIn(x.val(`${t}@resolved`), true) : null);
     const isBad = (t: string): boolean => {
       const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => resolvedIn(x, t));
-      if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
+      // (two comments, one of them resolved: the program lists both. One comment is only both while that is a question, which is there again when its decision is taken back)
+      if (open[1] !== null && done[1] !== null) return (open[0] === null || done[0] === null) && !e.decisions?.some((d) => d.was.key === flag) && isOneComment(open[1], done[1]);
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;

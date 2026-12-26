@@ -99,19 +99,31 @@ async function fillCopy(p: SiProject, original: SiCompound, copy: SiCompound, ke
   await p.saveCompound(copy);
 }
 
+/** Runs `make`, which lists each copy in `out` as soon as its page is there. When it fails, none of them stays: they go to the Trash, the last first (trying again would otherwise add to them), and the message says so when one can't. */
+async function allOrNone<T extends SiCompound | SiScheme>(p: SiProject, make: (out: T[]) => Promise<void>): Promise<T[]> {
+  const out: T[] = [];
+  try { await make(out); } catch (e) {
+    let left = 0;
+    for (const x of out.reverse()) await (x.kind === 'scheme' ? p.deleteScheme(x.id) : p.deleteCompound(x.id)).catch(() => { left++; });
+    if (left && e instanceof Error) e.message += left === 1 ? ' A copy, finished or not, is still in the section: delete it.' : ` ${left} copies, finished or not, are still in the section: delete them.`;
+    throw e;
+  }
+  return out;
+}
+
 /** Copies of a compound page with the contents of the fields in `keys`; one of a scheme page is copied as a compound page of its own (after the scheme page, or at the end). */
 export async function duplicateCompound(p: SiProject, c: SiCompound, keys: Iterable<string>, copies = 1, place: Place = 'end'): Promise<SiCompound[]> {
   copies = checkCopies(copies);
   const want = new Set(keys);
   const s = p.section(c.sectionId);
   const top = c.schemeId ? p.scheme(c.schemeId) : c;
-  const out: SiCompound[] = [];
-  for (let n = 1; n <= copies; n++) {
-    const made = await p.addCompound(s.id, place === 'end' ? undefined : s.items.indexOf(top) + n);
-    out.push(made);
-    await fillCopy(p, c, made, want);
-  }
-  return out;
+  return allOrNone(p, async (out) => {
+    for (let n = 1; n <= copies; n++) {
+      const made = await p.addCompound(s.id, place === 'end' ? undefined : s.items.indexOf(top) + n);
+      out.push(made);
+      await fillCopy(p, c, made, want);
+    }
+  });
 }
 
 /** Copies of a scheme page: its drawing and every compound on it (the contents of the fields in `keys`), each linked to the same box as in the original. */
@@ -119,11 +131,11 @@ export async function duplicateScheme(p: SiProject, k: SiScheme, keys: Iterable<
   copies = checkCopies(copies);
   const want = new Set(keys);
   const s = p.section(k.sectionId);
-  const out: SiScheme[] = [];
-  for (let n = 1; n <= copies; n++) {
-    const made = await p.addScheme(s.id, place === 'end' ? undefined : s.items.indexOf(k) + n, copyName(String(k.data.name ?? ''), n, copies));
-    const mapping = new Map<string, string>();
-    try {
+  return allOrNone(p, async (out) => {
+    for (let n = 1; n <= copies; n++) {
+      const made = await p.addScheme(s.id, place === 'end' ? undefined : s.items.indexOf(k) + n, copyName(String(k.data.name ?? ''), n, copies));
+      out.push(made);
+      const mapping = new Map<string, string>();
       for (const f of await p.folder.entries(join(k.folder, 'editor'), { hidden: true })) {
         if (!f.folder && !isAppFile(f.name) && !f.name.startsWith('~$')) await copyFile(p, join(k.folder, 'editor', f.name), join(made.folder, 'editor', f.name));
       }
@@ -135,14 +147,11 @@ export async function duplicateScheme(p: SiProject, k: SiScheme, keys: Iterable<
         mapping.set(child.id, copied.id);
         await fillCopy(p, child, copied, want);
       }
-    } finally {
       followCopies(made, mapping);
       syncChildren(made);
       await p.saveScheme(made);
     }
-    out.push(made);
-  }
-  return out;
+  });
 }
 
 /** The copy's boxes show the copied compounds; an ID label or conditions mentioning one of the original's compounds name its copy instead. */
