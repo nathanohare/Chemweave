@@ -7,4 +7,4 @@ Fixed: SI Projects: a project with NaN in its settings file can be saved after a
 Fixed: SI Projects: when one person changes a structure while another enters an optical rotation, ee, dr, IR, melting point, Rf or X-ray number for the old one, the Review tab asks which belongs to it, as it does for NMR and HRMS.
 Fixed: SI Projects: a save that waits for OneDrive or a virus scanner to let go of the project file looks again whether someone else's version has arrived, and doesn't replace it.
 Fixed: SI Projects: a project file that is only a link to the file with your AI keys is never read.
-Added: SI Projects: Project ▸ Save a Copy Without History saves a shared project as it is now, without its earlier versions, who changed what, or what was deleted for good from the Trash. Delete from Trash and Empty Trash now say that the history still holds what they delete.
+Added: SI Projects: Project ▸ Save a Copy Without History saves a shared project as it is now, without its earlier versions, who changed what, or what was permanently deleted from the Trash. Delete from Trash and Empty Trash now say that the history still holds what they delete.
