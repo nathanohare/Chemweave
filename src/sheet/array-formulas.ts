@@ -121,7 +121,17 @@ export function isDynamicWith(text: string, names: ReadonlySet<string> | undefin
 }
 
 /** Whether a text made in a formula is the address of a block, as far as its written parts say: "A1:A3", or "A1:A"&B1. */
-const writesBlock = (n: Node): boolean => (n.t === 'str' ? n.v.includes(':') : n.t === 'bin' && n.op === '&' && (writesBlock(n.l) || writesBlock(n.r)));
+function writesBlock(text: Node): boolean {
+  // (a list, not a call for each part: a file's name can join a hundred thousand of them)
+  const todo: Node[] = [text];
+  // bounded: each part of the formula is taken once
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (n.t === 'str' && n.v.includes(':')) return true;
+    if (n.t === 'bin' && n.op === '&') todo.push(n.l, n.r);
+  }
+  return false;
+}
 
 /** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width or from a block, INDIRECT with a : in its text ("A1:A"&B1), or another such name. */
 export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {

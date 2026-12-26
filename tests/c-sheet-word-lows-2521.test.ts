@@ -11,6 +11,7 @@ import { parseRev, revText } from '../src/document/revisions';
 import { writeDocumentFile } from '../src/io/doc-files';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import type { TextRun } from '../src/model';
+import * as arrays from '../src/sheet/array-formulas';
 import { needsDynamic } from '../src/sheet/array-formulas';
 import { newPivotId } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
@@ -37,6 +38,9 @@ describe('a formula that reads its own cell through INDIRECT', () => {
     // (these ask only where or how large the block is, or take another cell of it)
     expect(['=ROW(INDIRECT("A1"))', '=ROWS(INDIRECT("A1:A4"))', '=INDEX(INDIRECT("A1:A5"),2)', '=SUM(OFFSET(INDIRECT("A1"),1,0))', '=IF(TRUE,5,INDIRECT("A1"))', '=0*INDIRECT("B1")', '=VLOOKUP(7,INDIRECT("A1:B5"),1,FALSE)', '=SUBTOTAL(9,OFFSET(A2,-1,0,3,1))'].map((f) => first({ A1: f, A2: '7', B1: '=IF(TRUE,4,A1)' }))).toEqual([1, 4, 7, 7, 5, 0, 7, 7]);
     expect(first({ A1: '=high*1' }, [{ name: 'high', formula: '=ROWS(INDIRECT("A1:A4"))' }])).toBe(4);
+    // (one of a few single values, though the others are not looked at; a block chosen leaves its own cell out)
+    expect(first({ A1: '=CHOOSE(1,0*INDIRECT("A1"),5)' })).toBe('#CIRC!');
+    expect(first({ A1: '=SUM(CHOOSE(2,INDIRECT("A1:A2"),B1:B2))', B1: '3', B2: '4' })).toBe(7);
     // (these leave its own cell out, whatever they are given; a word in a text is no function)
     expect(['=SUM(DROP(INDIRECT("A1:A2"),1))', '=SUM(TAKE(INDIRECT("A1:A2"),-1))', '=SUM(CHOOSEROWS(INDIRECT("A1:A2"),2))', '=0*INDIRECT("A1")+LEN("DROP(")'].map((f) => first({ A1: f, A2: '7' }))).toEqual([7, 7, 7, '#CIRC!']);
   });
@@ -69,6 +73,10 @@ describe('a formula saved for Excel', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => xml.slice(xml.indexOf(`<c r="C${r}"`)).split('>')[0].includes(' cm="1"'))).toEqual([true, true, false, false, false, true, true, true, true, false]);
   });
   // (Excel's own rule for a file from before arrays spilled: one value of the block, that of the formula's row)
+  it('is told a block from a text joined of very many parts', () => {
+    const parts = (last: string) => `=INDIRECT(${'"A"&'.repeat(100000)}${last})`;
+    expect([...arrays.namesOfBlocks([{ name: 'long', formula: parts('":A3"') }, { name: 'one', formula: parts('"1"') }])]).toEqual(['LONG']);
+  }, SLOW);
   it('stays an ordinary one where the file has it so, and is shown with @', async () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('Typing', () => {

@@ -3647,7 +3647,9 @@ const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
 /** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
-const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)?|FILTER|TRIMRANGE)\s*\(/i;
+const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)|FILTER|TRIMRANGE)\s*\(/i;
+/** Whether a formula has such a function: CHOOSE too, where it can choose a block, =SUM(CHOOSE(2,A1:A3,B1:B3)), not only among single values. */
+const placeOnly = (f: string): boolean => { const words = wordsOf(f); return PLACE_ONLY.test(words) || (f.includes(':') && /\bCHOOSE\s*\(/i.test(words)); };
 /** A formula without its texts and quoted sheet names, where the name of a function is not one. */
 const wordsOf = (f: string): string => f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '');
 /**
@@ -4990,13 +4992,13 @@ export class Workbook {
 
   /** Of a ring of formulas that no longer change, the ones that read their own cell's value, themselves or through others of the ring. */
   private ringReaders(g: Graph, ring: number[]): Set<number> {
-    const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY);
+    const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY), choosing = this.namesCalling(/\bCHOOSE\s*\(/i);
     // (only the ring's own cells are noted: a block read can be millions)
     const of = new Map<Sheet, Set<number>>();
     for (const i of ring) { const { s, key } = g.nodes[i], at = of.get(s); if (at) at.add(key); else of.set(s, new Set([key])); }
     for (const i of ring) {
       // (ROWS asks only how large a block is, INDEX and a lookup take one cell of it, DROP and TAKE some, SUBTOTAL leaves its own kind out and LET may not use it: whether these are circular is for the value to say)
-      if (PLACE_ONLY.test(wordsOf(g.nodes[i].text)) || usesName(g.nodes[i].text, names)) continue;
+      if (placeOnly(g.nodes[i].text) || usesName(g.nodes[i].text, names) || usesName(g.nodes[i].text, choosing)) continue;
       const seen = new Map<Sheet, Set<number>>();
       this.cellsRead = { of, seen };
       this.madeRefs = [];
