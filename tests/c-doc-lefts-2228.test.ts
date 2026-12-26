@@ -192,6 +192,39 @@ describe('A group with a figure on another page', () => {
     expect(at(f, 6).y - at(f, 5).y).toBeCloseTo(b.y - a.y, 0);
   }, 60000);
 
+  /** Figure 5 on a first page, figure 6 of its group in the next section, on a page of its own size and margins. */
+  const sections = (page: Partial<ReturnType<typeof newDocument>['page']>, floats: [Partial<Float>, Partial<Float>] = [{}, {}]) => {
+    const p = [pic(0), pic(150)].map((o, i) => ({ ...o, float: { ...o.float, ...floats[i] } }));
+    return docMode({ runs: [objectRun(5, {}), { text: 'First\n' }, objectRun(6, {}), { text: lines(20) }], objects: { 5: p[0], 6: p[1] }, paras: Array.from({ length: 21 }, (_, i) => (i === 1 ? { section: { kind: 'nextPage', page: { ...newDocument().page, ...page } } } : {})) } as unknown as Partial<DocText>);
+  };
+
+  it('moved within a page keeps its shape when the pages have different margins, whatever its figures are measured from', async () => {
+    for (const floats of [[{}, {}], [{}, { yFrom: 'margin', y: 40 }], [{ yFrom: 'page', y: 120 }, { yFrom: 'page', xFrom: 'page', x: 300, y: 200 }], [{ yFrom: 'margin', y: 10 }, {}]] as [Partial<Float>, Partial<Float>][]) {
+      const { dm, f } = await sections({ left: 150, right: 150, top: 150 }, floats);
+      const drag = mouse(dm), lay = f.layout(), before = f.t, corner = (id: number) => { const o = at(f, id), pg = lay.pages[o.page]; return { x: o.x - pg.x, y: o.y - pg.top }; };
+      const a = corner(5), b = corner(6), o = at(f, 5);
+      drag({ x: o.x + 50, y: o.y + 40 }, { x: o.x + 80, y: o.y + 90 });
+      expect([floats, at(f, 5).page, at(f, 6).page]).toEqual([floats, 0, 0]);
+      expect([Math.round(at(f, 5).x - o.x), Math.round(at(f, 5).y - o.y)]).toEqual([30, 50]);
+      // (the figure on the other page is not dragged along there: it comes from its own place)
+      expect(at(f, 6).x - lay.pages[0].x).toBeCloseTo(b.x + 30, 0);
+      expect(at(f, 6).y - at(f, 5).y).toBeCloseTo(b.y - a.y, 0);
+      f.ed.undo();
+      expect(f.t).toBe(before);
+    }
+  }, 60000);
+
+  it('goes under Position to a place its other page is too small for', async () => {
+    const { dm, f } = await sections({ w: 420, h: 400 });
+    f.ed.select(0, 1);
+    const lay = f.layout(), pg = lay.pages[0], a = at(f, 5), b = at(f, 6), apart = { x: b.x - lay.pages[1].x - (a.x - pg.x), y: b.y - lay.pages[1].top - (a.y - pg.top) };
+    (dm as unknown as Inner).arranging.positionMenu(0, 0);
+    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((x) => x.textContent === 'Bottom Right, Square Wrapping')!.click();
+    expect([at(f, 5).page, at(f, 6).page]).toEqual([0, 0]);
+    expect([Math.round(at(f, 6).x - at(f, 5).x), Math.round(at(f, 6).y - at(f, 5).y)]).toEqual([Math.round(apart.x), Math.round(apart.y)]);
+    expect(at(f, 6).x + 100).toBeCloseTo(pg.x + pg.setup.w - pg.setup.right, 0);
+  }, 60000);
+
   it('goes to a place chosen under Position as one, on the page of the figure picked', async () => {
     const { dm, f } = await start();
     f.ed.select(0, 1);

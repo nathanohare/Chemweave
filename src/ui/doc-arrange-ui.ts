@@ -22,7 +22,8 @@ export interface DocArrangeHost {
   /** Pick no figure on the page. */
   unpick(): void;
   /** Keep figures just placed from the margins (the first one picked) on the page they were on, in the step of Undo before. */
-  keepOnPage(page: number, ids: number[]): void;
+  /** (`at`: where those of another page go, their boxes' corners from the page's.) */
+  keepOnPage(page: number, ids: number[], at?: { id: number; x: number; y: number }[]): void;
   /** Where a floating figure hidden in the Selection Pane would be on its page, without its frame and shadow. */
   hiddenAt(id: number): { page: number; x: number; y: number; w: number; h: number } | null;
   /** Take a figure out of its line (Wrap Text), keeping where it shows. */
@@ -138,10 +139,11 @@ export class DocArrangeUI {
     const from = { x: fl.x, y: fl.y };
     if (!one) { fl.x += boxes[0].x1 - x1; fl.y += boxes[0].y1 - y1; }
     const moved = withFloat(o, fl);
+    const away: { id: number; x: number; y: number }[] = [];
     const rest = others.map((x): [number, Partial<Float>] => {
       const b = boxes.find((q) => q.id === x);
-      // (one that comes from another page is placed from the page's corner, as that page's margins can be others)
-      if (b && where(x)?.page !== placed?.page) return [x, { x: page.left + from.x + b.x1 - x1, y: page.top + from.y + b.y1 - y1, xFrom: 'page', yFrom: 'page' }];
+      // (one that comes from another page stays as it is until it goes there: keepOnPage puts it at its place)
+      if (b && where(x)?.page !== placed?.page) { away.push({ id: x, x: page.left + from.x + b.x1 - x1, y: page.top + from.y + b.y1 - y1 }); return [x, {}]; }
       if (b) return [x, { x: from.x + b.x1 - x1, y: from.y + b.y1 - y1, xFrom: 'margin', yFrom: 'margin' }];
       // (one not shown on this page, hidden for one: moved as far as the figure picked)
       const g = floatOf(f.t.objects[x])!;
@@ -153,7 +155,7 @@ export class DocArrangeUI {
     });
     if (!this.update(withFloats({ ...f.t, objects: { ...f.t.objects, [id]: moved } }, rest), 'Position')) return;
     // (in a line on a later page than its paragraph starts on: that page's place, not the one before's)
-    if (placed) this.host.keepOnPage(placed.page, [id, ...others]);
+    if (placed) this.host.keepOnPage(placed.page, [id, ...others], away);
     // (a picture hidden in Word, shown here while in the line: hidden once it floats, as in Word)
     if (floatOf(moved)?.hidden && !floatOf(o)) this.host.flash('This figure is hidden in Word. Show it in the Selection Pane.');
   }

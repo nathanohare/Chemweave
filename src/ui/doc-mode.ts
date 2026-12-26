@@ -830,14 +830,14 @@ export class DocumentMode {
         const [l, t] = lookExtentOf(f.t.objects[id]);
         return { page: b.page ?? pageAtY(f.layout(), b.y), x: b.x + l, y: b.y + t, w: size.w, h: size.h };
       },
-      keepOnPage: (page, ids) => {
+      keepOnPage: (page, ids, at = []) => {
         const f = this.file;
         if (!f) return;
         const lay = f.layout(), to = lay.pages[page];
-        const boxes = boxesOf(f, ids), off = boxes.filter((b) => pageOfBox(lay, b) !== page);
-        if (!to || !off.length) return;
-        // (each at its place on the page it is on, one of the group on another page than the first too)
-        this.floatOnPage(page, boxes.map((b) => boxOnPage(lay, b, page)), off[0] !== boxes[0]);
+        const boxes = boxesOf(f, ids);
+        if (!to || !boxes.some((b) => pageOfBox(lay, b) !== page)) return;
+        // (each at its place on the page it is on, one of the group on another page than the first too: that one where it is given)
+        this.floatOnPage(page, boxes.map((b) => { const here = boxOnPage(lay, b, page), put = at.find((q) => q.id === b.id); return put ? { ...here, x: to.x + put.x, y: to.top + put.y } : here; }));
       },
       flash: (msg, ms) => this.host.flash(msg, ms),
     });
@@ -5544,7 +5544,7 @@ export class DocumentMode {
     const page = pageAtY(lay, d.to.y);
     // (no paragraph there to hold it: it goes back to its own page)
     if (this.paraOnPage(lay, page, d.to.y) < 0) return null;
-    const { all, dx: x, dy: y } = this.onPageAt(lay, page, boxes.map((b) => boxOnPage(lay, b, now.page)).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })));
+    const { all, dx: x, dy: y } = this.onPageAt(lay, page, boxes.map((b) => boxOnPage(lay, b, pageOfBox(lay, boxes[0]))).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })));
     return { x1: Math.min(...all.map((r) => r.x)) + x, y1: Math.min(...all.map((r) => r.y)) + y, x2: Math.max(...all.map((r) => r.x + r.w)) + x, y2: Math.max(...all.map((r) => r.y + r.h)) + y };
   }
 
@@ -5572,7 +5572,7 @@ export class DocumentMode {
     const page = pageAtY(lay, to.y);
     const now = lay.objects.find((x) => x.id === id);
     if (!now || now.page === page) return false;
-    return this.floatOnPage(page, boxes.map((b) => boxOnPage(lay, b, now.page)).map((b) => ({ ...b, x: b.x + to.x - from.x, y: b.y + to.y - from.y })));
+    return this.floatOnPage(page, boxes.map((b) => boxOnPage(lay, b, pageOfBox(lay, boxes[0]))).map((b) => ({ ...b, x: b.x + to.x - from.x, y: b.y + to.y - from.y })));
   }
 
   /**
@@ -5652,6 +5652,8 @@ export class DocumentMode {
     // (one of the group on another page: at its place there, on the dragged figure's page, where it goes with it)
     const own = boxesOf(f, [id])[0];
     const boxes = boxesOf(f, [id, ...others]).map((b) => (own ? boxOnPage(lay, b, pageOfBox(lay, own)) : b));
+    // (then all of it is put there as one, whatever each is measured from, as a group dropped on another page is)
+    if (own && boxesOf(f, others).some((b) => pageOfBox(lay, b) !== pageOfBox(lay, own))) { this.floatOnPage(pageOfBox(lay, own), boxes); return; }
     const members = [...others, id].flatMap((x) => {
       const fl = floatOf(f.t.objects[x]);
       const placed = boxes.find((b) => b.id === x);
