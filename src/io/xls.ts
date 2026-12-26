@@ -5,7 +5,7 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, mergesApart, CellStyle, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type Sheet } from '../sheet/workbook';
 import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
@@ -553,6 +553,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!bof || bof.id !== R.BOF) throw new Error('This Excel file is too old to read (before Excel 5). Save it as .xlsx in Excel first.');
   const biff8 = u16(bof.data, 0) === 0x0600;
   const warnings: string[] = [];
+  let overMerges = 0;
 
   let date1904 = false;
   let ansi = WIN1252, linkText = WIN1252;
@@ -916,7 +917,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
-      if (merges.length) s.setMerges(mergesApart(merges));
+      const apart = mergesApart(merges);
+      overMerges += merges.length - apart.length;
+      if (apart.length) s.setMerges(apart);
       // (once every cell is in: a cell put in again would lose its link)
       let sheetLinks = Math.min(250_000, linksLeft);
       for (const { R: b, link } of links.values()) {
@@ -974,6 +977,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references to cells far away ${relativeNames > 1 ? 'were' : 'was'} left out.`);
+  if (overMerges) warnings.push(MERGES_OVER);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cell${blanksLeft > 1 ? 's' : ''} was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (longNames) warnings.push(`${longNames.toLocaleString('en-US')} defined name${longNames > 1 ? 's' : ''} with a long formula ${longNames > 1 ? 'were' : 'was'} left out: the workbook has more long formulas than can be read here.`);

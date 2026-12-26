@@ -22,6 +22,28 @@ describe('A sheet with very many merged cells', () => {
     expect(Date.now() - t).toBeLessThan(1000);
   });
 
+  it('grows a selection by every block it touches, and by those it touches then', () => {
+    const s = new Workbook().sheets[0], sel = R('A1:B1');
+    // (blocks of two rows in turn in columns A and B, each half a row pair further down, from the bottom up: one more touched by each)
+    s.setMerges(Array.from({ length: 30_000 }, (_, k) => ({ r1: k, c1: k % 2, r2: k + 1, c2: k % 2 })).reverse());
+    const t = Date.now();
+    expect(sheets.growToMerges(s, sel)).toEqual({ r1: 0, c1: 0, r2: 30_000, c2: 1 });
+    expect(Date.now() - t).toBeLessThan(1000);
+    s.setMerges(['C3:D4', 'D5:F5', 'F6:F9', 'H1:H2'].map(R));
+    expect(['A1:B2', 'C4:C4', 'F9:G9', 'H2:H2', 'G1:G9'].map((x) => sheets.growToMerges(s, R(x)))).toEqual(['A1:B2', 'C3:D4', 'F6:G9', 'H1:H2', 'G1:G9'].map(R));
+    s.setMerges(['C3:D4', 'D4:F5', 'F5:F9'].map(R));
+    expect(sheets.growToMerges(s, R('C3'))).toEqual(R('C3:F9'));
+  });
+
+  it('finds the cell each value is under among many tall blocks', () => {
+    const s = new Workbook().sheets[0];
+    s.setMerges(Array.from({ length: 8000 }, (_, k) => ({ r1: 100 * Math.floor(k / 80), c1: 2 * (k % 80), r2: 100 * Math.floor(k / 80) + 90, c2: 2 * (k % 80) + 1 })));
+    const t = Date.now();
+    let n = 0; for (let r = 0; r < 10_000; r += 7) for (let c = 0; c < 170; c++) if (s.mergeAt(r, c)) n++;
+    expect(n).toBeGreaterThan(200_000);
+    expect(Date.now() - t).toBeLessThan(1500);
+  });
+
   it('finds the block of every cell', () => {
     // (blocks that touch, one row, one column, one inside the turn of others)
     const list = ['A1:B2', 'C1:C5', 'D1:H1', 'A3:B3', 'A4:A9', 'D2:F4', 'G2:H9', 'B4:B5', 'XFC1:XFD3', 'D6:F6'].map(R), at = sheets.mergeFinder(list);

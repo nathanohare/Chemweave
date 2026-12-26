@@ -943,14 +943,11 @@ export class Sheet {
       for (const m of list) if (inRange(m, row, col)) return m;
       return null;
     }
-    if (this.mergeRows?.of !== list || this.mergeRows.count !== list.length) this.mergeRows = { of: list, count: list.length, ...byRowBands(list) };
-    const { low, tall } = this.mergeRows;
-    let first = Infinity;
-    for (const at of [low.get(Math.floor(row / BAND)), tall]) if (at) for (const i of at) { if (i >= first) break; if (inRange(list[i], row, col)) { first = i; break; } }
-    return list[first] ?? null;
+    if (this.mergeFind?.of !== list || this.mergeFind.count !== list.length) this.mergeFind = { of: list, count: list.length, at: mergeFinder(list) };
+    return this.mergeFind.at(row, col);
   }
-  /** The merged blocks by the rows they are in (byRowBands), for a sheet with many of them. */
-  private mergeRows: { of: Range[]; count: number; low: Map<number, number[]>; tall: number[] } | null = null;
+  /** Which merged block a cell is in (mergeFinder), for a sheet with many of them. */
+  private mergeFind: { of: Range[]; count: number; at: (row: number, col: number) => Range | null } | null = null;
 
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {
@@ -6242,6 +6239,9 @@ export function mergeFinder(merges: readonly Range[]): (row: number, col: number
   };
 }
 
+/** What the notes on a file say of the blocks mergesApart left out. */
+export const MERGES_OVER = 'Merged cells over other merged cells were left out: Excel allows none.';
+
 /**
  * Merged blocks read from a file, without those over one before them (counted from the top of the sheet): Excel lets no two
  * overlap, and calls a file with some damaged.
@@ -6268,15 +6268,30 @@ export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): R
   return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
+/** The merged blocks of a sheet by each of their four sides, in the order a growing selection meets them. */
+const mergeSides = new WeakMap<Range[], { count: number; order: Int32Array[] }>();
+
 /** The selection grown to take in whole merged blocks it touches. */
 export function growToMerges(sheet: Sheet, r: Range): Range {
-  let out = normRange(r);
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const m of sheet.merges) {
-      if (rangesOverlap(m, out) && !(m.r1 >= out.r1 && m.r2 <= out.r2 && m.c1 >= out.c1 && m.c2 <= out.c2)) {
-        out = { r1: Math.min(out.r1, m.r1), c1: Math.min(out.c1, m.c1), r2: Math.max(out.r2, m.r2), c2: Math.max(out.c2, m.c2) };
-        changed = true;
+  const list = sheet.merges, out = normRange(r);
+  if (!list.length) return out;
+  let sides = mergeSides.get(list);
+  if (sides?.count !== list.length) {
+    const by = (key: (m: Range) => number) => new Int32Array(list.length).map((_, i) => i).sort((a, b) => key(list[a]) - key(list[b]));
+    mergeSides.set(list, (sides = { count: list.length, order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)] }));
+  }
+  // a block is touched once the selection has passed all four of its sides; it only ever grows, so each side is passed once
+  const meets = [(m: Range) => m.r1 <= out.r2, (m: Range) => m.r2 >= out.r1, (m: Range) => m.c1 <= out.c2, (m: Range) => m.c2 >= out.c1];
+  const next = [0, 0, 0, 0], passed = new Uint8Array(list.length);
+  // bounded: a turn with no side passed is the last
+  for (let more = true; more; ) {
+    more = false;
+    for (let k = 0; k < 4; k++) {
+      for (const at = sides.order[k]; next[k] < at.length && meets[k](list[at[next[k]]]); next[k]++) {
+        more = true;
+        if (++passed[at[next[k]]] < 4) continue;
+        const m = list[at[next[k]]];
+        out.r1 = Math.min(out.r1, m.r1); out.c1 = Math.min(out.c1, m.c1); out.r2 = Math.max(out.r2, m.r2); out.c2 = Math.max(out.c2, m.c2);
       }
     }
   }

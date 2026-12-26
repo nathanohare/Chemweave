@@ -3390,8 +3390,7 @@ export class SheetMode {
         (r, c) => (inRange(target, r, c) && !out(r)) || (cut?.sheet === s && inRange(cut.range, r, c))))) return null;
       // (one cell pasted over merged blocks fills each block's top left cell: the hidden cells under it take
       // only the look, for the block's edges, so no value sits there unseen)
-      const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? s.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
-      const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
+      const under = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? s.underMerge(target) : () => false;
       return { cut, b, timesR, timesC, top, left, target, covered, out, under };
     };
     let to = plan();
