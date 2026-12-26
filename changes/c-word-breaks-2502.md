@@ -1,0 +1,1 @@
+Fixed: Word files: a line break (Shift+Enter) added or deleted with Track Changes on stays a line break with its change after saving and opening the file, in the text, table cells, text boxes, notes, headers and footers; one tracked in Word is read so too.

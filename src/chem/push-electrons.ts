@@ -9,6 +9,7 @@
 
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
+import { doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -388,11 +389,12 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
     if (sign && !doc.atoms.get(o)!.hideCharge) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
-  // (a charge shown by no sign on or near its atom: a loose one farther off, moved out there by hand or by another program)
-  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && signOf(s) && !s.pin && !s.hidden && !s.ole?.hidden && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen);
+  // (a charge shown by no sign on or near its atom: a loose one farther off, moved out there by hand or by another program;
+  // not a scheme's big +, and not for an atom whose own sign is hidden)
+  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && signOf(s) && !s.pin && !s.hidden && !s.ole?.hidden && Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) < 0.75 * doc.style.bondLength && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen);
   if (!loose.length) return out;
   // (the nearest first, each sign for one atom)
-  const signed = new Set([...doc.shapes.values()].filter((s) => s.kind === 'symbol' && showsCharge(s) && !s.hidden && !s.ole?.hidden).map((s) => symbolAtom(doc, s).id));
+  const signed = new Set([...doc.shapes.values()].filter((s) => s.kind === 'symbol' && showsCharge(s)).map((s) => symbolAtom(doc, s).id));
   const bare = [...doc.atoms.values()].filter((a) => a.hideCharge && Math.abs(a.charge) === 1 && atomDrawn(doc, a.id) && !signed.has(a.id));
   const near = bare.flatMap((a) => loose.filter((s) => signOf(s) === a.charge).map((s) => ({ a, s, d: dist(centre(s), a) }))).filter((x) => x.d < 1.5 * doc.style.bondLength).sort((x, y) => x.d - y.d);
   const used = new Set<object>();
@@ -404,15 +406,22 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   return out;
 }
 
-/** Is there room for a sign reaching `r` from its middle at this place, for atom `id`: off every label and bond, and nearest that atom? */
+/** Is there room for a sign reaching `r` from its middle at this place, for atom `id`: off every label, bond and symbol, and nearest that atom? */
 function clearFor(doc: Doc, m: Measure, id: number, at: Vec, r: number): boolean {
   // (as signSpot lets its own signs: tucked a little into the corner of a letter)
   const L = doc.style.bondLength, tuck = 0.09 * L, own = dist(doc.atoms.get(id)!, at), reach = Math.max(own, 2 * L);
   if (own < r) return false;
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'symbol' || s.hidden || s.ole?.hidden) continue;
+    // (a pair's box is as thin as a line: with room for its dots)
+    const pad = 0.08 * L;
+    if (pad + Math.min(at.x + r - Math.min(s.x1, s.x2), Math.max(s.x1, s.x2) - at.x + r, at.y + r - Math.min(s.y1, s.y2), Math.max(s.y1, s.y2) - at.y + r) > 0) return false;
+  }
   for (const a of doc.atomsNear(at, reach)) {
     if (a.id !== id && dist(a, at) < own) return false;
-    if (withoutCharge(m).atomBoxes(a).some((b) => Math.min(at.x + r - b.x1, b.x2 - at.x + r, at.y + r - b.y1, b.y2 - at.y + r) > (a.id === id ? tuck : 0))) return false;
-    for (const n of doc.neighbors(a.id)) if (distToSegment(at, a, n) < r + 0.05 * L) return false;
+    if ((a.id === id ? withoutCharge(m) : m).atomBoxes(a).some((b) => Math.min(at.x + r - b.x1, b.x2 - at.x + r, at.y + r - b.y1, b.y2 - at.y + r) > (a.id === id ? tuck : 0))) return false;
+    // (a double bond's second line may be on either side)
+    for (const n of doc.neighbors(a.id)) if (distToSegment(at, a, n) < r + 0.05 * L + ((doc.bondBetween(a.id, n.id)?.order ?? 1) > 1 ? doubleBondGap(doc.style) : 0)) return false;
   }
   return true;
 }
@@ -586,7 +595,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     // measure that remembers labels by atom gives the old place, and a dot would land on the label)
     // or changed (a charge sign, an H more or fewer), and a symbol goes just clear of the label it now has
     const pm = plainMeasure(out), before = plainMeasure(doc);
-    for (const id of atoms) {
+    // (the atoms the arrows leave as they are first, so what is put on the others keeps clear of their symbols)
+    for (const id of [...atoms].sort((p, q) => Number(reading.after.has(p)) - Number(reading.after.has(q)))) {
       const list = symbols.get(id) ?? [];
       const was = doc.atoms.get(id)!, now = out.atoms.get(id)!;
       const x = reading.after.get(id);

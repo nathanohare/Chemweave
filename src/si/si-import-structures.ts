@@ -107,8 +107,8 @@ function hasElementList(frag: Element): boolean {
   return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
 }
 
-/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. */
-const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => b.getAttribute('Order') === '4');
+/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. (One of 4.5 or above is told of with those of an order from 2.5 to 6.) */
+const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => { const n = Number(b.getAttribute('Order')); return n >= 4 && n < 4.5; });
 export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */

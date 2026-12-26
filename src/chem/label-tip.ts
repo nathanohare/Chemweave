@@ -12,7 +12,7 @@ import { chargeAsUsual } from './typed-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
 import { aloneGraph, ionCharge, isLoneCompound, readSpecies } from './species';
-import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
 import { metalCompound } from './metal-oxides';
@@ -156,7 +156,17 @@ export function starAtoms(smiles: string): number[] {
   return out;
 }
 
-/** A label's bonds that its tooltip shows: those that count toward valence, and a dative bond that starts at a known atom of it (metalEnds). */
+/** Which atom of a label each line that metalEnds knows starts from, and each arrow of an oxide, from the N of PhCH2NMe2 or the S of PhCH2SMe (oxideStart). */
+function tipEnds(doc: Doc, a: Atom): ReturnType<typeof metalEnds> {
+  const ends = metalEnds(doc, a.id);
+  if (a.label && !a.group) for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!, k = b.a1 === a.id && !ends.has(bid) && isOxideBond(doc, b) ? oxideStart(doc, b) : 0;
+    if (k) ends.set(bid, { k, gives: true });
+  }
+  return ends;
+}
+
+/** A label's bonds that its tooltip shows: those that count toward valence, and a dative bond that starts at a known atom of it (tipEnds). */
 const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[] =>
   (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && (!outsideValence(b) || ends.has(b.id)));
 
@@ -166,7 +176,7 @@ const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[]
  * CH2NH2), as the writer and the electron count join it (labelJoinAt); otherwise the first atom, 0.
  */
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
-  const ends = metalEnds(doc, a.id), bonds = tipBonds(doc, a, ends);
+  const ends = tipEnds(doc, a), bonds = tipBonds(doc, a, ends);
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end)
   const bridge = labelBridge(doc, a);
@@ -199,7 +209,7 @@ const readWholeOnly = (label: string): boolean =>
  */
 export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   const a = oneCharge(drawn);
-  const ends = metalEnds(doc, a.id), bonds = tipBonds(doc, a, ends);
+  const ends = tipEnds(doc, a), bonds = tipBonds(doc, a, ends);
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
   // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an
   // SPh bridging two metals)

@@ -17,9 +17,9 @@ export function joinsLater(doc: Doc, id: number, label: string, own: number, b: 
  * which bonds count. A metal's line to a later metal (a Pd–Pt bond at the Pt of NH3PtCl) is that
  * metal's too; one to any other atom is left as it was (to a later N or O it is a lone pair given,
  * labelJoinAt). `at`, when given, is filled with the valence each later atom takes, by the atoms of the
- * label read without these bonds.
+ * label read without these bonds. `takesOf`: the valence a bond takes, when it is about to be another than drawn.
  */
-export function laterJoinValence(doc: Doc, id: number, label: string, own: number, keep: (b: Bond) => boolean = () => true, at: Map<number, number> = new Map()): number {
+export function laterJoinValence(doc: Doc, id: number, label: string, own: number, keep: (b: Bond) => boolean = () => true, at: Map<number, number> = new Map(), takesOf: (b: Bond) => number = joinValence): number {
   let later = 0;
   const met: { ch: number; takes: number; toMetal: boolean; k: number }[] = [];
   for (const bid of doc.adj.get(id) ?? []) {
@@ -27,7 +27,7 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
     if (!b || !keep(b) || outsideValence(b)) continue;
     const ch = b.a1 === id ? b.beginAttach : b.a2 === id ? b.endAttach : undefined;
     if (!ch) continue;
-    const takes = joinValence(b), toMetal = otherIsMetal(doc, b, id);
+    const takes = takesOf(b), toMetal = otherIsMetal(doc, b, id);
     const j = labelJoinAt(label, own, ch, takes, toMetal);
     if (!j.k || j.gives || (toMetal && !isMetal(labelGraph(label, own)?.atoms[j.k].z ?? 0))) continue;
     later += takes;
@@ -41,8 +41,8 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
   return later;
 }
 
-/** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S). */
-const DONORS = new Set([7, 8, 15, 16]);
+/** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S, Se, Te). */
+const DONORS = new Set([7, 8, 15, 16, 34, 52]);
 
 /** The bonds an atom of a label has in it, its written hydrogens included. */
 const filled = (g: MiniGraph, k: number): number =>
@@ -89,7 +89,7 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
-    const g = NICKNAMES[label] || saltAnionAt(label) !== null ? null : wholeLabel(label, 0) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
+    const g = NICKNAMES[label] || saltAnionAt(label) !== null ? null : wholeLabel(label, 0, true) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
     if (!g) {
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
       const minus = saltAnionAt(label);
@@ -105,13 +105,19 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     // (a line drawn at a C=C or C≡C may be its π-bond: left as it was)
     if (g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
-    const best = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
-    const k = donors.includes(drawn) ? drawn : best.includes(0) ? 0 : best.length === 1 ? best[0] : undefined;
-    // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3)
+    const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
+    // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
+    const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
+    const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
+    const k = donors.includes(drawn) && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : best.length === 1 || first === 2 ? best[0] : undefined;
+    // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
+    if (k !== undefined && !given && rank(k) === 2) return out;
+    // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
+    // a drawn dative bond, or a line drawn at a letter, is read otherwise by the tooltip and Expand Label, so its atom is always said)
     const alone = at ? labelJoinAt(label, 1, at, 1, true) : { k: 0, gives: false };
-    const already = alone.gives ? alone.k : !alone.k && labelDonates(label) ? drawn : undefined;
+    const already = given || at ? undefined : alone.gives ? alone.k : !alone.k && labelDonates(label) ? drawn : undefined;
     // (nor where that line would be read as a bond of the atom's own: OCMe2 as an isopropoxide, not acetone)
-    const other = !k && !at ? labelGraph(label, 1) : null;
+    const other = !k && !at && !given ? labelGraph(label, 1) : null;
     if (k !== undefined && (k !== already || (other && skeleton(other) !== skeleton(g)))) out.set(lines[0].id, { k, gives: true });
     return out;
   }

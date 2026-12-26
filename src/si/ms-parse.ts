@@ -49,8 +49,8 @@ const PATTERNS: [string, string, true?][] = [
   // ("(97:3) er": all its brackets hold, compile)
   ['er', String.raw`(?<v>${RATIO})\s?[)\]]\s?(?:e\.?r\.?|er)\b(?!\()`],
   ['er', String.raw`\b(?:e\.?r\.?|er|enantiomeric\s+ratios?)(?![A-Za-z])${ER_GAP}(?<v>${RATIO})`],
-  ['dr', String.raw`(?<v>${DR})\s*(?:d\.?r\.?|dr)\b`],
-  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*\(?(?<v>${DR})`],
+  ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
+  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*[=:]?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
@@ -112,7 +112,7 @@ const all = (re: RegExp, text: string): RegExpExecArray[] => { re.lastIndex = 0;
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)];
 
 // What a percentage or a ratio measured by NMR, GC or HPLC can be: a yield, or something else
-const VALUE_NAME = /(?:^|[^A-Za-z])(yields?|ee|e\.e\.|er|e\.r\.|de|d\.e\.|dr|d\.r\.|rr|r\.r\.|\w{0,8}(?:enantio|diastereo|regio)\w{0,14}|pur(?:e|ity)|conv(?:ersions?|\.)?|converted|ratios?|selectiv\w{0,5}|area|isomers?)(?![A-Za-z])/gi;
+const VALUE_NAME = /(?:^|[^A-Za-z])(yields?|ee|e\.e\.|er|e\.r\.|de|d\.e\.|dr|d\.\s?r\.|rr|r\.r\.|\w{0,8}(?:enantio|diastereo|regio)\w{0,14}|pur(?:e|ity)|conv(?:ersions?|\.)?|converted|ratios?|selectiv\w{0,5}|area|isomers?)(?![A-Za-z])/gi;
 const isYield = (m: RegExpExecArray): boolean => /^yield/i.test(m[1]);
 /** Whether a text names a value other than a yield. */
 const namesOther = (text: string): boolean => all(VALUE_NAME, text).some((m) => !isYield(m));
@@ -453,14 +453,14 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
-  ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
+  ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
 ];
@@ -649,7 +649,7 @@ export function findTables(lines: Line[]): Table[] {
 }
 
 /** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r.") and its footnote's letter: CELL_DR, labelled. */
-const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${CELL_DR}(?:${CELL_NOTE})?(?:\s*d\.?r\.?(?![a-z]))?`]);
+const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\b(?:d\.\s?r|dr)\.?\s*[=:]?\s*)?${CELL_DR}(?:${CELL_NOTE})?(?:\s*(?:d\.\s?r|dr)\.?(?![a-z]))?`]);
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
@@ -663,7 +663,7 @@ function labelledEr(text: string): RegExpExecArray | null {
 }
 
 /** Whether a header names the er (as "ee / er" does), and no dr beside it. */
-const namesEr = (h: string): boolean => /\b(?:er|e\.r\.)(?![a-z])/i.test(h) && !/\b(?:dr|d\.r\.)(?![a-z])/i.test(h);
+const namesEr = (h: string): boolean => /\b(?:er|e\.r\.)(?![a-z])/i.test(h) && !/\b(?:dr|d\.\s?r\.)(?![a-z])/i.test(h);
 
 /** A name beside a ratio that makes it no er: "3:1 E/Z", "rr 10:1", "b:l 10:1", "10:1 regioisomers" ("R:S" and "R/S" are an er's). */
 const NOT_ER = /(?:^|[^a-z])(?:(?!r\s?[:/]\s?s(?![a-z])|s\s?[:/]\s?r(?![a-z]))[a-zαβ]\s?[:/]\s?[a-zαβ]|[bdfr]\.?\s?r\.?|syn|anti|cis|trans|endo|exo|mono|di|branched|linear|regio\w*|diastereo\w*|isomer\w*|ratio|conv\w*|d\.?\s?e\.?)(?![a-z])/i;

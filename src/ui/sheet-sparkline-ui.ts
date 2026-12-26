@@ -197,6 +197,8 @@ export class SheetSparklines {
     if (!got) return;
     const n = Number(got.v);
     if (!got.v.trim() || !Number.isFinite(n)) { this.host.flash('Give a number.'); return; }
+    // (deleted, or its cells cleared, while the window was open: nothing to change, so no step of Undo)
+    if (on?.sheet.wb.sheets.includes(on.sheet) && !on.sheet.sparklines.some((g) => g.id === h?.group.id)) { this.host.flash('Sparkline Axis was not done: the sparklines were deleted meanwhile.', 6000); return; }
     this.setGroup('Sparkline Axis', { [which]: n }, h, on);
   }
 
