@@ -27,4 +27,10 @@ describe('The ion of an HRMS line', () => {
     expect(stored('M−H−CO2 C9H10N− 132.0819')).toMatchObject({ adduct: '[M−H−CO2]−', formula: 'C10H11NO2' });
     expect(stored('M+H C10H12NO2 178.0863')).toMatchObject({ adduct: '[M+H]+', formula: 'C10H11NO2' });
   });
+  it('is a dimer’s without brackets too', () => {
+    // (two of C10H13NO2 and a proton, C20H27N2O4+; without water C20H25N2O3+)
+    expect(stored('2M+H C20H27N2O4+ 359.1965')).toMatchObject({ adduct: '[2M+H]+', formula: 'C10H13NO2' });
+    expect(stored('2M+H−H2O C20H25N2O3+ 341.1860')).toMatchObject({ adduct: '[2M+H−H2O]+', formula: 'C10H13NO2' });
+    expect(stored('2M+Na C20H26N2NaO4+ 381.1785')).toMatchObject({ adduct: '[2M+Na]+', formula: 'C10H13NO2' });
+  });
 });
