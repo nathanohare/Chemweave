@@ -417,7 +417,7 @@ import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
 import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
-import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
+import { askLabelClash, askStereoGroups, groupAnswer, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -4596,7 +4596,7 @@ function toggleStructureLock(): void {
     editor.sel.bonds.clear();
     editor.changed();
   }
-  flash(structuresLocked ? 'Structures locked: clicks go to text and pictures. Click Lock Structures again to edit structures.' : 'Structures can be clicked again.');
+  flash(structuresLocked ? 'Structures locked: clicks go to text and pictures. Click Lock Structures again to edit structures. Those you draw meanwhile stay editable.' : 'Structures can be clicked again.');
 }
 
 /** A species of a reaction step, read by the chemistry engine (formula, weight, SMILES), or text. */
@@ -5045,12 +5045,16 @@ const liveHost: LiveHost = {
       const xs = old.map((id) => doc.atoms.get(id)!.x), ys = old.map((id) => doc.atoms.get(id)!.y);
       at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     }
+    // (the drawing as it was, without what is replaced, for its labels: looked at once the new one is in)
+    const gone = new Set(old), goneIons = new Set(ions.map((c) => c.id)), had = doc.contents();
+    const before = structureDoc({ ...had, atoms: had.atoms.filter((a) => !gone.has(a.id)), bonds: had.bonds.filter((x) => !gone.has(x.a1) && !gone.has(x.a2)), captions: had.captions.filter((k) => !goneIons.has(k.id)) }, doc.style);
     // (one step of Undo; anything that fails on the way is taken back whole)
     doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
     try {
       for (const id of old) doc.removeAtom(id);
       for (const c of ions) doc.removeCaption(c.id);
-      editor.sel = insertDrawing(doc, src, at);
+      // (the numbers of its and/or groups kept where Settings or the file says to: renumbered otherwise)
+      editor.sel = insertDrawing(doc, src, at, undefined, groupAnswer() === 'keep');
       if (!old.length) editor.placeClear(placingPage(), !editor.mouseOnPage);
       doc.commit();
     } catch (e) {
@@ -5063,9 +5067,10 @@ const liveHost: LiveHost = {
     // (kept inside fixed page edges as a paste is; added to the same Undo step)
     await keepPasteInside(true, !!old.length);
     // (what the file it came from left out, said here too, not only to the assistant)
-    const left = notes.map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`).join('');
+    const used = await linkedLabelsNote(before, src);
+    const left = used + notes.map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`).join('');
     flash(`${who} changed the drawing.${left} Ctrl+Z undoes it.`, left ? 10000 : 6000);
-    return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
+    return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).${used}`;
   },
   text: async (text, who) => {
     const t = focusTab();
@@ -5428,8 +5433,37 @@ async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'
     for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
     // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
     if (cellEdit) await clashesInFile(ws.active, [src], (p) => p.doc === checkedDocs.get(cellEdit?.from ?? p), found, over);
+    else if (pasteQuestions.allSlides) await clashesOnSlides(src, found, over);
   });
   return askLabelClash([...found], what);
+}
+
+/** Adds to `found` each compound label of `src` that a different compound on another slide has (Settings ▸ Structure Drawing: only when asked for). */
+async function clashesOnSlides(src: Doc, found: Set<string>, over: () => boolean): Promise<void> {
+  const deck = ws.active.deck;
+  const words = new Set([...src.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean));
+  if (!deck || !words.size) return;
+  // (the slides as they are now: the slide showing is looked at already)
+  const docs = deck.slides.map((_s, i) => (i === deck.index ? null : deck.docOf(i)));
+  for (const d of docs) {
+    if (!d || ![...d.captions.values()].some((c) => { const t = plainText(c.runs).trim(); return words.has(t) && !found.has(t); })) continue;
+    for (const t of await pastedLabelClashes(d, src, plainMeasure(d), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+    if (over()) return;
+  }
+}
+
+/** The labels of a drawing the live link adds that a different compound here has, for the note after it (nothing is asked: the one asking is another program). */
+async function linkedLabelsNote(before: Doc, src: Doc): Promise<string> {
+  if (!chem.ready || !labelsWarned() || !src.captions.size) return '';
+  const used = new Set<string>();
+  await withinSeconds(5, async (over) => {
+    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), (mols) => chem.analyze(mols))) used.add(t);
+    if (pasteQuestions.allSlides) await clashesOnSlides(src, used, over);
+  });
+  const found = [...used];
+  if (!found.length) return '';
+  const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
+  return found.length === 1 ? ` The label ${some} is already used here by a different compound.` : ` Labels already used here by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
 }
 
 /** Wait for `work`, but no longer than this many seconds: an engine that doesn't answer doesn't hold up a paste. `over()` says that the time is up. */
@@ -9773,7 +9807,8 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   // shows another slide or tab if one is picked while the weights are worked out)
   for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got);
   if (out.length || said.unread) return withSmiles(out, said);
-  return said.stopped || 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
+  return said.stopped || (t.document ? 'No structure in this document has a compound number under it: double-click a structure and type its number under it.'
+    : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).');
 }
 
 /** A library compound as a drawing in `style`, with its number under it. */
@@ -15487,7 +15522,7 @@ function smartLocked(id: number | null): boolean {
   return true;
 }
 
-/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
+/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: only those drawn since can be)? */
 function lockedCommand(name: string): boolean {
   // (with no structure on the page, none is locked: the command says what it needs instead)
   if (!doc.atoms.size) return false;
@@ -15501,7 +15536,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'smart-clean') return !editor.hasSelection();
   // (with one structure drawn, these take it without its being selected)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
-  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
+  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like'
+    || ((name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
@@ -18384,6 +18420,8 @@ async function drawingPreferences(): Promise<void> {
     { name: 'pasteGroups', label: 'When a pasted stereo group number (&1, or1) is already used', value: pasteQuestions.groups, options: GROUP_CHOICES,
       help: 'For a structure or a whole reaction pasted or inserted into a drawing, slide or design. Renumber keeps its groups apart from those already drawn; Keep Same Number makes them one group.' },
     ...PASTE_MODES.map(([mode, label]) => ({ name: `pasteLabels-${mode}`, group: 'Warn about repeated labels in', label, type: 'checkbox' as const, value: String(pasteQuestions.labels[mode]) })),
+    { name: 'pasteLabelsAllSlides', label: 'Compare a pasted label with every slide', type: 'checkbox', value: String(pasteQuestions.allSlides),
+      help: 'In presentations and designs. Off: only the slide or page showing is looked at.' },
     ...(fileOwn ? [
       { name: 'fileGroups', label: 'Stereo group numbers in this file', value: fileOwn.groups ?? '', options: [{ value: '', label: 'As set above' }, ...GROUP_CHOICES], help: 'Saved with the file showing now, and used instead of the setting above.' },
       { name: 'fileLabels', label: 'Warn about repeated labels in this file', type: 'checkbox' as const, value: String(fileOwn.labels !== false), help: 'Saved with the file showing now. “Don’t ask again” in the warning turns it off. There are no warnings while this kind of file is off under “Warn about repeated labels in”.' },
@@ -18444,6 +18482,7 @@ async function drawingPreferences(): Promise<void> {
   setWarnLook(r.warnLook as Settings['warnLook']);
   if (GROUP_ANSWERS.includes(r.pasteGroups as GroupAnswer)) pasteQuestions.groups = r.pasteGroups as GroupAnswer;
   for (const [mode] of PASTE_MODES) pasteQuestions.labels[mode] = r[`pasteLabels-${mode}`] === 'true';
+  pasteQuestions.allSlides = r.pasteLabelsAllSlides === 'true';
   // (the file the window was opened over: not another one showing by now)
   if (fileOwn && answersStyle() === fileStyle) setFileAnswers(cleanAnswers({ groups: r.fileGroups, labels: r.fileLabels === 'true' ? undefined : false }));
   setNearWarnings(r.nearWarnings === 'true');
@@ -19093,6 +19132,7 @@ function currentSettings(): Settings {
     warnLook: renderer.warnLook,
     pasteGroups: pasteQuestions.groups,
     pasteLabels: { ...pasteQuestions.labels },
+    pasteLabelsAllSlides: pasteQuestions.allSlides,
     nearWarnings: nearWarnings.on,
     bondEnds: bondEndPrefs.round,
     mapLook: mapLookPrefs.look,
@@ -19416,6 +19456,7 @@ function applySettings(s: Settings): void {
   setWarnLook(s.warnLook);
   pasteQuestions.groups = s.pasteGroups;
   pasteQuestions.labels = { ...s.pasteLabels };
+  pasteQuestions.allSlides = s.pasteLabelsAllSlides;
   setNearWarnings(s.nearWarnings);
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
@@ -23301,9 +23342,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used compare every slide presentation design stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'pasteLabelsAllSlides', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
