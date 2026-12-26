@@ -23,7 +23,7 @@ import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-l
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
-import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
+import { namesProtiated, nmrSolventOf, readWithoutLockFirst, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -80,8 +80,8 @@ const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3
  *  rest of the text, outside the brackets of a peak ("exchanges in D2O") and before a literature comparison ("lit. in DMSO-d6"). The
  *  "in" rule is for the preamble only (outside review of PRs #1262 and #1269). One reader for the SI Project checks and the spectrum
  *  pages. */
-export function namedSolvent(text: string): { name: string; written: string } | null {
-  const t = plainChars(text);
+export const namedSolvent = (text: string): { name: string; written: string } | null => readWithoutLockFirst(plainChars(text), namedIn, (got) => got.name);
+function namedIn(t: string): { name: string; written: string } | null {
   const head = reportHeader(t), end = preambleEnd(t);
   // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)

@@ -371,6 +371,8 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
   body = withoutLaterLiterature(body);
   // (nor those in round brackets after a peak's own, "7.26 (d, 1H) (lit. 7.30 (d, J = 8.1 Hz))")
   body = body.replace(/(\)\s{0,3})\(\s{0,3}(?:cf\.?\s{0,3})?(?:lit|literature|reported)(?![A-Za-z])(?:[^()]|\((?:[^()]|\([^()]{0,40}\)){0,120}\)){0,300}\)/gi, '$1');
+  // (the temperature a shift was measured at, in square brackets as in round ones: "6.85 [298 K]"; not a J's or a retention time's)
+  if (nuc === '1H') body = body.replace(/((?:^|[,;)]|\sand)\s{0,3}\d{1,2}\.\d{1,3}\s{0,3})(?:ppm\s{0,3})?\[(\s{0,3}(?:ca\.?\s{0,3}|[~≈+])?(?:r\.?t\.?|[-−]?\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:K|[°º˚]\s{0,2}C|℃|C))(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3})\]/g, '$1($2)');
   const closes = bracketCloses(body), leftOut: string[] = [];
   if (nuc === '1H') {
     // (a multiplet's range may have no details, "7.26–7.20, 2.10 (s, 3H)"; a shift alone needs its bracket, and so does a range in what follows the list)
@@ -419,8 +421,10 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
       if (isAcidity(body, m.index) || (out.peaks.length && isCited(body, m.index))) { run = false; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
       // (a list of the product's starts again after another's, "170.5. Product 45, 29.70, 22.65")
-      const named = run ? null : /(?:^|[^A-Za-z])((?:Product|Compound)\s{1,3})$/.exec(body.slice(Math.max(0, m.index - 12), m.index));
-      if (named && !isCited(body, m.index) && listStartsAt(body, m.index - named[1].length)) { run = true; runEnd = m.index; }
+      const named = run ? null : /(?:^|[^A-Za-z])((?:[Pp]roduct|[Cc]ompound)\s{1,3})$/.exec(body.slice(Math.max(0, m.index - 12), m.index));
+      // ("product 28, 21, 14.5" in small letters only where the list starts: "δ 170.5; from compound 3, 25 mg" has a compound's number)
+      const word = named ? m.index - named[1].length : 0, small = !!named && /^[a-z]/.test(named[1]);
+      if (named && !(small && /[\dA-Za-z]/.test(body.slice(Math.max(0, word - 200), word))) && !isCited(body, m.index) && listStartsAt(small ? body.slice(0, word) + body[word].toUpperCase() + body.slice(word + 1, word + 400) : body, word)) { run = true; runEnd = m.index; }
       // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene")
       const locants = locantsEnd(body, m.index);
       // (and the run of whole numbers goes on past the name, "170, 128, 1,2-Dichloroethane-d4 43, 21")
