@@ -160,7 +160,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, labelAtomAt, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, labelJoinAt, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -481,7 +481,7 @@ function massAndLabel(text: string): { mass: number; label: string; z: number } 
   const toks = tokenize(label), first = toks[0], head = (labelGraph(label, 1) ?? labelGraph(label))?.atoms[0];
   if (first?.kind !== 'el' || first.count !== 1 || !head || head.dummy || first.text !== SYMBOLS[head.z] || labelOverValent(label, 1).length) return null;
   // (the letters don't always tell which atom joins, as in CF3 and CO2Me: it is the one written first where no other atom of its element is written)
-  const joins = labelAtomAt(label, 1, 0);
+  const joins = labelJoinAt(label, 1, 0, 1, false).k;
   return joins === 0 || (joins === null && toks.filter((t) => t.text === first.text).length === 1) ? { mass, label, z: head.z } : null;
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';

@@ -102,6 +102,7 @@ describe('charges over an arrow', () => {
 
 describe('Expand Label between two bonds', () => {
   it('draws out a CH with a group on it', () => {
+    // (no source needed: the label's own groups written out, between the two methyl carbons drawn)
     for (const [text, want] of [['CHOH', 'CC(C)O'], ['CH(OMe)', 'CC(C)OC'], ['CHMe', 'CC(C)C'], ['CHF', 'CC(C)F'], ['CHPh', 'CC(C)c1ccccc1']]) {
       const { doc, id } = onMethyl(text);
       doc.edit('Draw', () => { doc.updateAtom(id, { label: text, z: 6 }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
