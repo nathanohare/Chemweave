@@ -230,13 +230,15 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(reload.lastIndexOf('await siSavesDone(st)')).toBeGreaterThan(ask);
     expect(reload.lastIndexOf('await siSavesDone(st)')).toBeLessThan(reload.indexOf('files.unpack(file)'));
     const close = body('closeSiProject');
-    expect(close.indexOf('await siSavesDone(st)')).toBeGreaterThan(-1);
-    expect(close.indexOf('await siSavesDone(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
+    // (siSettled waits for the saves, and for sharing again)
+    expect(body('siSettled')).toContain('while (st.saving ||');
+    expect(close.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
+    expect(close.indexOf('await siSettled(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
   });
   it('closing waits for the saves before the project is let go, and Reload pauses AutoSave before it asks', () => {
     // a save still being written uses the lock and the journal: neither goes until it is done
     const close = body('closeSiProject');
-    const waited = close.indexOf('await siSavesDone(st)');
+    const waited = close.indexOf('await siSettled(st)');
     expect(waited).toBeGreaterThan(-1);
     expect(waited).toBeLessThan(close.indexOf('si.release()'));
     expect(waited).toBeLessThan(close.indexOf('.clear()'));

@@ -119,7 +119,9 @@ describe('Save As of a shared project', () => {
 
   it('leaves out of the new file, not of the project, what was deleted for good', async () => {
     const { a } = await two(), rest = (): string[] => [...(a.live.session as unknown as { rest: Files }).rest.keys()];
-    (a.live.session as unknown as { rest: Files }).rest.set('.trash/x.txt', enc('x'));
+    // (in the project file it was opened with, and not in the working copy any more)
+    const s = a.live.session as unknown as { rest: Files; opened: Set<string> };
+    s.rest.set('.trash/x.txt', enc('x')); s.opened.add('.trash/x.txt');
     const other = new Computer(new Cloud(), 'LAPTOP');
     expect(await a.live.saveTo(other)).toBe(true);
     expect([(await other.project())!.files.has('.trash/x.txt'), rest().includes('.trash/x.txt')]).toEqual([false, true]);
