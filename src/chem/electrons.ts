@@ -20,7 +20,7 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { CARBOXYLATE, CHAIN_END, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { CARBOXYLATE, CHAIN_END, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, peroxideAfter } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -251,7 +251,7 @@ const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|N
  * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
  * other ligands, PdSO3(PPh3)2, in brackets.
  */
-function organicAnions(label: string): string {
+function organicAnions(label: string, ext: number): string {
   const start = BEFORE_ANION.exec(label)?.[0].length;
   if (!start) return label;
   /** Where an organic group from `at` ends, with its brackets; -1 for none. */
@@ -269,6 +269,8 @@ function organicAnions(label: string): string {
     const end = organic(start + 3);
     if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
   }
+  // (an alkoxide of a dioxovanadium(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
+  if (!ext && label.startsWith('VO3') && ends(organic(3))) return `VO2(O${label.slice(3, organic(3))})${label.slice(organic(3))}`;
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
   if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
@@ -298,6 +300,30 @@ function plainLabel(label: string): { text: string; charge?: number } {
   return { text: body, charge: typed.endsWith('+') ? size : -size };
 }
 
+/** Whether the rest of a metal's label has the anion of an acid with its group, SO3Me, MeSO3, OCOPh or O2PPh2, outside brackets; the bare anion alone, PdbpySO4, is a ligand. */
+const acidWritten = (rest: string): boolean => {
+  const bare = rest.replace(/\([^()]*\)/g, '()');
+  return !/^(?:SO[234]|CO3|PO4)$/.test(bare) && /SO[234](?!\d)|O[23]S(?![a-z])|CO[23]|O2C(?![a-z])|OCO(?![a-z])|PO[234](?!\d)|O[23]P(?![a-z])/.test(bare);
+};
+
+/**
+ * A metal's label with what the label reader finds in it by name in brackets: a peroxide before its metal after it, (O2)Pt(PPh3)2
+ * and [(O2)Co(CN)5]3− as Pt(O2)(PPh3)2 and [Co(O2)(CN)5]3−, and a porphyrin or a triphenylphosphine oxide, VOTPP and PdCl2TPPO.
+ * Null where another ligand's name begins or ends so, ZnTTPP or ZnTPPS4, which no list has.
+ */
+function bareGroups(label: string): string | null {
+  const moved = peroxideAfter(label);
+  // (not in brackets of its own already, nor the end of a longer name, TTPP)
+  if (!/TPP|OEP/.test(moved) || !/^[[({]*(?:[A-Z][a-z]?|\d)/.test(moved) || leadingMetal(moved.replace(/^[[(]+/, '')) === null) return moved;
+  let other = false;
+  const named = moved.replace(/TPPTS|TPPO|TPP|OEP/g, (name, at: number) => {
+    const before = moved.slice(0, at), open = before.split('(').length > before.split(')').length, read = open ? null : porphyrinAt(before, moved.slice(at));
+    other ||= read === '';
+    return read ? `(${read})${name.slice(read.length)}` : name;
+  });
+  return other ? null : named;
+}
+
 /** Halides, a hydride or alkyls and aryls written before a metal, ClFe(TPP), ClBrPd(PPh3)2, HRh(CO)(PPh3)3 or PhPd(PPh3)2Br, and the rest, which is the same complex with them after it. */
 function groupsFirst(label: string): [string, string] | null {
   const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
@@ -312,7 +338,9 @@ function groupsFirst(label: string): [string, string] | null {
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
-  label = labelAsRead(label, false);
+  const named = bareGroups(labelAsRead(label, false));
+  if (named === null) return null;
+  label = named;
   // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
   const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
@@ -407,7 +435,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (each in brackets: the Me3 of Me3Pt(C2H4)I is not on the I it comes after)
   if (first) label = first[1] + first[0].replace(/\(?([A-Z][a-z]*)\)?/g, '($1)');
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
-  label = countedInBrackets(organicAnions(label), ext, q);
+  label = countedInBrackets(organicAnions(label, ext), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -421,7 +449,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   while (rest.length) {
     re.lastIndex = 0;
     // (a ligand named in small letters after one in brackets, the py of Pd(OMe)2py)
-    const small = ligands.length && /^[a-z]/.test(rest) ? knownGroupAt(rest) : null;
+    // (or straight after the metal, Pdbpy; but Copy, Been, Times and Repin are words)
+    const small = /^[a-z]/.test(rest) && (ligands.length || !/^(?:py|en|mes|pin|ppy)$/.test(rest)) ? knownGroupAt(rest) : null;
+    // (not before the anion of an acid written out, PdenSO3Me, PdbpyMeSO3 or PdacacOCOPh, whose atoms would be counted one by one)
+    if (small && acidWritten(rest.slice(small.length))) return null;
     if (small) rest = `(${small})${rest.slice(small.length)}`;
     const t = re.exec(rest);
     if (!t) return null;

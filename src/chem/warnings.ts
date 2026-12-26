@@ -233,7 +233,8 @@ function singleInRing(doc: Doc, a: Atom): boolean {
 function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelDoubt | undefined {
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
   if (doubt !== 'hydrogens') return doubt;
-  if (a.charge || a.radical) return undefined;
+  // (a listed compound on its own, H2CrO4, is read as that, not as its text is built)
+  if (a.charge || a.radical || (alone && isLoneCompound(a))) return undefined;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
   return doubt;
 }
