@@ -851,7 +851,24 @@ class RtfReader {
         // (an entry that ends in numbers of its own has few of them)
         return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([x.slice(0, i)], have)) || listsAll([line], have);
       };
-      if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
+      // (an index with a separator of its own between its page numbers, or none before them: all but the first page number are taken off, and with no
+      // separator that one too, "aspirin4; 6")
+      const own = o.kind === 'index' && (o.between !== undefined || sep === '') ? pageSep(o) : '';
+      const listedOwn = (line: string): boolean => {
+        // (what is left as each number goes, the last few kept: with a space between the pages the entry's own number can go too)
+        let x = line.trimEnd(), left = [x];
+        for (let i = x.lastIndexOf(own); i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
+          if (!isPageLabel(x.slice(i + own.length).trim()) || (sep !== '' && x.slice(0, i + own.length).endsWith(sep ?? (o.kind === 'index' && o.right ? '\t' : ', ')))) break;
+          x = x.slice(0, i).trimEnd();
+          left = [x, ...left.slice(0, 2)];
+        }
+        return left.some((t, k) => {
+          if (sep !== '') return !k && listed(t);
+          for (let n = 1; n < t.length && n <= 14; n++) if (isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], have)) return true;
+          return false;
+        });
+      };
+      if (paras.slice(from, to).every((rs) => { const line = rt.plainText(rs); return listed(line) || (!!own && listedOwn(line)); })) out.add(at);
     }
     return out;
   }
@@ -3120,8 +3137,8 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   };
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
-  const from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed)), pages = pagesApart(deps.pages, from);
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount) };
+  const held = new Set<number>(), from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed), held), pages = pagesApart(deps.pages, from);
+  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);

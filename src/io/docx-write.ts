@@ -1869,7 +1869,9 @@ class DocxWriter {
     // (the stand-in of an embedded part kept, where that part can't be written: its words)
     if (chunkKey(o)) { if (!this.t.kept?.chunks?.[chunkKey(o)!]) this.deps.warn?.(CHUNK_GONE_NOTE); return run(rPr, shown); }
     // (a SYMBOL field that showed nothing, or only spaces, had a hidden result: with none, Word and the reader show its sign)
-    if (o.kind === 'field' && o.code === 'word' && !shown.trim() && symbolSign(o.instr ?? '', '')) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
+    // (but for one whose sign is a blank itself, a full-width space)
+    const sign = o.kind === 'field' && o.code === 'word' && !shown.trim() ? symbolSign(o.instr ?? '', '') : null;
+    if (o.kind === 'field' && sign && (!shown || sign.ch !== shown)) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.placeMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {

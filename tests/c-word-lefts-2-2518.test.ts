@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+//
+// More small faults in Word, Rich Text and OpenDocument files, left of coordinators #2518. The rules are Word's, from
+// ECMA-376 Part 1 (the sections are named beside each test). Every file is built here in code, with made-up text.
+
+import { describe, it, expect } from 'vitest';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { readRtf } from '../src/io/rtf';
+import { writeOdt } from '../src/io/odt';
+import { applyCharStyle, newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
+import { revText } from '../src/document/revisions';
+import type { TextRun } from '../src/model';
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
+const HEAD = '<?xml version="1.0"?>';
+const u8 = (s: string) => new Uint8Array(strToU8(s));
+
+/** A Word file: its body, and its styles. */
+function wordFile(body: string, styles = ''): Uint8Array {
+  return zipSync({
+    '[Content_Types].xml': u8(`${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`),
+    '_rels/.rels': u8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}officeDocument" Target="word/document.xml"/></Relationships>`),
+    'word/_rels/document.xml.rels': u8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="styles" Type="${REL}styles" Target="styles.xml"/></Relationships>`),
+    'word/document.xml': u8(`${HEAD}<w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
+    'word/styles.xml': u8(`${HEAD}<w:styles ${W}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${styles}</w:styles>`),
+  });
+}
+const p = (text: string, pPr = '', rPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+const style = (type: string, id: string, rPr: string, basedOn = '') => `<w:style w:type="${type}" w:customStyle="1" w:styleId="${id}"><w:name w:val="${id}"/>${basedOn ? `<w:basedOn w:val="${basedOn}"/>` : ''}<w:rPr>${rPr}</w:rPr></w:style>`;
+const read = async (f: Uint8Array) => (await readDocx(f)).doc;
+const again = async (t: DocText) => read(await writeDocx(t, deps));
+const runWith = (t: { runs: TextRun[] }, s: string) => t.runs.find((r) => r.text.includes(s))!;
+const lines = (t: { runs: TextRun[] }) => t.runs.map((r) => r.text).join('').split('\n');
+
+// 17.16.5.31 (INDEX): \e, what stands before the page numbers; \l, what stands between them
+describe('a Rich Text index with separators of its own', () => {
+  const live = (switches: string, shown: string, entry = 'aspirin') => Object.values(readRtf(u8(`{\\rtf1 \\pard Text{\\v{\\xe ${entry}}}\\par{\\field{\\*\\fldinst INDEX ${switches}}{\\fldrslt \\pard ${shown}\\par}}\\pard End\\par}`)).doc.objects).filter((o) => o.kind === 'index').length;
+  it('opens as a live index', () => {
+    expect(live('\\\\l "; "', 'aspirin, 1; 3; 5')).toBe(1);
+    expect(live('\\\\e " - " \\\\l "; "', 'aspirin - 1; 3')).toBe(1);
+    expect(live('\\\\e ""', 'aspirin4')).toBe(1);
+    expect(live('\\\\e ""', 'aspirin12, 14')).toBe(1);
+    expect(live('\\\\e "" \\\\l " "', 'vitamin B1212 14', 'vitamin B12')).toBe(1);
+  });
+  it('stays text where a line is no entry of the text', () => {
+    expect(live('\\\\l "; "', 'aspirin; ibuprofen, 1; 3')).toBe(0);
+    expect(live('\\\\e "" \\\\l "; "', 'ibuprofen4; 5')).toBe(0);
+    // (an entry of its own that ends like a page number)
+    expect(live('\\\\l " "', 'vitamin C, 4 5', 'vitamin')).toBe(0);
+  });
+});
+
+describe('the count of pages where only the end of a paragraph is deleted', () => {
+  it('keeps the page the joined text is on', async () => {
+    const t = newDocument(), cut = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+    t.runs = [{ text: 'one' }, { text: '\n', rev: cut }, { text: 'two\n' }, { text: 'three\n', rev: cut }, { text: 'four' }];
+    t.paras = [{}, {}, {}, {}];
+    t.objects = { 9: { kind: 'field', code: 'numpages' } as never };
+    t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
+    const odt = unzipSync(await writeOdt(t, { pages: ['1', '2', '3', '4'], pageCount: 4 } as never));
+    // (page 2 has "two" on it, joined to "one"; page 3 had only the deleted "three")
+    expect(/<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1]).toBe('3');
+  });
+});
+
+// 17.6.22 (type: nextPage), 17.18.3 (ST_BrType: column)
+describe('a column break first in a section that starts on a new page', () => {
+  it('leaves the page\'s first column empty', async () => {
+    const body = (type: string) => p('one', `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>`) + `<w:p><w:r><w:br w:type="column"/></w:r><w:r><w:t>two</w:t></w:r></w:p>` + `<w:p><w:pPr><w:sectPr><w:type w:val="${type}"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p>` + p('end');
+    let t = await read(wordFile(body('nextPage')));
+    for (let i = 0; i < 2; i++) {
+      expect(lines(t).slice(0, 3)).toEqual(['one', '', 'two']);
+      expect([!!t.paras[1]?.section, !!t.paras[1]?.colBreak, !!t.paras[2]?.section, !!t.paras[2]?.colBreak]).toEqual([true, false, false, true]);
+      t = await again(t);
+    }
+    // (one that goes on on the same page has its column break in the column it is at)
+    expect(lines(await read(wordFile(body('continuous')))).slice(0, 2)).toEqual(['one', 'two']);
+  });
+});
+
+// 17.3.2.9 (dstrike) and 17.3.2.37 (strike): two settings, each its own
+describe('a single strikethrough turned off beside a double one', () => {
+  const ST = style('paragraph', 'Struck', '<w:strike/>') + style('paragraph', 'Twice', '<w:dstrike/>') + style('character', 'Off', '<w:strike w:val="0"/><w:dstrike/>') + style('character', 'NoSingle', '<w:strike w:val="0"/>');
+  it('leaves the double one, and stays off when that is turned off', async () => {
+    const t = await read(wordFile(
+      p('left', '<w:pStyle w:val="Twice"/>', '<w:strike w:val="0"/>') + p('styled', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="NoSingle"/>')
+      + p('both', '<w:pStyle w:val="Struck"/>', '<w:strike w:val="0"/><w:dstrike/>') + p('none', '<w:pStyle w:val="Struck"/>', '<w:rStyle w:val="Off"/><w:dstrike w:val="0"/>'), ST));
+    const look = (s: string) => [!!runWith(t, s).strike, !!runWith(t, s).dstrike];
+    expect([look('left'), look('styled'), look('both'), look('none')]).toEqual([[true, true], [true, true], [true, true], [false, false]]);
+  });
+});
+
+describe('a character style with a single strikethrough', () => {
+  it('takes the place of a double one', () => {
+    const t: DocText = { ...newDocument(), runs: [{ text: 'text', strike: true, dstrike: true }], paras: [{}], charStyles: { Gone: { id: 'Gone', name: 'Gone', custom: true, strike: true }, Bold: { id: 'Bold', name: 'Bold', custom: true, bold: true } } };
+    const look = (id: string) => { const r = applyCharStyle(t, 0, 4, id).runs[0]; return [!!r.strike, !!r.dstrike]; };
+    expect(look('Gone')).toEqual([true, false]);
+    expect(look('Bold')).toEqual([true, true]);
+  });
+});
+
+// 17.16.5.60 (SYMBOL): \j, the code is one of Shift-JIS; 0x8140 is the full-width space (JIS X 0208, row 1, cell 1)
+describe('a SYMBOL field that gives a full-width space', () => {
+  it('is saved with it in Word', async () => {
+    const t = await read(wordFile(`<w:p><w:r><w:t>a</w:t></w:r><w:fldSimple w:instr=" SYMBOL 0x8140 \\j "/><w:r><w:t>b</w:t></w:r></w:p>`));
+    const saved = await writeDocx(t, deps), xml = strFromU8(unzipSync(saved)['word/document.xml']);
+    expect(xml).toContain('\u3000</w:t>');
+    expect(xml).not.toContain('<w:vanish');
+    expect(Object.values((await read(saved)).objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['\u3000']);
+  });
+});

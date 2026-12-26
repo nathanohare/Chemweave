@@ -1247,6 +1247,8 @@ const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'colo
 export function charStyleLook(s: CharStyle): Partial<rt.RunStyle> {
   const o: Partial<rt.RunStyle> = {};
   for (const k of CHAR_KEYS) if (s[k] !== undefined) (o as Record<string, unknown>)[k] = s[k];
+  // (a single strikethrough, or none, takes the place of a double one)
+  if (s.strike !== undefined && !s.dstrike) o.dstrike = undefined;
   return o;
 }
 

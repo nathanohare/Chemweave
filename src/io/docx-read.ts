@@ -501,6 +501,8 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
     const off = x.tog?.filter((k) => out[k] && !(k === 'strike' && out.dstrike));
     Object.assign(out, x);
     delete out.tog;
+    // (a single strikethrough turned off under a style's double one)
+    if (had && x.strike === false && !('dstrike' in x)) { out.strike = out.dstrike = true; out.under = false; }
     for (const k of off ?? []) out[k] = false;
     if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
     if (!out.dstrike) delete out.under; else if (single && x.under === undefined) out.under = true;
@@ -1113,11 +1115,14 @@ class DocxReader {
           break;
         }
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
-        case 'strike': out.strike = this.on(c); out.dstrike = undefined; break;
+        // (off, it leaves a double strikethrough on, its own or a style's: mergeR)
+        case 'strike':
+          if (this.on(c)) { out.strike = true; out.dstrike = undefined; } else if (out.dstrike) out.under = false; else out.strike = false;
+          break;
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) { out.strike = out.under; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -2691,9 +2696,9 @@ class DocxReader {
     }
     const markStyle = this.runStyle({ ...mark, cstyle: undefined });
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
-    // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
+    // (starting a page already, by its own setting, the break before it or its section's, a page break first in it leaves that page empty)
     // (and so with a column break: a column break first on a new page leaves the page's first column empty)
-    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried)) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried || (brk && brk.kind !== 'continuous'))) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
     // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
