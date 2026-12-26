@@ -193,6 +193,24 @@ it('typing over an NMR report that another program deleted leaves the edited one
   third.commit();
   await tick(40);
   expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(['theirs', 'three, typed']);
+  // (the same report, given an id by another program while it was typed in)
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'four' }]);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const fourth = (inside(mode).boxes as unknown as SiRichBox[]).at(-1)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-2', nucleus: '13C', text: 'put in' }, { id: 'n-3', nucleus: '1H', text: 'four' }]);
+  fourth.el.textContent = 'four, typed';
+  fourth.commit();
+  await tick(40);
+  expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-2 put in', 'n-3 four, typed']);
+  // (and given a label and its parts in another order with it, as the live link writes one)
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'five' }]);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const fifth = (inside(mode).boxes as unknown as SiRichBox[]).at(-1)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-4', nucleus: '13C', text: 'put in' }, { id: 'n-5', label: 'major', text: 'five', nucleus: '1H' }]);
+  fifth.el.textContent = 'five, typed';
+  fifth.commit();
+  await tick(40);
+  expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-4 put in', 'n-5 five, typed']);
 });
 
 describe('text pasted or dropped into an SI text', () => {
@@ -273,6 +291,76 @@ describe('a scheme’s page', () => {
     expect(Object.keys(JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor.inline ?? {})).toEqual([]);
     expect(step.top).toBe(was);
     expect(x.el.querySelector('.si-cond-top [data-ref^="struct:"]')).toBeNull();
+  });
+  it('does not put conditions typed before over another program’s when a structure is refused beside them', async () => {
+    let drawn = (_: Contents): void => {};
+    const { x, scheme, p, f, step, said } = await page({ editStructure: (_c: unknown, _t: string, done: (c: Contents) => void) => { drawn = done; } });
+    const box = (inside(x).conds as unknown as Map<string, SiRichBox>).get(`${step.id}:top`)!, path = `${scheme.folder}/scheme.json`;
+    await x.command('insert-structure');
+    // (typed and not saved yet; the other program's conditions arrive once the structure is stored, before the conditions with it are saved)
+    box.el.textContent = 'typed here';
+    const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
+    let left = 1;
+    folder.writeText = async (...a: unknown[]) => {
+      await real.apply(folder, a);
+      if (!String(a[0]).endsWith('.mol') || left-- !== 1) return;
+      const theirs = JSON.parse(decode(f, path));
+      theirs.editor.steps[0].top = 'theirs';
+      await real.apply(folder, [path, JSON.stringify(theirs)]);
+    };
+    drawn({ atoms: [{}] } as never);
+    await tick(60);
+    expect(said.join()).toContain('Another program changed');
+    box.commit();
+    await tick(40);
+    expect(JSON.parse(decode(f, path)).editor.steps[0].top).toBe('theirs');
+  });
+  it('never shows a compound whose structure could not be saved', async () => {
+    const { p, scheme, f } = await page(), free = await p.addSchemeCompound(scheme, 0, 'Another');
+    const id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+    await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+    const path = `${scheme.folder}/scheme.json`, had = decode(f, path), folder = p.folder as unknown as Record<string, Fn>, wrote = failing(p, 'compound.json');
+    const seen: string[] = [], real = folder.writeText;
+    folder.writeText = (...a: unknown[]) => { if (String(a[0]) === path) seen.push(String(a[1])); return real.apply(folder, a); };
+    await expect(schemeEdit.linkCompound(p, scheme, id, free.id)).rejects.toThrow('The disk is full.');
+    folder.writeText = real;
+    wrote();
+    expect(seen).toEqual([]);
+    expect(decode(f, path)).toBe(had);
+    expect(p.hasStructure(free)).toBe(false);
+    await schemeEdit.linkCompound(p, scheme, id, free.id);
+    expect(p.hasStructure(free)).toBe(true);
+  });
+  it('does not write over a compound file that is only partly there when it refuses the structure', async () => {
+    const { p, scheme, f } = await page(), free = await p.addSchemeCompound(scheme, 0, 'Another');
+    const id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+    await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+    const path = `${free.folder}/compound.json`, part = decode(f, path).slice(0, 20);
+    await p.folder.writeText(path, part);
+    await expect(schemeEdit.linkCompound(p, scheme, id, free.id)).rejects.toThrow('partly synced');
+    expect(decode(f, path)).toBe(part);
+    expect(p.hasStructure(free)).toBe(false);
+  });
+  it('and the project’s layout keep another program’s change beside one that could not be saved', async () => {
+    const { p, scheme, f } = await page();
+    await schemeEdit.setProjectLayout(p, { cond_size_pt: 11 });
+    const theirs = JSON.parse(decode(f, 'project.json'));
+    theirs.schemes.id_size_pt = 15;
+    await p.folder.writeText('project.json', JSON.stringify(theirs));
+    let works = failing(p, 'project.json');
+    await expect(schemeEdit.setProjectLayout(p, { cond_size_pt: 13 })).rejects.toThrow('The disk is full.');
+    works();
+    expect(p.settings.schemes).toMatchObject({ cond_size_pt: 11, id_size_pt: 15 });
+    // (a box put in before the two that could not change places)
+    const start = schemeEdit.editorData(scheme).starting, a = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id), b = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+    const path = `${scheme.folder}/scheme.json`, other = JSON.parse(decode(f, path));
+    other.editor.starting.unshift({ id: 'b-other' });
+    await p.folder.writeText(path, JSON.stringify(other));
+    works = failing(p, 'scheme.json');
+    await expect(schemeEdit.moveBox(p, scheme, b, -1)).rejects.toThrow('The disk is full.');
+    works();
+    expect(start[0].id).toBe('b-other');
+    expect(start.slice(-2).map((x) => x.id)).toEqual([a, b]);
   });
   it('is as it was after a box, a step, a move or an alignment that could not be saved', async () => {
     const { p, scheme, step, f } = await page();
