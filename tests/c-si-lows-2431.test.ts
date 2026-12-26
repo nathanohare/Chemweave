@@ -61,7 +61,9 @@ describe('Project Settings', () => {
     const folder = new MemoryFolder('Example');
     if (styles) await folder.writeText(SI_STYLES_FILE, styles);
     siSettingsWindow({ settings: {}, readOnly: false, folder } as unknown as SiProject, { save: async (f) => { await f(); }, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} }, page);
-    await tick(20);
+    // (what the page was filled with is noted a frame after it is built: Apply goes by it)
+    await vi.waitFor(() => expect(document.querySelector(page === 'styles' ? '[aria-label="Normal line spacing"]' : '[data-field="tolH"] input')).toBeTruthy(), { timeout: 4000 });
+    await tick(50);
   };
   it('Reset to Built-in Table changes nothing where the table is the built-in one', async () => {
     vi.spyOn(globalThis as unknown as { requestAnimationFrame: (f: () => void) => number }, 'requestAnimationFrame').mockImplementation((f) => { setTimeout(f); return 1; });
@@ -277,7 +279,7 @@ describe('a scheme’s page', () => {
     const { p, scheme, step, f } = await page();
     await schemeEdit.addBox(p, scheme, schemeEdit.START);
     await schemeEdit.addStep(p, scheme);
-    const d = schemeEdit.editorData(scheme), empty = String(d.starting.at(-1)!.id), sid = await schemeEdit.addInlineStructure(p, scheme, 'first\n');
+    const d = schemeEdit.editorData(scheme), empty = String(d.starting.at(-1)!.id), sid = await schemeEdit.insertInlineStructure(p, scheme, step.id, 'top', 'first\n', (id) => `${step.top}@struct{${id}}`);
     // (a box with a picture of its own, and a compound that no box shows)
     const own = d.starting.at(-1)!, free = await p.addSchemeCompound(scheme, 0, 'Another');
     await p.folder.writeText(`${scheme.folder}/editor/x.svg`, '<svg/>');

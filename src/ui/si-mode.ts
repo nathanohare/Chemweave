@@ -79,6 +79,7 @@ import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
+import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -2264,10 +2265,24 @@ export class SiMode {
     popupMenu(r.left, r.bottom + 2, wordPasteChoices('si').map((c) => (c ? [c.label, run[c.cmd], c.enabled] : null)));
   }
 
+  /** Whether a plain box takes no changes (said). */
+  private isLocked(field: HTMLInputElement | HTMLTextAreaElement): boolean {
+    if (field.readOnly || field.disabled) this.host.flash('This box can’t be changed.');
+    return field.readOnly || field.disabled;
+  }
+
+  /** The same of the text box typed in (a read-only project's). */
+  private boxLocked(): boolean {
+    const locked = this.typing?.contentEditable === 'false';
+    if (locked) this.host.flash('This box can’t be changed.');
+    return locked;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const field = this.plainTyped(), pv = this.previewTyped;
+    if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
@@ -2354,6 +2369,8 @@ export class SiMode {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
     const r = sel.getRangeAt(0);
+    // (from one box into another: neither is changed)
+    if (r.commonAncestorContainer instanceof Element && !r.commonAncestorContainer.closest('.si-rich') && r.commonAncestorContainer.querySelector('.si-rich')) { this.host.flash(`Select text in one box only: ${name} changes one box at a time.`); return null; }
     if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions, citations and the tags of figures and tables as they are.`); return null; }
     // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
     // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
@@ -2375,15 +2392,14 @@ export class SiMode {
    * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
    */
   private putBack(r: Range, copy: HTMLElement): boolean {
-    const sel = getSelection()!, round: string[] = [];
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) round.push(n.nodeName.toLowerCase());
+    const sel = getSelection()!, look = lookAround(r.commonAncestorContainer, (n) => n instanceof HTMLElement && n.classList.contains('si-rich'));
     if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text && !leaveFirst(r, copy)) return false;
     sel.removeAllRanges();
     sel.addRange(r);
     // (a space that ends a paragraph is kept as the browser keeps one typed there)
     for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
     // (in the bold, italic and underline round it, which the browser leaves out)
-    const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
+    const html = ([['u', look.underline], ['i', look.italic], ['b', look.bold]] as const).reduce((x, [tag, on]) => (on ? `<${tag}>${x}</${tag}>` : x), copy.innerHTML);
     const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
     const done = box ? changeSelected(box, () => putHtml(box, html)) : document.execCommand('insertHTML', false, html);
     // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
@@ -2396,7 +2412,7 @@ export class SiMode {
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula style.', 'Formula style');
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula Style.', 'Formula Style');
     if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
     const copy = this.copyInPlace(r);
@@ -8473,7 +8489,8 @@ export class SiMode {
     const field = this.plainTyped();
     if (field) {
       if (cmd === 'select-all') { field.select(); return; }
-      if (cmd === 'cut' && (field.readOnly || field.disabled)) { this.host.flash('This box can’t be changed.'); return; }
+      // (before the clipboard is read, which some browsers ask about)
+      if (cmd !== 'copy' && this.isLocked(field)) return;
       if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
       const text = await this.clipboardText();
       if (text !== null && this.plain === field && this.plainTyped()) this.typeInPlain(field, text);
@@ -8499,6 +8516,7 @@ export class SiMode {
     // (a cut from a button reaches the box with no beforeinput to refuse it)
     if (cmd === 'cut' && this.typing && selectionHasTag(this.typing)) { this.host.flash(KEEP_TAGS); return; }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
+    if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
     if (!got || !this.restoreTyping()) return;
