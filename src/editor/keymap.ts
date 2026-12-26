@@ -609,12 +609,14 @@ export class Keymap {
   resetAction(ctx: KeyContext, action: string): void {
     const ch = this.changes[ctx];
     if (!ch) return;
+    const back = Object.entries(ch).filter(([k, a]) => a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)).map(([k]) => k);
+    // (all of them out first: one that goes too keeps nothing under its old name)
+    for (const k of back) delete ch[k];
     const ends = endsOf(ch);
-    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) {
+    for (const k of back) {
       // (a shortcut kept under the name such a key had before would do its work again on a German or French
       // keyboard, as in bind: the default is written down, or that there is none)
       if (underOldName(ch, k, ends)) ch[k] = DEFAULT_KEYS[ctx][k] ?? null;
-      else delete ch[k];
     }
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -638,12 +640,11 @@ export class Keymap {
       const src = o?.[ctx];
       if (!src || typeof src !== 'object') continue;
       const ch: Record<string, string | null> = {};
-      const ends = endsOf(src);
-      for (const [k, v] of Object.entries(src)) {
-        if (!k || keyReserved(ctx, k)) continue;
-        if (v === null) { if (k in DEFAULT_KEYS[ctx] || underOldName(src, k, ends)) ch[k] = null; }
-        else if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
-      }
+      const given = Object.entries(src).filter(([k]) => k && !keyReserved(ctx, k));
+      for (const [k, v] of given) if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
+      // (that a key does nothing says something only of one that has a default, or an old name that is in use)
+      const ends = endsOf(ch);
+      for (const [k, v] of given) if (v === null && (k in DEFAULT_KEYS[ctx] || underOldName(ch, k, ends))) ch[k] = null;
       if (Object.keys(ch).length) this.changes[ctx] = ch;
     }
     for (const ctx of CTX_IDS) this.rebuild(ctx);
