@@ -59,6 +59,7 @@ describe('A phosphine oxide or sulfoxide typed with its O or S first', () => {
     alone('OAsPh3', 'O=[As](c1ccccc1)(c1ccccc1)c1ccccc1');
   });
   it('has the formula of its text in the tooltip and is drawn out so', () => {
+    // (no source needed: phosphoryl chloride's atoms and bonds are those its label writes, P=O and three P–Cl)
     expect(['OPCl3', 'SP(OMe)3', 'OSMe2'].map((x) => tip(x))).toEqual(['Cl3OP', 'C3H9O3PS', 'C2H6OS']);
     expect(expanded('OPCl3')).toBe(canon('O=P(Cl)(Cl)Cl'));
   });
@@ -69,6 +70,7 @@ describe('A phosphine oxide or sulfoxide typed with its O or S first', () => {
       for (const [x, y] of [[-20, 0], [0, 20], [0, -20]]) doc.addBond(al, doc.addAtom(x, y, 17).id, 1);
       doc.addBond(al, doc.addAtom(20, 0, 6, { label: 'OPMe3' }).id, 1);
     });
+    // (no source needed: trimethylphosphine oxide on the Al of AlCl3 by its O, as drawn above)
     expect(engine(doc)).toBe(canon('CP(C)(C)=[O+][Al-](Cl)(Cl)Cl'));
   });
   it('is still a group with a bond to make where the P has room for one', () => {
@@ -88,9 +90,11 @@ describe('An alkyne typed as HCC', () => {
     joined('HCC', 'CC#C');
   });
   it('is still the CH=C of a chain between two atoms', () => {
+    // (no source needed: the label between two methyls, CH3–CH=C(Ph)–CH3, atom by atom)
     expect([read('HCCPh', 0, 2), read('HCCSiMe3', 0, 2)]).toEqual([{ smiles: canon('CC=C(C)c1ccccc1'), warnings: [] }, { smiles: canon('CC=C(C)[Si](C)(C)C'), warnings: [] }]);
   });
   it('is not read so with more groups than the triple bond leaves room for', () => {
+    // (no source needed: one C carries the label's two phenyls, the other is filled up with hydrogens)
     expect(read('HCCPh2', 0, 0).smiles).toBe(canon('CC(c1ccccc1)c1ccccc1'));
   });
   it('is not taken for a ketene or a fluoride', () => {
