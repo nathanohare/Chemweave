@@ -623,7 +623,7 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
+    if (!typedRange(ref) && (!m || wb.sheetNamed(sheetName!)) && this.formulas.goToName(text)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
