@@ -385,7 +385,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     d.edit('Hide', () => d.updateShape(flag.id, { hidden: true }));
     expect(toMolfile(withoutHidden(d), f, '', { enhanced: true }).molblock).not.toMatch(/STERAC/);
     // (Live Link's read writes the selection's molfiles from that drawing)
-    expect(main).toMatch(/const shown = [^\n]*withoutHidden\(doc\)[^\n]*\n\s*const frags = shown \? chosenStructures\(\)[^\n]*\n\s*const got = shown \? await structuresSmiles\(shown, frags,/);
+    expect(main).toMatch(/const shown = [^\n]*withoutHidden\(chemistryFrom\(\)\)[^\n]*\n\s*const frags = shown \? chosenStructures\(\)[^\n]*\n\s*const got = shown \? await structuresSmiles\(shown, frags,/);
   });
   it('names a Rac-flagged structure from a molfile with its and group', async () => {
     const d = new Doc();
