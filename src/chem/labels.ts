@@ -119,6 +119,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
+  // (a carbocation, CCl2F+, has no pair to give)
+  if (head.z === 6 && head.charge > 0) return false;
   const low = lowestValence(head.z, head.charge);
   if (low === undefined) return false;
   const orders = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
@@ -6502,8 +6504,12 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   if (k === null) return null;
   // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
   if (k > 0) {
-    // (nor the F of CCl2F+, whose + is the carbon's in the label read without this bond)
-    if (takes > 0 && ext >= takes && HALIDES.has(g.atoms[k].z) && g.atoms[k].charge === 1 && labelGraph(label, ext - takes)?.atoms.some((x) => x.z === 6 && x.charge === 1)) return null;
+    // (nor the F of CCl2F+ or the Cl of CF2Cl-, whose charge is the carbon's in the label read without this bond, or without
+    // others at later atoms too, as at the N of C(=N)F+)
+    const q = g.atoms[k].charge;
+    if (takes > 0 && HALIDES.has(g.atoms[k].z) && Math.abs(q) === 1) {
+      for (let rest = Math.min(ext - takes, 4); rest >= 0; rest--) if (labelGraph(label, rest)?.atoms.some((x) => x.z === 6 && x.charge === q)) return null; // bounded: a label's few bonds
+    }
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
     // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
@@ -6513,7 +6519,8 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
     // oxide, P(V), both at the S or P, Clayden, Organic Chemistry, 2nd ed., ch. 27)
     const z = g.atoms[k].z;
     const low = lowestValence(z);
-    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
+    // (a Cl or Br on a carbon, the Cl of CHClF, is full with that bond, as F is: with one more it would be no halogen there is)
+    const soft = (SOFT_DONORS.has(z) || z === 17 || z === 35) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
     const max = soft ? low : maxValence(z, g.atoms[k].charge);
     if (max !== undefined && used + takes > max) return null;
     // (nor, in a label read from another atom than its first, one that would leave the atom it is read

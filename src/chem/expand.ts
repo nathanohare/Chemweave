@@ -184,7 +184,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
   // (or whose + is a carbon's on one bond, CF2+, and a halogen's on two, CH2=CF2+: read with the bonds it has)
   const cation = (n: number) => labelGraph(a.label!, n)?.atoms.some((x) => x.z === 6 && x.charge) ?? false;
-  const wide = !!b && !double && !a.group && !!a.label && joinValence(b) > 1 && /[+\-−–]$/.test(a.label.trim()) && cation(1) !== cation(joinValence(b));
+  const wide = !!b && !double && !a.group && !!a.label && joinValence(b) > 1 && /[+\-−–⁺⁻]$/.test(a.label.trim()) && cation(1) !== cation(joinValence(b));
   // (an ammonium or oxonium has no bond left for the second line of a double bond: left as it is)
   if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
   let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
@@ -195,7 +195,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group && !isChargedN2(a, deg) && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
   // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
   if (!a.group && a.isotope && !NICKNAMES[a.label]) {
-    const plain = labelGraph(a.label, deg), g = (a.charge === 1 && joinValence(b) === 1 && oniumGraph(a.label, plain)) || plain;
+    const plain = labelGraph(a.label, wide ? joinValence(b) : deg), g = (a.charge === 1 && joinValence(b) === 1 && oniumGraph(a.label, plain)) || plain;
     const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z), a.isotope) : -1;
     if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
   }

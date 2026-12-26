@@ -30,10 +30,10 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
     for (const label of ['Me2CCl+', 'CMe2Cl+', 'Ph2CCl+', 'CT2F+', 'CSCl+', 'MeOCF2+', 'HOCF2+', 'CF3CF2+']) expect(charges(label), label).toEqual(['C+1']);
   });
   it('is drawn out by Expand Label with the bond it has', () => {
-    const smiles = (order: 1 | 2): string | null => {
+    const smiles = (order: 1 | 2, label = 'CF2+', isotope?: number): string | null => {
       const doc = new Doc();
       let id = 0;
-      doc.edit('Draw', () => { id = doc.addAtom(14.4, 0, 6, { label: 'CF2+' }).id; doc.addBond(doc.addAtom(0, 0, 6).id, id, order); });
+      doc.edit('Draw', () => { id = doc.addAtom(14.4, 0, isotope ? 17 : 6, { label, ...(isotope ? { isotope } : {}) }).id; doc.addBond(doc.addAtom(0, 0, 6).id, id, order); });
       return oneBondSmiles(doc, doc.atoms.get(id)!);
     };
     // (no source needed: the label's own atoms, two F on the C with its +)
@@ -41,14 +41,21 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
     // (on a double bond the carbon has four: no carbocation)
     expect(smiles(2)).toMatch(/\[F\+\]/);
     expect(smiles(2)).not.toContain('[C+]');
+    // (the sign typed raised, and a chlorine with a mass number: the same)
+    expect(smiles(2, 'CF2⁺')).toBe(smiles(2));
+    expect(smiles(2, 'CFCl+', 37)).toMatch(/\[37Cl\+\]/);
+    expect(smiles(2, 'CFCl+', 37)).not.toContain('[C+]');
   });
   it('and a bond drawn to its halogen leaves no neutral halogen with two bonds', () => {
-    const doc = new Doc();
-    doc.edit('Draw', () => { const l = doc.addAtom(14.4, 0, 6, { label: 'CCl2F+' }).id; doc.addBond(l, doc.addAtom(28.8, 0, 6).id, 1, 'solid', { beginAttach: 4 }); });
-    const lines = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n'), [n, m] = [Number(lines[3].slice(0, 3)), Number(lines[3].slice(3, 6))];
-    const f = lines.slice(4, 4 + n).findIndex((l) => l.slice(31, 34).trim() === 'F') + 1;
-    const bonds = lines.slice(4 + n, 4 + n + m).filter((l) => [Number(l.slice(0, 3)), Number(l.slice(3, 6))].includes(f));
-    expect(bonds).toHaveLength(1);
+    // (each label, with the character each bond is drawn to: a carbocation, carbanions, a neutral CHClF, and a second bond at the N)
+    for (const [label, ...at] of [['CCl2F+', 4], ['CF2Cl-', 3], ['CF2Br-', 3], ['CHClF', 2], ['CHClF+', 2], ['C(=N)F+', 3, 5]] as [string, ...number[]][]) {
+      const doc = new Doc();
+      doc.edit('Draw', () => { const l = doc.addAtom(14.4, 0, 6, { label }).id; at.forEach((beginAttach, k) => doc.addBond(l, doc.addAtom(28.8, 14.4 * k, 6).id, 1, 'solid', { beginAttach })); });
+      const lines = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n'), [n, m] = [Number(lines[3].slice(0, 3)), Number(lines[3].slice(3, 6))];
+      const symbols = lines.slice(4, 4 + n).map((l) => l.slice(31, 34).trim()), bonds = lines.slice(4 + n, 4 + n + m).map((l) => [Number(l.slice(0, 3)), Number(l.slice(3, 6))]);
+      const charged = new Set(lines.filter((l) => l.startsWith('M  CHG')).flatMap((l) => [...l.slice(9).matchAll(/(\d+) +(-?\d+)/g)].map((x) => Number(x[1]))));
+      expect(symbols.filter((x, i) => ['F', 'Cl', 'Br'].includes(x) && !charged.has(i + 1) && bonds.filter((b) => b.includes(i + 1)).length > 1), label).toEqual([]);
+    }
   });
   it('stays as it was where the carbon has four bonds, or the charge is another atom’s', () => {
     // (Source: IUPAC Gold Book, "halonium ions", for a charge on the halogen of a carbon with four bonds)
