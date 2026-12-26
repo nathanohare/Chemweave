@@ -34,7 +34,7 @@ function charted(more: (c: Chart) => Chart, edit: (xml: string) => string) {
 }
 const first = (c: Chart, more: object): Chart => ({ ...c, series: c.series.map((s, i) => (i ? s : { ...s, ...more })) });
 /** The part of a chart's XML from one tag to its end. */
-const part = (xml: string, tag: string) => new RegExp(`<c:${tag}>[^]*?</c:${tag}>`).exec(xml)?.[0] ?? '';
+const part = (xml: string, tag: string): string => { const at = xml.indexOf(`<c:${tag}>`), end = xml.indexOf(`</c:${tag}>`, at); return at < 0 || end < 0 ? '' : xml.slice(at, end); };
 
 describe('a color of the file\'s theme in a chart', () => {
   it('stays the theme\'s on a trendline, and is shown', () => {
