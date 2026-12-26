@@ -27,6 +27,23 @@ describe('The ion of an HRMS line', () => {
     expect(stored('M−H−CO2 C9H10N− 132.0819')).toMatchObject({ adduct: '[M−H−CO2]−', formula: 'C10H11NO2' });
     expect(stored('M+H C10H12NO2 178.0863')).toMatchObject({ adduct: '[M+H]+', formula: 'C10H11NO2' });
   });
+  it('has its own adduct, not that of an ion given after it', () => {
+    // (C16H16O4 with a proton is C16H17O4+: counted; not its half, C8H8O2)
+    for (const s of ['; 2M+H 545.2170', '; [2M+H]+ 545.2170', ', 545.2170 [2M+H]+', '; [M+Na]+ C16H16NaO4+ 295.0941']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ formula: 'C16H16O4' });
+    for (const s of [' [M+H]+', ' ([M+H]+), 295.0941 [M+Na]+', ', [M+H]+ 273.1118', ', [M+H]+; 2M+H 545.2170', ', [M+H]+, 295.0941 [M+Na]+']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
+    expect(stored('[M+H]+ C16H17O4+ 273.1121; [2M+H]+ 545.2170')).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
+    // (the metal's H stays where only the second ion is in brackets)
+    expect(stored('C33H25IrN3+/[(ppy)3IrH]++ 656.1672')).toEqual(stored('C33H25IrN3+ 656.1672'));
+  });
+  it('is read with its charge, spaces and dashes without brackets, and with no formula', () => {
+    for (const s of ['2M+H+', '2M + H', '2M+H⁺']) expect(stored(`${s} C20H27N2O4+ 359.1965`), s).toMatchObject({ adduct: '[2M+H]+', formula: 'C10H13NO2' });
+    expect(stored('2M+Na⁺ C20H26N2NaO4+ 381.1785')).toMatchObject({ adduct: '[2M+Na]+', formula: 'C10H13NO2' });
+    expect(stored('M–H C10H10NO2− 176.0717')).toMatchObject({ adduct: '[M−H]−', formula: 'C10H11NO2' });
+    expect(stored('2M+₁₅NH₄ 340.1000')).toMatchObject({ adduct: '[2M+¹⁵NH4]+' });
+    for (const s of ['M+H−H2O', '2M+H−H2O']) expect(JSON.stringify(stored(`${s} 162.0913`)), s).not.toMatch(/"formula":"H2O/);
+    // (not M+ alone)
+    expect(JSON.stringify(stored('M+2H C10H15NO2 90.5545'))).not.toContain('[M]+');
+  });
   it('is a dimer’s without brackets too', () => {
     // (two of C10H13NO2 and a proton, C20H27N2O4+; without water C20H25N2O3+)
     expect(stored('2M+H C20H27N2O4+ 359.1965')).toMatchObject({ adduct: '[2M+H]+', formula: 'C10H13NO2' });
