@@ -11,6 +11,7 @@ import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
@@ -51,7 +52,7 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       cut ||= isCut;
       if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
     }
-    out.push(...(cut ? parts : [whole]));
+    pushAll(out, cut ? parts : [whole]);
   }
   return out;
 }

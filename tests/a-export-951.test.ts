@@ -149,7 +149,7 @@ describe('structures sharing an and group, sent as SMILES', () => {
     // (main.ts is too large to run in a test: checked as written)
     const main = readFileSync('src/main.ts', 'utf8');
     expect(main).toContain('const smilesOf = (frags: Set<number>[], from = doc) => structuresSmiles(from, frags,');
-    expect(main.match(/const got = await smilesOf\(/g)).toHaveLength(2);
+    expect(main.match(/const (?:from = chemistryFrom\(\), )?got = await smilesOf\(/g)).toHaveLength(2);
     expect(main).toContain('await structuresSmiles(shown, frags,');
     expect(main.match(/\[\.\.\.got\.smiles, \.\.\.\(got\.note \? \[got\.note\] : \[\]\)\]/g)).toHaveLength(2);
     expect(main).toContain('selectedNote: got.note');
