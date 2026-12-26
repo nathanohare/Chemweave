@@ -25,11 +25,7 @@ export const MAX_ENTRIES = 200_000;
 export const MAX_UNPACKED = 1024 ** 3;
 
 /** Why a file could not be opened as an SI project (the message is for the person). */
-export class SiUnpackError extends Error {
-  /** It is an SI project, but too large to be held in memory. */
-  isTooLarge = false;
-}
-const tooLarge = (message: string): SiUnpackError => Object.assign(new SiUnpackError(message), { isTooLarge: true });
+export class SiUnpackError extends Error {}
 
 /** One folder or file name as the web version keeps it: made safe for Windows, and cut to its 255 UTF-16 units (a long name Windows could not make either, as the desktop app). */
 function safeSegment(s: string): string {
@@ -143,13 +139,13 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   }
   if (badName) throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${badName}". Open it in the desktop app.`);
   if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw tooLarge(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(bytes, { filter: (f) => entryPath(f.name) !== null });
   } catch (e) {
     // (the browser couldn't find the memory for it)
-    if (e instanceof RangeError) throw tooLarge(`${name} is too big for the web version to hold. Open it in the desktop app.`);
+    if (e instanceof RangeError) throw new SiUnpackError(`${name} is too big for the web version to hold. Open it in the desktop app.`);
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
   // (resolve folders one level at a time against mapped paths using Windows-safe, case-insensitive

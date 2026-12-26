@@ -29,9 +29,6 @@ export class DiskStore implements Store {
   private get name(): string { return this.path.replace(/\\/g, '/').split('/').pop()!; }
   stamp(): Promise<string | null> { return this.invoke<string | null>('si_share_stamp', { project: this.path }); }
 
-  /** The project file's size in bytes (0 when it isn't there); it is the end of its stamp. */
-  async size(): Promise<number> { return Number((await this.stamp())?.split(':')[1] ?? 0); }
-
   async project(): Promise<{ files: Files; stamp: string; accept(): void } | null> {
     // (stamped before it is read: one that arrives meanwhile has a newer stamp, and is read again)
     const stamp = await this.stamp();

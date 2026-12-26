@@ -1,11 +1,9 @@
-// Shared SI projects (coordinators #2535, #2536, #2537): Save As while something is typed, Don't Save, large files, a value
+// Shared SI projects (coordinators #2535, #2536, #2537): Save As while something is typed, Don't Save, a value
 // that is NaN, a project file that arrives while a broken one is read, and a copy without the history.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LiveProject, WHOLE_EVERY } from '../src/si/share/live';
 import { DiskStore } from '../src/si/share/disk';
-import * as page from '../src/ui/si-share';
-import * as mem from '../src/si/unpack-memory';
 import { HISTORY_DIR, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
@@ -36,6 +34,26 @@ describe('Save As of a shared project', () => {
     const folder = a.project.compound(C).folder;
     expect(JSON.parse(text((await other.project())!.files.get(`${folder}/compound.json`))).values.yield).toEqual({ percent: '72' });
     expect(next.session.state.entries.at(-1)!.changes.map((c) => c.key).every((k) => k.startsWith(`${C}:`))).toBe(true);
+  });
+
+  it('with a conflict open keeps it, and the other’s value, when something else is typed in that compound', async () => {
+    const { cloud, a, b } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), open = (l: LiveProject): number => l.session.state.conflicts.filter((c) => c.state === 'open').length;
+    await a.set(C, '71'); await b.set(C, '72');
+    await b.live.save(); settle(cloud); await a.live.save(); settle(cloud);
+    expect(open(a.live)).toBe(1);
+    expect(await a.live.saveTo(other)).toBe(true);
+    const plain = await goOn(a, other, undefined), without = a.get(C);
+    expect(open(plain)).toBe(1);
+    const again = await two(), x = again.a, y = again.b, there = new Computer(new Cloud(), 'LAPTOP');
+    await x.set(C, '71'); await y.set(C, '72');
+    await y.live.save(); settle(again.cloud); await x.live.save();
+    expect(await x.live.saveTo(there)).toBe(true);
+    const saved = { files: x.live.filesThen, changes: 0 }, c = x.project.compound(C);
+    c.data.name = 'Example'; await x.project.saveCompound(c);
+    const next = await goOn(x, there, saved);
+    expect([x.get(C), x.project.compound(C).data.name]).toEqual([without, 'Example']);
+    expect((await next.save()).saved).toBe(true);
+    expect([open(next), x.get(C)]).toEqual([1, without]);
   });
 
   it('of a project never shared before keeps it too', async () => {
@@ -98,30 +116,6 @@ describe('A shared project file', () => {
       await a.live.save(); settle(cloud); await b.live.save(); settle(cloud); await a.live.sync();
       expect([field, checks(a)]).toEqual([field, 1]);
     }
-  });
-
-  it('doesn’t hold large files that were replaced for as long as it is open', async () => {
-    const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/files/raw.bin`, big = (n: number): Uint8Array => new Uint8Array(1024 * 1024 + 1).fill(n);
-    const held = (): number => [...a.live.session.blobs.values()].filter((x) => x.length > 1024 * 1024).length;
-    await b.folder.writeBytes(at, big(1)); await b.live.save(); settle(cloud); await a.live.sync();
-    await b.folder.writeBytes(at, big(2)); await b.live.save(); settle(cloud); await a.live.sync();
-    await a.set(C2, '83');
-    expect((await a.live.save()).saved).toBe(true);
-    expect(held()).toBe(1);
-    // (taken back in the Review tab, the one before comes from the Changes folder)
-    settle(cloud);
-    const second = a.live.session.state.entries.filter((e) => e.by === 'B')[1];
-    expect(await a.live.review([{ undo: second.id }])).toMatchObject({ isIn: true, missing: [] });
-    expect(a.disk.files.get(at)![0]).toBe(1);
-  });
-
-  it('too large to be held in memory can be opened by itself, but not while others’ changes wait beside it', async () => {
-    const call = (size: number, changes: unknown[]) => (async (cmd: string) => (cmd === 'si_share_stamp' ? `17:${size}` : { changes, files: [], copies: [] })) as Parameters<typeof page.openShared>[2];
-    const { isTooLargeToShare } = page, tooBig = (() => { try { mem.unpackToMemory(mem.packMemory(Object.assign(new (class { files = new Map([['project.json', enc('{}')]]); })()) as never), 'x', 'x', { bytes: 1 }); } catch (e) { return e; } return null; })();
-    expect(await isTooLargeToShare('/x/P.chemsi', new Error('x'), call(2 ** 30 + 1, []))).toBe(true);
-    expect(await isTooLargeToShare('/x/P.chemsi', new Error('x'), call(5, []))).toBe(false);
-    expect(await isTooLargeToShare('/x/P.chemsi', tooBig, call(5, []))).toBe(true);
-    expect(await isTooLargeToShare('/x/P.chemsi', new Error('x'), call(2 ** 30 + 1, [['a.chemchanges', '1']]))).toBe(false);
   });
 
   it('is saved as a copy without its history, as it is shown', async () => {

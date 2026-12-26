@@ -12,7 +12,6 @@ import { backupKey, LiveProject, problemText, type Place } from '../si/share/liv
 import { CHANGE_FILE_EXT } from '../si/share/change-file';
 import type { Got, Me, Problem } from '../si/share/session';
 import type { Files } from '../si/merge/items';
-import { MAX_UNPACKED, SiUnpackError } from '../si/unpack-memory';
 import type { Beside } from '../si/share/working';
 
 type Call = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
@@ -48,12 +47,6 @@ export async function recoverShared(path: string, w: SiWorking, call: Call, devi
 /** Share a project that was just saved to `path` from this working copy. */
 export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The copy's files as they were saved (null: as the file has them) and the counter then: what was changed since stays. */ saved: { files: Files | null; changes: number }): Promise<LiveProject | null> {
   return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true, saved });
-}
-/** Whether opening the project file at `path` as a shared one failed only because it is too large to be held in memory, with nobody's changes waiting beside it: it can then be opened by itself. */
-export async function isTooLargeToShare(path: string, e: unknown, call: Call): Promise<boolean> {
-  const store = new DiskStore(path, call);
-  if (!(e instanceof SiUnpackError && e.isTooLarge) && !((await store.size()) > MAX_UNPACKED)) return false;
-  return !(await store.changeFiles()).length;
 }
 /** Save As: the project and its history to another file (`isPlain`: without the history). False when something else was written there meanwhile. */
 export function saveSharedTo(live: LiveProject, path: string, call: Call, isPlain = false): Promise<boolean> {

@@ -13557,9 +13557,9 @@ async function siTarget(chosen: string, tab?: Tab): Promise<string | null> {
 
 // ---- shared SI project files (src/si/share, ui/si-share.ts)
 
-/** Open a project file as a shared one: null when it couldn't be opened (said), 'plain' (and why) when it can only be opened read-only, by itself; null for why: it is too large to share, and can be edited by one person at a time. */
-async function openSiShared(path: string, opts: { behind?: boolean } = {}): Promise<SiProjectT | null | { plain: string | null }> {
-  const [{ isTooLargeToShare, openShared }, packed, files] = await Promise.all([import('./ui/si-share'), import('./si/packed'), siFiles()]);
+/** Open a project file as a shared one: null when it couldn't be opened (said), 'plain' (and why) when it can only be opened read-only, by itself. */
+async function openSiShared(path: string, opts: { behind?: boolean } = {}): Promise<SiProjectT | null | { plain: string }> {
+  const [{ openShared }, packed, files] = await Promise.all([import('./ui/si-share'), import('./si/packed'), siFiles()]);
   let w: SiWorkingT;
   try { w = await files.fresh(packed.siFileStem(path)); } catch (e) { await showError(`${baseName(path)} could not be opened: ${e instanceof Error ? e.message : String(e)}`); return null; }
   const stamp = await stampOf({ kind: 'path', path });
@@ -13568,8 +13568,6 @@ async function openSiShared(path: string, opts: { behind?: boolean } = {}): Prom
     shared = await openShared(path, w, siCall, siDevice());
   } catch (e) {
     await files.discard(w).catch(() => {});
-    // (too large to share: opened for one person at a time, as before projects were shared)
-    if (await isTooLargeToShare(path, e, siCall).catch(() => false)) return { plain: null };
     return { plain: `${baseName(path)} could not be opened together with others’ changes (${e instanceof Error ? e.message : String(e)}), so it is open read-only. File ▸ Save As saves a copy you can edit.` };
   }
   if (!shared) { await files.discard(w).catch(() => {}); await showError(`${baseName(path)} is no longer there.`); return null; }
@@ -13690,20 +13688,22 @@ interface SiSavedAsT { files: ReadonlyMap<string, Uint8Array> | null; changes: n
 
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
-  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live;
+  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { HISTORY_DIR, HISTORY_FILE } = await import('./si/merge/items');
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
-  if (!tab || !st || !live || !p.file) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
+  // (one that is open by itself has its file's history, if there is one, in its own folder)
+  if (!tab || !st || !p.file || (!live && !(await p.folder.exists(HISTORY_FILE)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
   const target = await saveFileDialog(`${baseName(p.file).replace(/\.chemsi$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   const file = await siTarget(target.ref.path, tab);
   if (!file) return;
   if (samePath(file, p.file)) { await showError(`${baseName(file)} is the project itself, which keeps its history: choose another name for the copy.`); return; }
   await siSavesDone(st);
-  const { saveSharedTo } = await import('./ui/si-share');
+  const [{ saveSharedTo }, { packSkips }] = await Promise.all([import('./ui/si-share'), import('./si/packed')]);
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
     try {
-      if (!(await saveSharedTo(live, file, siCall, true))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (!live) await (await siFiles()).pack(st.working.root, file, [...packSkips((await st.counter.entries('')).map((e) => e.name)), HISTORY_FILE, HISTORY_DIR]);
+      else if (!(await saveSharedTo(live, file, siCall, true))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}.`); return false; }
     rememberFile(file);
     flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
@@ -13746,11 +13746,10 @@ function lookForSiChanges(): void {
 async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<void> {
   const p = tab.si, st = p ? siFileStates.get(p) : undefined;
   if (!p?.file || !st || !sharesSi() || p.readOnly) return;
-  const file = p.file, { isTooLargeToShare, shareSaved } = await import('./ui/si-share');
+  const file = p.file, { shareSaved } = await import('./ui/si-share');
   const saved = { files: as && new Map(as.files), changes: as?.changes ?? st.counter.saved };
-  let live: LiveProjectT | null = null, why = '', isLarge = false;
-  await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice(), saved); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch(async (e: unknown) => { why = e instanceof Error ? e.message : String(e); isLarge = await isTooLargeToShare(file, e, siCall).catch(() => false); });
-  if (isLarge) { await keeper.lockFor(tab, file); return; }
+  let live: LiveProjectT | null = null, why = '';
+  await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice(), saved); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
   st.live = live;
   p.isShared = true;
@@ -13806,11 +13805,11 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     // a .zip of a project folder (an SI Assistant snapshot, or a project sent zipped) opens as a new project: Save asks where
     const projectFile = /\.chemsi$/i.test(path);
     let readOnly = false, problem: string | undefined;
-    const shared = projectFile && sharesSi() ? await openSiShared(path, { behind: o.behind }) : { plain: null };
-    if (!shared || !('plain' in shared)) return shared;
-    if (shared.plain !== null) {
+    if (projectFile && sharesSi()) {
+      const got = await openSiShared(path, { behind: o.behind });
+      if (!got || !('plain' in got)) return got;
       readOnly = true;
-      problem = shared.plain;
+      problem = got.plain;
     } else if (projectFile) {
       const held = await keeper.heldBy(path).catch(() => null);
       if (held) {

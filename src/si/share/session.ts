@@ -22,7 +22,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
-import { addEntries, addEntry, copyId, filesInUse, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
+import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
@@ -345,18 +345,10 @@ export class Session {
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
-      this.letGo();
       return { ...got, saved: true, sawCopies: true };
     }
     if (isOff?.()) return null;
     return { ...got, saved: false, sawCopies: true };
-  }
-
-  /** Replaced files that nothing here needs any more are not held in memory for as long as the project is open: large ones, which the project file doesn't keep either. */
-  private letGo(): void {
-    const used = filesInUse(this.state, this.who);
-    for (const e of this.state.entries) if ((e.who === this.who || isOutside(e)) && !this.isDone(e.id)) for (const h of filesIn(e)) used.add(h);
-    for (const h of [...this.blobs.keys()]) if (!used.has(h)) this.blobs.delete(h);
   }
 
   /** What the project file is to hold: everyone's changes and the history. `there`: what it holds now. */
@@ -443,8 +435,6 @@ export class Session {
         }
         if (!made.length || (isWhole && (left.length || stuck.size))) { made.length = 0; return; }
         const had = [this.state.items, this.state.view(this.who).items];
-        // (a large file that was replaced is not held here, but may still be in the Changes folder)
-        for (const items of [s.items, s.view(this.who).items]) for (const [k, it] of items) if (it.kind === 'blob' && had.every((x) => x.get(k)?.value !== it.value)) await this.fetchFiles((JSON.parse(it.value) as [string, string][]).map(([, h]) => h));
         for (const items of [s.items, s.view(this.who).items]) for (const [k, it] of items) {
           if (it.kind === 'blob' && had.every((x) => x.get(k)?.value !== it.value)) for (const [name, hash] of JSON.parse(it.value) as [string, string][]) if (!this.blobs.has(hash) && !missing.includes(name)) missing.push(name);
         }
@@ -623,9 +613,8 @@ export class Session {
     return this.merge(other, new Map(), where, problems);
   }
 
-  private fetch(entries: readonly Entry[]): Promise<void> { return this.fetchFiles(entries.flatMap(filesIn)); }
-  private async fetchFiles(hashes: readonly string[]): Promise<void> {
-    for (const h of new Set(hashes)) {
+  private async fetch(entries: readonly Entry[]): Promise<void> {
+    for (const h of new Set(entries.flatMap(filesIn))) {
       if (this.blobs.has(h)) continue;
       const b = await this.store.readFile(h).catch(() => null);
       if (b && hashOf(b) === h) this.blobs.set(h, b);

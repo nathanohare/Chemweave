@@ -7,7 +7,8 @@
 // - `hasNews` says whether anything came from others since: cheap enough to ask every few seconds.
 
 import type { SiFolder } from '../folder';
-import { hashOf, isContent, type Files } from '../merge/items';
+import { differences } from '../merge/engine';
+import { filesOf, hashOf, itemsOf, type Files } from '../merge/items';
 import { withoutHistory } from '../merge/history';
 import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
@@ -30,6 +31,13 @@ export interface Place { store: Store; folder: SiFolder; beside: Beside; own: Ba
 
 /** The project's backups are kept under this name (disk.ts, DiskBackups): one place for each project file. */
 export const backupKey = (path: string): string => hashOf(new TextEncoder().encode(path.replace(/\\/g, '/').toLowerCase())).slice(0, 32);
+
+/** `files` with what was changed between `was` and `now`: each value by itself, so that another's in the same file stays. */
+function withChanges(files: Files, was: Files, now: Files): Files {
+  const its = itemsOf(files), mine = itemsOf(now), old = itemsOf(was), items = new Map(its.items);
+  for (const k of differences(old.items, mine.items)) { const it = mine.items.get(k); if (it) items.set(k, it); else items.delete(k); }
+  return filesOf(items, new Map([...old.blobs, ...its.blobs, ...mine.blobs]), files).files;
+}
 
 export class LiveProject {
   private screen: Screen | null = null;
@@ -69,16 +77,8 @@ export class LiveProject {
     if (!got) return null;
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
-      const before = await copy.read(), its = withoutHistory(got.files), { saved } = o, isSince = saved && saved.changes !== at.changes();
-      if (isSince) {
-        const was = saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map());
-        // (each file that was changed, added or removed here since it was saved stays as it is here)
-        for (const p of new Set([...before.keys(), ...was.keys()])) {
-          const mine = before.get(p), then = was.get(p);
-          if (mine === then || (mine && then && hashOf(mine) === hashOf(then)) || (!mine && !isContent(p))) continue;
-          if (mine) its.set(p, mine); else its.delete(p);
-        }
-      }
+      const before = await copy.read(), { saved } = o, isSince = saved && saved.changes !== at.changes();
+      const its = isSince ? withChanges(withoutHistory(got.files), saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map()), before) : withoutHistory(got.files);
       if (await copy.apply(its, before, await copy.backUp(before)) !== true) return null;
     } else {
       const names = new Map<string, string>();
