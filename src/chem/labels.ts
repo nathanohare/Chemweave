@@ -5820,8 +5820,15 @@ const smallNamed = (label: string): boolean => {
 };
 /** Whether a name is one a person has defined, not one built in or that an opened file brought (its atoms keep their own group). */
 const isTheirs = (name: string): boolean => !!NICKNAMES[name] && !BUILT_IN.has(name) && !FROM_FILE.has(name);
+/** A label without the charge typed after it and the square brackets round it: DBUH+, DBUH + and [DBUH]+ are DBUH, SO42- and SO4 2− are SO4, NMe3+ is NMe3. */
+export const withoutTypedCharge = (label: string): string => {
+  const text = label.trim(), bare = trimEndChars(text, '-+–−⁻⁺');
+  // (a digit is the charge's only after another one, a space or a bracket, or raised)
+  const name = (bare === text ? text : bare.replace(/(\d|\s|\])\d$/, '$1').replace(/[¹²³⁴-⁹]$/, '')).trim();
+  return /^\[([^[\]]+)\]$/.exec(name)?.[1].trim() ?? name;
+};
 /** Whether a label is a name a person has defined, DMP for a group of their own, with a charge typed after it or none. */
-export const isOwnName = (label: string): boolean => { const name = label.trim(); return isTheirs(name) || isTheirs(trimEndChars(name, '-+–−⁻⁺')); };
+export const isOwnName = (label: string): boolean => isTheirs(label.trim()) || isTheirs(withoutTypedCharge(label));
 /** Whether a name a person has defined starts at this character of a label. */
 const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 

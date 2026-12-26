@@ -1025,9 +1025,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const endOf = (id: number, b: Bond): number => {
     const far = bridgeEnd.get(id);
     if (far?.second === b.id) return attach.get(id)! + far.at;
-    // (a hydrogen or ionic bond to a letter of a lone compound or ion, the Cl of AgCl, or to DBUH's N with the +)
+    // (a hydrogen or ionic bond to a lone cation, DBUH's: its N with the +)
     const whole = aloneAt.get(id);
-    if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole, id === b.a1 ? b.beginAttach : b.endAttach);
+    if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole);
     const L = labelAt.get(id);
     const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     if (e && e.k < L.n) return L.base + e.k;

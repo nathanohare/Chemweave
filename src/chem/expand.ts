@@ -181,7 +181,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) {
-    // (from the atom its hydrogen or ionic bond is drawn to, the Cl of AgCl: expandWithMolblock joins it to the first)
+    // (from the atom its hydrogen or ionic bond meets, the N of DBUH: expandWithMolblock joins it to the first)
     return miniSmiles(fromAtom(alone, contactOf(doc, a, alone)));
   }
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
@@ -245,10 +245,9 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   return miniSmiles(fromAtom(lg, at0));
 }
 
-/** The atom of a lone compound's graph that its one bond is drawn to; 0 with none. */
+/** The atom of a lone cation's graph that its one hydrogen or ionic bond meets, DBUH's N with the +; 0 for any other. */
 function contactOf(doc: Doc, a: Atom, alone: MiniGraph): number {
-  const bonds = doc.adj.get(a.id) ?? [], b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
-  return b ? contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach) : 0;
+  return doc.degree(a.id) === 1 ? contactAtom(a.label ?? '', alone) : 0;
 }
 
 /** Where a graph's own first atom is in the SMILES written from its atom `k`. */
@@ -824,7 +823,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     void _id;
     // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
     // in-place expansion below keeps them on the atom it keeps)
-    // (the Ag's of AgCl still, where the bond is drawn to its Cl)
+    // (its own first atom's still, where the bond meets a later one)
     const contact = alone ? contactOf(doc, a, alone) : 0, own = contact && dummy < 0 ? firstOf(alone!, contact) : f;
     passNumbers(doc, from, ids[own] >= 0 ? ids[own] : ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);

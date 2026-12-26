@@ -20,7 +20,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, nicknameVersion, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -1038,7 +1038,7 @@ export function ionCharge(a: Atom, doc?: Doc): number {
   if (!a.group) {
     const g = atomCharge(a) ? null : labelGraph(a.label), alone = !a.isotope && !a.radical && (!doc || onContactsOnly(doc, a.id));
     // (DBUH and HDMAP with no + typed, the protonated bases)
-    const read = alone && g?.atoms.some((x) => x.dummy || x.iso === 2) ? readSpecies(a.label, { fragments: true }) : null;
+    const read = alone && !atomCharge(a) && ABBREVIATED_CATIONS.has(a.label.trim()) ? readSpecies(a.label, { fragments: true }) : null;
     if (read && abbreviatedCation(a.label, read)) return netCharge(read.graph);
     const q = g ? netCharge(g) : atomCharge(a);
     // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
@@ -1211,42 +1211,21 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
   return !!sp?.written && sp.expected === undefined;
 }
 
-/**
- * Whether a label is a listed cation of abbreviated letters with no charge typed, DBUH or HDMAP: its letters taken as
- * elements (deuterium, boron and uranium; a metal M) say nothing, so on its own it is that cation.
- */
+/** The listed cations whose letters taken as elements say nothing: D for deuterium, B, U, a metal M. */
+const ABBREVIATED_CATIONS = new Set(['DBUH', 'HDBU', 'DMAPH', 'HDMAP', 'BMIM', 'EMIM']);
+/** Whether a label is one of them with no charge typed, DBUH or HDMAP: on its own it is that cation. */
 export const abbreviatedCation = (label: string, read: Species | null): boolean =>
-  read?.kind === 'cation' && !!read.name && !read.written && !isOwnName(label) && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
+  ABBREVIATED_CATIONS.has(label.trim()) && read?.kind === 'cation' && !read.written && !isOwnName(label);
 
-let lastCation = { key: '', is: false };
+/** Whether a label names a listed cation, with its charge typed or not, DBUH+ or PtBu3H, and not a group of the person's own. */
+export const isListedCation = (label: string): boolean => CATION_ENTRIES.includes(withoutTypedCharge(label)) && !isOwnName(label);
+
 /**
- * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond drawn to character `at` of its label meets: the
- * first of that letter's element, the Cl of AgCl, in the part of a hydrate that has the letter, the O of the water of
- * CuSO4·H2O. An abbreviated cation, whose letters are no elements: its N with the +. 0: none told.
+ * The atom of a lone listed cation's graph that a hydrogen or ionic bond to its label meets: the N or P with the +, for DBUH+ or
+ * PtBu3H+, whichever letter it is drawn to. 0, the first, for any other compound or ion (coordinators #2338).
  */
-export function contactAtom(label: string, g: MiniGraph, at: number | undefined): number {
-  const plus = g.atoms.findIndex((x) => x.charge > 0);
-  if (plus >= 0) {
-    // (one name at a time: a label can have many such bonds, one after another)
-    const name = label.trim().replace(/[-+⁺]$/, ''), key = `${nicknameVersion} ${name}`;
-    if (lastCation.key !== key) lastCation = { key, is: abbreviatedCation(name, readSpecies(name, { fragments: true })) };
-    if (lastCation.is) return plus;
-  }
-  if (!at) return 0;
-  const letter = [...label.matchAll(/[A-Z][a-z]?/g)].filter((m) => m.index <= at).pop();
-  const z = letter ? elementNumber(letter[0]) : undefined;
-  if (!letter || z === undefined) return 0;
-  const same = g.atoms.flatMap((x, i) => (x.z === z ? [i] : []));
-  // (the atoms of that element in the parts written before)
-  const dot = Math.max(...['·', '•', '∙', '*', '.'].map((c) => label.lastIndexOf(c, letter.index)));
-  const before = dot > 0 ? readSpecies(label.slice(0, dot), { fragments: true })?.graph.atoms.filter((x) => x.z === z).length ?? 0 : 0;
-  // (the O of an OH, not the acid's other one: AcOH and HOAc)
-  const end = letter.index + letter[0].length;
-  if (label[end] === 'H' && !/[a-z]/.test(label[end + 1] ?? '') || (label[letter.index - 1] === 'H' && letter.index === Math.max(dot, 0) + (dot > 0 ? 2 : 1))) {
-    const bonds = kekulize(g), oh = same.slice(before).find((i) => (g.atoms[i].hCount ?? implicitHydrogens(z, bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0), g.atoms[i].charge)) > 0);
-    if (oh !== undefined) return oh;
-  }
-  return same[before] ?? same[0] ?? 0;
+export function contactAtom(label: string, g: MiniGraph): number {
+  return isListedCation(label) ? Math.max(0, g.atoms.findIndex((x) => x.charge > 0)) : 0;
 }
 
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */

@@ -204,7 +204,7 @@ describe('A protonated base with a + beside it', () => {
   });
   it('has a hydrogen bond at the letter it is drawn to, or at the N of an abbreviated cation, in a ChemDraw file', () => {
     // (no source needed: the element of the letter, and the atom with the +)
-    for (const [text, beginAttach, element] of [['AgCl', 2, 17], ['AgCl', 0, 47], ['CuSO4', 3, 8], ['NH4Cl', 3, 17], ['DBUH', 0, 7], ['DMAPH', 4, 7]] as const) {
+    for (const [text, beginAttach, element] of [['AgCl', 2, 17], ['AgCl', 0, 47], ['NH4Cl', 3, 17], ['DBUH', 0, 7], ['DMAPH', 4, 7]] as const) {
       const { doc, id } = label(text, 0, 0);
       doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', beginAttach ? { beginAttach } : {}); });
       const inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(writeCdxml(doc))![0], point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
@@ -212,23 +212,21 @@ describe('A protonated base with a + beside it', () => {
       expect(inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`)), `${text} ${beginAttach}`).toContain(`Element="${element}"`);
     }
   });
-  it('has it there in a molfile, with its charge beside it, in the water of a hydrate and drawn out too', () => {
+  it('has it at the N or P with the + in a molfile, with its charge typed or beside it, and drawn out too', () => {
     // (no source needed: the element of the letter, and the atom with the +)
-    for (const [text, charge, beginAttach, element, z] of [['AgCl', 0, 2, 'Cl', 17], ['DBUH', 0, 0, 'N', 7], ['DBUH', 1, 0, 'N', 7], ['DMAPH', 1, 2, 'N', 7], ['CuSO4·H2O', 0, 8, 'O', 8]] as const) {
+    for (const [text, charge, beginAttach, element, z] of [['DBUH', 0, 0, 'N', 7], ['DBUH+', 0, 4, 'N', 7], ['DBUH +', 0, 2, 'N', 7], ['[DBUH]+', 0, 3, 'N', 7], ['DBUH', 1, 0, 'N', 7], ['DMAPH', 1, 2, 'N', 7], ['PtBu3H+', 0, 5, 'P', 15], ['PtBu3H', 1, 5, 'P', 15], ['HPtBu3+', 0, 1, 'P', 15], ['HPtBu3', 1, 1, 'P', 15]] as const) {
       const { doc, id } = label(text, charge, 0);
       doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', beginAttach ? { beginAttach } : {}); });
       const lines = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock.split('\n');
       const end = /^M {2}V30 \d+ 10 (\d+) /.exec(lines.find((l) => /^M {2}V30 \d+ 10 /.test(l))!)![1], atom = lines.find((l) => l.startsWith(`M  V30 ${end} `))!;
       const smiles = oneBondSmiles(doc, doc.atoms.get(id)!)!;
       expect(atom.split(' ')[4], text).toBe(element);
-      if (text.startsWith('D')) expect(atom, text).toContain('CHG=1');
-      expect(smiles, text).toMatch(/^\[(?:Cl-|NH\+|nH\+|OH2)\]/);
+      expect(atom, text).toContain('CHG=1');
+      expect(smiles, text).toMatch(/^\[(?:N|n|P)H\+\]/);
       const inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(writeCdxml(doc))![0], point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
       const bond = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].find((m) => m[1] === point || m[2] === point)!, at = bond[1] === point ? bond[2] : bond[1];
       const node = inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`))!;
       expect(node, text).toContain(`Element="${z}"`);
-      // (the water's O, not the sulfate's O−)
-      if (element === 'O') expect(node + atom, text).not.toMatch(/Charge=|CHG=/);
     }
   });
   it('is a group of a person\'s own named DBUH, with a + beside it too', () => {
@@ -250,28 +248,33 @@ describe('A protonated base with a + beside it', () => {
     addFileNicknames({ DMP: 'c1ccccc1' });
     try { const { doc } = label('DMP', 0, 0); expect([toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock.includes(' I '), writeCdxml(doc).includes('Element="53"')]).toEqual([true, true]); } finally { removeNickname('DMP'); }
   });
+  it('is the cation where only a file opened before had a group named DBUH', () => {
+    // (no source needed: a fresh DBUH has its N with the +; the group is the ethyl the test itself defines)
+    addFileNicknames({ DBUH: 'CC' });
+    try {
+      for (const [text, charge] of [['DBUH', 0], ['DBUH', 1], ['DBUH+', 0]] as const) {
+        const { doc, id } = label(text, charge, 0);
+        expect([toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock.includes(' N '), writeCdxml(doc).includes('Element="7"'), ionCharge(doc.atoms.get(id)!, doc)], text).toEqual([true, true, 1]);
+      }
+    } finally { removeNickname('DBUH'); }
+  });
   it('is the group a person has named DBUH with its + typed, in a molfile, drawn out and in the tooltip as in a ChemDraw file', () => {
     // (no source needed: the group is the ethyl the test itself defines)
     addNicknames({ DBUH: 'CC' });
     try {
-      for (const text of ['DBUH+', ' DBUH', 'DBUH⁺']) {
+      for (const text of ['DBUH+', ' DBUH', 'DBUH⁺', 'DBUH +', '[DBUH]+']) {
         const { doc, id } = label(text, 0, 0), out = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock;
         expect([out.includes(' N '), /Element="7"/.test(writeCdxml(doc)), oneBondSmiles(doc, doc.atoms.get(id)!)?.includes('N') ?? false, tip(text)?.includes('N') ?? false], text).toEqual([false, false, false, false]);
       }
     } finally { removeNickname('DBUH'); }
   });
-  it('has a hydrogen bond at the OH of acetic acid, not its C=O, and keeps its numbers on its own first atom drawn out', () => {
-    // (no source needed: an OH is the oxygen with one bond and the hydrogen)
-    for (const [text, beginAttach] of [['AcOH', 2], ['HOAc', 1], ['TfOH', 2]] as const) {
-      const { doc, id } = label(text, 0, 0);
-      doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', { beginAttach }); });
-      expect(oneBondSmiles(doc, doc.atoms.get(id)!), text).toMatch(/^O[CS]/);
-    }
-    const { doc, id } = label('AgCl', 0, 0);
+  it('keeps its numbers on its own first atom where a hydrogen bond at its N is drawn out', () => {
+    // (no source needed: the first atom of the DBU as it is listed is a carbon, and the bond is at its N)
+    const { doc, id } = label('DBUH', 0, 0);
     doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', { beginAttach: 2 }); doc.updateAtom(id, { mapNo: 7 }); });
     const mb = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!)).get_molblock();
     doc.edit('Expand Label', () => { expandWithMolblock(doc, id, mb); });
-    expect([...doc.atoms.values()].filter((x) => x.mapNo).map((x) => x.z)).toEqual([47]);
+    expect([...doc.atoms.values()].filter((x) => x.mapNo).map((x) => x.z)).toEqual([6]);
   });
   it('is the group a person has named HCC, not an alkyne', () => {
     addNicknames({ HCCx: 'C1CCCCC1' });
