@@ -9,3 +9,4 @@ Fixed: SI Project: the note on an HRMS report left out calls it a TIFF only when
 Fixed: SI Project: a stored file or its note, or a spectrum removed, that could not be saved is put back as it was, instead of being saved with the next change.
 Fixed: SI Project: Insert Structure on a scheme leaves no step in Undo when it could not be saved.
 Fixed: SI Project: Insert Structure on a scheme leaves no unused file behind, and is not saved over the conditions, when another program changed them meanwhile.
+Fixed: SI Project: text typed while Insert Structure is being saved no longer replaces conditions that another program changed meanwhile.

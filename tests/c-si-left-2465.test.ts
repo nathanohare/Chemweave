@@ -308,6 +308,31 @@ describe('Insert Structure on a scheme’s page', () => {
       vi.restoreAllMocks();
     }
   });
+  it('does not save what was typed meanwhile over another program’s conditions until more is typed', async () => {
+    let drawn = (_: Contents): void => {};
+    const { x, f, scheme, p, step } = await page({ editStructure: (_c: unknown, _t: string, done: (c: Contents) => void) => { drawn = done; } });
+    const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText, box = (inside(x).conds as unknown as Map<string, SiRichBox>).get(`${step.id}:top`)!;
+    vi.spyOn(folder, 'writeText').mockImplementation(async (...a: unknown[]) => {
+      await real.apply(folder, a);
+      if (String(a[0]).endsWith('.mol')) await elsewhere(f, scheme);
+    });
+    const readText = folder.readText;
+    vi.spyOn(folder, 'readText').mockImplementation(async (...a: unknown[]) => { const got = await readText.apply(folder, a); if (String(a[0]).endsWith('scheme.json') && box.text.includes('@struct{') && !box.text.includes(' then')) box.el.append(' then'); return got; });
+    await x.command('insert-structure');
+    drawn({ atoms: [{}] } as never);
+    await tick(80);
+    vi.restoreAllMocks();
+    const top = (): string => JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor.steps[0].top;
+    expect(box.text).toContain(' then');
+    x.commit();
+    await tick(40);
+    expect(top()).toBe('typed elsewhere');
+    box.el.append(' more');
+    box.el.dispatchEvent(new Event('input', { bubbles: true }));
+    x.commit();
+    await tick(40);
+    expect(top()).toMatch(/^NaBH[^]*@struct\{[^]*then\s+more/);
+  });
   it('keeps the structure while the text typed after it is still to be saved', async () => {
     let drawn = (_: Contents): void => {};
     const { x, f, scheme, p, step } = await page({ editStructure: (_c: unknown, _t: string, done: (c: Contents) => void) => { drawn = done; } });

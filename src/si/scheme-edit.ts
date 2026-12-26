@@ -385,11 +385,14 @@ export async function insertInlineStructure(p: SiProject, k: SiScheme, stepId: s
     await savedOr(p, k, () => { if (st[which] === markup) st[which] = was; });
     return sid;
   } catch (e) {
-    if (kept()) editorData(k).inline[sid] = { structure: rel };
-    else {
+    if (!kept()) {
       delete editorData(k).inline[sid];
       await p.folder.remove(join(k.folder, rel)).catch(() => {});
+      if (!kept()) throw e;
+      // (typed while the file was taken off: the text shows it after all)
+      await p.folder.writeText(join(k.folder, rel), stored(molblock)).catch(() => {});
     }
+    editorData(k).inline[sid] = { structure: rel };
     throw e;
   }
 }

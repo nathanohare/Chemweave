@@ -75,6 +75,12 @@ type Saved = 'saved' | 'failed' | 'refused';
 
 export type SchemePick = { kind: 'box'; id: string; where: string } | { kind: 'step'; id: string; which: 'top' | 'bottom' } | null;
 
+/** What is in the box is not saved over another program's change: only once something more is typed in it. */
+function savedWhenTypedIn(box: SiRichBox): void {
+  box.giveUp();
+  box.el.addEventListener('input', () => box.unsaved(), { once: true });
+}
+
 export class SiSchemePage {
   readonly el = el('div', 'si-scheme-page');
   readonly boxes: SiRichBox[] = [];
@@ -590,14 +596,15 @@ export class SiSchemePage {
               } catch (e) {
                 if (text === null) throw e;
                 // (typed in meanwhile: what is in the box, with the structure, is saved later, so its file and the step stay)
-                if (box.text !== text) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); later = e; return; }
+                // (refused over another program's change: not until something more is typed, or it would replace that)
+                if (box.text !== text) { if (e instanceof ChangedOutsideError) savedWhenTypedIn(box); else box.unsaved(); later = e; return; }
                 const now = E.findStep(k, where.step)?.[where.which];
                 // (nothing typed before: the conditions as they are now, another program's when it changed them)
                 box.set(was === before && now !== undefined ? now : was);
                 // (typed before and not saved yet: saved with what is typed next, or when the box is left)
                 if (was !== before && was !== now) {
                   // (refused over another program's change: not until something is typed, or leaving the box would replace that)
-                  if (e instanceof ChangedOutsideError) box.el.addEventListener('input', () => box.unsaved(), { once: true }); else box.unsaved();
+                  if (e instanceof ChangedOutsideError) savedWhenTypedIn(box); else box.unsaved();
                 }
                 throw e;
               }

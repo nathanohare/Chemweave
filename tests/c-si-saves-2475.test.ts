@@ -138,4 +138,44 @@ describe('a change that could not be saved is not saved with the next one', () =
     full.mockRestore();
     expect(await p.readStructure(c)).toBe('theirs\n');
   });
+  describe('and what another program saved at the same moment stays', () => {
+    /** Another program changes a JSON file of the project. */
+    const elsewhere = async (f: MemoryFolder, path: string, change: (d: Json) => void): Promise<void> => {
+      const d = JSON.parse(new TextDecoder().decode(f.files.get(path)!)) as Json;
+      change(d);
+      await f.writeText(path, JSON.stringify(d));
+    };
+    it('a section’s default fields, when the project’s own can’t be saved', async () => {
+      const { p, f } = await openProject(), s = p.dataSections[0], path = `${s.folder}/section.json`, real = f.writeText.bind(f);
+      await p.setDefaultFields(s.id, [{ key: 'name' }]);
+      await elsewhere(f, path, (d) => { d.default_fields = [{ key: 'notes' }]; });
+      const full = vi.spyOn(f, 'writeText').mockImplementation((rel: string, text: string) => (rel === 'project.json' ? Promise.reject(new Error(FULL)) : real(rel, text)));
+      await expect(p.setProjectDefaultFields([{ key: 'name' }], true)).rejects.toThrow(FULL);
+      full.mockRestore();
+      expect([(JSON.parse(new TextDecoder().decode(f.files.get(path)!)) as Json).default_fields, s.data.default_fields]).toEqual([[{ key: 'notes' }], [{ key: 'notes' }]]);
+    });
+    it('a flag on the same field, which doesn’t get the replies of the resolved one', async () => {
+      const { p, f } = await openProject(), c = p.compounds[0], key = fieldKeys(c)[0], at = compoundAnchor(c.id, key);
+      await p.setFlag(c, key, true, 'Old');
+      await p.replyToFlag(at, 'A reply');
+      await p.resolveFlag(at, true);
+      await elsewhere(f, `${c.folder}/compound.json`, (d) => { d.flags = { [key]: { comment: 'Theirs', by: 'B', at: '' } }; });
+      await expect(p.setFlag(c, key, true, 'Mine')).rejects.toThrow('Another program');
+      const all = p.allFlags().map((x) => [x.flag.comment, x.thread.replies.length, !!x.thread.resolved]);
+      expect(all).toContainEqual(['Theirs', 0, false]);
+      expect(all).toContainEqual(['Old', 1, true]);
+    });
+    it('a drawing written after ours; and the earlier one is put back byte for byte', async () => {
+      const { p, f } = await openProject(), c = await p.addCompound(p.dataSections[0].id), path = `${c.folder}/structure.mol`, real = f.writeText.bind(f), text = () => new TextDecoder().decode(f.files.get(path)!);
+      await f.writeText(path, 'one\r\ntwo\r\n');
+      let theirs = false;
+      vi.spyOn(f, 'writeText').mockImplementation(async (rel: string, t: string) => { if (!rel.endsWith('compound.json')) return real(rel, t); if (theirs) await real(path, 'theirs\n'); throw new Error(FULL); });
+      await expect(p.setStructure(c, 'mine\n')).rejects.toThrow(FULL);
+      expect(text()).toBe('one\r\ntwo\r\n');
+      theirs = true;
+      await expect(p.setStructure(c, 'mine\n')).rejects.toThrow(FULL);
+      vi.restoreAllMocks();
+      expect(text()).toBe('theirs\n');
+    });
+  });
 });

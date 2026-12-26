@@ -2271,7 +2271,8 @@ export class SiMode {
 
   /** The same of the text box typed in (a read-only project's). */
   private boxLocked(): boolean {
-    const locked = this.typing?.contentEditable === 'false';
+    // (a box of a page left since is not the one typed in)
+    const locked = !!this.typing?.isConnected && this.typing.contentEditable === 'false';
     if (locked) this.host.flash('This box can’t be changed.');
     return locked;
   }

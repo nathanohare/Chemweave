@@ -229,7 +229,8 @@ export const spareFieldsOf = (holder: Json): FieldEntry[] => {
 function putBackKey(o: Json, key: string, was: readonly Json[string][], order: readonly string[]): void {
   const gone = !Object.hasOwn(o, key);
   if (!was.length) { delete o[key]; return; }
-  o[key] = was[0];
+  // (a file can hold a flag or field named __proto__)
+  Object.defineProperty(o, key, { value: was[0], enumerable: true, configurable: true, writable: true });
   // (taken off and put on again, it would come last)
   if (gone) for (const k of [...order.slice(order.indexOf(key) + 1).filter((x) => Object.hasOwn(o, x)), ...Object.keys(o).filter((x) => !order.includes(x))].filter((x) => x !== '__proto__')) { const v = o[k]; delete o[k]; o[k] = v; }
 }
@@ -1166,7 +1167,7 @@ export class SiProject {
    * Not when it was refused over another program's change: what is in memory is then that program's.
    */
   private async savedOr<T>(places: readonly (readonly [object, readonly string[]])[], change: () => T, save: () => Promise<void>): Promise<T> {
-    const had = places.flatMap(([o, keys]) => keys.map((key) => ({ o: o as Json, key, was: Object.hasOwn(o, key) ? [cloneJson((o as Json)[key])] : [], order: Object.keys(o) })));
+    const had = places.flatMap(([o, keys]) => { const order = Object.keys(o); return keys.map((key) => ({ o: o as Json, key, was: Object.hasOwn(o, key) ? [cloneJson((o as Json)[key])] : [], order })); });
     const out = change();
     try { await save(); } catch (e) {
       if (!(e instanceof ChangedOutsideError)) for (const h of had) putBackKey(h.o, h.key, h.was, h.order);
@@ -1952,16 +1953,18 @@ export class SiProject {
    */
   async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
-    const done: { s: SiSection; was: Json[string] | undefined }[] = [];
+    const done: { s: SiSection; was: Json[string] | undefined }[] = [], list = JSON.stringify(entries);
     try {
       if (everySection) for (const s of this.dataSections) {
         const was = cloneJson(s.data.default_fields);
         await this.setDefaultFields(s.id, entries);
-        done.push({ s, was });
+        if (JSON.stringify(was) !== list) done.push({ s, was });
       }
       await this.savedOr([[this.settings, ['default_fields', 'spare_fields']]], () => { this.settings.default_fields = cloneJson(entries); storeSpare(this.settings, spare); }, () => this.saveSettings());
     } catch (e) {
       for (const { s, was } of done) {
+        // (a list that another program changed was taken in with a save: it stays)
+        if (JSON.stringify(s.data.default_fields) !== list) continue;
         if (was === undefined) delete s.data.default_fields; else s.data.default_fields = was;
         await this.saveSection(s).catch(() => {});
       }
@@ -2387,14 +2390,18 @@ export class SiProject {
       // resolved note on the field; replies left from a flag taken off elsewhere go)
       const was = this.flagFile.threads[anchor], note = noteAnchor(c.id, key, newFlagId());
       await this.changeFlagFile((f) => { if (was.resolved) f.threads[note] = was; delete f.threads[anchor]; });
-      unmade = () => this.changeFlagFile((f) => { f.threads[anchor] ??= f.threads[note] ?? was; delete f.threads[note]; });
+      unmade = () => this.changeFlagFile((f) => { if (!f.threads[anchor]) { f.threads[anchor] = f.threads[note] ?? was; delete f.threads[note]; } });
     }
     await this.savedOr([[flags, [key]]], () => {
       if (flagged) {
         const old = isObj(flags[key]) ? flags[key] : {};
         flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
       } else delete flags[key];
-    }, () => this.saveCompound(c)).catch(async (e: unknown) => { await unmade().catch(() => {}); throw e; });
+    }, () => this.saveCompound(c)).catch(async (e: unknown) => {
+      // (flagged by another program meanwhile: the resolved one is not that flag's)
+      if (!(e instanceof ChangedOutsideError && key in flagsOf(c))) await unmade().catch(() => {});
+      throw e;
+    });
     if (!flagged && this.flagFile.threads[anchor]) await this.flagFileOr(c, key, before, (f) => { delete f.threads[anchor]; });
   }
 
@@ -2686,8 +2693,8 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const values = valuesOf(c);
-    const path = join(c.folder, STRUCTURE_FILE), drawn = await this.folder.readText(path);
-    await this.folder.writeText(path, molblock.endsWith('\n') ? molblock : molblock + '\n');
+    const path = join(c.folder, STRUCTURE_FILE), drawn = await this.folder.readBytes(path), now = molblock.endsWith('\n') ? molblock : `${molblock}\n`;
+    await this.folder.writeText(path, now);
     this.present.add(path);
     try {
       await this.savedOr([[values, ['structure']]], () => {
@@ -2699,8 +2706,11 @@ export class SiProject {
       }, () => this.saveCompound(c));
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
-      if (drawn !== null) await this.folder.writeText(path, drawn).catch(() => {});
-      else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
+      // (byte for byte; one that another program drew meanwhile stays)
+      if ((await this.folder.readText(path).catch(() => null)) === now) {
+        if (drawn !== null) await this.folder.writeBytes(path, drawn).catch(() => {});
+        else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
+      }
       throw e;
     }
   }
