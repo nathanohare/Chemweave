@@ -2625,6 +2625,8 @@ const organyl = (items: Item[], i: number): number => {
   return plainItem(c, 'C') && (plainItem(h, 'H') || plainItem(h, 'F')) && h.tok.count === 2 * Math.max(1, c.tok.count) + 1 ? 2 : 0;
 };
 
+/** A metal of a label's formula, not one in a group in brackets. */
+const metalItem = (it: Item): boolean => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0);
 /** An element of a label with no charge or mass number of its own. */
 const plainItem = (it: Item | undefined, symbol?: string, count?: number): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && !it.tok.mass
   && (symbol === undefined || it.tok.text === symbol) && (count === undefined || Math.max(1, it.tok.count) === count);
@@ -3154,7 +3156,7 @@ class LabelBuilder {
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
       const oxo = 'group' in it ? this.countedOxo(it, more) : null;
-      if ('group' in it && !oxo) { this.group(it, more); run = []; return; }
+      if ('group' in it && !oxo) { this.group(it, more, more && items.slice(k + 1).some(metalItem)); run = []; return; }
       const t = oxo ?? (it as { tok: Token }).tok;
       if (t.kind === 'el' && t.text === 'H') {
         if (this.backbone < 0) { this.pendingH += t.count; this.pendingCharge += t.charge; this.pendingHAt.push(t.at); return; }
@@ -3452,7 +3454,7 @@ class LabelBuilder {
     return !b.bad && !!head && (b.open(0) === 1 || (lowestValence(head.z, head.charge) ?? 0) - b.used(0) - (head.hCount ?? 0) === 1) && b.g.atoms.every((_, i) => !i || !b.open(i));
   }
 
-  private group(it: GroupItem, more = false): void {
+  private group(it: GroupItem, more = false, bridge = false): void {
     if (this.oxyanion(it)) return;
     // (the bond written first in its brackets takes its first atom's room: the O of C(=NOH) is no oxo)
     const sub = new LabelBuilder(it.order ?? 0);
@@ -3462,6 +3464,13 @@ class LabelBuilder {
     const last = it.group[it.group.length - 1];
     sub.seq((it.group.length > 1 && isPhenylene(last) && !it.group.some(isBond) && ((terminal(it.group[0]) && acylBefore(it.group)) || perhaloFirst(it.group, 1))) || leadingBranch(it.group) || it.group);
     sub.attachAryl(this.backbone >= 0 ? 1 : this.ext);
+    // (a phosphine sulfide or its like, AuCl(SPPh3) or UO2Cl2(OAsPh3)2, and dinitrogen, W(CO)5(N2), on a metal: whole molecules that give
+    // it a lone pair, as (OPPh3) and (N≡N) are read, not an SH or a chain of N with their hydrogens left out)
+    if (this.backbone >= 0 && !it.order && !this.g.atoms[this.backbone].dummy && isMetal(this.g.atoms[this.backbone].z)) {
+      // (not the N2 of two metals or more, which may be bound at both ends: as before)
+      const dinitrogen = it.group.length === 1 && plainItem(it.group[0], 'N', 2) && !bridge && this.g.atoms.filter((a) => !a.dummy && isMetal(a.z)).length === 1;
+      sub.g.bonds = dinitrogen ? sub.g.bonds.map((x) => ({ ...x, order: 3 })) : oxideBonds(sub.g);
+    }
     const n = sub.g.atoms.length;
     // (hydrogens in brackets of their own, Rh(H)Cl2, C(H)3: on the atom before)
     if (!n && sub.pendingH && this.backbone >= 0 && !this.heads.has(this.backbone) && !this.g.atoms[this.backbone].dummy) {
@@ -5422,12 +5431,15 @@ function sulfiteAnion(r: LabelRead): void {
  * A phosphine oxide, phosphoryl halide, phosphate, their sulfur kin or a sulfoxide typed on its own with its O or S first, OPCl3,
  * OP(OMe)3, SPPh3 or OSMe2: the O or S has no hydrogen written, so its bond is double, O=PCl3, as Cl3PO is read, not a phosphorane's OH.
  */
-function oxideFirst(r: LabelRead): void {
-  const g = r.g!, [x, y] = g.atoms;
-  if (!y || ![8, 16, 34].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return;
+function oxideFirst(r: LabelRead): void { r.g!.bonds = oxideBonds(r.g!); }
+
+/** The bonds of a graph whose first atom is such an O, S, Se or Te (oxideFirst), its bond double; of any other as they are. */
+function oxideBonds(g: MiniGraph): MiniBond[] {
+  const [x, y] = g.atoms;
+  if (!y || ![8, 16, 34, 52].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return g.bonds;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0), on = g.bonds.filter((b) => b.a === 1 || b.b === 1);
-  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return;
-  g.bonds = g.bonds.map((b) => (b === own[0] ? { ...b, order: 2 } : b));
+  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return g.bonds;
+  return g.bonds.map((b) => (b === own[0] ? { ...b, order: 2 } : b));
 }
 
 /** Whether a graph has the atoms' bonds full where the text wrote them as elements: no atom short of a hydrogen it doesn't write. `joined`: the atom with one more bond. */
