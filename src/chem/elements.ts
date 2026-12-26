@@ -265,7 +265,10 @@ const LIGANDS_FIRST = /^((?:\((?:PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC
  * What a carboxylate written from its O2 holds after its C, the Me of O2CMe or the H of a formate, where the group ends: at the
  * label's end or before a ligand in brackets, a halide, another carboxylate or an anion joined by its O, PdO2CMeOAc.
  */
-export const CARBOXYLATE = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)[1-9]\d?CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[inst]?-?(?:Pr|Bu)|\((?:[inst]?-?(?:Pr|Bu)|Me|Et|Ph|CF3)\)|C\(CH3\)3|Me|Et|Ph|CF3)(?=$|[(]|O2C|O(?:Ac|Piv|Bz|Tf|Ts|Ms|H|Me|Et|Ph|[in]?-?Pr|[int]?-?Bu)(?![a-z])|(?:F|Cl|Br|I)\d?(?![a-z]))/;
+export const CARBOXYLATE = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)[1-9]\d?CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[inst]?-?(?:Pr|Bu)|\((?:[inst]?-?(?:Pr|Bu)|Me|Et|Ph|CF3|CH3|C2H5|C3H7|C6H5)\)|C\(CH3\)3|Me|Et|Ph|CF3)(?=$|[(]|O2C|O(?:Ac|Piv|Bz|Tf|Ts|Ms|H|Me|Et|Ph|[in]?-?Pr|[int]?-?Bu)(?![a-z])|(?:F|Cl|Br|I)\d?(?![a-z]))/;
+
+/** What holds the far end of a CH2CH2 written (C2H4), a donor with as many groups as it takes: the OMe of TiO(C2H4)OMe, the PPh2 of dppe. */
+export const CHAIN_END = /^(?:[OS](?:H|Me|Et|Ph|Bn|CH3|C2H5|C6H5|[inst]?-?(?:Pr|Bu))|[NP](?:H2|(?:Me|Et|Ph|Bn|Cy|CH3|C6H5|[inst]?-?(?:Pr|Bu))2))$/;
 
 /** A halide where a ligand can stand: Cl, not the C of CO nor the I of Ir. */
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
@@ -609,8 +612,8 @@ export function bracketedSalt(t: string): string | null {
   return metal && (ion[1] ? rings + others : held) ? `[${cation}]${ion[0]}` : null;
 }
 
-/** Whether text names a metal of groups 3 to 12 among its elements. */
-const namesTransition = (text: string): boolean => [...text.matchAll(/[A-Z][a-z]?(?![a-z])/g)].some((m) => { const column = GROUP_LIKE.has(m[0]) ? 0 : groupNumber(elementNumber(m[0]) ?? 0) ?? 0; return column >= 3 && column <= 12; });
+/** Whether text names a metal of groups 3 to 12, a lanthanide or an actinide among its elements. */
+const namesTransition = (text: string): boolean => [...text.matchAll(/[A-Z][a-z]?(?![a-z])/g)].some((m) => { const z = elementNumber(m[0]) ?? 0, column = GROUP_LIKE.has(m[0]) ? 0 : groupNumber(z) ?? 0; return (column >= 3 && column <= 12) || (!GROUP_LIKE.has(m[0]) && ((z >= 57 && z <= 71) || (z >= 89 && z <= 103))); });
 
 /** A metal's label with each ketone, sulfoxide or phosphine oxide written from its O with its groups in brackets, (OC(CH3)2), as (O=C(CH3)2). */
 const oxoDonors = (t: string): string => t.replace(/\(O(?:([CS])(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)2)|P(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)3))\)/g, (_, x: string | undefined, two: string, three: string) => `(O=${x ? x + two : `P${three}`})`);
@@ -638,7 +641,7 @@ function spellMetal(label: string): string {
   const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
   if (onRing) return `${onRing[1] === 'C5H5' ? 'Cp' : onRing[1] === 'C5Me5' ? 'Cp*' : onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
   // (a silyloxide or CH3O with no brackets straight after titanium, zirconium or a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
-  const bareOxide = /^([A-Z][a-z]?(?![a-z])(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3})(O(?:Si(?:Me|Et|Ph|i-?Pr|\((?:Me|CH3|Et|Ph|i-?Pr|OMe|OEt|OiPr|O-?t-?Bu|OSiMe3)\))3|Si(?:(?:Me|Ph|\(Me\)|\(Ph\))2(?:t-?Bu|\(t-?Bu\))|(?:t-?Bu|\(t-?Bu\))(?:Me|Ph)2)|CH3|C2H5|CH2CH3))(?=$|[A-Z(])/.exec(t), onto = bareOxide ? /^[A-Z][a-z]?(?=[A-Z]|$)/.exec(bareOxide[1])?.[0] ?? '' : '', ontoZ = elementNumber(onto) ?? 0;
+  const bareOxide = /^([A-Z][a-z]?(?![a-z])(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3})(O(?:Si(?:Me|Et|Ph|i-?Pr|\((?:Me|CH3|Et|Ph|i-?Pr|OMe|OEt|OPh|O-?i-?Pr|O-?t-?Bu|OSiMe3)\))3|Si(?:(?:Me|Ph|\(Me\)|\(Ph\))2(?:t-?Bu|\(t-?Bu\))|(?:t-?Bu|\(t-?Bu\))(?:Me|Ph)2)|CH3|C2H5|CH2CH3))(?=$|[A-Z(])/.exec(t), onto = bareOxide ? /^[A-Z][a-z]?(?=[A-Z]|$)/.exec(bareOxide[1])?.[0] ?? '' : '', ontoZ = elementNumber(onto) ?? 0;
   // (an oxide with a silyl on the metal is no usual compound: a silyloxide on any of them)
   const oxideOn = bareOxide && (!OXO_METALS.has(onto) || /^(?:Ti|Zr)$/.test(onto) || bareOxide[2].startsWith('OSi')) && !GROUP_LIKE.has(onto) ? ((ontoZ >= 57 && ontoZ <= 71) || (ontoZ >= 89 && ontoZ <= 103) ? 3 : groupNumber(ontoZ) ?? 0) : 0;
   if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2].replace(/-/g, '')})${t.slice(bareOxide[0].length)}`);
