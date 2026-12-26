@@ -32,7 +32,7 @@ import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../che
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { severalAtoms } from '../chem/typed-charge';
-import { aloneGraph, captionSpecies, ionOfOneMass, isLoneCompound, loneIonAsFiled, readSpecies, abbreviatedCation, contactAtom } from '../chem/species';
+import { aloneGraph, captionSpecies, ionOfOneMass, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1633,7 +1633,7 @@ class CdxmlWriter {
     if (ion) {
       n.removeAttribute('Element');
       n.setAttribute('NodeType', 'Fragment');
-      n.insertBefore(this.innerFragment(a, ion, donations), n.firstChild);
+      n.insertBefore(this.innerFragment(a, ion, donations, this.contactJoins(a, label, ion)), n.firstChild);
       return;
     }
     const bonds = readingBonds(label, ext - later, a.charge);
@@ -1702,14 +1702,19 @@ class CdxmlWriter {
     if (!chain || (typeof neutral === 'boolean' && (!!chain.charge === neutral || chain.expected !== undefined)) || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
-    const g = typeof neutral === 'boolean' ? chain.drawn ?? chain.graph : neutral, joins = new Map<number, { k: number; dative: boolean }>();
-    // (a hydrogen or ionic bond drawn to one of its letters is that atom's, the Cl of AgCl or an O of CuSO4)
+    const g = typeof neutral === 'boolean' ? chain.drawn ?? chain.graph : neutral;
+    n.insertBefore(this.innerFragment(a, g, donations, this.contactJoins(a, label, g)), n.firstChild);
+    return true;
+  }
+
+  /** The atom of a lone compound or ion that each hydrogen or ionic bond drawn to one of its letters meets, the Cl of AgCl or an O of CuSO4. */
+  private contactJoins(a: Atom, label: string, g: MiniGraph): Map<number, { k: number; dative: boolean }> {
+    const joins = new Map<number, { k: number; dative: boolean }>();
     for (const bid of this.doc.adj.get(a.id) ?? []) {
-      const b = this.doc.bonds.get(bid)!, k = contactAtom(label, g, b.a1 === a.id ? b.beginAttach : b.endAttach, abbreviatedCation(label, chain));
+      const b = this.doc.bonds.get(bid)!, k = contactAtom(label, g, b.a1 === a.id ? b.beginAttach : b.endAttach);
       if (k) joins.set(bid, { k, dative: false });
     }
-    n.insertBefore(this.innerFragment(a, g, donations, joins), n.firstChild);
-    return true;
+    return joins;
   }
 
   /**

@@ -94,6 +94,13 @@ describe('An alkyne typed as HCC', () => {
     alone('HCCsBu', 'C#CC(C)CC');
     alone('HCC(Ph)', 'C#Cc1ccccc1');
     alone('HCC(SiMe3)', 'C#C[Si](C)(C)C');
+    // (any group named with a small letter first, bare, in brackets or with its hyphen)
+    alone('HCCcHx', 'C#CC1CCCCC1');
+    alone('HCC(cHx)', 'C#CC1CCCCC1');
+    alone('HCCpTol', 'C#Cc1ccc(C)cc1');
+    alone('HCCn-Bu', 'C#CCCCC');
+    alone('HCCs-Bu', 'C#CC(C)CC');
+    alone('HCCallyl', 'C#CCC=C');
     joined('HCCCH2', 'CCC#C');
     joined('HCCCH2O', 'COCC#C');
     joined('HCC', 'CC#C');
@@ -205,6 +212,34 @@ describe('A protonated base with a + beside it', () => {
       expect(inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`)), `${text} ${beginAttach}`).toContain(`Element="${element}"`);
     }
   });
+  it('has it there in a molfile, with its charge beside it, in the water of a hydrate and drawn out too', () => {
+    // (no source needed: the element of the letter, and the atom with the +)
+    for (const [text, charge, beginAttach, element, z] of [['AgCl', 0, 2, 'Cl', 17], ['DBUH', 0, 0, 'N', 7], ['DBUH', 1, 0, 'N', 7], ['DMAPH', 1, 2, 'N', 7], ['CuSO4·H2O', 0, 8, 'O', 8]] as const) {
+      const { doc, id } = label(text, charge, 0);
+      doc.edit('d', () => { doc.addBond(id, doc.addAtom(30, 0, 9).id, 1, 'hydrogen', beginAttach ? { beginAttach } : {}); });
+      const lines = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock.split('\n');
+      const end = /^M {2}V30 \d+ 10 (\d+) /.exec(lines.find((l) => /^M {2}V30 \d+ 10 /.test(l))!)![1], atom = lines.find((l) => l.startsWith(`M  V30 ${end} `))!;
+      const smiles = oneBondSmiles(doc, doc.atoms.get(id)!)!;
+      expect(atom.split(' ')[4], text).toBe(element);
+      if (text.startsWith('D')) expect(atom, text).toContain('CHG=1');
+      expect(smiles, text).toMatch(/^\[(?:Cl-|NH\+|nH\+|OH2)\]/);
+      const inner = /<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<\/fragment>/.exec(writeCdxml(doc))![0], point = /<n id="(\d+)"[^>]*NodeType="ExternalConnectionPoint"/.exec(inner)?.[1];
+      const bond = [...inner.matchAll(/<b [^>]*B="(\d+)" E="(\d+)"/g)].find((m) => m[1] === point || m[2] === point)!, at = bond[1] === point ? bond[2] : bond[1];
+      const node = inner.match(/<n [^>]*>/g)!.find((x) => x.startsWith(`<n id="${at}"`))!;
+      expect(node, text).toContain(`Element="${z}"`);
+      // (the water's O, not the sulfate's O−)
+      if (element === 'O') expect(node + atom, text).not.toMatch(/Charge=|CHG=/);
+    }
+  });
+  it('is a group of a person\'s own named DBUH, with a + beside it too', () => {
+    // (no source needed: the group is the ethyl the test itself defines)
+    addNicknames({ DBUH: 'CC' });
+    try { const { doc } = label('DBUH', 1, 0); expect(writeCdxml(doc).match(/Element="7"/g)).toBeNull(); expect(toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock).not.toMatch(/ N /); } finally { removeNickname('DBUH'); }
+  });
+  it('is read in square brackets with its count before an anion', () => {
+    expect(['[DBUH]2SO4', '[NBu4]2SO4'].map(formula)).toEqual(['C18H34N4O4S', 'C32H72N2O4S']);
+    expect(readSpecies('(DBUH)4[AuCl1999]4')).toBeNull();
+  });
   it('is not the listed reagent where a person has given its name to a group', () => {
     // (no source needed: the group is the phenyl the test itself defines)
     addNicknames({ DMP: 'c1ccccc1' });
@@ -213,6 +248,9 @@ describe('A protonated base with a + beside it', () => {
   it('is the group a person has named HCC, not an alkyne', () => {
     addNicknames({ HCCx: 'C1CCCCC1' });
     try { expect(read('HCCxOMe', 0, 1).smiles).not.toContain('#'); } finally { removeNickname('HCCx'); }
+    // (one that ends within a longer symbol is no name there: CM in HCCMe)
+    addNicknames({ CM: 'CC' });
+    try { alone('HCCMe', 'C#CC'); } finally { removeNickname('CM'); }
     addNicknames({ CCLink: 'OC' });
     try { expect(read('HCCLink', 0, 0).smiles ?? '').not.toContain('#'); } finally { removeNickname('CCLink'); }
   });
@@ -242,7 +280,9 @@ describe('A minus beside a hydroxide complex or an acid', () => {
     // (a hydroxy or thio acid's, not its alcohol's or thiol's: glycolic acid, pKa 3.83, and mercaptoacetic acid, 3.55: CRC Handbook, 97th ed., section 5)
     const own = (text: string) => read(text, -1, 0).smiles;
     expect([own('CH2(OH)CO2H'), own('HOCH2CO2H'), own('HSCH2CO2H'), own('C6H4(OH)CO2H')]).toEqual(['OCC(=O)[O-]', 'OCC(=O)[O-]', 'SCC(=O)[O-]', 'Oc1ccc(cc1)C(=O)[O-]'].map(canon));
+    for (const x of ['HOCH2CO2H', 'CH2(NH2)CO2H', 'HSCH2CO2H', 'MeCO2H']) expect(read(x, -1, 0).warnings, x).toEqual([]);
     expect(read('CH2(OH)CO2H', -1).smiles).toBe(canon('COC(=O)C[O-]'));
+    expect(expanded('CH2(OH)CO2H', -1, 1)).toBe(canon('COC(=O)C[O-]'));
     alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
     alone('Cu(CH2)3CS2H', '[Cu]CCCC(=S)[S-]', -1);
     joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);

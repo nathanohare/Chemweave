@@ -3070,7 +3070,7 @@ class LabelBuilder {
       const max = cap !== undefined && high !== undefined ? Math.min(cap, high) : high;
       // (or typed after it, NH2- and OH-)
       const typed = i === 0 && !charge0 && this.ext > 0 && a.charge === -1 && !!a.hCount && (a.z === 7 || a.z === 8);
-      let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
+      let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (charge0 === -1 && (this.ext > 0 ? a.z === 7 || a.z === 8 : (a.z === 8 || a.z === 16) && a.hCount === 1))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
       // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2, the C⁻ of an isocyanide, Cl2Pd(MeNC)2)
       if (this.ligands.has(i) && ((!q && (a.z === 7 || a.z === 8)) || (q === -1 && a.z === 6)) && used - 1 === max) used--;
       // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an S or Se
@@ -5786,11 +5786,16 @@ function sideOnLigand(typed: string): boolean {
 }
 
 /** A label that starts with an ethynyl group typed HCC: HCCPh, HCC(SiMe3), HCCtBu; not HCCO, HCCF3 or HCC(O)Me. */
-const ETHYNYL = /^HCC(?:$|(?=\(?(?:[A-Z]|(?:[int]|s|sec|tert)-?(?:Pr|Bu)))(?!\(?(?:H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr]))))/;
+const ETHYNYL = /^HCC(?:$|(?=\(?[A-Z])(?!\(?(?:H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr]))))/;
+/** Whether all that follows HCC in a label is a group's name that starts with a small letter, bare or in brackets: the cHx of HCCcHx, the n-Bu of HCCn-Bu. */
+const smallNamed = (label: string): boolean => {
+  const rest = label.startsWith('HCC') ? label.slice(3).replace(/^\(([^()]+)\)$/, '$1') : '';
+  return /^[a-z]/.test(rest) && !!(NICKNAMES[rest] || NICKNAMES[rest.replace('-', '')]);
+};
 /** Whether a label is a name a person has defined, DMP for a group of their own. */
 export const isOwnName = (label: string): boolean => !!NICKNAMES[label] && !BUILT_IN.has(label);
 /** Whether a name a person has defined starts at this character of a label. */
-const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => !BUILT_IN.has(n) && label.startsWith(n, at));
+const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => !BUILT_IN.has(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
@@ -5815,9 +5820,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   // (an ethynyl group with its triple bond left out, HCCPh, HCCSiMe3, HCCCH2OH or HCCPd(PPh3)2: a carbon with no hydrogens
   // of its own written, HC≡C–. Not a ketene's or a nitrile's, HCCO and HCCN, a halide, HCCF3, nor HCCH2 and HCC(O)Me)
-  if (ext <= 1 && !link && !NICKNAMES[label] && ETHYNYL.test(label) && !ownNameAt(label, 0) && !ownNameAt(label, 1) && !ownNameAt(label, 2)) {
-    // (HCCnBu and HCCsBu with their group in brackets, or its first letter would make copernicium or cesium of the carbon)
-    const rest = label.slice(3), boxed = /^[ns](?:Pr|Bu)$/.test(rest), text = `HC≡C${boxed ? `(${rest})` : rest}`;
+  if (ext <= 1 && !link && !NICKNAMES[label] && (ETHYNYL.test(label) || smallNamed(label)) && !ownNameAt(label, 0) && !ownNameAt(label, 1) && !ownNameAt(label, 2)) {
+    // (HCCnBu, HCCs-Bu and HCCcHx with their group in brackets, or its first letter would make copernicium or cesium of the carbon)
+    const rest = label.slice(3), boxed = /^[a-z]/.test(rest), text = `HC≡C${boxed ? `(${rest})` : rest}`;
     const own = readLabel(text, ext, charge, mass, link);
     // (nor HCCMe2 or HCCPh3, with more groups than the triple bond leaves room for)
     if (own.g && !(ext ? readLabel(text, 0, 0) : own).over.length) return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2 && !(boxed && at === 4)).map(([at, k]) => [boxed && at > 4 ? at - 2 : at > 2 ? at - 1 : at, k])) };

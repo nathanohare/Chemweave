@@ -22,7 +22,7 @@ import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
-import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -155,6 +155,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   if (more && more.atoms[0].charge === a.charge && more.bonds.length > 4) return miniSmiles(more);
   if (a.charge !== -1) return miniSmiles(typedAnion(g, a.label, ext));
   const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
+  // (an acid's OH that joins the drawing, written first in HOCH2CO2H −, has the bond in place of its hydrogen)
+  const first = charged.atoms[0];
+  if (ext === 1 && at > 0 && (first.z === 8 || first.z === 16) && first.hCount === 1 && g.bonds.some((b) => !b.a || !b.b)) charged.atoms = charged.atoms.map((x, i) => (i ? x : { ...x, hCount: 0 }));
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }
 
@@ -177,7 +180,11 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
-  if (alone) return miniSmiles(alone);
+  if (alone) {
+    // (from the atom its hydrogen or ionic bond is drawn to, the Cl of AgCl: expandWithMolblock joins it to the first)
+    const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
+    return miniSmiles(b ? fromAtom(alone, contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach)) : alone);
+  }
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
   if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
@@ -233,10 +240,13 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   // NH3 of CH3Pt(NH3)2 joined at its Pt keep three hydrogens each)
   const given = givenPairs(text, a.label, { ext: first, later });
   const lg = given ? drawnComplex(text, a.label, first, later) ?? given : text;
-  // (the label's graph with atom k first, so its SMILES starts there)
-  const swap = (i: number) => (i === 0 ? at0 : i === at0 ? 0 : i);
-  const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
-  return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
+  return miniSmiles(fromAtom(lg, at0));
+}
+
+/** A graph with its atom `k` first, so its SMILES starts there. */
+function fromAtom(g: MiniGraph, k: number): MiniGraph {
+  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  return { atoms: g.atoms.map((_, i) => ({ ...g.atoms[swap(i)] })), bonds: g.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) };
 }
 
 /**

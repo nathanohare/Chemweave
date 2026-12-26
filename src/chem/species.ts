@@ -275,6 +275,12 @@ function counterAnion(text: string): { graph: MiniGraph; count: number; charge: 
 function readComplexSalt(body: string): Species | null {
   // (a cation in square brackets of its own, [NBu4][PF6] or [NBu4]2[PtCl4], as in round ones)
   const own = /^\[([^[\]]+)\]([2-4]?)(?=\[)/.exec(body), as = body;
+  // (and with its count before an anion with no brackets, [DBUH]2SO4)
+  const counted = own ? null : /^\[([^[\]]+)\]([2-4])(?=[A-Z(])/.exec(body);
+  if (counted && CATION_ENTRIES.includes(counted[1])) {
+    const salt = readSalt(`(${counted[1]})${counted[2]}${body.slice(counted[0].length)}`);
+    if (salt) return { ...salt, body: as };
+  }
   if (own && CATION_ENTRIES.includes(own[1])) body = `(${own[1]})${own[2]}${body.slice(own[0].length)}`;
   const m = /^([A-Za-z\d()]*)\[([^[\]]+)\]([2-4]?)([A-Za-z\d()[\]]*)$/.exec(body);
   if (!m || !m[1] === !m[4]) return null;
@@ -303,6 +309,7 @@ function readComplexSalt(body: string): Species | null {
   if (!q || q % n || Math.abs(q / n) > MAX_CHARGE) return null;
   const oxo = oxoMetalate(m[2], q / n), complex: { graph: MiniGraph; drawn?: MiniGraph; charge: number } | null = oxo ? { graph: oxo, charge: q / n } : readFormula(m[2], q / n, true);
   if (!complex || complex.charge !== q / n) return null;
+  if (n * complex.graph.atoms.length + beside.length * beside[0].atoms.length > MAX_LABEL_ATOMS) return null;
   const all = (g: MiniGraph) => joined(m[4] ? [...Array<MiniGraph>(n).fill(g), ...beside] : [...beside, ...Array<MiniGraph>(n).fill(g)]);
   return { body: as, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
 }
@@ -1173,6 +1180,8 @@ export function loneIonAsFiled(label: string, charge: number): MiniGraph | null 
 
 /** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
 function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
+  // (a name the person has defined is that group, DBUH too)
+  if (isOwnName(label.trim()) || isOwnName(label.trim().replace(/[-+–−⁻⁺]+$/, ''))) return null;
   // (a charge typed raised, NO3⁻ or SO4²⁻, written as the label is read; and an en dash for the sign, SO42– or SO4––)
   if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
@@ -1207,18 +1216,25 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
  * elements (deuterium, boron and uranium; a metal M) say nothing, so on its own it is that cation.
  */
 export const abbreviatedCation = (label: string, read: Species | null): boolean =>
-  read?.kind === 'cation' && !!read.name && !read.written && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
+  read?.kind === 'cation' && !!read.name && !read.written && !isOwnName(label.trim()) && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
 
 /**
  * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond drawn to character `at` of its label meets: the
- * first of that letter's element, the Cl of AgCl. An abbreviated cation, whose letters are no elements: its N with the +. 0: none told.
+ * first of that letter's element, the Cl of AgCl, in the part of a hydrate that has the letter, the O of the water of
+ * CuSO4·H2O. An abbreviated cation, whose letters are no elements: its N with the +. 0: none told.
  */
-export function contactAtom(label: string, g: MiniGraph, at: number | undefined, abbreviated: boolean): number {
-  if (abbreviated) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
+export function contactAtom(label: string, g: MiniGraph, at: number | undefined): number {
+  const name = label.trim().replace(/[-+⁺]$/, '');
+  if (abbreviatedCation(name, readSpecies(name, { fragments: true }))) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
   if (!at) return 0;
   const letter = [...label.matchAll(/[A-Z][a-z]?/g)].filter((m) => m.index <= at).pop();
   const z = letter ? elementNumber(letter[0]) : undefined;
-  return z === undefined ? 0 : Math.max(0, g.atoms.findIndex((x) => x.z === z));
+  if (!letter || z === undefined) return 0;
+  const same = g.atoms.flatMap((x, i) => (x.z === z ? [i] : []));
+  // (the atoms of that element in the parts written before)
+  const dot = Math.max(...['·', '•', '∙', '*', '.'].map((c) => label.lastIndexOf(c, letter.index)));
+  const before = dot > 0 ? readSpecies(label.slice(0, dot), { fragments: true })?.graph.atoms.filter((x) => x.z === z).length ?? 0 : 0;
+  return same[before] ?? same[0] ?? 0;
 }
 
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
