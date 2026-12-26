@@ -21,7 +21,7 @@ import { chartPictureAs } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
 import type { BorderLine, BorderSide, CellMargins, Contents, Justify, ParaBorders, ParaStyle, PictureFx, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
+import { PAGE_SWITCHES, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, columnsOf, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, ownParagraph, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -2796,7 +2796,7 @@ class OdtWriter {
     for (const r of runs) {
       if (r.obj === undefined) { text.push(r); continue; }
       const o = this.t.objects[r.obj];
-      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, { ...this.t, shown: this.fields }, 0, this.pageOf, this.pageTotal, this.fieldCache) });
+      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: hfFieldText(o, this.t, this.pageOf?.(0) || '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) });
       else this.deps.warn?.(ODT_CAPTION_NOTE);
     }
     let out = '';
