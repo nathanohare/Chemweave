@@ -22,7 +22,7 @@ describe('boiling points (coordinators issue 2534)', () => {
     expect(bp('100 °C (falling-film evaporator, 10 mm)')).toBeNull();
     expect(readBoilingPoint(['100 °C (10 mm tube)'])?.c).toBe(100);
     // (the size of a film is no pressure to reckon the normal boiling point from)
-    for (const t of ['100 °C (thin film: 2 mm × 5 mm)', '100 °C (thin film: 2 × 5 mm)']) expect([t, readBoilingPoint([t])]).toEqual([t, null]);
+    for (const t of ['100 °C (thin film: 2 mm × 5 mm)', '100 °C (thin film: 2 × 5 mm)', '100 °C (thin film: 2 mm)']) expect([t, readBoilingPoint([t])]).toEqual([t, null]);
   });
   it('"no dec., sublimation or explosion" denies all three', () => {
     // (no source needed: what the sentence says)
@@ -31,13 +31,14 @@ describe('boiling points (coordinators issue 2534)', () => {
     expect(bp('dec., sublimation or explosion above 150 °C')).not.toBeNull();
     expect(deniedAt('no dec. or subl. below ')).toBe(true);
     expect(saysItBreaksDown('100 °C; no subl. or dec. at 10 hPa')).toBe(saysItBreaksDown('100 °C; no subl. or dec. at 10 mbar'));
+    expect(saysItBreaksDown('100 °C; no decomposition at 10 mbars')).toBe(saysItBreaksDown('100 °C; no decomposition at 10 mbar'));
   });
 });
 
 describe('densities (coordinators issue 2534)', () => {
   // (hydrogen sulfide, hydrogen chloride and sulfur hexafluoride are gases at 0 °C and 1 atm: CRC Handbook of Chemistry and Physics, 97th edition, section 4)
   it('a density against another gas is a gas\'s', () => {
-    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (HCl gas = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)', '1.5, N2 = 1.', '1.5, HCl = 1 at 0 °C', '1.5, 20 °C [N2 = 1]', '1.5 (HCl (g) = 1)', '1.5, N2 = 1 (0 °C)', '1.5, N2 = 1 (STP)', '1.5, N2 = 1 STP', '1.5, N2 = 1 [0 °C, 1 atm]']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
+    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (HCl gas = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)', '1.5, N2 = 1.', '1.5, HCl = 1 at 0 °C', '1.5, 20 °C [N2 = 1]', '1.5 (HCl (g) = 1)', '1.5, N2 = 1 (0 °C)', '1.5, N2 = 1 (STP)', '1.5, N2 = 1 STP', '1.5, N2 = 1 stp', '1.5, N2 = 1 AT 20 °C', '1.5, N2 = 1 [0 °C, 1 atm]']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
     // (a pressure is no density of a gas)
     expect(densityCell('0.98 (HCl = 1 atm)')?.value).toBe(0.98);
     expect(densityCell('0.98, HCl = 1 (atm)')?.value).toBe(0.98);
@@ -63,8 +64,11 @@ describe('NMR reports (coordinators issue 2534)', () => {
     for (const t of [', referenced to TMS (0.00) 170.5, 21.0', ', referenced to DSS (0.000) 170.5, 21.0']) expect([t, carbons(t)]).toEqual([t, BOTH]);
     // (an O-TMS carbon's own shift stays: no source needed, what the text says)
     expect(carbons(' δ 62.1, 18.3, OTMS (0.0)')[0]).toEqual([62.1, 18.3, 0]);
+    expect(carbons(' δ 62.1, 18.3, O–TMS (0.0)')[0]).toEqual([62.1, 18.3, 0]);
   });
   it('a delay written before its word is no shift', () => {
     for (const t of [' δ 170.5, 21.0, 2.0 s delay', ' δ 170.5, 21.0, 2.0 sec. delay', ' δ 170.5, 21.0; 100 ms relaxation delay', ' δ 170.5, 21.0, 2.0 s acquisition delay', ', 2,5 s delay, δ 170,5, 21,0']) expect([t, carbons(t)]).toEqual([t, BOTH]);
+    // (a singlet's letter at the end of a sentence is no second)
+    expect(carbons(' δ 170.5 s, 128.4 d, 82.0 s. Delay between pulses was 2 s.')[0]).toContain(82);
   });
 });
