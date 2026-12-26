@@ -955,7 +955,9 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const ate = q === -1 ? ateAtom(atoms, used) : -1;
   if (ate >= 0) return ate;
   // (a hydroxide complex, Zn(OH)4 2− or Sn(OH)6 2−: on its metal, as Al(OH)4 − has it, not on one of its oxygens)
-  const near = (i: number, order?: number): number[] => bonds.flatMap((b) => ((b.a === i || b.b === i) && (order === undefined || b.order === order) ? [b.a === i ? b.b : b.a] : []));
+  const beside: { to: number; order: number }[][] = atoms.map(() => []);
+  for (const b of bonds) { beside[b.a]?.push({ to: b.b, order: b.order }); beside[b.b]?.push({ to: b.a, order: b.order }); }
+  const near = (i: number, order?: number): number[] => (beside[i] ?? []).filter((x) => order === undefined || x.order === order).map((x) => x.to);
   // (without the * that Expand Label hangs the label from)
   const metal = isMetal(atoms[head].z), on = near(head).filter((i) => atoms[i].z), chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
   if (metal && on.length > 2 && on.length === atoms.filter((x) => x.z).length - 1 && on.every((i) => atoms[i].z === 8 && !atoms[i].charge && hasH(i))) return head;

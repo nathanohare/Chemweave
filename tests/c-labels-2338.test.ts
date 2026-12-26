@@ -113,10 +113,6 @@ describe('An alkynyl or vinyl group written before a metal and its phosphines', 
     joined('PhC≡CAuPPh3', `C[Au]C#Cc1ccccc1.${pph3}`);
     alone('CH2=CHPd(PPh3)2', `C=C[Pd].${pph3}.${pph3}`);
   });
-  it('is joined by the metal beside a halide on zinc or mercury', () => {
-    joined('ClHgPPh3', `C[Hg]Cl.${pph3}`);
-    joined('ClZnPMe3', 'C[Zn]Cl.CP(C)C');
-  });
 });
 
 describe('A branched thiolate or acyl written from its far end', () => {

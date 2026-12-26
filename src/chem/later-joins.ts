@@ -1,6 +1,6 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
-import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, metalZ, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
+import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
+import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
@@ -61,33 +61,6 @@ export function laterFits(label: string, own: number, at: Map<number, number>, n
 const skeleton = (g: MiniGraph): string =>
   g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();
 
-/** The ranks of the O of a sulfone and of a nitro group as donors (donorRank). */
-const SULFONE = 3, NITRO = 9;
-
-/**
- * How good a donor an atom of a whole molecule is among its others, the lowest the best: an amine's or imine's N, a P or an S; a nitrile's
- * N; an O (a C=O, a P=O, an ether, an alcohol), after it one of a sulfone and one on Si or B, whose pairs are held; Se and Te only with
- * none of these; the O of a nitro group, a weak donor, only with nothing else. (Miessler, Inorganic Chemistry, 5th ed., ch. 6 and 9.)
- * A nitrosamine's N=O gives by its O. `hard`: to boron, Mg or Al, which take the pair of an N or an O before an S's (hard and soft acids and bases, ibid. ch. 6).
- */
-function donorRank(g: MiniGraph, k: number, bondsOf: (k: number) => { to: number; order: number }[], hard: boolean): number {
-  const { z } = g.atoms[k], by = bondsOf(k), beside = (...els: number[]) => by.some((x) => els.includes(g.atoms[x.to].z));
-  if (by.some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1)) return NITRO;
-  if (z > 16) return 6;
-  if (z === 7 && by.some((x) => x.order === 2 && g.atoms[x.to].z === 8) && beside(7)) return 5;
-  if (z === 16 && hard) return 2.5;
-  if (z !== 8) return by.some((x) => x.order === 3) ? 1 : 0;
-  return beside(5, 14) ? 4 : by.some((x) => x.order === 2 && g.atoms[x.to].z === 16 && bondsOf(x.to).filter((y) => y.order === 2).length > 1) ? SULFONE : 2;
-}
-
-/** Can this atom share d electrons with a π bond: a metal of groups 3 to 11, a lanthanide or an actinide? (Mg, Al, Zn and B have none to give.) */
-function sharesD(a: Atom): boolean {
-  const z = metalZ(a);
-  return (z >= 21 && z <= 29) || (z >= 39 && z <= 47) || (z >= 57 && z <= 79) || (z >= 89 && z <= 111);
-}
-/** Does an acceptor take the pair of an N or an O before an S's? Those with no d electrons to share do, but for cadmium and mercury, soft acids too (Miessler, Inorganic Chemistry, 5th ed., ch. 6). */
-const isHard = (a: Atom): boolean => !sharesD(a) && ![48, 80].includes(metalZ(a));
-
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
@@ -138,27 +111,16 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
-    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. A metal or boron with no d electrons to share, Mg, Al or Zn, takes
-    // none: a line to it from allylamine, drawn at no letter, is from the N)
-    if ((at || sharesD(doc.atoms.get(metal(lines[0]))!)) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
-    // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor; a P keeps its pair beside a C=O)
-    const shares = (k: number, by: (z: number) => boolean) => g.atoms[k].z !== 15 && !bondsOf(k).some((x) => x.order >= 2) && bondsOf(k).some((x) => by(g.atoms[x.to].z) && bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z)));
-    const free = donors.filter((k) => !shares(k, () => true));
-    const hard = isHard(doc.atoms.get(metal(lines[0]))!), rank = (k: number) => donorRank(g, k, bondsOf, hard);
-    // (not the S of a sulfoxide written from its O, OSMe2: S-bound DMSO is written with its S or its Me first)
-    const oxide = !drawn && g.atoms[0].z === 8 ? bondsOf(0).find((x) => x.order === 2 && g.atoms[x.to].z === 16)?.to : undefined;
-    const others = free.filter((k) => at || k !== oxide), first = Math.min(...others.map(rank)), best = others.filter((k) => rank(k) === first);
-    // (the atom the label is drawn by, where none is better: a sulfonamide's N too, an acid's OH, as AcOH is
-    // drawn, but not an ester's or an amide's own)
-    const own = donors.includes(drawn) && (at || (rank(drawn) <= first && ((g.atoms[drawn].z === 8 && !!g.atoms[drawn].hCount) || !shares(drawn, (z) => z === 6 || z === 7 || g.atoms[drawn].z === 8))));
-    // (two that are the same, as the oxygens of a sulfone or of a diether: the first of them. Two that differ: a dative bond is from the
-    // first, as it is from no carbon; a plain line is left as it was, with its note. CO2, CS2 or SO3 on a metal is bound by its C or S,
-    // and a plain line from a sulfone, a poor donor, may stand for a bond of its carbon)
-    const like = (k: number) => `${g.atoms[k].z} ${g.atoms[k].hCount ?? 0} ${bondsOf(k).map((x) => `${x.order}:${g.atoms[x.to].z}`).sort().join()}`;
-    if ((!given || isMetalAtom(doc.atoms.get(metal(lines[0]))!)) && g.bonds.length > 1 && g.bonds.every((b) => b.order === 2 && (b.a === 0 || b.b === 0)) && !at) return out;
-    const k = own ? drawn : best.includes(0) ? 0 : given || best.every((x) => like(x) === like(best[0])) ? best[0] : undefined;
+    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was)
+    if (g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
+    // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
+    const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
+    // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
+    const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
+    const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
+    const k = donors.includes(drawn) && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : best.length === 1 || first === 2 ? best[0] : undefined;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
-    if (k !== undefined && !given && !at && [SULFONE, NITRO].includes(rank(k))) return out;
+    if (k !== undefined && !given && rank(k) === 2) return out;
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
     // a drawn dative bond, or a line drawn at a letter, is read otherwise by the tooltip and Expand Label, so its atom is always said)
     const alone = at ? labelJoinAt(label, 1, at, 1, true) : { k: 0, gives: false };

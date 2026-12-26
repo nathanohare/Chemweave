@@ -4,7 +4,7 @@
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { GROUP_13, SYMBOLS, implicitHydrogens, lowestValence, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
-import { atomLabelGraph, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, metalZ, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { bondsAt, givenPairs, headDonations } from './given-pairs';
+import { bondsAt, givenPairs, headDonations, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 

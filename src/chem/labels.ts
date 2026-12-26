@@ -2447,13 +2447,6 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     if (split) { out.push({ group: split, count: 1, charge: '' }); i += 2; continue; }
     // (the anion and what is written to the end or the next brackets: SO4, HSO4, SO3Me, MeSO3)
     const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
-    // (an alkoxide of a dioxovanadium(V) with other ligands, VO3Me(py): VO2(OMe)(py))
-    const alkoxide = !ext && i === 1 && metal.text === 'V' && plainItem(it, 'O', 3) ? organyl(items, 2) : 0;
-    if (alkoxide && !isBond(it) && 'tok' in it && items.length > 2 + alkoxide && items.slice(2 + alkoxide).every((x) => !isBond(x) && 'group' in x && isPairLigand(x.group.map(itemText).join('')))) {
-      out.push({ tok: { ...it.tok, count: 2 } }, { group: [{ tok: { ...it.tok, count: 1, explicit: false } }, ...items.slice(2, 2 + alkoxide)], count: 1, charge: '' });
-      i = 1 + alkoxide;
-      continue;
-    }
     // (methyltrioxorhenium, ReO3Me or ReO3CH3: the methyl on the metal, not on an oxo; but VO3Me is a methoxide)
     if (!ext && i === 1 && ORGANYL_TRIOXO.has(metal.text) && plainItem(it, 'O', 3) && (carbonNick(next) || (next && !isBond(next) && 'group' in next && next.count <= 1 && !next.charge && organyl(next.group, 0) === next.group.length) ? items.length === 3 : plainItem(next, 'C', 1) && plainItem(items[3], 'H', 3) && items.length === 4)) {
       out.push({ group: items.slice(2), count: 1, charge: '' }, it);
@@ -2532,9 +2525,6 @@ const LOWER_HALIDES: Record<string, readonly number[] | undefined> = Object.assi
 
 /** The metals whose hydroxides are not the ordinary compound a bare MOH2 means, Mg(OH)2 or Cu(OH)2: on these OH2 is water. */
 const PRECIOUS: ReadonlySet<string> = new Set(['Ru', 'Rh', 'Pd', 'Os', 'Ir', 'Pt', 'Ag', 'Au']);
-
-/** Whether a ligand in brackets after a metal is a neutral one that gives its pair by the atom it starts with, py, NH3, H2O or OPPh3. */
-const isPairLigand = (name: string): boolean => L_LIGANDS.has(name) || (/^(?:H[23]?[NO]|N|O|P|As|S)/.test(name) && labelDonates(name));
 
 /** The charges a ligand written after a metal gives it: 1 for each halide, alkyl, cyanide, alkoxide or carboxylate, 2 for an oxo, and 0 for a phosphine, an ether or CO. */
 function ligandCharge(items: Item[], i: number): number {
@@ -4260,12 +4250,6 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   // (one bond too many for the metal, NCCH2ZnBr on a carbon, is flagged on the metal, as MeZnBr's is)
   if (alone) { const b = new LabelBuilder(ext); b.seq(out); return b.finish() && !b.shortOfHydrogens() ? out : null; }
   const b = builds(out);
-  // (on zinc, cadmium or mercury, ClHgPPh3 with its one bond: the pair of a phosphine is no bond past the two the metal has)
-  if (!b && ext === 1 && n === 1 && bare && 'tok' in m && ['Zn', 'Cd', 'Hg'].includes(m.tok.text)) {
-    const pair = new LabelBuilder(ext);
-    pair.seq(out);
-    if (pair.finish() && !pair.shortOfHydrogens() && pair.hasLigands() && pair.overValent().every((o) => o.atom === 0 && o.used === 3)) return out;
-  }
   return b?.hasLigands() && !b.joinsLike() ? out : null;
 }
 
@@ -6921,15 +6905,3 @@ function graphElements(g: MiniGraph): string {
   return `${g.atoms.map((x) => x.z).filter((x) => x !== 1).sort((x, y) => x - y).join()};${g.bonds.filter((b) => z(b.a) !== 1 && z(b.b) !== 1)
     .map((b) => `${Math.min(z(b.a), z(b.b))}-${Math.max(z(b.a), z(b.b))}-${b.order}`).sort().join()}`;
 }
-
-/**
- * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
- * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
- */
-export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
-  if (!a.label) return a.z;
-  const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
-  // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
-  const named = !!a.group || !!NICKNAMES[a.label];
-  return (named ? bondedBy() : null) ?? leadingMetal(a.label) ?? (named ? null : bondedBy()) ?? a.z;
-};

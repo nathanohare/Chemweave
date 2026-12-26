@@ -4,13 +4,12 @@
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, metalZ, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
-export { metalZ };
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
 const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
@@ -45,6 +44,18 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
 
 /** Phosphorus, sulfur, arsenic, selenium and tellurium, which have a higher valence the engine would fill with hydrogens. */
 const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
+
+/**
+ * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
+ * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
+ */
+export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
+  if (!a.label) return a.z;
+  const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
+  // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
+  const named = !!a.group || !!NICKNAMES[a.label];
+  return (named ? bondedBy() : null) ?? leadingMetal(a.label) ?? (named ? null : bondedBy()) ?? a.z;
+};
 
 /** The halogens past fluorine, whose second bond the engine reads as a pair given. */
 const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
