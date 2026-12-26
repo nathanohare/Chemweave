@@ -100,6 +100,12 @@ describe('the chart pane in a narrow window', () => {
     expect(grip.some((r) => r.decls.get('display') === 'none')).toBe(true);
   });
 
+  it('and every pane edge takes a touch drag, instead of letting it scroll the page away', () => {
+    for (const sel of ['.cpane-grip', '.si-review-grip', '.si-live-grip']) {
+      expect(rules.find((r) => r.media === null && r.selector === sel)?.decls.get('touch-action'), sel).toBe('none');
+    }
+  });
+
   it('is not an aside and not inside one, so the narrow `aside { max-height: 32vh }` never clips it', () => {
     const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
     // (the pane is added to <main id="work">, which is a different element from the <aside> side panel)

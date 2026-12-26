@@ -386,7 +386,7 @@ export function readEntry(v: unknown): Entry | null {
     && isOptional(d.names, (l) => { const of = regOf((d.of as string[])[0])!; return (of.type === 'row' || of.type === 'col') && areTexts(l) && new Set(l).size === l.length && l.every((k) => { const r = regOf(k); return out.has(k) && r?.type === 'row' && r.item === of.item; }); });
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;
-  if (!isOptional(v.note, (x) => isObj(x) && isText(x.text) && areTexts(x.about) && x.about.every((k) => !!regOf(k)))) return null;
+  if (!isOptional(v.note, (x) => isObj(x) && isText(x.text) && areTexts(x.about) && x.about.every((k) => !!regOf(k)) && isOptional(x.on, isText))) return null;
   // (each thing once)
   const deleted = (v.deletions ?? []) as Deletion[], of = deleted.flatMap((d) => d.of);
   if (new Set(of).size !== of.length || deleted.some((d) => new Set(d.with).size !== d.with.length)) return null;
