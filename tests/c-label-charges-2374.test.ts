@@ -170,6 +170,7 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
       expect((await alone(label))?.smiles ?? null, label).toBeNull();
       expect(flagged(label), label).not.toEqual([]);
     }
+    // (with an en dash too; no source needed: acetate, as CO2− on a methyl is)
     expect((await atLeft('O2C–')).smiles).toBe('CC(=O)[O-]');
     expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
     // (a group past the carbon has its ester's oxygen first, as before; no source needed: MeO2C on a methyl is methyl acetate, drawn as the label writes it)
