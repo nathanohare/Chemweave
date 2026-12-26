@@ -72,9 +72,25 @@ describe('a dative bond drawn at no letter of a label', () => {
   // (dimethyl sulfoxide by its O on boron and other hard acceptors, by its S or O on platinum, as written; hard acceptors take O before S: the same, ch. 6 and 9)
   it('is from the O of a sulfoxide written first, and from an O before an S to boron', () => {
     for (const label of ['OSMe2', 'O=SMe2']) expect([draw(label, 5).mol, draw(label, 78).mol], label).toEqual([canon('B<-O=S(C)C'), canon('[Pt]<-O=S(C)C')]);
+    // (but from a better donor it has beside its sulfoxide)
+    expect(draw('OS(Me)CH2CH2NH2', 78).mol).toBe(canon('[Pt]<-NCCS(C)=O'));
+    expect(draw('OS(Me)CH2CH2PPh2', 78).mol).toBe(canon('[Pt]<-P(CCS(C)=O)(c1ccccc1)c1ccccc1'));
     expect(draw('Me2SO', 5)).toEqual(both('B<-O=S(C)C'));
     expect(draw('HOCH2CH2SMe', 5)).toEqual(both('B<-OCCSC'));
     expect(draw('HOCH2CH2SMe', 78).mol).toBe(canon('[Pt]<-S(C)CCO'));
+  });
+
+  // (aluminum, zinc and magnesium halides are hard or borderline acids, mercury(II) and platinum(II) soft: the same book, ch. 6)
+  it('to a metal typed with its halides is as to that metal', () => {
+    const to = (label: string, metal: string): string | undefined => {
+      const doc = new Doc();
+      doc.edit('b', () => { const l = doc.addAtom(0, 0, 6, { label }), m = doc.addAtom(L, 0, 6, { label: metal }); doc.addBond(l.id, m.id, 1, 'dative', {}); });
+      const block = molfileToSave(doc, [...doc.atoms.keys()]).molblock, names = new Map([...block.matchAll(/^M {2}V30 (\d+) ([A-Z][a-z]?) -?\d/gm)].map((m) => [m[1], m[2]]));
+      // (the coordination bond in the file, from its donor: CTfile Formats, bond type 9)
+      return names.get(/^M {2}V30 \d+ 9 (\d+) \d+/m.exec(block)?.[1] ?? '');
+    };
+    for (const metal of ['AlCl3', 'ZnCl2', 'MgBr2']) expect([to('HOCH2CH2SMe', metal), to('CH2=CHCH2NH2', metal)], metal).toEqual(['O', 'N']);
+    for (const metal of ['HgCl2', 'PtCl2']) expect(to('HOCH2CH2SMe', metal), metal).toBe('S');
   });
 
   it('is from the O of a silanol on a plain line too, never its Si', () => {

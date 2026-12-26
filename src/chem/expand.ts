@@ -150,6 +150,9 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
+  // (and the charge of a hydroxide complex written on its metal, Sn(OH)6 2−, which no engine reads without it)
+  const more = a.charge < -1 && isMetal(g.atoms[0].z) ? withLabelCharge(g, a.label, a.charge, ext) : null;
+  if (more && more.atoms[0].charge === a.charge && more.bonds.length > 4) return miniSmiles(more);
   if (a.charge !== -1) return miniSmiles(typedAnion(g, a.label, ext));
   const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
@@ -613,9 +616,9 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
   return { at, dropH: at !== head && hOn[at] >= 0 && !(implicitH(zs[at].z, used[at])) ? hOn[at] : -1 };
 }
 
-/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
+/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-] or a stannate's [Sn-2], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
 const writtenIn = (a: Atom, raw: RawMol, one = false): boolean => !a.group && !!a.label && !labelCharge(a.label)
-  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge === -1 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
+  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge < 0 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 

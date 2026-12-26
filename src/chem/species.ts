@@ -1023,6 +1023,9 @@ export function ionCharge(a: Atom): number {
   if (!a.label) return atomCharge(a);
   if (!a.group) {
     const g = atomCharge(a) ? null : labelGraph(a.label);
+    // (DBUH and HDMAP with no + typed, the protonated bases)
+    const read = g?.atoms.some((x) => x.dummy || x.iso === 2) ? readSpecies(a.label, { fragments: true }) : null;
+    if (read && abbreviatedCation(a.label, read)) return netCharge(read.graph);
     const q = g ? netCharge(g) : atomCharge(a);
     // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
     return Math.abs(q) > MAX_CHARGE ? 0 : q;

@@ -32,7 +32,7 @@ import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../che
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { severalAtoms } from '../chem/typed-charge';
-import { captionSpecies, ionOfOneMass, loneIonAsFiled, readSpecies } from '../chem/species';
+import { aloneGraph, captionSpecies, ionOfOneMass, isLoneCompound, loneIonAsFiled, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1643,6 +1643,9 @@ class CdxmlWriter {
     // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
     // (and O2⁻ and [O2]−, whose label reading alone has one atom or a hydrogen on the ion)
     if ((!g || severalAtoms(label)) && this.typedChain(n, a, label, donations)) return;
+    // (a listed compound or an abbreviated cation whose text reads atom by atom as another thing, DBUH or HAuCl4: as the molfile writer has it)
+    const lone = !a.charge && onContactsOnly(this.doc, a.id) && isLoneCompound(a) ? aloneGraph(a, 0) : null;
+    if (lone && !(g && readAsWritten(lone, g)) && this.typedChain(n, a, label, donations, lone)) return;
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
     if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
@@ -1691,14 +1694,14 @@ class CdxmlWriter {
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
   }
 
-  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion, or with `neutral` a whole compound; false for any other. */
-  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2], neutral = false): boolean {
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion, or with `neutral` a whole compound (this one, when its atoms are given); false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2], neutral: boolean | MiniGraph = false): boolean {
     if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
     const chain = readSpecies(label, { fragments: true });
-    if (!chain || !!chain.charge === neutral || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
+    if (!chain || (typeof neutral === 'boolean' && (!!chain.charge === neutral || chain.expected !== undefined)) || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
-    n.insertBefore(this.innerFragment(a, chain.drawn ?? chain.graph, donations), n.firstChild);
+    n.insertBefore(this.innerFragment(a, typeof neutral === 'boolean' ? chain.drawn ?? chain.graph : neutral, donations), n.firstChild);
     return true;
   }
 
