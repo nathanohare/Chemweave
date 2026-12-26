@@ -1005,9 +1005,11 @@ export class SheetData {
           const under = copyUnderMerge(s, { list: L, criteria: C, copyTo: dest }, pass);
           if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home, Merge) or choose another cell to copy to.`;
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
+          // (what is there is read only where the copy would cover something: the block can be a whole sheet)
+          const covers = extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length);
           const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
-          const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => shownIn(s, x))].join(' ');
-          if (held !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
+          const held = !covers ? '' : [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => shownIn(s, x))].join(' ');
+          if (covers && held !== agreed) {
             void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected) return;
               const gone = whyAway(this.host, s), msg = gone ? `Advanced Filter was not done: ${gone}.` : run(held);

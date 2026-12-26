@@ -6,7 +6,7 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
 import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
@@ -640,7 +640,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   const lostNames: LostNames = { refused: 0, unread: 0 };
   const columnRoom = new ColumnRoom();
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, overMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
@@ -876,7 +876,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
         r += rn;
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      overMerges += merges.length - apart.length;
+      if (apart.length) s.setMerges(apart);
       // a long run's width, up to the column after the last in use (not on the thousands of empty columns
       // past it, which would each be kept and saved), and not when it is the width every column has;
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
@@ -910,6 +912,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cell${cutLookRowCells > 1 ? 's' : ''}) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (columnRoom.cut) warnings.push(COLUMNS_CUT);
+  if (overMerges) warnings.push(MERGES_OVER);
   if (cutMerges) warnings.push(`${cutMerges.toLocaleString('en-US')} merge${cutMerges > 1 ? 's' : ''} in repeated rows ${cutMerges > 1 ? 'were' : 'was'} left out: merges the file repeats are read up to ${REPEATED_MERGES.toLocaleString('en-US')} in all, besides each row's first.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
