@@ -1980,18 +1980,17 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // atoms by their ids (ChemAxon, Marvin Documents format; RDKit's Marvin reader), one group's
   // molecule inside another's when they are nested
   let otherGroups = othersIn;
-  const addUnits = (owner: Element) => {
-    for (const s of kids(owner, 'molecule')) {
-      if (contracted.has(s.getAttribute('id') ?? '')) continue;
-      const role = s.getAttribute('role');
-      if (role === 'MultipleSgroup' || role === 'SruSgroup') {
-        if (units.length >= MAX_REPEAT_UNITS) unitsLeft++;
-        else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = index.get(id); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : otherWay(s.getAttribute('connect')) ? { otherWay: true } : {}) });
-      } else if (role && OTHER_SGROUP.test(role)) otherGroups++;
-      addUnits(s);
-    }
-  };
-  addUnits(m);
+  // (a list of those still to read, as above, in the file's order)
+  const grouped = kids(m, 'molecule').reverse();
+  for (let s = grouped.pop(); s; s = grouped.pop()) {
+    if (contracted.has(s.getAttribute('id') ?? '')) continue;
+    const role = s.getAttribute('role');
+    if (role === 'MultipleSgroup' || role === 'SruSgroup') {
+      if (units.length >= MAX_REPEAT_UNITS) unitsLeft++;
+      else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = index.get(id); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : otherWay(s.getAttribute('connect')) ? { otherWay: true } : {}) });
+    } else if (role && OTHER_SGROUP.test(role)) otherGroups++;
+    for (const deeper of kids(s, 'molecule').reverse()) grouped.push(deeper);
+  }
   // a superatom group shown expanded that names the parent's atoms (atomRefs) is put back as its label
   const expanded = mrv ? subs.filter((s) => s.getAttribute('role') === 'SuperatomSgroup' && s.getAttribute('atomRefs') && s.getAttribute('title'))
     .map((s) => ({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).map((r) => index.get(r) ?? -1).filter((k) => k >= 0), label: cmlLabel(s.getAttribute('title')!) })) : [];
@@ -2167,7 +2166,7 @@ export function readCmlFile(text: string): FScene | null {
   // arrows and text too; only some: those are turned over here, into the file's usual y upwards
   if (declares(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) scene.yDown = true;
   else for (const m of drawn) if (yDownOf.get(m)) for (const a of m.atoms) a.y = -a.y;
-  return scene;
+  return placeRepeatUnits(scene);
 }
 
 // ---------------------------------------------------------------- JSON formats (KET, ChemDoodle)

@@ -15,8 +15,10 @@ import { StylePanel } from '../src/ui/style-panel';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { insertDrawing } from '../src/io/clipboard';
+import { ACS_1996 } from '../src/style';
+import { repeatGroups } from '../src/chem/polymer';
 import * as extract from '../src/io/extract-drawing';
-import { molfileToSave, readCmlFile } from '../src/io/chem-formats';
+import { molfileToSave, readCmlFile, sceneToDoc } from '../src/io/chem-formats';
 import { smilesMolfile } from '../src/chem/molfile';
 import { loneStructure } from '../src/editor/lone-pick';
 import { cellFavoriteLook, favoriteCellLook } from '../src/favorites';
@@ -135,6 +137,22 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
       toggle(ed, out);
     }
   });
+  it('and so are the library, the Draw window and a linked AI app', async () => {
+    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id;
+    const head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n')].join('\n');
+    const library = part('async function selectedForLibrary(', '\n}\n'), draw = part('function selectionContents(', '\n}\n');
+    const linked = `function link(d, t) { ${part('const shown = chem.ready && d === doc', ';\n')} return shown; }`;
+    const js = ts.transpileModule([head, library, draw, linked].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const deps = {
+      doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
+      partsOf: () => [], structuresFor: async (from: Doc) => from.bonds.size, withSmiles: (n: number) => n, focusTab: () => 1, withoutHidden: (d: Doc) => d,
+      copiedDrawing: (from: Doc, sel: { bonds: Set<number> }) => ({ contents: () => [from.bonds.size, sel.bonds.size] }),
+    };
+    const run = new Function(...Object.keys(deps), `${js}; return async () => [await selectedForLibrary(), ...selectionContents(), link(doc, 1).bonds.size];`)(...Object.values(deps)) as () => Promise<number[]>;
+    expect(await run()).toEqual([6, 6, 6, 6]);
+    toggle(ed, out);
+    expect(await run()).toEqual([5, 5, 5, 5]);
+  });
   it('writes the whole structure when nothing, or only one atom, is left selected', async () => {
     const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[2], ids[3])!.id;
     ed.sel = selection({});
@@ -210,8 +228,13 @@ describe('CML: repeat units written as Marvin writes them', () => {
     // (hexane with its four CH2 as one bracketed group: ChemAxon, Marvin Documents format, MultipleSgroup and SruSgroup)
     const cml = (role: string, title: string): string => `<cml><molecule id="m1"><atomArray>${[1, 2, 3].map((k) => `<atom id="a${k}" elementType="C" x2="${k * 1.3}" y2="${(k % 2) * 0.7}"/>`).join('')}</atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray><molecule id="sg1" role="${role}" title="${title}" atomRefs="a2"/></molecule></cml>`;
     for (const [role, title] of [['MultipleSgroup', '4'], ['SruSgroup', 'n']]) {
-      const mol = readCmlFile(cml(role, title))!.mols[0];
-      expect([mol.atoms.length, mol.units]).toEqual([3, [expect.objectContaining({ atoms: [1], label: title })]]);
+      const { doc } = sceneToDoc(readCmlFile(cml(role, title))!, ACS_1996);
+      expect([doc.atoms.size, repeatGroups(doc).map((g) => [g.text, g.inner.length])]).toEqual([3, [[title, 1]]]);
     }
+  });
+  it('and molecules one inside another, as deep as a file may have them, are not read by a call for each', { timeout: 30_000 }, () => {
+    // (jsdom's parser takes most of the time this needs)
+    const deep = 4900;
+    expect(readCmlFile(`<cml><molecule id="m"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/></atomArray>${'<molecule>'.repeat(deep)}${'</molecule>'.repeat(deep)}</molecule></cml>`)!.mols[0].atoms.length).toBe(1);
   });
 });
