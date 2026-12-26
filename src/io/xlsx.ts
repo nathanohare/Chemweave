@@ -3654,8 +3654,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (tables.length) {
         s.setTables(tables);
         // merged cells in a table, as files saved here before could have: the table is kept, its cells unmerged
-        const free = mergesOffTables(s.merges, tables);
-        if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
+        const free = mergesOffTables(merges, tables);
+        // (a block left out only for lying over one that goes now is kept)
+        if (free.length < merges.length) { s.setMerges(mergesApart(free)); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
       // data tables and PivotTables: our own copy where it says the same as Excel's
       for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
