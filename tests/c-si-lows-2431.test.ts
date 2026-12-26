@@ -75,8 +75,7 @@ describe('Project Settings', () => {
     button('Reset to Built-in Table').click();
     await tick(5);
     button('Reset').click();
-    await tick(20);
-    expect(button('Apply').disabled).toBe(true);
+    await vi.waitFor(() => { expect(button('Apply').disabled).toBe(true); });
   });
   it('a style keeps its own value while Normal passes through the same one', async () => {
     await settings('styles', JSON.stringify({ version: 1, styles: { SICompound: { line: 1.5 } } }));

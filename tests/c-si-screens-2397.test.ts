@@ -162,6 +162,31 @@ describe('Go To in the Live Preview', () => {
     const at = (label: string): number => SiPreview.prototype.pageIndexOf.call({ file: { layout: () => ({ pages }) } } as never, label);
     expect(['Siv', 'iv', 'ESI-3', '3', 'S12', '12'].map(at)).toEqual([1, 1, 2, 2, 3, 3]);
   });
+
+  it('says that it needs the Live Preview for a page number with the project\'s prefix or in Roman numerals', async () => {
+    const { mode, p } = await onPage(firstCompound);
+    Object.assign(inside(mode), { previewShown: async () => null });
+    // (what jsdom doesn't have)
+    const dialog = HTMLDialogElement.prototype as unknown as Any;
+    dialog.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    dialog.close ??= function (this: HTMLDialogElement, v?: string) { this.open = false; if (v !== undefined) this.returnValue = v; this.dispatchEvent(new Event('close')); };
+    const said = async (typed: string, more: Json): Promise<string> => {
+      Object.assign(p.settings, { page: more });
+      flashes.length = 0;
+      const asked = (inside(mode).goTo as Fn).call(mode) as Promise<void>;
+      await vi.waitFor(() => expect(document.querySelector('dialog input')).toBeTruthy());
+      const input = document.querySelector<HTMLInputElement>('dialog input')!;
+      input.value = typed;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((x) => x.textContent === 'Go To')!.click();
+      await asked;
+      return flashes.join(' ');
+    };
+    for (const [typed, more] of [['ESI-3', { number_prefix: 'ESI-', number_style: '1' }], ['Siv', { number_prefix: 'S', number_style: 'i' }], ['S12', { number_prefix: 'S', number_style: '1' }]] as const) expect(await said(typed, { ...more }), typed).toContain('Pages are counted in the Live Preview');
+    // (an ID that is no page number)
+    expect(await said('Siv', { number_prefix: 'S', number_style: '1' })).toContain('No compound has the ID');
+    expect(await said('mid', { number_prefix: 'S', number_style: 'i' })).toContain('No compound has the ID');
+  });
 });
 
 describe('a text box', () => {
@@ -182,9 +207,37 @@ describe('a text box', () => {
     expect(getSelection()!.toString()).toBe('One line');
     expect(selectionHasTag(b.el)).toBe(false);
   });
+
+  it('keeps one line break inside bold text that Formula Style changes', async () => {
+    const { mode } = await onPage(firstCompound);
+    for (const line of ['<b>C<br>H2</b>', 'C<b><br>H2</b>', '<b>C</b><i><br>H2</i>']) {
+      document.body.replaceChildren();
+      const b = box('C\nCH4');
+      b.el.innerHTML = `<div>${line}</div><div>CH4</div>`;
+      const r = document.createRange(), sel = getSelection()!;
+      r.setStart(document.createTreeWalker(b.el, NodeFilter.SHOW_TEXT).nextNode()!, 0);
+      r.setEnd(b.el.lastElementChild!.firstChild!, 3);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      Object.assign(inside(mode), { plainSelection: () => r });
+      let cut = 0;
+      document.execCommand = ((_c: string, _ui?: boolean, html = '') => {
+        const back = document.createElement('div');
+        back.innerHTML = html;
+        // (the line breaks taken out of the box, and those put back)
+        cut = sel.getRangeAt(0).cloneContents().querySelectorAll('br').length;
+        expect(back.querySelectorAll('br'), line).toHaveLength(1);
+        return true;
+      }) as never;
+      (inside(mode).formulaStyle as Fn).call(mode);
+      expect(cut, line).toBe(1);
+    }
+  });
 });
 
 describe('the structure box on a spectrum', () => {
+  /** What a page follows, where a test sets it. */
+  let inherit: Any | null = null;
   /** The box of the first spectrum, with its place on the page `eff` and in the settings `own`. */
   const drag = async (own: Any, eff: Any, corner: string, to: [number, number], whole = false): Promise<{ written: Json; scale: number | null; item: Json }> => {
     const { p } = await openProject();
@@ -204,6 +257,7 @@ describe('the structure box on a spectrum', () => {
     let scale: number | null = null;
     Object.assign(m, {
       effective: () => settings,
+      ...(inherit ? { inherited: () => inherit } : {}),
       write: async (f: (page: Json) => void) => { f(written); },
       resized: async (n: number) => { scale = n; },
       // (no blank space for the new size: the box would go above the spectrum)
@@ -240,6 +294,18 @@ describe('the structure box on a spectrum', () => {
     const all = await drag({ struct_place: 'auto', auto_shrink: true, struct_scale: 1 }, { x: 0.5, y: 0.5 }, 'se', [30, 30], true);
     expect(all.written).toEqual({ x: 0.5, y: 0.5 });
     expect(Number((all.item.layout as Json).struct_scale)).toBeGreaterThan(1);
+  });
+
+  it('has no size of its own where the size it is dragged to is the section\'s', async () => {
+    const auto = { struct_place: 'auto', auto_shrink: true, struct_scale: 1 };
+    const to = Number((await drag(auto, { x: 0.5, y: 0.5 }, 'se', [30, 30])).written.struct_scale);
+    for (const whole of [false, true]) {
+      inherit = { struct_scale: to };
+      const { written, item } = await drag(auto, { x: 0.5, y: 0.5 }, 'se', [30, 30], whole);
+      inherit = null;
+      expect(written, `whole file: ${whole}`).toEqual({ x: 0.5, y: 0.5 });
+      expect(Object.hasOwn((item.layout ?? {}) as Json, 'struct_scale'), `whole file: ${whole}`).toBe(false);
+    }
   });
 });
 
@@ -309,6 +375,50 @@ describe('the X-ray page', () => {
     await tick(30);
     expect(auto.checked).toBe(true);
     expect(s.data.caption ?? '').toBe('');
+  });
+
+  it('empties a caption in one step of Undo when Automatic caption is clicked', async () => {
+    for (const key of ['caption', 'table_caption']) {
+      const { page } = await xray({ [key]: 'Mine' });
+      const b = page.boxes[0], host = inside(inside(page).host as unknown), saves: string[] = [];
+      const auto = [...(b.el.closest('.si-card') ?? page.el).querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!;
+      const change = host.change as Fn | undefined;
+      host.change = (...a: unknown[]) => { saves.push(key); return change ? change(...a) : (a.find((x) => typeof x === 'function') as Fn)(); };
+      b.el.textContent = '';
+      b.el.dispatchEvent(new Event('input', { bubbles: true }));
+      b.commit();
+      auto.click();
+      await tick(40);
+      expect(saves, key).toHaveLength(1);
+      expect(auto.checked, key).toBe(true);
+    }
+  });
+
+  it('keeps what is typed in a caption\'s box while a save before it is done', async () => {
+    const { page, s } = await xray({ caption: 'Mine' });
+    const b = page.boxes[0], auto = [...page.el.querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!;
+    auto.click();
+    auto.click();
+    await vi.waitFor(() => expect(page.boxes[0]).not.toBe(b));
+    const now = page.boxes.at(-1)!;
+    const typing = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(now.el);
+    now.el.textContent = 'Typed now';
+    now.el.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick(40);
+    expect(now.el.isConnected).toBe(true);
+    now.commit();
+    await tick(20);
+    expect(s.data.caption).toBe('Typed now');
+    typing.mockRestore();
+  });
+
+  it('lets go of a caption\'s box when another takes its place', async () => {
+    const { page } = await xray({ caption: 'Mine' });
+    const auto = [...page.el.querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!;
+    for (let i = 0; i < 4; i++) { auto.click(); await tick(20); }
+    await vi.waitFor(() => expect(auto.checked).toBe(false));
+    expect(page.boxes).toHaveLength(1);
+    expect(page.boxes[0].el.isConnected).toBe(true);
   });
 
   it('shows a compound’s new ID in its automatic captions', async () => {
