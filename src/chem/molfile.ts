@@ -2148,12 +2148,32 @@ function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: numb
   return { x: Math.cos(ang), y: Math.sin(ang) };
 }
 
+/**
+ * Which way from a label with two bonds or more the one group on its first atom goes in a file (y up), so that Expand Label draws it on the same side of
+ * its bonds and a wedge there says the same R or S; null where its bonds leave none.
+ */
+export function groupSide(doc: Doc, id: number): { x: number; y: number } | null {
+  const at = doc.atoms.get(id)!, ends = sideBonds(doc, id).map((bid) => { const b = doc.bonds.get(bid)!; return doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; });
+  const x = ends.reduce((t, e) => t + at.x - e.x, 0) / ends.length, y = ends.reduce((t, e) => t + e.y - at.y, 0) / ends.length;
+  if (ends.length === 2) {
+    const [p, q] = ends.map((e) => ({ x: e.x - at.x, y: at.y - e.y })), P = Math.hypot(p.x, p.y) || 1, Q = Math.hypot(q.x, q.y) || 1;
+    if (Math.abs(p.x * q.y - p.y * q.x) < 0.05 * P * Q) {
+      // (square to the line: on the side the bend leaves, or where there is none the side the first group of a label laid out along no bond is on: 60° below the line to the right)
+      const nx = p.y / P, ny = -p.x / P, bend = -(nx * q.x + ny * q.y), side = Math.abs(bend) > 1e-6 * Q ? bend : nx / 2 - ny * Math.sqrt(0.75);
+      return side < 0 ? { x: -nx, y: -ny } : { x: nx, y: ny };
+    }
+  }
+  return (ends.length > 2 ? besideWedge(doc, id) : null) ?? (Math.hypot(x, y) > 1e-6 ? { x, y } : null);
+}
+/** The bonds of an atom that take a side round it: not a hydrogen or ionic one. */
+export const sideBonds = (doc: Doc, id: number): number[] => (doc.adj.get(id) ?? []).filter((bid) => !['hydrogen', 'ionic'].includes(doc.bonds.get(bid)!.display ?? ''));
+
 /** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. */
 interface Mark { bid: number; ang: number; up: number }
 
 /** The three bonds of an atom going round it, hydrogen and ionic ones aside, or null for one with more or fewer. */
 function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>): Mark[] | null {
-  const at = moves?.get(id) ?? doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => !['hydrogen', 'ionic'].includes(doc.bonds.get(bid)!.display ?? ''));
+  const at = moves?.get(id) ?? doc.atoms.get(id)!, adj = sideBonds(doc, id);
   if (adj.length !== 3) return null;
   return adj.map((bid): Mark => {
     const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!, end = wedgeEnd(doc, b);

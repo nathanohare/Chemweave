@@ -19,7 +19,7 @@ import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pai
 import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
-import { shownValence } from './molfile';
+import { groupSide, shownValence, sideBonds } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
@@ -967,7 +967,21 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const ideal = (2 * Math.PI) / (taken.length + groups.length);
   const crowdR = L * 1.5;
   const step = groups.length > 2 ? 15 : 5;
-  const angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
+  let angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
+  // (a wedge from the label says the R or S of its one group, the OH of CHOH, by the side of the bonds it is on, which stays: between the same two
+  // bonds as in a file of the label.)
+  const sided = groups.length === 1 && doc.degree(a.id) > 1 ? sideBonds(doc, a.id).filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === a.id) : [];
+  if (sided.length) {
+    const side = groupSide(doc, a.id);
+    if (side) {
+      const round = (t: number): number => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), way = angleOf({ x: side.x, y: -side.y });
+      const lines = sideBonds(doc, a.id).map((bid) => { const b = doc.bonds.get(bid)!, q = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!; return round(angleOf({ x: q.x - a.x, y: q.y - a.y }) - way); });
+      // (the angle from the group to the next line on either side of it: less than half a turn where there are two, or the wedge is read the other way round)
+      const next = Math.min(...lines), last = 2 * Math.PI - Math.max(...lines), most = lines.length === 2 ? Math.PI - 0.05 : Infinity;
+      const free = angles.filter((t) => { const u = round(t - way), off = u > Math.PI ? u - 2 * Math.PI : u; return off < next && -off < last && next - off < most && last + off < most; });
+      angles = free.length ? free : [way];
+    }
+  }
   // (`reach`: how much longer than usual the bonds to groups of more than three atoms are drawn)
   const placed = (reach: number): { at: Vec[]; flipped: boolean }[] => {
     // per group and angle: where its atoms go (the less crowded flip) and how crowded that is
