@@ -747,8 +747,9 @@ export class SheetData {
     w.onOk(() => {
       const cols = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       if (!cols.length) return 'Select at least one column.';
-      let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
+      let got: ReturnType<typeof removeDuplicates> = { removed: 0, kept: 0 };
       if (this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); }) === false) return;
+      if (got.merged) return `${rangeName(got.merged)} is merged, so the rows can't move up. Unmerge it first (Home ▸ Merge), then remove the duplicates.`;
       // (rows still being worked out match nothing yet, so they are kept: say so)
       const waiting = got.busy ? ` ${got.busy} row${got.busy === 1 ? ' was' : 's were'} still calculating and kept; run Remove Duplicates again when they finish.` : '';
       this.host.flash((got.removed ? `${got.removed} duplicate row${got.removed === 1 ? '' : 's'} found and removed; ${got.kept} unique row${got.kept === 1 ? '' : 's'} remain.` : 'No duplicate rows found.') + waiting, 8000);

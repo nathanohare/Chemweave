@@ -40,7 +40,7 @@ import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, pageAt, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
-import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
+import { OutlineGroup, groupAtButton, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
 import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
@@ -3185,14 +3185,14 @@ export class SheetView {
     if (this.OW && x < this.OW && y >= this.HH) {
       const level = Math.floor((x - 2) / OUTLINE_STEP) + 1;
       const r = this.hit(this.HW, y).r;
-      const g = this.rowOutline.find((o) => o.level === level && o.button === r);
+      const g = groupAtButton(s, 'row', r, level, this.rowOutline);
       if (g) act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'row', g, !g.collapsed));
       return true;
     }
     if (this.OH && y < this.OH && x >= this.HW) {
       const level = Math.floor((y - 2) / OUTLINE_STEP) + 1;
       const c = this.hit(x, this.HH).c;
-      const g = this.colOutline.find((o) => o.level === level && o.button === c);
+      const g = groupAtButton(s, 'col', c, level, this.colOutline);
       if (g) act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'col', g, !g.collapsed));
       return true;
     }

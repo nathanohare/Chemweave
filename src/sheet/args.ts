@@ -102,6 +102,8 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
   if (H * W > MAX_ARRAY) return ERR.num('The array would be too large');
   // each block's own full size
   const full = args.map((a) => (isBlock(a) ? { h: a.h, w: a.w } : null));
+  // (whole columns or rows, or an array worked out from them: not an array that is only as large, SEQUENCE(1, 20000))
+  const whole = args.map((a) => isBlock(a) && (!a.array || !!a.beyond));
   const rows: Value[][] = [];
   const vals = new Array<Value>(args.length);
   const one = (i: number, j: number): Value => {
@@ -118,7 +120,7 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     for (let j = 0; j < W; j++) row[j] = one(i, j);
     rows.push(row);
   }
-  const tall = full.some((e) => e && e.h >= MAX_ROWS), wide = full.some((e) => e && e.w >= MAX_COLS);
+  const tall = full.some((e, k) => e && whole[k] && e.h >= MAX_ROWS), wide = full.some((e, k) => e && whole[k] && e.w >= MAX_COLS);
   if (!tall && !wide) return array(rows);
   // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
   const known = new Map<number, Value>();
@@ -132,7 +134,7 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
     }
     return v;
   };
-  return { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond };
+  return { block: rows, h: tall ? Math.max(MAX_ROWS, H) : H, w: wide ? Math.max(MAX_COLS, W) : W, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */

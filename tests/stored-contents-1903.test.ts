@@ -5,7 +5,7 @@
 // isn't sound (a file damaged or changed by hand), what the file itself shows is read instead, and
 // that is said. Sound ones come back as they were made.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Contents, type Shape, type TableData } from '../src/model';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
@@ -285,10 +285,23 @@ describe('Excel: a dashboard stored in the file', () => {
   });
 
   it('a workbook with other damage that can\'t be read past opens as Excel shows it, and that is said', async () => {
+    await reopened();
+    // (a kind of damage no check knows yet: reading what Chemweave saved stops at it, once)
+    const stopped = vi.spyOn(Workbook.prototype, 'build').mockImplementationOnce(() => { throw new TypeError('not of its kind'); });
+    try {
+      const got = await reopened();
+      expect(got.warnings[0]).toBe('What Chemweave saved in this workbook for itself is damaged, so everything came in as Excel shows it.');
+      expect(got.book.sheets[0].value(1, 1)).toBe(72);
+      expect(got.book.sheets[1].dashboard ?? null).toBeNull();
+    } finally { stopped.mockRestore(); }
+  });
+
+  it('a damaged custom view is left to the workbook\'s own, with the rest kept', async () => {
     const view = '<customWorkbookViews><customWorkbookView name="All" guid="{6B29FC40-CA47-1067-B31D-00DD010662DA}" windowWidth="100" windowHeight="100" activeSheetId="1"/></customWorkbookViews>';
     const got = await reopened((m) => { m.customViews = [{ guid: 5, name: 'All' }]; }, (xml) => xml.replace(/(<\/definedNames>|<\/sheets>)(?!.*<\/definedNames>)/s, `$1${view}`));
-    expect(got.warnings[0]).toBe('What Chemweave saved in this workbook for itself is damaged, so everything came in as Excel shows it.');
-    expect(got.book.sheets[0].value(1, 1)).toBe(72);
+    expect(got.warnings.filter((w) => /damaged/.test(w))).toEqual([]);
+    expect(got.book.sheets[1].dashboard?.tiles).toHaveLength(6);
+    expect(got.book.customViews.map((v) => v.name)).toEqual(['All']);
   });
 
   // (what else a sheet or the workbook keeps, each of the wrong kind; ten to a test, as each opens a workbook)
