@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { formatChemistry, plainWhereFormatted } from '../src/si/format';
 import { parseMarkup, writeMarkup } from '../src/si/markup';
-import { molfileProblems } from '../src/si/live-si';
+import { molfileProblems, planField } from '../src/si/live-si';
 import { nmrSentence } from '../src/si/blocks';
 import { bracketsFor } from '../src/si/cdxml-brackets';
 import { xlsxRows } from '../src/si/ms-reports';
@@ -21,7 +21,7 @@ import { mentionRanges } from '../src/si/flag-threads';
 import { allWarnings } from '../src/si/checks';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { MemoryFolder } from '../src/si/folder';
-import { SiProject, type Json } from '../src/si/project';
+import { SiProject, valuesOf, type Json } from '../src/si/project';
 
 const text = (runs: { text: string }[]): string => runs.map((r) => r.text).join('');
 const project = async (): Promise<SiProject> => SiProject.create(new MemoryFolder('example'), 'Example SI');
@@ -56,11 +56,26 @@ describe('NMR reports', () => {
   });
   it('read two equal couplings joined by "and", each with its Hz', () => {
     expect(withoutUncertainties('J = 7.1 Hz and 7.1 Hz')).toBe('J = 7.1, 7.1 Hz');
+    // (not two before the J: they are read as before)
+    expect(withoutUncertainties('7.40 (ddd, 9.0 Hz and 4.0 Hz, J = 1.5 Hz, 1H)')).toBe('7.40 (ddd, 9.0 Hz and 4.0 Hz, J = 1.5 Hz, 1H)');
     expect(couplings('4.12 (dd, J = 8.0 Hz and 7.1 Hz, 1H)').map((c) => c.value)).toEqual([8, 7.1]);
   });
 });
 
 describe('A molfile set for a compound', () => {
+  it('that sets reports with the same text keeps each with its id, or its label', async () => {
+    const t = '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).';
+    for (const [send, want] of [
+      [[{ id: 'r-1', label: 'minor' }, { id: 'r-2' }], [['r-1', 'minor'], ['r-2', 'minor']]],
+      [[{}, { label: 'major' }], [['r-2', 'minor'], ['r-1', 'major']]],
+    ] as const) {
+      const p = await project(), s = await p.addSection('data', 'Data'), c = await p.addCompound(s.id, undefined, 'example');
+      await p.setValue(c, 'nmr', [{ id: 'r-1', nucleus: '1H', label: 'major', text: t }, { id: 'r-2', nucleus: '1H', label: 'minor', text: t }]);
+      const plan = planField({ p, ids: p.idReport() }, { compound: c.id, field: 'nmr', replace: true, value: send.map((x) => ({ nucleus: '1H', text: t, ...x })) });
+      await plan.write!();
+      expect((valuesOf(c).nmr as { id: string; label: string }[]).map((r) => [r.id, r.label])).toEqual(want);
+    }
+  });
   it('has two atoms on one spot where their coordinates are the same number written two ways', () => {
     const mol = (x: string) => ['', '  test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000', '    0.0000    0.0000    0.0000 C   0  0', `${x}    0.0000    0.0000 C   0  0`, '  1  2  1  0', 'M  END'].join('\n');
     expect(molfileProblems(mol('   -0.0000')).join()).toContain('on the same spot');

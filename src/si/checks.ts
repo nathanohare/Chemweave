@@ -215,10 +215,10 @@ function counterIonTotal(pieces: chem.Piece[]): chem.Counts {
   return total;
 }
 
-/** M's own ion with the charge of this adduct, to choose instead of it: [M]⁺, [M]⁻ or [M]²⁺. */
-const ownIon = (adduct: string): string => {
-  const charge = adductLoss(adduct)?.charge ?? 1, many = Math.abs(charge);
-  return `[M]${many > 1 ? '⁰¹²³⁴⁵⁶⁷⁸⁹'[many] ?? '' : ''}${charge < 0 ? '⁻' : '⁺'}`;
+/** M's own ion, to choose instead of an adduct that takes a counter-ion away: [M]⁺, [M]⁻ or [M]²⁺, by M's charge (the adduct's, where M has none). */
+const ownIon = (info: MolInfo, adduct: string): string => {
+  const charge = info.charge || (adductLoss(adduct)?.charge ?? 1);
+  return chem.adductDisplay(`[M]${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge < 0 ? '-' : '+'}`);
 };
 
 /**
@@ -427,7 +427,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
     // (the typed M is the compound without its counter-ion, and the adduct takes that away again)
     let r: HrmsResult | null = null;
     try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (!(e instanceof ChemError)) throw e; }
-    return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose ${ownIon(adduct)}.`];
+    return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose ${ownIon(sp.info, adduct)}.`];
   }
   let r: HrmsResult;
   try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
@@ -685,7 +685,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
-      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
+      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }

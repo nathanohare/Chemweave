@@ -831,10 +831,16 @@ function planNmrList(ctx: LiveSiContext, c: SiCompound, list: unknown[], replace
   const what = fieldOf(ctx, c, { label: 'NMR peak reports' });
   const typedOnes = now.filter((r) => partText(r.text).trim() || partText(r.label).trim());
   const used = new Set<Json>();
+  // (of reports with the same text, each takes the one its id names, then the one with its label, before any takes the first that is left)
+  const own = new Map<NmrItem, Json>();
+  const alike = (it: NmrItem): Json[] => now.filter((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text);
+  const take = (which: (it: NmrItem, r: Json) => boolean) => {
+    for (const it of items) if (!own.has(it)) { const r = alike(it).find((x) => which(it, x)); if (r) { own.set(it, r); used.add(r); } }
+  };
+  take((it, r) => !!it.id && partText(r.id).trim() === it.id);
+  take((it, r) => it.label !== undefined && partText(r.label).trim() === it.label);
   const next = items.map((it) => {
-    const alike = now.filter((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text);
-    // (of two with the same text, the one with this label)
-    const same = (it.label === undefined ? undefined : alike.find((r) => partText(r.label).trim() === it.label)) ?? alike[0]
+    const same = own.get(it) ?? alike(it)[0]
       ?? now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && !partText(r.text).trim());
     if (same) used.add(same);
     // (a label not given is kept; one given as "" empties it)
