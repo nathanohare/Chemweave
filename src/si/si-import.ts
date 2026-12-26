@@ -351,7 +351,7 @@ function ownAdduct(line: string): { adduct: Match | null; open: boolean } {
   const names = new Set(found.map((m) => adductIn(m[0]).replace('•', '')));
   if (names.size === 1 && masses.every((m) => !mass || sameIon(m.text, mass.text)) && fits(found[0])) return { adduct: found[0], open: false };
   if (!mass) return calc < 0 ? { adduct: found[0], open: false } : { adduct: null, open: true };
-  const near = (from: number, to: number) => from <= to && to - from < 12 && /^[\s:=,()[\]]*(?:m\s?\/\s?z)?[\s:=(]*$/.test(line.slice(from, to));
+  const near = (from: number, to: number) => from <= to && to - from < 12 && /^[\s:=,()[\]]{0,12}(?:m\s?\/\s?z)?[\s:=(]{0,4}$/.test(line.slice(from, to));
   const touching = (from: number, to: number) => from <= to && to - from < 5 && /^\s?[([]?\s?$/.test(line.slice(from, to));
   const own = found.find((m) => {
     if (!fits(m)) return false;
@@ -364,7 +364,7 @@ function ownAdduct(line: string): { adduct: Match | null; open: boolean } {
     // (right before the ion's m/z, but not where another m/z with no adduct of its own follows it: "/ 2M+H 273.1121 / 545.2170")
     if (!after || !mine(after) || !near(m.end, after.at)) return false;
     const next = masses.find((x) => x.at >= after.end);
-    return !next || mine(next) || !/^[\s,;/|&()]*(?:and|or)?[\s(]*$/.test(line.slice(after.end, next.at)) || found.some((x) => touching(next.end, x.index));
+    return !next || mine(next) || !/^[\s,;/|&()]{0,6}(?:and|or)?[\s(]{0,3}$/.test(line.slice(after.end, next.at)) || found.some((x) => touching(next.end, x.index));
   });
   return own ? { adduct: own, open: false } : { adduct: null, open: true };
 }
@@ -607,7 +607,7 @@ function ionCharges(textIn: string, adduct: string): string {
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
-export function parseHrms(textIn: string): [Values, string, string, boolean] {
+function hrmsLine(textIn: string): [Values, string, string, boolean] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
@@ -690,6 +690,12 @@ export function parseHrms(textIn: string): [Values, string, string, boolean] {
     if (num) calcd = num[0];
   }
   return [value, calcd, formula, open];
+}
+
+/** An HRMS line's values, its calculated m/z and the formula printed with it. */
+export function parseHrms(textIn: string): [Values, string, string] {
+  const [value, calcd, formula] = hrmsLine(textIn);
+  return [value, calcd, formula];
 }
 
 const positive = (c: chem.Counts): chem.Counts => new Map([...c].filter(([, n]) => n > 0));
@@ -1625,9 +1631,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     return true;
   }
   if (kind === 'hrms') {
-    let [value, calcd, printed, open] = parseHrms(piece);
+    let [value, calcd, printed, open] = hrmsLine(piece);
     // (two hyphens typed for one minus, C10H13O2-- 165.0921: the m/z tells)
-    if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed, open] = parseHrms(piece.replace(/--/g, '-'));
+    if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed, open] = hrmsLine(piece.replace(/--/g, '-'));
     let formula = printed;
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
     const line = subToDigits(piece);
