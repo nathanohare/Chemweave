@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, isKbTable, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeader, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -613,4 +613,30 @@ export function residualPeaks(solvent: string, nuc: CheckNucleus): number[] {
   const cell = nuc === '1H' ? row.h : row.c;
   // methanol-d4's OH (4.87) moves; reference to the CHD2 line
   return nums(cell === null ? null : cell.replace(/[\d.]+\s*\(OH\)/, ''));
+}
+
+/** Whether the one shift in a bracket is no measured one: its solvent's own, which the spectrum was referenced to, "(CDCl3, δ 77.16)", a standard's at 0, "(DSS, δ 0.0)", or a literature value, "(δ 25.6, lit.)". */
+function onlyReference(before: string, after: string): boolean {
+  const shifts = [...after.matchAll(/(?:^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,4})?)/g)].map((m) => m[1]);
+  if (shifts.length !== 1) return false;
+  if (/(?:^|[^A-Za-z])calibrated(?![A-Za-z])/i.test(before) || /,?\s?(?:lit|literature|ref|reference)\.?\s?$/i.test(after)) return true;
+  const v = Number(shifts[0].replace('−', '-'));
+  if (Math.abs(v) <= 0.05 && /(?:^|[^A-Za-z])(?:std|standards?|TMS|DSS|TSP|Me4Si)(?![A-Za-z])/i.test(`${before} ${after}`)) return true;
+  const named = preferredSolvent(`${before} ${after}`);
+  // (77.0, 77.16 and 77.23 are all printed for CDCl3)
+  return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
+}
+/**
+ * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
+ * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
+ * Check NMR Data and the SI Project.
+ */
+export function withoutEarlyReference(text: string): string {
+  const head = reportHeader(text);
+  if (!head || head.late) return text;
+  const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));
+  if (!m) return text;
+  const start = Math.max(0, early.length - 380) + m.index, end = start + m[0].length;
+  const own = onlyReference(m[1], m[2]) ? ' '.repeat(m[0].length) : m[0].replace(/[,;]\s?(?:cf\.?\s?)?lit(?:\.|erature)[^()]{0,40}(?=\))/i, (x) => ' '.repeat(x.length));
+  return text.slice(0, start) + own + text.slice(end);
 }

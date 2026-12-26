@@ -245,6 +245,10 @@ export function symbolAtom(doc: Doc, pair: Shape): { id: number | null; unseen: 
   return { id: best, unseen: best === null && unseen };
 }
 
+/** Is this a sign, dot or shape of a structure that isn't drawn, a hidden figure's: stuck to an atom or bond of it, or with only its atoms near? */
+export const undrawn = (doc: Doc, s: Shape): boolean =>
+  (s.pin ? s.pin.ref.slice(0, s.pin.on === 'atom' ? 1 : 2).some((id) => doc.atoms.has(id) && !atomDrawn(doc, id)) : s.kind === 'symbol' && symbolAtom(doc, s).unseen);
+
 /**
  * The atom a drawn lone pair belongs to: its pin's atom, else the nearest drawn atom within most of a bond length. A pair
  * whose nearest atom is one of a locked figure's belongs to it, so it is no visible neighbour's (null), not the next atom
@@ -604,7 +608,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const room = Math.max(...tries.map((x) => dist(x.t.at, x.h)), 0);
     const scene = clashScene(doc, m, padRect(boxOf([...starts.map((x) => x.at), ...heads.map((x) => x.at)]), room), o.addPair, from.kind === 'bond');
     // (the charge beside an atom makes way for the arrow, but a side where it needn't is better)
-    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus') && !symbolAtom(doc, q).unseen).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
+    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && !q.ole?.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus') && !undrawn(doc, q)).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
     // (two arrows from one bond look better one on each side)
     const others = from.kind === 'bond' ? otherArrows(doc).filter((r) => r.id !== o.self) : [];
     // (nor does one start under another's head)
@@ -1271,7 +1275,7 @@ function clashScene(doc: Doc, m: Measure, r: Rect, making = false, bond = false)
   return {
     atoms: [...doc.atoms.values()].filter((a) => near(a) && atomDrawn(doc, a.id)).map((a) => ({ a, boxes: m.atomBoxes(a) })),
     bonds: [...doc.bonds.values()].map((b): [Atom, Atom, Bond] => [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, b]).filter(([p, q]) => (near(p) || near(q)) && atomDrawn(doc, p.id) && atomDrawn(doc, q.id)),
-    symbols: [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden && near(shapeCentre(s)) && !symbolAtom(doc, s).unseen
+    symbols: [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden && near(shapeCentre(s)) && !undrawn(doc, s)
       // (a charge's sign placed for its atom makes way for a new arrow: chargesByAtoms)
       // (and so does a lone pair the program placed, for one from a bond: pairsClearOf)
       && !(making && givesWay(doc, m, s, bond) && soft.push(spot(s)))).map(spot),

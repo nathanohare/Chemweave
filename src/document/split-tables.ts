@@ -5,10 +5,12 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, splitParagraphs } from '../text/paragraphs';
+import { headingLinkPara } from './toc';
+import { innerMapped } from './revisions';
 import { fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody } from './document';
 
 type Objects = Record<number, DocObject | undefined>;
-interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[] }
+interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[]; /** Where the text (or the only table) of each paragraph is now, by its number before. */ at: Map<number, number> }
 
 /** What a paragraph has once, at its start: it stays with the first part only. */
 const AT_START = ['pageBreak', 'colBreak', 'section', 'clear', 'soft', 'marks', 'spaceBefore'] as const;
@@ -39,7 +41,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
   const breaks: TextRun[] = [];
   for (const r of runs) for (let i = r.text.indexOf('\n'); i >= 0; i = r.text.indexOf('\n', i + 1)) breaks.push({ ...r, text: '\n' });
   const given = fitParas(paras, lines.length);
-  const out: Split = { runs: [], paras: [], from: [] };
+  const out: Split = { runs: [], paras: [], from: [], at: new Map() };
   lines.forEach((line, p) => {
     const parts: { runs: TextRun[]; table: boolean }[] = [];
     for (const r of line) {
@@ -62,7 +64,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
       const rest = head?.outline && i > firstText ? head : undefined;
-      for (const r of part.runs) out.runs.push(rest && !isTable(r) ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color, bold: r.bold ?? rest.bold, italic: r.italic ?? rest.italic } : r);
+      for (const r of part.runs) out.runs.push(rest && !isTable(r) ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color } : r);
       let style = parts.length === 1 ? ps : i === 0 ? (broken ? without(ps, ['pageBreak', 'colBreak', 'section']) : { ...ps }) : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
@@ -70,6 +72,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         if (i !== Math.max(0, firstText)) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
         if (i < parts.length - 1) delete style.spaceAfter;
       }
+      if (i === Math.max(0, firstText)) out.at.set(p, out.paras.length);
       if (rest) style = without(style, ['style']);
       out.paras.push(style);
       out.from.push(p);
@@ -114,7 +117,16 @@ export function tablesApart(t: DocText, inner: boolean, texts: () => Map<number,
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
   });
   if (!s && !changed) return { t };
-  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from, refs: refsToSplit(t, s.from, texts) } : {}) };
+  const out = { ...t, runs: s?.runs ?? t.runs, paras, objects, hf };
+  return { t: s ? headingLinksMoved(out, s.at) : out, ...(s ? { from: s.from, refs: refsToSplit(t, s.from, texts) } : {}) };
+}
+
+/** The document with its links to a heading by its place (#heading:N) going to where that heading's text is now (`at`, by its place before). */
+function headingLinksMoved(t: DocText, at: ReadonlyMap<number, number>): DocText {
+  const moved = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.link?.startsWith('#heading:')) ? runs.map((r) => { const to = at.get(headingLinkPara(r.link)); return to === undefined ? r : { ...r, link: `#heading:${to}` }; }) : runs);
+  const out = innerMapped(t, (x) => { const runs = moved(x.runs); return runs === x.runs ? x : { ...x, runs }; });
+  const objects = Object.fromEntries(Object.entries(out.objects).map(([k, o]) => [k, o?.kind === 'table' && (o.table.title || o.table.notes) ? { ...o, table: { ...o.table, ...(o.table.title ? { title: moved(o.table.title) } : {}), ...(o.table.notes ? { notes: moved(o.table.notes) } : {}) } } : o]));
+  return { ...out, runs: moved(out.runs), objects };
 }
 
 /** What each Reference field to a bookmark on a paragraph now in several (`from`) says in the document given. */

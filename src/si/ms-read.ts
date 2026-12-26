@@ -489,7 +489,9 @@ const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
 /** A group over a table's columns whose results are not the product's own. */
 const EARLIER = /\b(?:crude|before|initial)\b/i;
 /** A cell that gives a result, or says there is none: "80%", "trace", "n.d.", "–". */
-const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?[dradi]\.?$|none?\b|not |complex mix|decomp|mess)|^\W*$/i;
+const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?\/? ?[dradi]\.?$|none?\b|no (?:reaction|product|conversion)|s\.?m\.?$|failed|not |complex mix|decomp|mess)|^\W*$/i;
+/** A number with a footnote's letter after a space, "80 a"; not "24 h", "25 C" or "5 A". */
+const SPACED_NOTE = /^\W*\d+(?:[.,]\d+)?\s[abc]$/;
 /** The row under a header that names the groups of its columns ("Isolated" and "NMR" under two Yields), with nothing for an entry or product; null when it is a row of results. */
 function groupsUnder(header: string[], row: string[] | undefined): string[] | null {
   if (!row) return null;
@@ -499,7 +501,9 @@ function groupsUnder(header: string[], row: string[] | undefined): string[] | nu
   const twice = (k: number): boolean => RESULTS.includes(P.headerField(header[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1;
   // (another column can have a note of its own there: "(HPLC)" under ee)
   const names = named.filter(twice);
-  return row.length <= header.length && new Set(names.map((k) => own[k])).size > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k])) ? own : null;
+  // (a title merged down is the one with no group beside one that has: "Yield" over nothing beside Yield over "NMR")
+  const merged = names.length > 0 && header.some((t, k) => twice(k) && !!t.trim() && row[k]?.trim() === t.trim()) ? 1 : 0;
+  return row.length <= header.length && new Set(names.map((k) => own[k])).size + merged > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k]) && !SPACED_NOTE.test(own[k])) ? own : null;
 }
 
 /** A header with the title of a cell across several columns over each of them, where the row under it names them: Yield over "Isolated" and "NMR". */
@@ -519,13 +523,16 @@ export function wordTable(rows: string[][]): P.Table | null {
     // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
     const grouped = new Set<number>();
     const under = groupsUnder(header, rows[h + 1]);
+    // (a title merged down beside one with a group: in no group, but one of them)
+    const merged = new Set(under ? header.flatMap((t, k) => (t.trim() && rows[h + 1][k]?.trim() === t.trim() && header.filter((x) => x.trim() === t.trim()).length > 1 ? [k] : [])) : []);
+    for (const k of merged) grouped.add(k);
     for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
-      if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
       // (a row shorter than the columns has nothing over the last ones)
       const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
       for (let k = 1; k < above.length; k++) {
         const own = header[k]?.trim();
-        if (above[k].trim() || !own || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
+        if (above[k].trim() || !own || (aboveIn === under && merged.has(k)) || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
         above[k] = above[k - 1];
       }
       for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
@@ -548,14 +555,15 @@ export function wordTable(rows: string[][]): P.Table | null {
         let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
         const last = own.filter((k) => !EARLIER.test(titles[k]));
         // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
-        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS])\)/.exec(row[k])?.[1] ?? ''); };
+        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])(?:\)|\s?[,;]\s)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
+        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
+        const narrowed = last.length > 0 && last.length < own.length;
+        if (narrowed) own = last;
         if (new Set(own.map(said)).size < 2) {
           // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known)
-          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; }
-          continue;
+          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; continue; }
+          if (!narrowed) continue;
         }
-        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
-        if (last.length && last.length < own.length) own = last;
         if (new Set(own.map(said)).size > 1) {
           // ("ee / er" over an er: the er is as unknown)
           if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
@@ -981,7 +989,7 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   }
   if (!toSmiles || !cdxmlMol) return out;
   const ser = new XMLSerializer();
-  let listed = 0, quadruple = 0;
+  let listed = 0, quadruple = 0, higher = false;
   for (const f of frags) {
     try {
       // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
@@ -989,11 +997,11 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
       if (got.elementLists) listed++;
       if (!got.engine) continue;
       const smi = await toSmiles(got.engine);
-      if (smi) { out.set(f.id, smi); if (got.quadruple) quadruple++; }
+      if (smi) { out.set(f.id, smi); if (got.quadruple) quadruple++; if (got.higher) higher = true; }
     } catch { /* this structure can't be read: labels and values still are */ }
   }
   if (listed) src.notes.push(`“${name}”: ${listed === 1 ? 'a structure has an element list' : `${listed} structures have element lists`} (such as [N,O]), which ${listed === 1 ? 'has' : 'have'} no formula, so ${listed === 1 ? 'it was' : 'they were'} not read (labels and values were still read).`);
-  if (quadruple) src.notes.push(`“${name}”: quadruple bonds were read as single bonds in ${quadruple === 1 ? 'a structure' : `${quadruple} structures`} (labels and values are not changed by it).`);
+  if (quadruple) src.notes.push(`“${name}”: ${higher ? 'bonds of order 4 or higher' : 'quadruple bonds'} were read as single bonds in ${quadruple === 1 ? 'a structure' : `${quadruple} structures`} (labels and values are not changed by it).`);
   return out;
 }
 
@@ -1004,13 +1012,15 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
  * keeps a list with no label text as a plain atom (carbon unless it names an element), which would
  * give a formula the list never said.
  */
-let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number; quadruple?: number }) | null = null;
+let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number; quadruple?: number; higher?: boolean }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
   const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc, stats } = read(cdxml);
     const elementLists = stats.elementLists ?? 0;
+    // (one of ChemDraw's of order 5 or 6 is drawn as a quadruple one here)
+    const higher = [...doc.bonds.values()].some((x) => x.order === 4 && x.fileOrder !== undefined);
     if (!doc.atoms.size || elementLists) return { molblock: null, engine: null, elementLists };
     // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
     // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
@@ -1018,10 +1028,10 @@ export async function loadCdxmlReader(): Promise<void> {
     if (repeatGroups(doc).length) {
       const kept = drawingMolfileToKeep(doc);
       const m = toMolfile(doc, doc.atoms.keys()), known = !m.unknownLabels.length;
-      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists, quadruple: m.quadrupleAsSingle };
+      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists, quadruple: m.quadrupleAsSingle, higher };
     }
     const m = toMolfile(doc, doc.atoms.keys());
-    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists, quadruple: m.quadrupleAsSingle };
+    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists, quadruple: m.quadrupleAsSingle, higher };
   };
 }
 

@@ -14,32 +14,31 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
 import type { BorderLine, BorderSide, CellMargins, Contents, Justify, ParaBorders, ParaStyle, PictureFx, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
+import { PAGE_SWITCHES, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, columnsOf, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, ownParagraph, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { DEFAULT_MARGINS, cellMargins, resolveTable, type CellText, type ResolvedTable } from '../document/table-styles';
 import { linkFromTarget, linkKind, officeTarget } from '../links';
-import { believableDpi } from '../render/images';
 import { allowedLink } from '../text/own-copy';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeLabel, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkFileName, inkSteps, pagePenField, penOfFileName } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
-import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
+import { TOC_INDENT, listItems, listsAll, tocEntries, withAndWithoutEquations } from '../document/toc';
 import { kid, kids, unzipPackage, MediaFiles, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -544,7 +543,8 @@ class OdtReader {
 
   /** The tables of contents whose lines aren't all headings of the text as read (levels past the third, lines of marks or of other styles): a live one would lose those. */
   contentsKept(doc: DocText): Set<number> {
-    const items = [1, 2, 3].map((n) => listItems(this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
+    const docs = withAndWithoutEquations(doc);
+    const items = [1, 2, 3].map((n) => listItems(this.contents.some((c) => c.levels === n) ? docs.flatMap((d) => tocEntries(d, n)).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
     return new Set(this.contents.filter((c) => !listsAll(c.lines, items[c.levels - 1])).map((c) => c.at));
   }
 
@@ -1925,6 +1925,7 @@ class OdtReader {
         const orig = this.b.objects[r.obj];
         if (!orig) continue;
         const cloned = shareCopy(orig);
+        this.captions.copied(orig, cloned);
         if ('runs' in cloned && Array.isArray(cloned.runs)) rebind(cloned.runs);
         else if (cloned.kind === 'table') {
           for (const row of cloned.table.rows) for (const c of row) rebind(c.runs);
@@ -1971,7 +1972,7 @@ class OdtReader {
         seen.add(r.obj);
         const o = this.b.objects[r.obj];
         if (!o) continue;
-        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length;
+        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length + this.captions.weight(o);
         if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
         else if (o.kind === 'table') {
           for (const row of o.table.rows) for (const c of row) add(c.runs);
@@ -2117,35 +2118,12 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
 
-/**
- * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
- * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
- * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
- */
+/** A picture's own size in points: its pixels at the resolution its file gives, else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch). */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const px = imageSize(b, mime);
   if (!px || px.w <= 0 || px.h <= 0) return null;
-  let dx = 96, dy = 96;
-  const u32 = (at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
-  if (mime === 'image/png') {
-    // chunks from byte 8: length, type, data, CRC; pHYs comes before the image data
-    for (let at = 8; at + 8 <= b.length && at < 1 << 20;) {
-      const len = u32(at), type = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]);
-      if (type === 'IDAT' || type === 'IEND') break;
-      if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
-        const x = u32(at + 8), y = u32(at + 12);
-        const [rx, ry] = [believableDpi(x * 0.0254), believableDpi(y * 0.0254)];
-        if (rx && ry) { dx = rx; dy = ry; }
-        break;
-      }
-      at += 12 + len;
-    }
-  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
-    const [rx, ry] = unit === 1 || unit === 2 ? [x, y].map((v) => believableDpi(unit === 1 ? v : v * 2.54)) : [null, null];
-    if (rx && ry) { dx = rx; dy = ry; }
-  }
-  return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
+  const dpi = shownDpi(b, mime) ?? { x: 96, y: 96 };
+  return { w: (px.w * 72) / dpi.x, h: (px.h * 72) / dpi.y };
 }
 
 /** Open an OpenDocument text as a document. */
@@ -2796,7 +2774,7 @@ class OdtWriter {
     for (const r of runs) {
       if (r.obj === undefined) { text.push(r); continue; }
       const o = this.t.objects[r.obj];
-      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, { ...this.t, shown: this.fields }, 0, this.pageOf, this.pageTotal, this.fieldCache) });
+      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: hfFieldText(o, this.t, this.pageOf?.(0) || '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) });
       else this.deps.warn?.(ODT_CAPTION_NOTE);
     }
     let out = '';
@@ -3107,13 +3085,13 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   let pages = deps.pages;
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); t = decideEverywhere(t, true); }
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); deps = { ...deps, pageCount: pagesLeft(deps.pages, pages, deps.pageCount) }; t = decideEverywhere(t, true); }
   // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
   t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
-  const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1));
+  const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1));
   t = marksOnce(apart.t);
   const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, apart.refs);
   const body = await w.body();

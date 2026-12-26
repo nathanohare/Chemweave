@@ -50,6 +50,7 @@ import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, 
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
 import { addInfo, infoIcon } from './info-tip';
+import { whyAway } from './sheet-away';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
@@ -289,6 +290,7 @@ export class SheetMode {
       key: (e) => this.outlineKey(e) || this.host.key(e),
       headerFooter: () => void this.page.headerFooter(),
       fileName: () => this.tab?.name ?? '',
+      cut: () => this.run('cut'),
       f3: (e) => this.f3(e),
       changed: () => this.selectionChanged(),
       contextMenu: (x, y, where) => (where === 'chart' ? this.charts.contextMenu(x, y) : where === 'tile' ? this.dashUi.contextMenu(x, y) : where === 'object' ? this.objects.contextMenu(x, y) : this.contextMenu(x, y, where)),
@@ -326,12 +328,14 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.charts = new SheetCharts({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       openPanel: () => this.host.openPanel?.(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
       if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
@@ -358,12 +362,14 @@ export class SheetMode {
       pasteSpecial: (o) => void this.pasteWith(o),
       undo: () => this.undo(),
       redo: () => this.redo(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.objects = new SheetObjects({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       pickPicture: () => this.host.pickPicture?.() ?? Promise.resolve(null),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.page = new SheetPage({
       view: this.view,
@@ -373,6 +379,7 @@ export class SheetMode {
     this.formulas = new SheetFormulas({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
+      isOpen: (book) => this.host.isOpen(book),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.analysis = new SheetAnalysis({
@@ -381,10 +388,10 @@ export class SheetMode {
       editSheet: (s, label, fn, sel, keepTyping) => this.editSheet(s, label, fn, sel, keepTyping),
       flash: (m, ms) => this.host.flash(m, ms),
     });
-    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
-    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
+    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
+    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
-    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
+    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms), isOpen: (book: Workbook) => this.host.isOpen(book) };
     this.look = new SheetLook(basic);
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), editSheet: (s, label, fn, sel) => this.editSheet(s, label, fn, sel), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
@@ -623,7 +630,9 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
+    // (Data!Results: the name or the table Results as the sheet Data has it)
+    const on = m ? wb.sheetNamed(sheetName!) : undefined;
+    if ((!m || on) && !typedRange(m ? ref : text) && this.formulas.goToName(m ? ref : text, on)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
@@ -1178,7 +1187,7 @@ export class SheetMode {
     // the sources are read first; then the queries' tables and the PivotTables are written as one step
     const read = await this.queries.readQueries();
     // (the sources take time to read: with another workbook showing now, nothing is written, and the cursor of this edit is not its)
-    if (this.book !== wb) { this.host.flash('Refresh All was not done: another workbook is showing now.', 6000); return; }
+    if (this.book !== wb) { this.host.flash(`Refresh All was not done: ${whyAway({ view: { wb: this.book, sheet: null }, isOpen: (book) => this.host.isOpen(book) }, wb)}.`, 6000); return; }
     const problems = [...read.problems];
     let piv: ReturnType<SheetPivots['refreshAll']> = { count: 0, problems: [] };
     this.view.commitEdit();
@@ -3251,8 +3260,8 @@ export class SheetMode {
     // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
     const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
     const cells = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes';
-    const puts = cells && rowsIn * colsIn > 1;
-    const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
+    const merged = () => (cells ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : []);
+    let covered = merged();
     const unmerges = o.what === 'all' || o.what === 'no-borders';
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (a structure is pasted by all but these, and by none that combines)
@@ -3264,6 +3273,9 @@ export class SheetMode {
     // (asked about its labels once nothing else is in the way, and looked at again after the answer)
     if (spillInWay()) return;
     if (drawn && (!(await this.blockLabelsFree(block, fromClip, wb, s, over)) || spillInWay())) return;
+    // (cells may have been merged while it asked)
+    covered = merged();
+    if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {

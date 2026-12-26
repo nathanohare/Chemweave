@@ -3,6 +3,7 @@
 // menus, and the defined names (Name Manager, Define Name, Use in Formula, Create from Selection,
 // and the name box going to or giving names).
 
+import { whyAway } from './sheet-away';
 import { popupMenu } from './sheet-view';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
@@ -23,10 +24,10 @@ export interface FormulasUiHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
-/** Why names aren't changed when another workbook came up under their window. */
-const NOT_SHOWING = 'Another workbook is showing now, so the names were not changed.';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -386,17 +387,18 @@ export class SheetFormulas {
     return isRelativeName(n) ? nameFormulaAt(n.formula, r, c) : n.formula;
   }
 
-  /** The name box: go to a name's cells. False when the text isn't a name of cells. */
-  goToName(text: string): boolean {
+  /** The name box: go to a name's cells, as the sheet `on` has it (the one shown). False when the text isn't a name of cells. */
+  goToName(text: string, on?: Sheet): boolean {
     const v = this.view;
     const wb = v.wb;
     if (!wb || !v.sheet) return false;
-    const n = resolveName(wb.liveNames(), text, v.sheet);
+    const home = on ?? v.sheet;
+    const n = resolveName(wb.liveNames(), text, home);
     if (!n) {
       // a table's name selects its rows of data, as in Excel (its whole range when it has none);
       // a sheet of the same name still wins, as it did before tables were looked up here
-      if (wb.sheetNamed(text)) return false;
-      const i = wb.sheets.findIndex((sh) => !!tableNamed(sh, text));
+      if (!on && wb.sheetNamed(text)) return false;
+      const i = wb.sheets.findIndex((sh) => (!on || sh === on) && !!tableNamed(sh, text));
       const t = i >= 0 ? tableNamed(wb.sheets[i], text)! : null;
       if (!t) return false;
       const R = t.range;
@@ -410,7 +412,7 @@ export class SheetFormulas {
     }
     const t = nameBlock(this.shownFormula(n));
     if (!t) { this.host.flash(`${n.name} is ${this.shownFormula(n)}, not a block of cells.`); return true; }
-    const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
+    const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(home);
     if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${this.shownFormula(n)}).`); return true; }
     v.goSheet(i);
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
@@ -432,6 +434,12 @@ export class SheetFormulas {
     this.host.flash(`${text} now names ${rangeName(v.sel.range)}.`);
     v.focus();
     return true;
+  }
+
+  /** Why names aren't changed when their workbook (`wb`) was closed, or another came up, under their window. */
+  private notShowing(wb: Workbook): string {
+    const why = (whyAway(this.host, wb) ?? '').replace(/^its/, 'the');
+    return `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the names were not changed.`;
   }
 
   /** Change a workbook's names in one undoable step (renames carried into every formula); false when another workbook came up under the window. */
@@ -518,7 +526,7 @@ export class SheetFormulas {
         const next: DefinedName = { name: nm, formula: f, ...(sheet ? { sheet } : {}), ...(comment.value.trim() ? { comment: comment.value.trim() } : {}), ...(was?.hidden ? { hidden: true } : {}) };
         const list = was ? wb.names.map((n) => (n === was ? next : n)) : [...wb.names, next];
         const renames = was && was.name !== nm ? [{ from: was.name, to: nm, was }] : [];
-        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(NOT_SHOWING);
+        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(this.notShowing(wb));
         finish(true);
       });
       document.body.append(d);
@@ -579,7 +587,15 @@ export class SheetFormulas {
     d.append(form);
 
     let picked: DefinedName | null = null;
+    /** Whether the names listed are still those of the workbook showing; the window closes, and says why, when they aren't. */
+    const showing = (): boolean => {
+      if (v.wb === wb) return true;
+      this.host.flash(this.notShowing(wb), 6000);
+      if (d.isConnected) d.close();
+      return false;
+    };
     const render = () => {
+      if (!showing()) return;
       body.replaceChildren();
       const q = filter.value.trim().toLowerCase();
       const list = this.shownNames().filter((n) => !q || n.name.toLowerCase().includes(q) || this.shownFormula(n).toLowerCase().includes(q));
@@ -616,13 +632,13 @@ export class SheetFormulas {
       }
       change.disabled = del.disabled = !picked;
     };
-    const edit = async () => { if (picked && await this.editName(picked)) render(); };
-    add.addEventListener('click', async () => { if (await this.editName(null)) render(); });
+    const edit = async () => { if (picked && showing() && await this.editName(picked)) render(); };
+    add.addEventListener('click', async () => { if (showing() && await this.editName(null)) render(); });
     change.addEventListener('click', () => void edit());
     del.addEventListener('click', () => {
       if (!picked) return;
       const gone = picked;
-      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(NOT_SHOWING, 6000); return; }
+      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(this.notShowing(wb), 6000); d.close(); return; }
       this.host.flash(`${gone.name} deleted: formulas using it show #NAME? (Undo brings it back).`);
       picked = null;
       render();
@@ -723,7 +739,7 @@ export class SheetFormulas {
       }
       if (!made.length) { this.host.flash(`Nothing named: ${skipped.join(', ')} ${skipped.length === 1 ? 'is' : 'are'} already in use.`, 5000); return; }
       const kept = wb.names.filter((n) => !replaced.some((m) => clash(n, m)));
-      if (!wb.sheets.includes(s) || !this.saveNames(wb, 'Create names from selection', [...kept, ...made])) { this.host.flash('Create Names was not done: its sheet was deleted or closed, or another workbook is showing now.', 6000); return; }
+      if (!wb.sheets.includes(s) || !this.saveNames(wb, 'Create names from selection', [...kept, ...made])) { this.host.flash(`Create Names was not done: ${whyAway(this.host, s) ?? 'another sheet is showing now'}.`, 6000); return; }
       this.host.flash(`Named ${made.map((n) => n.name).join(', ')}.${replaced.length ? ` Replaced: ${replaced.map((n) => n.name).join(', ')}.` : ''}${skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''}`, 5000);
     });
     document.body.append(d);

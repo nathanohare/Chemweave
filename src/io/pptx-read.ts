@@ -72,7 +72,7 @@ import { cleanSmart } from '../chem/smart-scheme';
 import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objects';
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
-import { effectPt, readEffects } from './pptx-effects';
+import { effectPt, effectsIn, readEffects } from './pptx-effects';
 import { isPlaceholderPng } from './picture-placeholder';
 import { soundLevels, withoutBadNumbers, readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
@@ -141,7 +141,7 @@ export interface PptxRead {
 
 /** A plain box or oval that needs a design shape to keep its look: a picture or gradient fill, or effects past a shadow. */
 function fancyFill(spPr: Element | null): boolean {
-  return !!(kid(spPr, 'blipFill') || kid(spPr, 'gradFill') || kid(spPr, 'sp3d', 'bevelT') || kids(kid(spPr, 'effectLst')).some((k) => k.localName !== 'outerShdw')) || fillClear(spPr) > 0;
+  return !!(kid(spPr, 'blipFill') || kid(spPr, 'gradFill') || kid(spPr, 'sp3d', 'bevelT') || kids(effectsIn(spPr)).some((k) => k.localName !== 'outerShdw')) || fillClear(spPr) > 0;
 }
 
 /** The color element of a fill, a gradient stop or an effect (srgbClr, schemeClr...). */
@@ -871,8 +871,11 @@ class Reader {
       } catch { /* use PowerPoint's master */ }
     }
     const rels = this.r.rels(main);
-    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')?.target).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
-    const missing = kids(kid(root, 'sldIdLst'), 'sldId').filter((s) => { const p = rels.get(rAttr(s, 'id') ?? '')?.target; return !p || !this.r.has(p); }).length;
+    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).map((r) => (r?.external ? undefined : r?.target)).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
+    const missing = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')).filter((r) => !r?.external && (!r?.target || !this.r.has(r.target))).length;
+    // (one whose entry leads out of the file is not missing from it)
+    const away = kids(kid(root, 'sldIdLst'), 'sldId').filter((s) => rels.get(rAttr(s, 'id') ?? '')?.external).length;
+    if (away) this.warnings.add(away > 1 ? `${away} slides are kept in other files and were left out.` : 'A slide is kept in another file and was left out.');
     if (missing) this.warnings.add(missing > 1 ? `${missing} slides are missing from this file and were left out.` : 'A slide is missing from this file and was left out.');
     // the master of the first slide (PowerPoint files can have several; the first one sets the look)
     const firstLayout = slidePaths[0] ? this.r.relOfType(slidePaths[0], REL.slideLayout) : null;
@@ -1668,8 +1671,10 @@ class Reader {
   private artContents(shapes: { part: Part; el: Element }[], clrMap?: Record<string, string>): Contents {
     const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
-    const saved = { warnings: this.warnings, paper: this.paper, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
+    const saved = { warnings: this.warnings, paper: this.paper, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups, picPending: this.picPending, recovered: this.recovered };
     this.warnings = new Set();
+    // (the pictures of the structures on it are found by their numbers in it, which are others on the slide)
+    this.picPending = [];
     // (through the master's color map and the layout's own, never the slide's being read when the
     // artwork is first met: the layout's artwork is kept once, for every slide on it)
     this.clrMap = { ...this.masterClrMap, ...(clrMap ?? {}) };
@@ -3521,7 +3526,7 @@ class Reader {
         look.lineColor = c;
       }
     }
-    const fx = kid(spPr, 'effectLst');
+    const fx = effectsIn(spPr);
     const sh = kid(fx, 'outerShdw');
     if (sh) look.shadow = fromEmuOr(sh.getAttribute('blurRad')) >= 1 ? 'soft' : 'hard';
     if (fx && kids(fx).some((k) => k.localName !== 'outerShdw')) this.warnings.add('Picture effects other than shadows (glow, soft edges, reflections) were left off.');
@@ -3860,7 +3865,7 @@ class Reader {
       const gradLine = !!ownGrad?.fillColor && ownGrad.fillColor.toLowerCase() === this.color(kid(spPr, 'ln', 'solidFill'))?.toLowerCase();
       const seen = !(ownTags[TAG.shape] && !kid(spPr, 'solidFill')) && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
       const seeLine = gradLine || !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
-      const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
+      const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(effectsIn(spPr)).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
       const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
@@ -4326,7 +4331,7 @@ class Reader {
   /** A shape's glow, soft edges, reflection, bevel and shadow, as PowerPoint has them. */
   private effects(spPr: Element | null): Partial<Shape> {
     const out: Partial<Shape> = readEffects(spPr, (el) => this.color(el), opacityOf);
-    const sh = kid(spPr, 'effectLst', 'outerShdw');
+    const sh = kid(effectsIn(spPr), 'outerShdw');
     if (sh) {
       out.shadow = true;
       // (dist is 0 when not given, ECMA-376 part 1, 20.1.8.49: a centred shadow, not one 3 pt off)
@@ -5418,7 +5423,7 @@ class Reader {
             const w = fromEmuOr(ln!.getAttribute('w'));
             if (w && Math.abs(w - 0.75) > 0.01) r.outlineW = Math.round(w * 100) / 100;
           }
-          if (kid(rPr, 'effectLst')?.querySelector('outerShdw')) r.shadow = true;
+          if (effectsIn(rPr)?.querySelector('outerShdw')) r.shadow = true;
         }
         // (the signs of the Symbol font are read as the characters they are, in the font around them: the theme's where that is Symbol too)
         const face = faceOf(symbol ? null : rPr);
@@ -6424,7 +6429,7 @@ function pictureStyled(pic: Element): boolean {
   const ln = kid(spPr, 'ln');
   const outlined = !!ln && !kid(ln, 'noFill');
   const geom = kid(spPr, 'prstGeom')?.getAttribute('prst');
-  return cropped || recolored || outlined || !!kid(spPr, 'effectLst')?.firstElementChild || (!!geom && geom !== 'rect');
+  return cropped || recolored || outlined || !!effectsIn(spPr)?.firstElementChild || (!!geom && geom !== 'rect');
 }
 
 /** A shape's turn as ours keeps it (left out when it isn't turned). */

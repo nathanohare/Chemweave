@@ -19,6 +19,7 @@
 // next problem on the page. Where the browser can't draw highlights (older Linux and Mac web
 // views) its own spelling check is left on.
 
+import { putChar } from './si-insert';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
@@ -37,6 +38,25 @@ export interface SiDictionary {
 const ignored = leftAsWritten;
 let speller: Speller | null = null;
 let asked = false;
+let loadingSpeller: Promise<void> = Promise.resolve();
+/** Load the speller, unless it is loaded or on its way; the boxes are checked again once it is there. */
+function loadWords(): void {
+  if (speller || asked) return;
+  asked = true;
+  loadingSpeller = loadSpeller().then((got) => {
+    speller = got;
+    if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
+    spellerFailed = false;
+    recheckAll();
+  });
+}
+/** Done once the speller has loaded, or could not be (Home ▸ Spelling waits for it, not to say that there is nothing to correct). */
+export async function spellerReady(): Promise<void> { if (supported()) loadWords(); await loadingSpeller.catch(() => null); }
+/** Why Chemweave can't say whether the page has misspelled words ('' when it can). */
+export function siSpellingProblem(): string {
+  if (!supported()) return 'This window can’t mark misspelled words itself. The system’s own spelling check underlines them as you type.';
+  return !spellerFailed ? '' : 'The spelling word list could not be loaded, so misspelled words were not looked for.';
+}
 /** The speller could not be loaded: the browser's own check stays on for the boxes. */
 let spellerFailed = false;
 let project: SiDictionary | null = null;
@@ -120,6 +140,8 @@ function blocksOf(box: HTMLElement): Block[] {
   const out: Block[] = [];
   let before: Node | null = null, open = false;
   for (const n of kids) {
+    // (a figure's or table's tag is no text of the box: it can't be typed in)
+    if (own(n) && (n as HTMLElement).classList.contains('si-object-line')) { before = n; open = false; continue; }
     if (own(n)) { out.push({ nodes: () => [n], top: () => n }); before = n; open = false; continue; }
     if (open) continue;
     open = true;
@@ -202,15 +224,7 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
   if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
     paintSoon();
-    if (!asked) {
-      asked = true;
-      void loadSpeller().then((got) => {
-        speller = got;
-        if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
-        spellerFailed = false;
-        recheckAll();
-      });
-    }
+    loadWords();
     return;
   }
   // (the lists are replaced, never added to, when a word is added: joined for each box, a long dictionary took longer than the checks)
@@ -365,13 +379,6 @@ function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
 
 const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
 
-/** One character of a text put in place of another, with the caret or selection where it was (replaceData moves one after it to before it). */
-function putChar(t: Text, i: number, c: string): void {
-  const sel = getSelection(), { anchorNode, anchorOffset, focusNode, focusOffset } = sel ?? { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 };
-  t.replaceData(i, 1, c);
-  if (sel && anchorNode && focusNode && (anchorNode === t || focusNode === t)) sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-}
-
 /** The characters at these places of a box's text ordinary spaces, where the browser made them non-breaking ones. */
 function ordinary(box: HTMLElement, places: readonly number[]): void {
   const { text, at } = whole(box);
@@ -510,6 +517,8 @@ function fix(box: HTMLElement, found: Found): void {
   if (!issue) return;
   applyEdits(box, block, issue.edits, was);
   caretAfter(box, block, issue.end + growth(issue.edits));
+  // (its underline goes with it, not after the wait for typing)
+  checkSpelling(box);
 }
 
 /** The caret put after character `index - 1` of a paragraph just changed, where Redo puts it again. */

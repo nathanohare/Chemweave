@@ -65,7 +65,26 @@ export class SiXrayPage {
   private drawn: { spec: CrystalSpec; w: number; h: number } | null = null;
 
   constructor(private host: SiXrayHost) {
+    this.el.addEventListener('pointerdown', (e) => {
+      // (a right-click's menu can take the release of its button)
+      if (e.button) return;
+      this.pressed = true;
+      const up = (): void => { this.pressed = false; removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+      addEventListener('pointerup', up);
+      addEventListener('pointercancel', up);
+    });
     void this.build();
+  }
+
+  /** A button or finger is down on the page. */
+  private pressed = false;
+  /** The automatic captions shown, with what makes each. */
+  private automatic = new Map<HTMLElement, () => string>();
+  private automaticCaption(text: () => string): HTMLElement {
+    const p = el('p', 'si-xray-caption muted', this.mentionsShown(text()));
+    for (const at of this.automatic.keys()) if (!at.isConnected) this.automatic.delete(at);
+    this.automatic.set(p, text);
+    return p;
   }
 
   private get s(): SiSection { return this.host.section; }
@@ -211,13 +230,15 @@ export class SiXrayPage {
     const showCaption = (): void => {
       const typed = str(this.data.caption).trim();
       auto.checked = !typed;
-      capBox.replaceChildren();
-      if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
+      if (typed && this.typingIn(capBox)) return;
+      this.emptySlot(capBox);
+      if (!typed) { capBox.append(this.automaticCaption(autoText)); return; }
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showCaption(); }) }, false, 'The figure caption');
+      const emptied = this.whenEmptied(box, 'caption', showCaption);
       this.boxes.push(box);
       capBox.append(box.el);
     };
-    auto.addEventListener('change', () => void this.save({ caption: auto.checked ? '' : autoText() }).then(showCaption));
+    auto.addEventListener('change', () => void this.setCaption('caption', auto.checked ? undefined : autoText()).then(showCaption));
     showCaption();
 
     // the crystal data table
@@ -268,13 +289,15 @@ export class SiXrayPage {
     const showTableCaption = (): void => {
       const typed = str(this.data.table_caption).trim();
       tcapAuto.checked = !typed;
-      tcapBox.replaceChildren();
-      if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
+      if (typed && this.typingIn(tcapBox)) return;
+      this.emptySlot(tcapBox);
+      if (!typed) { tcapBox.append(this.automaticCaption(() => tAutoText)); return; }
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (ok) emptied(); else if (box.el.isConnected) box.unsaved(); else showTableCaption(); }) }, false, 'The table caption');
+      const emptied = this.whenEmptied(box, 'table_caption', showTableCaption);
       this.boxes.push(box);
       tcapBox.append(box.el);
     };
-    tcapAuto.addEventListener('change', () => void this.save({ table_caption: tcapAuto.checked ? '' : tAutoText }).then(showTableCaption));
+    tcapAuto.addEventListener('change', () => void this.setCaption('table_caption', tcapAuto.checked ? undefined : tAutoText).then(showTableCaption));
     showTableCaption();
     tc.append(tcapLab, tcapBox);
     // its rows
@@ -314,6 +337,42 @@ export class SiXrayPage {
     }
     tc.append(grid);
     this.el.append(tc);
+  }
+
+  /**
+   * A caption box emptied and left: the automatic caption prints then, so it is shown, with its box
+   * checked (`show`). Gives what to run once a change is saved; not while the box is still typed in.
+   */
+  private whenEmptied(box: SiRichBox, key: 'caption' | 'table_caption', show: () => void): () => void {
+    const check = (): void => {
+      // (a click on Automatic caption leaves the box first: what it does comes before this)
+      if (this.pressed) { const later = (): void => { removeEventListener('pointerup', later); removeEventListener('pointercancel', later); setTimeout(check, 0); }; addEventListener('pointerup', later); addEventListener('pointercancel', later); return; }
+      // (nor while the change is still being saved: it may be refused, and the box keeps its typing then)
+      if (this.waiting.some((c) => Object.hasOwn(c, key))) return;
+      if (box.el.isConnected && !box.text.trim() && !str(this.data[key]).trim() && !box.el.contains(document.activeElement)) show();
+    };
+    box.el.addEventListener('focusout', () => setTimeout(check, 0));
+    return check;
+  }
+
+  /** A caption typed over the automatic one, or none (undefined). Emptied already, as leaving its box does, there is nothing to save: one step of Undo, not two. */
+  private async setCaption(key: 'caption' | 'table_caption', to: string | undefined): Promise<void> {
+    if (to !== undefined || str(this.data[key]).trim()) await this.save({ [key]: to });
+  }
+
+  /** Whether a caption's box is being typed in: a save that is done meanwhile must not put another in its place. */
+  private typingIn(slot: HTMLElement): boolean { return this.boxes.some((b) => slot.contains(b.el) && b.el.contains(document.activeElement)); }
+
+  /** Empty a caption's place: the box that was there is gone for good. */
+  private emptySlot(slot: HTMLElement): void {
+    for (const b of [...this.boxes]) if (slot.contains(b.el)) { b.dispose(); this.boxes.splice(this.boxes.indexOf(b), 1); }
+    slot.replaceChildren();
+  }
+
+  /** The compounds' IDs as they are now, in the captions typed in and in the automatic ones. */
+  relabel(): void {
+    for (const b of this.boxes) b.relabel();
+    for (const [at, text] of this.automatic) if (at.isConnected) at.textContent = this.mentionsShown(text());
   }
 
   /** Mentions in stored text as the compounds' IDs (for a caption shown as text). */

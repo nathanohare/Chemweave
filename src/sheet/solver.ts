@@ -332,6 +332,8 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   };
   const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi), true) : relax(p.lower, p.upper);
   if (res.status !== 'optimal' && res.status !== 'limit') return { ...res, x: x0, f: base.f, g: base.g };
+  // (stopped before any whole-number answer: that is what is said, not that there is none)
+  if (!Number.isFinite(res.f)) return { ...res, x: x0, f: NaN, g: [] };
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
   const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.min(p.upper[j], Math.max(p.lower[j], Math.abs(v) < 1e-12 ? 0 : v))));
   const fin = ctr.eval(x);
@@ -345,7 +347,7 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   if (Number.isFinite(fin.f) && violation(p, x, missed) > Math.max(p.precision * 10, 1e-6)) {
     return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   }
-  return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations };
+  return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations, ...(res.message ? { message: res.message } : {}) };
 }
 
 /**
@@ -511,7 +513,8 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
       if (!recheck) { best = { ...r, x }; continue; }
       const at = ctr.eval(x);
       if (Number.isFinite(at.f) && violation(p, x, at.g) <= Math.max(p.precision * 10, 1e-6)) {
-        best = { ...r, x, f: at.f, g: at.g };
+        // (worked out again for the rounded values, it can be worse than the best so far)
+        if (!best || at.f < best.f) best = { ...r, x, f: at.f, g: at.g };
         continue;
       }
       // rounding broke a limit (or gave an error): branch on the variable that was rounded instead, if any
@@ -886,8 +889,8 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
     still = improved ? 0 : still + 1;
     if (still >= 50) break;
   }
-  // (the best try has a constraint without a number: that is what is wrong, not the limits or the time)
-  if (!best.g.every(Number.isFinite)) return { status: 'error', x: p.x0, f: best.f, g: best.g, evaluations: ctr.evaluations };
+  // (the best try has a constraint without a number, or keeps them all with an objective that has none: that is what is wrong, not the limits or the time)
+  if (!best.g.every(Number.isFinite) || (best.v <= p.precision && !Number.isFinite(best.f))) return { status: 'error', x: p.x0, f: best.f, g: best.g, evaluations: ctr.evaluations };
   if (best.v > p.precision) return { ...(status === 'limit' ? { status, broken: true } : { status: 'infeasible' }), x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
   return { status, x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
 }

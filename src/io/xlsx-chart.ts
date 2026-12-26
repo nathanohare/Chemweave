@@ -140,11 +140,12 @@ export function excelFitKind(f: SeriesFit | undefined): string {
   return t ? [t.join(''), f.intercept ?? '', f.forward || '', f.backward || '', !!f.showEq, !!f.showR2].join('|') : '';
 }
 
-function trendlineXml(f: SeriesFit, color: string): string {
+/** A trendline; `paint`: its series' fill, which it takes where it has no color of its own. */
+function trendlineXml(f: SeriesFit, paint: string): string {
   const t = Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
   if (!t) return '';
   const [type, order] = t;
-  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${fill(f.color ?? color)}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
+  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${f.color ? fill(f.color) : f.scheme ? `<a:solidFill>${f.scheme}</a:solidFill>` : paint}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
     `${v('trendlineType', type)}${order ? v('order', order) : ''}` +
     `${f.forward ? v('forward', f.forward) : ''}${f.backward ? v('backward', f.backward) : ''}${f.intercept !== undefined ? v('intercept', f.intercept) : ''}` +
     `${v('dispRSqr', !!f.showR2)}${v('dispEq', !!f.showEq)}` +
@@ -171,19 +172,19 @@ function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined, i
  * of the value, which Excel takes with its sign, so peaks below zero run up to it), with no caps,
  * in the series' colour.
  */
-function sticksXml(color: string, width: number): string {
+function sticksXml(paint: string, width: number): string {
   return `<c:errBars>${v('errDir', 'y')}${v('errBarType', 'minus')}${v('errValType', 'percentage')}${v('noEndCap', true)}${v('val', 100)}` +
-    `<c:spPr><a:ln w="${Math.round(width * 9525)}" cap="flat">${fill(color)}</a:ln></c:spPr></c:errBars>`;
+    `<c:spPr><a:ln w="${Math.round(width * 9525)}" cap="flat">${paint}</a:ln></c:spPr></c:errBars>`;
 }
 
 const MARKER_NAME: Record<MarkerShape, string> = { circle: 'circle', square: 'square', diamond: 'diamond', triangle: 'triangle', cross: 'x', none: 'none' };
 
-function axisXml(kind: 'cat' | 'val', id: number, cross: number, pos: string, a: ChartAxis, deleteIt: boolean, grid: boolean, crossBetween?: string, labelsLow = false, crosses = 'autoZero', oneLevel = false): string {
+function axisXml(kind: 'cat' | 'val', id: number, cross: number, pos: string, a: ChartAxis, deleteIt: boolean, grid: boolean, crossBetween?: string, labels: 'nextTo' | 'low' | 'high' = 'nextTo', crosses = 'autoZero', oneLevel = false): string {
   const scaling = `<c:scaling>${a.log ? v('logBase', 10) : ''}${v('orientation', a.reverse ? 'maxMin' : 'minMax')}${kind === 'val' && a.max !== undefined ? v('max', a.max) : ''}${kind === 'val' && a.min !== undefined ? v('min', a.min) : ''}</c:scaling>`;
   const gridXml = grid ? `<c:majorGridlines><c:spPr><a:ln w="9525">${fill('#d9d9d9')}</a:ln></c:spPr></c:majorGridlines>` : '';
   const fmt = `<c:numFmt formatCode="${xml(a.numFmt ?? 'General')}" sourceLinked="${a.numFmt ? 0 : 1}"/>`;
   const common = `${v('axId', id)}${scaling}${v('delete', deleteIt)}${v('axPos', pos)}${gridXml}${titleXml(a.title, 10, false, a.titleRuns)}${fmt}` +
-    `${v('majorTickMark', 'out')}${v('minorTickMark', 'none')}${v('tickLblPos', labelsLow ? 'low' : 'nextTo')}<c:spPr><a:ln w="9525">${fill('#bfbfbf')}</a:ln></c:spPr>${v('crossAx', cross)}${v('crosses', crosses)}`;
+    `${v('majorTickMark', 'out')}${v('minorTickMark', 'none')}${v('tickLblPos', labels)}<c:spPr><a:ln w="9525">${fill('#bfbfbf')}</a:ln></c:spPr>${v('crossAx', cross)}${v('crosses', crosses)}`;
   if (kind === 'cat') return `<c:catAx>${common}${v('auto', true)}${v('lblAlgn', 'ctr')}${v('lblOffset', 100)}${v('noMultiLvlLbl', oneLevel)}</c:catAx>`;
   return `<c:valAx>${common}${crossBetween ? v('crossBetween', crossBetween) : ''}${a.step ? v('majorUnit', a.step) : ''}</c:valAx>`;
 }
@@ -216,8 +217,8 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
-  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
-  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
+  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, paint(color)) : '';
+  const errs = sticks ? sticksXml(paint(color), s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
@@ -280,29 +281,34 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   // where they are shares, as a maximum of 100 would run Excel's axis to 10000%)
   const pctAxis = (a: ChartAxis): ChartAxis => (percentStacked(c) ? percentAxis(a) : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
+  // (an axis crosses the other one at its start, which Reverse puts at the far side. A value axis crosses at the other end then, c:crosses
+  // max, so it is at the left or below, where it is drawn here. For categories only the labels go there: columns are drawn from where
+  // their axis crosses. ECMA-376 Part 1, 21.2.3.47 ST_TickLblPos and 21.2.3.13 ST_Crosses)
+  const beside = (other: ChartAxis) => (other.reverse ? 'high' : 'nextTo');
+  const across = (other: ChartAxis) => (other.reverse ? 'max' : 'autoZero');
   let plot = '';
   switch (c.kind) {
     case 'scatter': case 'bubble': {
       const group = c.kind === 'scatter'
         ? `<c:scatterChart>${v('scatterStyle', 'lineMarker')}${v('varyColors', false)}${all('scatter')}${ax}</c:scatterChart>`
         : `<c:bubbleChart>${v('varyColors', false)}${all('bubble')}${v('bubbleScale', 100)}${v('showNegBubbles', false)}${ax}</c:bubbleChart>`;
-      plot = group + axisXml('val', 101, 102, 'b', c.x, false, !!c.x.grid, 'midCat', true) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'midCat');
+      plot = group + axisXml('val', 101, 102, 'b', c.x, false, !!c.x.grid, 'midCat', c.y.reverse ? 'high' : 'low', across(c.y)) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'midCat', 'nextTo', across(c.x));
       break;
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between', 'nextTo', across(c.x));
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, true, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, true, undefined, 'nextTo', 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between');
       break;
     case 'column': case 'bar': {
       const bar = c.kind === 'bar';
       // a bar chart's categories run down its left side: they are its "y" axis here
       plot = `<c:barChart>${v('barDir', bar ? 'bar' : 'col')}${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${v('gapWidth', 80)}${c.stacked ? v('overlap', 100) : ''}${ax}</c:barChart>` +
-        axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) +
-        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
+        axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid, undefined, beside(bar ? c.x : c.y), 'autoZero', !!c.oneLevel) +
+        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between', 'nextTo', across(bar ? c.y : c.x));
       break;
     }
     case 'combo': {
@@ -318,8 +324,9 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       const second = c.series.some((s, i) => onSecondAxis(s, i));
       // (with everything on the second axis there is no first one, and the categories shown are the second's)
       const first = !second || c.series.some((s, i) => !onSecondAxis(s, i));
-      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') : '') +
-        (second ? (first ? axisXml('cat', 103, 104, 'b', {}, true, false) : axisXml('cat', 103, 104, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel)) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
+      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between', 'nextTo', across(c.x)) : '') +
+        // (the second axis's hidden categories run the way the first's do, and its values stay at the right: the start of reversed categories)
+        (second ? (first ? axisXml('cat', 103, 104, 'b', c.x.reverse ? { reverse: true } : {}, true, false) : axisXml('cat', 103, 104, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y2 ?? {}), 'autoZero', !!c.oneLevel)) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', 'nextTo', c.x.reverse ? 'autoZero' : 'max') : '');
       break;
     }
     case 'pie':
@@ -501,7 +508,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
-  if (kid(chartSp, 'noFill')) chart.background = 'none';
+  if (kid(chartSp, 'noFill')) chart.background = 'none'; else setScheme(chart, chartSp);
   // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
   // title's size kept here is not taken for one changed in Excel
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
@@ -653,6 +660,9 @@ const groundIn = (sp: Element | null): string | undefined => {
   return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
 };
 
+/** A chart's background that is one color of the theme, kept as that (Chart.backgroundScheme). */
+const setScheme = (chart: Chart, sp: Element | null): void => { const scheme = kid(sp, 'solidFill') ? paintIn(sp)?.scheme : undefined; if (scheme) chart.backgroundScheme = scheme; };
+
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
   const sc = kid(ax, 'scaling');
@@ -748,7 +758,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   // (a format linked to the source is the cells', chartData; General not linked is a format of the labels' own, kept)
   if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
   if (s.labels && kind === 'pie' && bool(dl, 'showVal')) s.pieLabels = bool(dl, 'showPercent') ? 'both' : 'value';
-  const tl = kid(ser, 'trendline');
+  const tls = kids(ser, 'trendline'), tl = tls[0];
+  if (tls.length > 1 && kind !== 'pie') lost.add('trendlines after the first one of a series');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
     // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
@@ -760,10 +771,11 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
-      if (tc && tc !== s.color) f.color = tc;
+      const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
+      if (tc?.color && tc.color !== s.color) f.color = tc.color;
+      else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) f.scheme = tc.scheme;
       s.fit = f;
-    }
+    } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
   const eb = kids(ser, 'errBars').find((e) => val(e, 'errDir') !== 'x');
   if (eb && kind !== 'pie') {
@@ -772,8 +784,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && dir === 'minus' && bool(eb, 'noEndCap')) {
       // sticks to zero: a mass spectrum (a plus bar runs away from zero, to twice the value: an error bar)
       s.sticks = true;
-      const ebc = (paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr')))?.color;
-      if (ebc) s.color = ebc;
+      const ebc = paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr'));
+      if (ebc?.color) s.color = ebc.color;
+      else if (ebc?.scheme) { s.color = undefined; s.scheme = ebc.scheme; }
       const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
       if (s.marker === 'none') delete s.marker;
@@ -867,7 +880,22 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const axPos = (a: Element) => val(a, 'axPos');
   // columns and lines together, or on two value axes: a combo chart
   const groupAxis = (g: Element) => valAxes.find((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId'))) ?? null;
-  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && (axPos(a) === 'r' || val(a, 'crosses') === 'max'); };
+  // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
+  const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
+  const atRight = new Map<Element, boolean>();
+  for (const g of found) {
+    const a = groupAxis(g);
+    if (!a || atRight.has(a)) continue;
+    // (files saved here before had the second axis, 104, cross at the far end of reversed categories too; one that crosses at a value has
+    // only its c:axPos to say where that is)
+    const placed = !turned(g) || (val(a, 'axId') === '104' && axPos(a) === 'r') || !!kid(a, 'crossesAt');
+    atRight.set(a, placed ? axPos(a) === 'r' || val(a, 'crosses') === 'max' : val(a, 'crosses') !== 'max');
+  }
+  // (the second axis is the one at the right; of two there, not the one at the start of its categories. An only one is the first, wherever
+  // it is, but for a combo chart saved here with all its series on the second)
+  const used = [...atRight.keys()], firstAxis = used.length === 1 ? (val(used[0], 'axId') === '104' ? null : used[0])
+    : used.every((a) => atRight.get(a)) ? used.find((a) => val(a, 'crosses') !== 'max') ?? used[0] ?? null : null;
+  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && a !== firstAxis && !!atRight.get(a); };
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
   // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)
@@ -938,6 +966,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind !== 'combo' && grouping === 'percentStacked') chart.percent = true;
   if (bgNone) chart.background = 'none';
   else if (bg && bg !== '#ffffff') chart.background = bg;
+  else if (!bg) setScheme(chart, chartSp);
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
   if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
   // the title's own text size, where it is not the usual (1.4 times the chart's): a 14 pt title on 14 pt text stays 14 pt (F-V-05)

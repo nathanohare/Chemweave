@@ -13,7 +13,7 @@ import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
-import { chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
+import { cutPieces, chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
 import { RichInput } from './rich-input';
@@ -40,7 +40,7 @@ import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, pageAt, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
-import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
+import { OutlineGroup, groupAtButton, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
 import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, groupLimits, sparkLimits } from '../sheet/sparklines';
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
@@ -90,6 +90,8 @@ export interface SheetViewHost {
   editStructure(row: number, col: number): void;
   /** A key not handled by the grid (menus, hotkeys). True when it did something. */
   key(e: KeyboardEvent): boolean;
+  /** Cut the selected cells. */
+  cut?(): void;
   /** F3 and its variants (names and Insert Function), in a cell or while typing. */
   f3?(e: KeyboardEvent): void;
   /** The selection, the sheet showing or the cell being typed in changed. */
@@ -297,18 +299,7 @@ function selReach(sel: { range: Range; active: Cursor }): { r: number; c: number
   return { r: sel.range.r2 >= MAX_ROWS - 1 ? sel.active.r : sel.range.r2, c: sel.range.c2 >= MAX_COLS - 1 ? sel.active.c : sel.range.c2 };
 }
 
-/** The pieces of a text that `len` of its characters from `from` on are in, cut to them. */
-function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: number): ReturnType<typeof chemPieces> {
-  const out: ReturnType<typeof chemPieces> = [];
-  let at = 0;
-  for (const p of pieces) {
-    const text = p.text.slice(Math.max(0, from - at), Math.max(0, from + len - at));
-    if (text) out.push({ ...p, text });
-    at += p.text.length;
-    if (at >= from + len) break;
-  }
-  return out;
-}
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
 export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
@@ -3185,14 +3176,14 @@ export class SheetView {
     if (this.OW && x < this.OW && y >= this.HH) {
       const level = Math.floor((x - 2) / OUTLINE_STEP) + 1;
       const r = this.hit(this.HW, y).r;
-      const g = this.rowOutline.find((o) => o.level === level && o.button === r);
+      const g = groupAtButton(s, 'row', r, level, this.rowOutline);
       if (g) act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'row', g, !g.collapsed));
       return true;
     }
     if (this.OH && y < this.OH && x >= this.HW) {
       const level = Math.floor((y - 2) / OUTLINE_STEP) + 1;
       const c = this.hit(x, this.HH).c;
-      const g = this.colOutline.find((o) => o.level === level && o.button === c);
+      const g = groupAtButton(s, 'col', c, level, this.colOutline);
       if (g) act(g.collapsed ? 'Show Detail' : 'Hide Detail', () => setCollapsed(s, 'col', g, !g.collapsed));
       return true;
     }
@@ -4086,6 +4077,8 @@ export class SheetView {
       this.editCell('');
       return;
     }
+    // (Shift+Delete is Cut on Windows and Linux, as in Excel)
+    if (k === 'Delete' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !isMac && this.host.cut) { e.preventDefault(); this.host.cut(); return; }
     if (k === 'Delete' && !ctrl && !e.altKey) { e.preventDefault(); this.clearSelection(); return; }
     // menu commands and hotkeys (Ctrl+C, Ctrl+B, Ctrl+D…)
     if (this.host.key(e)) { e.preventDefault(); return; }

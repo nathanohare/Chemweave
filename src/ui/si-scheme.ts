@@ -216,17 +216,18 @@ export class SiSchemePage {
     this.conds.clear();
     this.inlinePics = pics;
     const parts: HTMLElement[] = [];
-    const side = async (boxes: Json[], where: string): Promise<void> => {
+    // (all drawn in one go: a command between would find no conditions)
+    const side = (boxes: Json[], where: string): void => {
       for (let i = 0; i < boxes.length; i++) {
         if (i) parts.push(el('div', 'si-scheme-plus', '+'));
-        parts.push(await this.boxEl(boxes[i], where, boxMols.get(boxes[i])));
+        parts.push(this.boxEl(boxes[i], where, boxMols.get(boxes[i]) ?? ''));
       }
     };
-    await side(d.starting, E.START);
+    side(d.starting, E.START);
     if (!d.starting.length) parts.push(this.emptySlot(E.START));
     for (const st of d.steps) {
       parts.push(this.stepEl(st));
-      await side(st.products, st.id);
+      side(st.products, st.id);
       if (!st.products.length) parts.push(this.emptySlot(st.id));
     }
     this.strip.replaceChildren(...parts);
@@ -242,14 +243,13 @@ export class SiSchemePage {
     return b;
   }
 
-  private async boxEl(box: Json, where: string, read?: string): Promise<HTMLElement> {
+  private boxEl(box: Json, where: string, mol: string): HTMLElement {
     const id = str(box.id);
     const c = E.boxCompound(this.k, box);
     const wrap = el('div', 'si-scheme-box');
     wrap.tabIndex = 0;
     wrap.dataset.box = id;
     const pic = el('div', 'si-scheme-pic');
-    const mol = read ?? await E.boxMol(this.p, this.k, box);
     const svg = mol ? this.picture(mol) : null;
     if (svg) pic.innerHTML = sized(svg, 0.9);
     else pic.append(el('span', 'muted', str(box.picture) ? 'Pasted picture (draw it to replace)' : 'Double-click to draw'));
@@ -579,9 +579,22 @@ export class SiSchemePage {
               if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
               const box = this.conds.get(`${where.step}:${where.which}`) ?? into;
               // (this page itself drawn anew meanwhile: its box is no longer the one shown, so the structure goes after the conditions saved)
-              if (!box.el.isConnected) { stale = true; await E.setConditions(p, k, where.step, where.which, `${st[where.which]}@struct{${sid}}`); return; }
+              // (conditions that can't be saved with it: it is taken out again, with its file)
+              const out = async (e: unknown): Promise<never> => { if (!(e instanceof ChangedOutsideError)) await E.dropInlineStructure(p, k, sid); throw e; };
+              if (!box.el.isConnected) { stale = true; await E.setConditions(p, k, where.step, where.which, `${st[where.which]}@struct{${sid}}`).catch(out); return; }
+              const was = box.text;
               const text = box.insertRef(STRUCT + sid, false);
-              try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); throw e; }
+              try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) {
+                // (typed in meanwhile: what is in the box is saved with it later, so it stays)
+                if (box.text !== text) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); throw e; }
+                box.set(was);
+                // (typed before and not saved yet: saved with what is typed next, or when the box is left)
+                if (was !== E.findStep(k, where.step)?.[where.which]) {
+                  // (refused over another program's change: not until something is typed, or leaving the box would replace that)
+                  if (e instanceof ChangedOutsideError) box.el.addEventListener('input', () => box.unsaved(), { once: true }); else box.unsaved();
+                }
+                await out(e);
+              }
             });
             if (stale) this.host.redraw(); else await this.drawPreview();
             if (m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
