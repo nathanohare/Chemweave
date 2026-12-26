@@ -72,8 +72,8 @@ describe('Typed NMR reports ▸ counts of carbons', () => {
     const t = `${C}δ C1 (170,5, 2×C), C2 (128,4, 2C), C3 (21,0)`;
     both(t, [170.5, 128.4, 21]);
     expect(parsePeakLists(t)[0].peaks.map((p) => p.n)).toEqual([2, 2, undefined]);
-    // (two shifts in one bracket are still no single one)
-    both(`${C}δ C1 (170,5, 128,4), C3 (21,0)`, [21]);
+    // (two shifts in one bracket, as of two rotamers, are both read, and neither is taken for the other's count)
+    both(`${C}δ C1 (170,5, 128,4), C3 (21,0)`, [170.5, 128.4, 21]);
   });
   it('stand after "ppm"', () => {
     for (const t of [`${C}δ C1 (170,5 ppm, 2C), C2 (128,4 ppm, 2C)`, `${C}δ C1 (170.5 ppm, 2C), C2 (128.4 ppm, 2C)`, `${C}δ 170.5 ppm, 2C, 128.4 ppm, 2C`])
