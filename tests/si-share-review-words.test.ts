@@ -292,6 +292,23 @@ describe('what others changed, in words', () => {
     expect(list(t.a, was).join()).not.toMatch(/→ -/);
   });
 
+  it('lists a reference that two added, taken out by one of them, once', async () => {
+    const all = (...ids: string[]): Do => async (p) => { await p.folder.writeText('references.json', JSON.stringify(ids.map((id) => ({ id, title: 'A title', doi: '10.1000/one' })), null, 2) + '\n'); };
+    const t = await apart(all('r-aaaaaa1'), all('r-bbbbbb2')), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, all()]);
+    expect(list(t.a, was).join().match(/→ -/g)).toHaveLength(1);
+  });
+
+  it('says a decision about a comment opened again by what it was then, and not by what it became later', async () => {
+    const at = compoundAnchor(C, 'yield'), edit = (text: string): Do => async (p) => { await p.project.editFlagNote(at, null, text); }, resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); };
+    const t = await apart(none, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); await resolve(true)(p); }), was = seenAll(t.a.live.session.state);
+    await resolve(false)(t.a); await edit('Dry it')(t.b); await later(t);
+    const c = reviewer(t.a).open(was).find((x) => x.type === 'conflict')!;
+    await t.a.live.review(c.type === 'conflict' ? c.accept : []); await later(t);
+    await later(t, [t.b, edit('Soak it')]); await later(t, [t.b, resolve(true)]);
+    expect(done(t.a, was)).toEqual(['Comment on Yield: Resolved: Dry it']);
+  });
+
   it('lists a file that is an empty list now, and no column whose alignment says the same', async () => {
     const at = (p: Program): string => `${p.project.compound(C).folder}/extra.json`;
     const t = await apart(none, async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); }), was = seenAll(t.a.live.session.state);

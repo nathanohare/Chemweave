@@ -402,7 +402,8 @@ export function changeSelected(box: HTMLElement, change: () => boolean, caret: P
   if (end !== null && before.text[end] === ' ') spaces.push(whole(box).text.length - (before.text.length - end));
   ordinary(box, spaces);
   k.now = box.innerHTML;
-  k.changes.push({ was, now: k.now, caret, spaces });
+  // (every plain space there is now, for Redo: the browser makes those at the edges of what was put in non-breaking again too)
+  k.changes.push({ was, now: k.now, caret, spaces: [...whole(box).text].flatMap((x, i) => (x === ' ' ? [i] : [])) });
   if (k.changes.length > 20) k.changes.shift();
   return true;
 }
