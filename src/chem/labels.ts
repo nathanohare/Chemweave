@@ -6319,6 +6319,12 @@ function typedCharge(text: string): { body: string; charge: number; digit: boole
   return body === text ? null : { body, charge: sign * (text.length - body.length), digit: false };
 }
 
+/** typedCharge for a charge typed raised, CrO4²⁻ or UO2²⁺. */
+function typedRaised(text: string): { body: string; charge: number; digit: boolean } | null {
+  const raised = raisedCharge(text), size = raised ? Number(/^\d+/.exec(raised.charge)?.[0] ?? raised.charge.length) : 0;
+  return raised && { body: text.slice(0, raised.at), charge: raised.charge.endsWith('+') ? size : -size, digit: /^\d/.test(raised.charge) };
+}
+
 /** The ion chargedDiatomic reads a label of one element with its charge typed on the line as (Se22−, Hg22+), or undefined. */
 function typedChainIon(label: string, ext: number): MiniGraph | undefined {
   const at = /^[A-Z][a-z]?\d\d[-−+]$/.test(label) ? chargeDigitAt(label) : undefined;
@@ -6410,7 +6416,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (Cl²⁻ and H²⁺, charges no halide or hydrogen has: a Cl₂⁻ with its 2 raised, as likely)
   if (ext === 0 && /^(?:(?:F|Cl|Br|I)[²³⁴-⁹]⁻|[HDT][²³⁴-⁹]⁺)$/.test(label.trim())) return true;
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
-  const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
+  const text = label.trim(), typed = charge ? null : typedCharge(text) ?? (ext ? typedRaised(text) : null), body = typed?.body ?? text, q = typed?.charge ?? charge;
   if (ext !== 0) {
     if (typed?.digit && overOxidized(body, ext, q)) return true;
     // (chromate, permanganate or tungstate, and a plutonyl with its digits typed, are whole ions, with no bond to give)

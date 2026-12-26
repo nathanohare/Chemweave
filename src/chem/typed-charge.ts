@@ -20,7 +20,7 @@ export function plainSigns(text: string): string {
 export function chargeAsUsual(text: string): string {
   const m = /[A-Za-z0-9₀-₉)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
   if (!m) return text;
-  const before = text.slice(0, m.index + 1), one = /^([A-Z][a-z]?)[\d₀-₉]$/.exec(before.trim());
+  const before = text.slice(0, m.index + 1), one = /^(?:[A-Z][a-z]?[\d₀-₉]|\[[A-Z][a-z]?[\d₀-₉]\])$/.exec(before.trim());
   // (D(+), L(−), R(+) and S(+) are how sugars, amino acids and sulfoxides are described; and after one element with a count, O2(−),
   // S2(2−) or Fe2(3+), the digit could be read as the charge's: left as typed, to be read as an ion only where the label is alone)
   if (!m[5] && (one || (m[2] && !m[1] && (/^[DLR]$/.test(before.trim()) || (m[2] === '+' && before.trim() === 'S'))))) return text;

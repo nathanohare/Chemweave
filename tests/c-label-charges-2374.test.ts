@@ -96,7 +96,11 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
   });
   it('is left as typed after one element with a count, bonded', async () => {
     // (the digit could be the charge's: O2− is an oxide, O2⁻ superoxide)
-    for (const label of ['O2(-)', 'O2^-', 'S2(2-)']) expect(flagged(label, 0, true), label).not.toEqual([]);
+    for (const label of ['O2(-)', 'O2^-', 'S2(2-)', '[O2](-)']) expect(flagged(label, 0, true), label).not.toEqual([]);
+  });
+  it('is a whole ion where a bond leaves it no room', async () => {
+    // (chromate has no bond to give, however its charge is typed)
+    for (const label of ['CrO4(2-)', 'CrO4^2-', 'CrO4²⁻', 'UO2(2+)', 'MnO4(-)']) expect((await onMethyl(label)).formula, label).not.toMatch(/Cr|U|Mn/);
   });
   it('is written once in a ChemDraw file with the same one beside it', () => {
     for (const [label, charge] of [['Fe(2+)', 2], ['NH4(+)', 1]] as const) expect(writeCdxml(typed(label, charge).doc), label).not.toMatch(/\)\d?\+/);

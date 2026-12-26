@@ -31,6 +31,7 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
+import { chargeBeside } from '../label-charge';
 import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
 import { captionSpecies, ionOfOneMass, loneIonAsFiled, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
@@ -1469,7 +1470,7 @@ class CdxmlWriter {
         }
       }
       const body = label;
-      return { text: label + (chargeText && !/(?:[+\-−⁺⁻]|\([2-8]?[+\-−–]\)|\d–)$/.test(a.label) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
+      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
     const sym = a.isotope === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z] ?? '?';
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
