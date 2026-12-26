@@ -30,7 +30,7 @@ import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
-import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
+import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
@@ -50,6 +50,7 @@ import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, 
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
 import { addInfo, infoIcon } from './info-tip';
+import { whyAway } from './sheet-away';
 import { SheetFormatting } from './sheet-format-ui';
 import { ChartGallery } from './chart-gallery';
 import { SheetCharts } from './sheet-chart-ui';
@@ -62,7 +63,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
-import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
+import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -74,13 +75,12 @@ import { CATEGORIES, type Category } from '../sheet/fn-help';
 import { askLink, followLink, linkMenuLines, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
-import { plainTitle, type ChartKind } from '../sheet/chart';
+import { type ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { ReadPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
-import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
@@ -290,6 +290,7 @@ export class SheetMode {
       key: (e) => this.outlineKey(e) || this.host.key(e),
       headerFooter: () => void this.page.headerFooter(),
       fileName: () => this.tab?.name ?? '',
+      cut: () => this.run('cut'),
       f3: (e) => this.f3(e),
       changed: () => this.selectionChanged(),
       contextMenu: (x, y, where) => (where === 'chart' ? this.charts.contextMenu(x, y) : where === 'tile' ? this.dashUi.contextMenu(x, y) : where === 'object' ? this.objects.contextMenu(x, y) : this.contextMenu(x, y, where)),
@@ -327,12 +328,14 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.charts = new SheetCharts({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       openPanel: () => this.host.openPanel?.(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
       if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
@@ -359,12 +362,14 @@ export class SheetMode {
       pasteSpecial: (o) => void this.pasteWith(o),
       undo: () => this.undo(),
       redo: () => this.redo(),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.objects = new SheetObjects({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
       pickPicture: () => this.host.pickPicture?.() ?? Promise.resolve(null),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.page = new SheetPage({
       view: this.view,
@@ -374,6 +379,7 @@ export class SheetMode {
     this.formulas = new SheetFormulas({
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
+      isOpen: (book) => this.host.isOpen(book),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.analysis = new SheetAnalysis({
@@ -382,10 +388,10 @@ export class SheetMode {
       editSheet: (s, label, fn, sel, keepTyping) => this.editSheet(s, label, fn, sel, keepTyping),
       flash: (m, ms) => this.host.flash(m, ms),
     });
-    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
-    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
+    this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
+    this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), isOpen: (book) => this.host.isOpen(book) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
-    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
+    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms), isOpen: (book: Workbook) => this.host.isOpen(book) };
     this.look = new SheetLook(basic);
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), editSheet: (s, label, fn, sel) => this.editSheet(s, label, fn, sel), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
@@ -624,7 +630,9 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
+    // (Data!Results: the name or the table Results as the sheet Data has it)
+    const on = m ? wb.sheetNamed(sheetName!) : undefined;
+    if ((!m || on) && !typedRange(m ? ref : text) && this.formulas.goToName(m ? ref : text, on)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
@@ -1179,7 +1187,7 @@ export class SheetMode {
     // the sources are read first; then the queries' tables and the PivotTables are written as one step
     const read = await this.queries.readQueries();
     // (the sources take time to read: with another workbook showing now, nothing is written, and the cursor of this edit is not its)
-    if (this.book !== wb) { this.host.flash('Refresh All was not done: another workbook is showing now.', 6000); return; }
+    if (this.book !== wb) { this.host.flash(`Refresh All was not done: ${whyAway({ view: { wb: this.book, sheet: null }, isOpen: (book) => this.host.isOpen(book) }, wb)}.`, 6000); return; }
     const problems = [...read.problems];
     let piv: ReturnType<SheetPivots['refreshAll']> = { count: 0, problems: [] };
     this.view.commitEdit();
@@ -1198,23 +1206,8 @@ export class SheetMode {
 
   /** Alt Text… for the chart or picture picked. */
   async altText(): Promise<boolean> {
-    const v = this.view;
-    const chart = v.selectedChart;
-    if (chart) {
-      const got = await askAltText(plainTitle(chart.title) ? `"${plainTitle(chart.title)}"` : 'chart', chart.alt);
-      const cur = v.sheet?.charts.find((c) => c.id === chart.id);
-      if (got === null || !cur) return false;
-      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
-      return true;
-    }
-    const o = v.objSel !== null ? v.sheet?.objects.find((x) => x.id === v.objSel) : undefined;
-    if (o) {
-      const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
-      const cur = v.sheet?.objects.find((x) => x.id === o.id);
-      if (got === null || !cur) return false;
-      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
-      return true;
-    }
+    if (this.view.selectedChart) return this.charts.altText();
+    if (this.objects.picked) return this.objects.altText();
     this.host.flash('Click a chart or picture first, then Alt Text.');
     return false;
   }
@@ -1782,48 +1775,51 @@ export class SheetMode {
     return end;
   }
 
-  /** Not too many cells to fill in one step? Says so when there are. */
-  private fillable(R: Range): boolean {
-    if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) <= MAX_CELLS) return true;
-    this.host.flash('That is too many cells to fill at once: select fewer.', 6000);
-    return false;
-  }
-
-  /** Ctrl+D: the top row of the selection copied down it (or the cell above, with one row selected). */
+  /** Ctrl+D: the top row of each block selected copied down it (or the cell above, for a block of one row). */
   private fillDown(): void {
     const v = this.view;
     const s = v.sheet!;
     // (only a selection that runs to the end of the sheet is cut down to the cells in use: cells selected below the data are filled)
-    const R = usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol);
-    if (!this.fillable(R)) return;
+    const areas = v.areas().map((a) => usedPart(a, Math.max(s.lastRow, s.lastDataRow), s.lastCol));
     // (rows a filter hides are neither filled nor copied from: the top row is the first one showing)
     const out = s.filteredOut();
-    let top = R.r1;
-    if (R.r1 === R.r2) {
-      top--;
-      while (top >= 0 && out(top)) top--;
-      if (top < 0) return;
-    } else {
-      while (top < R.r2 && out(top)) top++;
-      if (top === R.r2) return;
-    }
-    const src = { ...R, r1: top, r2: top }, dst = { ...R, r1: top };
-    if (this.refusesSpill(fillOnSpill(s, src, dst))) return;
-    this.edit('Fill Down', (sh) => sh.fill(src, dst));
+    const fills = areas.flatMap((R) => {
+      let top = R.r1;
+      if (R.r1 === R.r2) {
+        top--;
+        while (top >= 0 && out(top)) top--;
+        if (top < 0) return [];
+      } else {
+        while (top < R.r2 && out(top)) top++;
+        if (top === R.r2) return [];
+      }
+      return [{ src: { ...R, r1: top, r2: top }, dst: { ...R, r1: top } }];
+    });
+    this.fillEach('Fill Down', areas, fills);
   }
 
   private fillRight(): void {
     const v = this.view;
     const s = v.sheet!;
-    const R = { ...usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol) };
-    if (!this.fillable(R)) return;
-    if (R.c1 === R.c2) {
-      if (R.c1 === 0) return;
-      R.c1--;
+    const areas = v.areas().map((a) => usedPart(a, Math.max(s.lastRow, s.lastDataRow), s.lastCol));
+    this.fillEach('Fill Right', areas, areas.flatMap((R) => {
+      if (R.c1 === R.c2 && R.c1 === 0) return [];
+      const dst = R.c1 === R.c2 ? { ...R, c1: R.c1 - 1 } : R;
+      return [{ src: { ...dst, c2: dst.c1 }, dst }];
+    }));
+  }
+
+  /** Each block selected filled from its own first cells, in one step; none of them when one can't be, which is said. */
+  private fillEach(label: string, areas: Range[], fills: { src: Range; dst: Range }[]): void {
+    const s = this.view.sheet!;
+    if (areas.reduce((n, R) => n + (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1), 0) > MAX_CELLS) {
+      this.host.flash('That is too many cells to fill at once: select fewer.', 6000);
+      return;
     }
-    const src = { ...R, c2: R.c1 };
-    if (this.refusesSpill(fillOnSpill(s, src, R))) return;
-    this.edit('Fill Right', (sh) => sh.fill(src, R));
+    // (from the top, or the left for Fill Right, whichever was selected first: a block that touches another goes on from it)
+    const down = label === 'Fill Down', order = [...fills].sort((a, b) => (down ? a.dst.r1 - b.dst.r1 || a.dst.c1 - b.dst.c1 : a.dst.c1 - b.dst.c1 || a.dst.r1 - b.dst.r1));
+    if (!fills.length || fillsOnSpill(s, order, down).some((hit) => this.refusesSpill(hit))) return;
+    this.edit(label, (sh) => { for (const { src, dst } of order) sh.fill(src, dst); });
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
@@ -3026,12 +3022,14 @@ export class SheetMode {
     // (the room inside the borders: where two cells meet, each has half of the wider line)
     const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
-    const text = oneBreaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
+    // (printed with no Wrap Text, a text's lines are one, as in the grid)
+    const breaks = fit && !num && !st?.wrap ? turnedLine : oneBreaks;
+    const text = breaks(fit && num && full && full !== TOO_LARGE.text ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
     // (a line break from Windows can have its two characters in two runs)
-    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: oneBreaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
+    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: breaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
     const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');
@@ -3060,7 +3058,7 @@ export class SheetMode {
       if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${safeColor(b.color) ?? '#000'}`);
     }
     // numbers sit on the right unless set otherwise, as on screen
-    if (num && !st?.align) css.push('text-align:right');
+    if (num && !st?.align) css.push(`text-align:${formatValue(v, st?.numFmt).align === 'center' ? 'center' : 'right'}`);
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       // (a number's lines are given: broken anywhere else it would read as two)
@@ -3262,8 +3260,8 @@ export class SheetMode {
     // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
     const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
     const cells = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes';
-    const puts = cells && rowsIn * colsIn > 1;
-    const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
+    const merged = () => (cells ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : []);
+    let covered = merged();
     const unmerges = o.what === 'all' || o.what === 'no-borders';
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (a structure is pasted by all but these, and by none that combines)
@@ -3275,6 +3273,9 @@ export class SheetMode {
     // (asked about its labels once nothing else is in the way, and looked at again after the answer)
     if (spillInWay()) return;
     if (drawn && (!(await this.blockLabelsFree(block, fromClip, wb, s, over)) || spillInWay())) return;
+    // (cells may have been merged while it asked)
+    covered = merged();
+    if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {

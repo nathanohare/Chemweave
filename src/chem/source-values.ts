@@ -49,7 +49,7 @@ function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
   return [...t.matchAll(what)].some((m) => {
     const before = t.slice(Math.max(0, m.index - 200), m.index), d = denialOf(before);
-    return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16},? n?or (?=melt|boil|decomp|sublim|explo)/i, '').replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
+    return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16}(?:, (?:melt|boil|decomp|sublim|explo)[a-z]{0,10}){0,3},? n?or (?:any )?(?=melt|boil|decomp|sublim|explo)/i, '').replace(/^(?:decomp|explodes?|explosion|sublim|melt|boil)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
 /** The text with the "Dec" of a date, of a count of decimal places, or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
@@ -117,17 +117,19 @@ const ENDS_THERE = /^ ?\]? ?(?:$|[;.]|\((?![^()]{0,40}(?:hydrate|densit|gravity|
 export const startsValue = (before: string, after: string): boolean => STARTS_VALUE.test(before) || (STARTS_ABOUT.test(before) && ENDS_THERE.test(after));
 
 /** Water lost, or a glass transition: what happens there is no melting. */
-const NOT_MELTING = /\b(?:los(?:es?|ing|s of) (?:(?:about|all|its|of|the) ){0,3}(?:(?:\d{1,2}(?:\.\d|\/\d)?|½|[a-z]{3,5}) ?)?(?:mol(?:es?|ecules?)? (?:of )?)?(?:H[2₂]O|water)|dehydrat(?:es|ion)|(?:becomes?|turns) anhydrous|glass[ -]transition)\b/i;
+const NOT_MELTING = /\b(?:los(?:es?|t|ing|s of) (?:(?:about|all|its|of|the) ){0,3}(?:(?:\d{1,2}(?:\.\d|\/\d)?|½|half an?|[a-z]{3,5}) ?)?(?:(?:mol(?:es?|ecules?)?|equiv(?:alents?|\.)?) (?:of )?)?(?:(?:crystal|lattice) )?(?:H[2₂]O|water)|water loss|(?:\d{0,2} ?H[2₂]O|water) (?:(?:is|are|was|were) )?(?:lost|loss)|dehydrat(?:es|ion|ed (?=at |above |by |on ))|(?:becomes?|turns) anhydrous|glass[ -]transition)\b/i;
 /** Its symbol, "Tg 105 °C"; not TG, thermogravimetry. */
 const GLASS = /(?:^|[^-\w])Tg(?!\w)/;
 /** The same said right after a temperature: "(loses H2O)", "(−2H2O)", "(glass transition)", "(Tg)"; "(anhydrous)" only names the form that melts. */
-const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses [^;.(),]{0,20}(?:H[2₂]O|water)|glass[ -]transition|Tg(?=\)))([^();,]{0,60})/i;
+const NOT_MELTING_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?(?:[-−–] ?\d{0,2}(?:\.5)? ?H[2₂]O|loses [^;.(),]{0,20}(?:H[2₂]O|water)|dehydrat(?:es|ion)|glass[ -]transition)([^();,]{0,60})/i;
+/** And its symbol in brackets, "(Tg)" or "(Tg, DSC)", again not "(TG)". */
+const GLASS_AFTER = /^\)? ?(?:\([^()]{1,20}° ?[CFK]\) ?)?[,(/]? ?Tg(?=\)|, ?(?:DSC|DTA|DMA|TMA|onset|midpoint)\b)([^();,]{0,60})/;
 /** Whether what a source says happens at a temperature is the loss of water or a glass transition, not melting, from the text `before` it in its
  *  own clause ("loses 2H2O at", "Glass transition temperature:") and `after` it; never where it is said to melt or decompose there. */
 export function meltsNot(before: string, after: string): boolean {
   if (/melt|\bm\.? ?p\b|fusion/i.test(before) || changeAt(before, after)) return false;
-  const a = NOT_MELTING_AFTER.exec(after);
-  return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !/dec/i.test(a[1]));
+  const a = NOT_MELTING_AFTER.exec(after) ?? GLASS_AFTER.exec(after);
+  return NOT_MELTING.test(before) || GLASS.test(before) || (!!a && !ITS_OWN.test(a[1]) && !/dec|^[\s:=]{0,3}(?:(?:is|was) )?(?:not (?:observed|seen|detected|found)|none|absent)\b/i.test(a[1]));
 }
 
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
@@ -379,6 +381,9 @@ const BOTH_STATES = /\bliquid ?(?:\/|or|and) ?(?:gas|vapou?r)\b|\b(?:gas|vapou?r
 /** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):", "Density, air = 1:"; not "density in air" or "(air-dried)". */
 const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
+/** What says that a density is against a gas, up to its number: "(NO2 = 1): ", "(H2, 0 °C = 1, 1 atm): "; not one of a gas against water, "liquid ammonia (water = 1): ". */
+export const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide)(?:\s?\([a-z]{1,8}\))?(?:,? ?(?:at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|stp)){0,2}\s?=\s?1(?:\.0+)?(?:,? ?(?:at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|stp)){0,2}\s?\)?\s?:?\s?$/i;
+
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
  * before it ("Vapor density: 2.8", "Gas: 1.2"), or after it, straight away or past the temperature and
@@ -393,12 +398,15 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
   if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(besideValue(oneSpace(after.slice(0, 200)))));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
+  // (against another gas, before it or in the bracket after it: "(NO2 = 1): 1.5", "1.5 (NO2 = 1)")
+  if (AGAINST_GAS.test(oneSpace(before.slice(-100))) || AGAINST_GAS.test(/^\s?\([^()]{1,60}\)/.exec(oneSpace(after.slice(0, 80)))?.[0] ?? '')) return true;
   // (what counts stands close to the number: a long text is not gone through)
   const near = oneSpace(after.slice(0, 400)).replace(REMARK_TAGS, '');
   const own = near.slice(0, Math.min(gasAside(near), nextValue(near)));
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
-  return gasFollows(own) || GAS_TAGGED.test(own);
+  // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:(?:di|mon)?oxide))?\s?=\s?1(?:\.0+)?\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */

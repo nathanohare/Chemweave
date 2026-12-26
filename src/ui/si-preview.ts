@@ -1633,8 +1633,11 @@ export class SiPreview {
   /** The page whose printed number is `label` ("12", "iv"; an "S" before it is left out), from 0; -1 for none. */
   pageIndexOf(label: string): number {
     const pages = this.file?.layout().pages ?? [];
-    const want = label.trim().replace(/^S(?=\d)/i, '').toLowerCase();
+    const asked = label.trim().toLowerCase(), want = asked.replace(/^s(?=\d)/, '');
     if (!want) return -1;
+    // (as printed, with the prefix the project has: ESI-3, Siv; or the number alone)
+    const printed = pages.findIndex((p) => (p.number ?? '').toLowerCase() === asked);
+    if (printed >= 0) return printed;
     const i = pages.findIndex((p) => (p.num ?? (p.n !== undefined ? String(p.n) : '')).toLowerCase() === want);
     if (i >= 0) return i;
     // (pages without printed numbers: counted from the first)
@@ -1751,6 +1754,8 @@ export class SiPreview {
 
   /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
   private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also = ''): Promise<number> {
+    // (one at a time: a second would start from words the first is changing)
+    if ([...this.replaced.values()].includes(Infinity)) { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return 0; }
     try { return await this.replaceEachNow(items, what, also); } finally {
       // (a field that was not written after all can be typed in again)
       for (const [src, gen] of this.replaced) if (gen === Infinity) this.replaced.delete(src);

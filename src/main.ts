@@ -251,7 +251,7 @@ import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
+import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { mayBeRaised } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -267,7 +267,7 @@ import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
+import { askPngTurns, bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -414,7 +414,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
-import type { SharedFile as SharedFileT } from './ui/si-share';
+import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
@@ -3009,6 +3009,7 @@ async function insertZoom(summary: boolean): Promise<void> {
   const here = sameDrawing(summary ? 'The Summary Zoom' : 'The zoom');
   // (a zoom keeps the picture it is given: painted with its slide's R/S and E/Z labels)
   await drawnLabelsReady(ws.active, undefined, 1500);
+  await zoomsReady(d, 1500);
   if (here.left()) return;
   refreshZooms(d);
   const pick = await pickReuseSlides('', d, false, summary
@@ -6118,7 +6119,7 @@ async function expandLabel(full = false): Promise<void> {
   } else if (!list.length) { flash(WHY.expand, 6000); return; }
   const failed: string[] = [];
   // (what a label is now, to tell one retyped, recharged or bonded anew while the engine worked: it is left as it is)
-  const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
+  const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, a.radical, (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1); return [bid, b.order, b.display, b.a1, n?.z, n?.label]; })]) : null; };
   // (why the engine was not ready when a label was asked about: it may be by the end)
   let down = '';
   let n = 0, changed = 0, madePlain = 0;
@@ -6707,6 +6708,8 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
     const back = (await import('./io/pptx-read')).readPptx(data);
     // the deck's own slides, as the file was written from them (not Slide Master view's pages)
     return deck.asSaved(() => {
+      // (the zooms' pictures as the file has them)
+      refreshZooms(deck);
       const diffs: RtDifference[] = [];
       if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
       // everything a slide holds but its drawing (compared above) and its numbers in this deck
@@ -9132,6 +9135,8 @@ const tabsWatch = new MutationObserver(() => fitSoon());
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
 void document.fonts?.ready.then(() => fitSoon());
+/** Known before a file the app was started with is opened (a second at most, should the browser not answer). */
+const pngTurnsAsked = Promise.race([askPngTurns(), new Promise<void>((ok) => { setTimeout(ok, 1000); })]);
 
 /** The file tabs sit in the menu bar beside the menus (to start with), or on a row of their own (View > Window and Colours). */
 let tabsInMenu = true;
@@ -10975,6 +10980,8 @@ function closeMasterView(): void {
   if (!d?.inMasterView) return;
   finishTyping();
   d.closeMasterView();
+  // (the zooms show their slides with the master as it is now)
+  refreshZooms(d);
   showMasterView();
 }
 
@@ -11345,7 +11352,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
   // (briefly for the R/S and E/Z labels too, which the zooms' pictures are painted with)
-  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500)]).then(([s]) => {
+  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500).then(() => zoomsReady(d, 1500))]).then(([s]) => {
     refreshZooms(d);
     return notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts);
   }, (err: unknown) => {
@@ -11506,7 +11513,7 @@ async function batchConvert(): Promise<void> {
     { name: 'format', label: 'Convert to', value: batchChoices.format, options: BATCH_FORMATS },
     { name: 'dpi', label: 'Resolution (PNG)', value: batchChoices.dpi, type: 'number', unit: 'dpi' },
     ...(desktopApp ? [{ name: 'to', label: 'Save in', value: batchChoices.to, options: [{ value: 'folder', label: 'A folder (one file each)' }, { value: 'zip', label: 'One zip file' }] }] : []),
-  ], { ok: 'Convert…', note: 'Each record of an SD file and each line of a SMILES file becomes a file of its own. Molfiles and SMILES are drawn in this drawing\'s style.' });
+  ], { ok: 'Convert…', note: 'Each record of an SD file and each line of a SMILES file becomes a file of its own. Molfiles and SMILES are drawn in the style of the drawing you started it from.' });
   if (!v) return;
   Object.assign(batchChoices, v);
   const format = v.format as BatchFormat;
@@ -11699,6 +11706,19 @@ const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again
 const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
   (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), atMost), atMost) : ws.labelsReady(tab));
 
+/**
+ * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
+ * drawn with them; false when some labels could not be worked out in time.
+ */
+async function zoomPicturesReady(tab: Tab): Promise<boolean> {
+  if (!tab.deck || !hasZooms(tab.deck)) return true;
+  await fxPicturesReady(tabPictures(tab));
+  // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
+  const labels = await ws.labelsReady(tab);
+  await zoomsReady(tab.deck);
+  return labels;
+}
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
@@ -11707,9 +11727,9 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  if (deck) await zoomsReady(deck);
+  const zooms = await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
-  const labels = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined);
+  const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -11796,11 +11816,12 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'sheet') await loadSheetMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
   const tab = focusTab();
+  let zooms = true;
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
-    if (tab.deck) await zoomsReady(tab.deck);
+    zooms = await zoomPicturesReady(tab);
   }
-  const labels = await drawnLabelsReady(tab);
+  const drawn = await drawnLabelsReady(tab), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   if (!labels) flash(STEREO_LEFT_OUT, 8000);
   const src = printSource(tab);
@@ -12066,9 +12087,9 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  if (deck) await zoomsReady(deck);
+  const zooms = await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
-  const labels = await drawnLabelsReady(tab, deck ? [deck.index] : undefined);
+  const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
@@ -13342,7 +13363,7 @@ interface SiFileState {
   looking?: boolean;
   lookedAt?: number;
   /** What was told about others' changes that couldn't be put in (said once while it stays so). */
-  told?: Set<string>;
+  told?: SiSaidT[];
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -13566,14 +13587,17 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
 }
 
 /** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
-async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT): Promise<string[]> {
-  const { wordsOf } = await import('./ui/si-share');
-  const { came, lasting } = wordsOf(got, p.file ? baseName(p.file) : p.title), told = st.told ?? new Set<string>();
-  st.told = new Set(lasting);
-  const news = lasting.filter((x) => !told.has(x));
+async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
+  const { sharedWords } = await import('./ui/si-share');
+  // (what is on the page stays there until a look that could have said it again doesn't: see sharedWords)
+  const { came, shown, news, gone, lasting } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);
+  st.told = shown;
   for (const x of news) p.addOpenWarning(x);
+  for (const x of gone) p.dropOpenWarning(x);
   if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
+  if (news.length || gone.length) siMode?.warningsNow(p);
   siMode?.reviewNow(p);
+  // (what this save or look itself has to say: what is on the project's page as well may be older than it)
   return lasting;
 }
 
@@ -13615,7 +13639,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got);
+    const lasting = await tellSiShared(p, st, got, got.sawCopies);
     if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
@@ -14012,6 +14036,10 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
+  // (what was said about the file it was shared as is not about this one: it goes off the page with it)
+  for (const x of st.told ?? []) p.dropOpenWarning(x.text);
+  st.told = [];
+  siMode?.warningsNow(p);
   st.live = undefined;
   p.isShared = false;
   p.file = file;
@@ -17602,10 +17630,13 @@ function toggleHighlight(key: HighlightToggle, on: string, off: string): void {
 /** Every highlight look: the ready-made ones, then your own. */
 const allLooks = (): HighlightLookPreset[] => [...BUILT_IN_LOOKS, ...ownLooks];
 
+/** Whether any of these atoms and bonds is highlighted. */
+const anyHighlight = (on: { atoms: Iterable<number>; bonds: Iterable<number> }): boolean =>
+  [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
+
 /** Give the selection a look (the selected highlights keep their colour unless the look has its own). */
-function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel): void {
+function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<number>; bonds: Iterable<number> } = editor.sel, any = anyHighlight(on)): void {
   // nothing highlighted in the selection yet: highlight it in the last colour used
-  const any = [...on.atoms].some((id) => doc.atoms.get(id)?.highlight) || [...on.bonds].some((id) => doc.bonds.get(id)?.highlight);
   if (!editor.highlightLook(look.colour ?? (any ? undefined : highlightColour), look.style, on)) { flash('Select the atoms and bonds to give the style to.'); return; }
   highlightStyle = tidyStyle(look.style);
   if (look.colour) highlightColour = look.colour;
@@ -17615,13 +17646,13 @@ function applyHighlightLook(look: HighlightLookPreset, on: { atoms: Iterable<num
 async function chooseHighlightLook(): Promise<void> {
   const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   // (what is selected now, not when it is answered)
-  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] };
+  const on = { atoms: [...editor.sel.atoms], bonds: [...editor.sel.bonds] }, any = anyHighlight(on);
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look && !here.left()) applyHighlightLook(look, on);
+  if (look && !here.left()) applyHighlightLook(look, on, any);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */
@@ -18209,7 +18240,7 @@ async function startWordObjects(): Promise<void> {
 }
 
 /** Files the computer asked the app to open while it runs, opened one after another. */
-let outsideOpens: Promise<unknown> = Promise.resolve();
+let outsideOpens: Promise<unknown> = pngTurnsAsked;
 
 /** The files the desktop app was opened with (double-clicked, or Open with), and any opened while it runs. */
 async function openOutsideFiles(): Promise<void> {
@@ -18223,6 +18254,7 @@ async function openOutsideFiles(): Promise<void> {
     await listen<string[]>('open-files', (e) => {
       for (const p of e.payload) outsideOpens = outsideOpens.then(() => afterModalWindows()).then(() => openRecent(p)).catch((err) => console.error('open files:', err));
     });
+    await pngTurnsAsked;
     // the tabs open before an update, first (a file double-clicked to start the app then opens beside them)
     made = await reopenTabsAfterUpdate().catch(() => null);
   } finally {
@@ -18257,7 +18289,7 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 async function drawingPreferences(): Promise<void> {
   const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
   // (the drawing showing and what is selected now: what is changed in a drawing is changed there only)
-  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : undefined;
+  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : editor.shownAtoms();
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [

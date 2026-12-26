@@ -220,26 +220,29 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
   let other: { c: number; how: Change } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
-    let last = 0, denied = false, kept = 0;
+    let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
     for (const [k, m] of temperatures(t).entries()) {
       const end = m.index + m[0].length, at = end - m[0].length + m[0].indexOf(m[1]);
       // (its clause so far, back to the last temperature: never more than 200 characters)
-      const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
+      const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.replace(/\bequiv\./g, 'equiv ').search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
       // (nor one it is said not to decompose at, "no decomposition below 150 °C")
       denied = deniedAt(before) || (denied && WITH_DENIED.test(since));
       last = end;
       if (denied) continue;
       // (one it changes at, after those it is said to be stable to, is as good as the first)
       const first = !k || (!kept && !!changeAt(before, t.slice(end, end + 80)));
-      kept++;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
-      if (!first && /\bwhich melts/i.test(before)) continue;
+      if (k && /\bwhich melts/i.test(before)) continue;
       if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
       // (nor one it loses its water at, or a glass transition)
-      if (meltsNot(before, t.slice(end, end + 80))) continue;
-      const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
+      const here = { c: celsiusOf(m), f: /F|fahr/i.test(m[0]) };
+      if (meltsNot(before, t.slice(end, end + 80))) { skipped = here; continue; }
+      // (nor that temperature again in another unit, "Tg 105 °C; (221 °F)")
+      if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
+      kept++;
+      const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
       other ??= { c, how: change.how };
@@ -260,7 +263,7 @@ export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
     // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?density ?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?\/ ?\d{1,2})? ?(?:°|deg(?:rees)?\.?)? ?[CFK]|(?:at )?(?:RT|room temp[a-z]{0,8}\.?)))?\) ?/i, '$1 density '));
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?(?:density ?)?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2}(?:\.\d{1,2})? ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?\d{1,2}(?:\.\d)?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?))(?:, ?(?:at )?\d{1,4}(?:\.\d{1,3})? ?(?:atm|bar|[hkM]?Pa|torr|mbar|mm ?Hg))?)?\) ?:? ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {

@@ -41,7 +41,7 @@ import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
 import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
-import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
+import { askCrop, editableKind, printedSize, renderEdited, sourceSize } from './si-crop';
 import { popupHost } from './popup-host';
 import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
@@ -78,6 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
+import { putHtml } from './si-insert';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -89,7 +90,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { changeSelected, nextMisspelled, setSiDictionary } from './si-spell';
+import { caretPast, changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -130,7 +131,7 @@ import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
-import { allBoxes } from '../si/scheme-edit';
+import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
 import { trimEndWhere } from '../text/space-runs';
@@ -654,7 +655,7 @@ const RIBBON = `
     </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
-      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from either, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
+      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
     </div><div class="rb-label">Checks</div></div>
   </div>
   <div class="rb-panel" data-si-panel="view" hidden>
@@ -899,6 +900,101 @@ const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
 
 /** Whether a section keeps a figure's entry. */
 const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
+
+/** What in a selection is no plain text: a mention, a citation, a structure, a figure's or table's tag. */
+const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, div:not(.si-object, .si-object-line, [data-figure], [data-table], [data-image]))';
+/**
+ * The paragraphs of text taken from a box, the last first (so that changing one leaves the places of those
+ * still to come): its lines, and what stands beside them in none (a box's first line can).
+ */
+function paragraphsIn(copy: HTMLElement): Range[] {
+  const out: Range[] = [];
+  let open: Range | null = null;
+  for (const n of [...copy.childNodes]) {
+    const isLine = n instanceof HTMLElement && n.tagName === 'DIV';
+    if (isLine || !open) { const r = document.createRange(); if (isLine) r.selectNodeContents(n); else r.selectNode(n); out.unshift(r); open = isLine ? null : r; } else open.setEndAfter(n);
+  }
+  return out;
+}
+
+/** The text in a selection, or in a copy of one, in order. */
+function textIn(at: Range | HTMLElement): Text[] {
+  const root = at instanceof Range ? at.commonAncestorContainer : at;
+  if (root instanceof Text) return [root];
+  const out: Text[] = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeValue && (at instanceof HTMLElement || at.intersectsNode(n))) out.push(n as Text);
+  return out;
+}
+/** The line of a text box, or of a copy from one, that a place is in (null: in none of its own, as a box's first line can be). */
+function lineAt(n: Node, top?: HTMLElement): Node | null {
+  for (let x: Node | null = n; x && x !== top && !(x instanceof HTMLElement && x.classList.contains('si-rich')); x = x.parentNode) if (x.nodeName === 'DIV') return x;
+  return null;
+}
+
+/**
+ * The first character of the paragraphs in `r`, with the spaces after it, left where it is: taken out of the changed
+ * copy of them, and out of `r`. A paragraph that is no more than that is left out whole, and the next one's is then
+ * the first. False when that character is itself lowered or raised by the change.
+ */
+function leaveFirst(r: Range, copy: HTMLElement): boolean {
+  const was = textIn(r).map((n) => ({ n, from: n === r.startContainer ? r.startOffset : 0 }));
+  let gone = 0;
+  // (where the text not taken out begins, in the box)
+  const place = (): [Text, number] | null => {
+    let k = gone;
+    for (const { n, from } of was) { if (k < n.length - from) return [n, from + k]; k -= n.length - from; }
+    return null;
+  };
+  for (;;) { // bounded: each turn takes a paragraph out of the copy, or ends
+    const words = textIn(copy), at = place();
+    if (!words.length || !at) return true;
+    const line = lineAt(words[0], copy), other = words.findIndex((n) => lineAt(n, copy) !== line);
+    // (the last one alone: put back in its own paragraph, nothing need stay)
+    if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
+    if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
+    let size = [...words[0].data][0].length, end: [Text, number] = at;
+    for (const [i, n] of words.slice(0, other).entries()) {
+      while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
+      const from = place();
+      if (from) end = [from[0], from[1] + size];
+      gone += size;
+      n.deleteData(0, size);
+      if (n.length) break;
+      // (what is then empty goes, or the browser would put a blank paragraph in for it)
+      let x: Node = n;
+      while (x.parentNode && x.parentNode !== copy && x.parentNode !== line && x.parentNode.childNodes.length === 1) x = x.parentNode; // bounded: up to the paragraph
+      const breaks = breaksBetween(n, words[i + 1], copy).length;
+      x.parentNode?.removeChild(x);
+      size = 0;
+      if (breaks) break;
+    }
+    const left = textIn(copy)[0], to = place();
+    if (!left || !to) return true;
+    if (lineAt(left, copy) === line) {
+      // (a line break right after it stays with it: put back at the start of a paragraph, the browser makes two of it)
+      const [stay] = breaksBetween(end[0], to[0], r.commonAncestorContainer);
+      if (stay) { breaksBetween(null, left, copy)[0]?.remove(); r.setStartAfter(stay); } else r.setStart(to[0], to[1]);
+      return true;
+    }
+    let top: Node = left;
+    while (top.parentNode && top.parentNode !== copy) top = top.parentNode; // bounded: up to the copy
+    while (top.previousSibling) top.previousSibling.remove(); // bounded: each turn takes one away
+    r.setStart(to[0], to[1]);
+  }
+}
+
+/** The line breaks in `root` after `from` (its start when null) and before `to`. */
+function breaksBetween(from: Node | null, to: Node, root: Node): HTMLElement[] {
+  const is = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return root instanceof HTMLElement ? [...root.querySelectorAll('br')].filter((x) => (!from || is(from, x)) && is(x, to)) : [];
+}
+
+/** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
+function isPageNumber(typed: string, v: { number_prefix: string; number_style: string }): boolean {
+  const w = typed.toLowerCase(), prefix = v.number_prefix.trim().toLowerCase();
+  const num = prefix && w.startsWith(prefix) ? w.slice(prefix.length).trim() : w.replace(/^s(?=\d)/, '');
+  return /^\d+$/.test(num) || (v.number_style !== '1' && !!num && /^m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/.test(num));
+}
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
 const REPORT_EXTS = ['pdf', 'csv', 'tsv', 'txt', 'tab', 'asc', 'xy', 'dat', 'prn', 'xlsx', 'mzml', 'mzxml', 'mzdata', 'xml', 'mgf', 'jdx', 'dx', 'jcamp', 'jcm', 'cdf', 'nc', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'svg'];
@@ -1432,7 +1528,7 @@ export class SiMode {
         const key = Number(entry.width) > 0 ? 'width' : Number(entry.width_cm) > 0 ? 'width_cm' : '';
         if (!key) return;
         const src = data ?? await p.folder.readBytes(pathOf(folder, rel));
-        const size = src ? await sourceSize(rel, src) : null;
+        const size = src ? await printedSize(rel, src) : null;
         if (!size) return;
         const a = shownWidth(size.w, size.h, from), b = shownWidth(size.w, size.h, to);
         if (a > 0 && b > 0 && Math.abs(a - b) > 1e-9) entry[key] = Math.max(0.01, Math.round(Number(entry[key]) * (b / a) * 100) / 100);
@@ -2251,71 +2347,112 @@ export class SiMode {
     return inner;
   }
 
-  /** The selected text put back changed (`copy`), as typing is, so Ctrl+Z takes it back; in the bold, italic and underline round it, which the browser leaves out. */
-  private putBack(r: Range, copy: HTMLElement): void {
-    let html = copy.innerHTML;
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
-    const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
-    const put = (): boolean => document.execCommand('insertHTML', false, html);
-    if (box) changeSelected(box, put); else put();
+  /** The selected plain text, for a command that lowers or raises some of it; null (and said) when there is none, or a mention or a tag is in it. */
+  private plainSelection(none: string, name: string): Range | null {
+    const sel = getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
+    const r = sel.getRangeAt(0);
+    if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions, citations and the tags of figures and tables as they are.`); return null; }
+    // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
+    // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
+    const worded = textIn(r).filter((n) => n.data.slice(n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.length).trim());
+    const from = worded[0], to = worded[worded.length - 1];
+    if (!from || (lineAt(from) === lineAt(to) && lineAt(r.startContainer) === lineAt(r.endContainer))) return r;
+    const got = document.createRange();
+    let i = from === r.startContainer ? r.startOffset : 0, j = to === r.endContainer ? r.endOffset : to.length;
+    while (i < from.length && !from.data[i].trim()) i++; // bounded: i grows to the end of the text
+    while (j > 0 && !to.data[j - 1].trim()) j--; // bounded: j falls to 0
+    got.setStart(from, i);
+    got.setEnd(to, j);
+    return got;
   }
+
+  /**
+   * The selected text put back changed (`copy`, of `r`), as typing is, so Ctrl+Z takes it back. Over several
+   * paragraphs the first character stays where it is: with all of a heading or an aligned paragraph
+   * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
+   */
+  private putBack(r: Range, copy: HTMLElement): boolean {
+    const sel = getSelection()!, round: string[] = [];
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) round.push(n.nodeName.toLowerCase());
+    if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text && !leaveFirst(r, copy)) return false;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    // (a space that ends a paragraph is kept as the browser keeps one typed there)
+    for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
+    // (in the bold, italic and underline round it, which the browser leaves out)
+    const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
+    const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
+    const done = box ? changeSelected(box, () => putHtml(box, html)) : document.execCommand('insertHTML', false, html);
+    // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
+    box?.querySelectorAll<HTMLElement>('span[style]').forEach((x) => { x.style.fontSize = ''; });
+    if (box && done) caretPast(box);
+    return true;
+  }
+  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
 
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the formula first (CH2Cl2, PF6-), then Formula style.'); return; }
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
-      this.host.flash('Select plain text only: Formula style leaves compound mentions and citations as they are.');
-      return;
-    }
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula style.', 'Formula style');
+    if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
-    const copy = this.copyInPlace(sel.getRangeAt(0));
-    const all = document.createRange();
-    all.selectNodeContents(copy);
-    if (!formulaStyleRange(all)) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
-    // (put back as typing is, so Ctrl+Z takes it back)
-    this.putBack(sel.getRangeAt(0), copy);
+    const copy = this.copyInPlace(r);
+    const isChanged = paragraphsIn(copy).map((x) => formulaStyleRange(x)).includes(true);
+    if (!isChanged) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
   }
 
   /** Raise Charge Digits on the selected text (text/charge-digits.ts): each ion's charge digits and sign raised, as typing is (Ctrl+Z takes it back). */
   private raiseCharges(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.'); return; }
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
-      this.host.flash('Select plain text only: Raise Charge Digits leaves compound mentions and citations as they are.');
-      return;
-    }
-    const copy = this.copyInPlace(sel.getRangeAt(0));
+    const r = this.plainSelection('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.', 'Raise Charge Digits');
+    if (!r) return;
+    const copy = this.copyInPlace(r);
     // (text lowered or raised by hand is left as it is)
     if (copy.closest('sub, sup')) { this.host.flash('Nothing to change: the selected text is lowered or raised already.', 6000); return; }
-    const nodes: Text[] = [];
-    const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n as Text);
-    const at: [Text, number][] = [];
-    for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
-    const text = nodes.map((n) => n.data).join('');
-    const up = (i: number) => !!at[i] && raisedAt(at[i][0]) === 'sup';
-    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i] && raisedAt(at[i][0]) === 'sub');
+    // (the paragraphs in one text, with a line break between them that is in no node)
+    const at: ([Text, number] | null)[] = [];
+    let text = '', line: Node | null = null;
+    const breaks = [...copy.querySelectorAll('br')];
+    for (const n of textIn(copy)) {
+      const mine = lineAt(n, copy);
+      let broken = false;
+      while (breaks.length && breaks[0].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) { breaks.shift(); broken = true; } // bounded: each turn takes one off
+      if (text && (broken || mine !== line)) { at.push(null); text += '\n'; }
+      line = mine;
+      for (let i = 0; i < n.data.length; i++) at.push([n, i]);
+      text += n.data;
+    }
+    const up = (i: number) => !!at[i] && raisedAt(at[i]![0]) === 'sup';
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i] && raisedAt(at[i]![0]) === 'sub');
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
-      const [node, i] = at[e.start];
+      const [node, i] = at[e.start]!;
       const rest = node.splitText(i);
       rest.splitText(1);
       const sup = document.createElement('sup');
       // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
-      const sub = rest.parentElement && rest.parentElement !== copy && raisedBy(rest.parentElement) === 'sub' ? rest.parentElement : null;
+      let sub: HTMLElement | null = null;
+      for (let n = rest.parentElement; n && n !== copy; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
       if (sub) {
-        // (out of a lowered run: the <sub> split round it)
-        const after = sub.cloneNode(false) as HTMLElement;
-        while (rest.nextSibling) after.append(rest.nextSibling);
+        // (out of a lowered run: the <sub> split round it, the bold or italics between them kept on both sides and on it)
+        const cut = document.createRange();
+        cut.setStartAfter(rest);
+        cut.setEndAfter(sub);
+        const after = cut.extractContents();
+        cut.setStartBefore(rest);
+        cut.setEndAfter(sub);
+        sup.append(...cut.extractContents().firstChild!.childNodes);
+        // (nor in a lowered run within that one)
+        for (const x of sup.querySelectorAll<HTMLElement>('*')) if (raisedBy(x) === 'sub') x.replaceWith(...x.childNodes);
         sub.after(sup, after);
-        sup.append(rest);
+        // (and nothing left empty by the cut)
+        for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    this.putBack(sel.getRangeAt(0), copy);
-    if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
+    else if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
   }
 
   /** The plain field last typed in, with the keys (null: an SI text box, or the Live Preview, was). Its own selection is where it was. */
@@ -2522,6 +2659,18 @@ export class SiMode {
   private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  /** A warning about sharing was taken off the project (what it told of is over): the page says it no more. */
+  /** What is said about sharing changed: shown on the Project page as it is, without drawing the page again (it may be being typed in). */
+  warningsNow(p: SiProject): void {
+    if (this.project !== p || this.pick.kind !== 'project') return;
+    const sheet = this.page.querySelector('.si-sheet');
+    if (!sheet) return;
+    const had = sheet.querySelector('.si-warnings');
+    if (!p.warnings.length) { had?.remove(); return; }
+    const w = had ?? el('div', 'si-warnings');
+    w.replaceChildren(...p.warnings.map((m) => el('p', '', m)));
+    if (!had) sheet.prepend(w);
+  }
   private paintReview(): void {
     const { pick } = this;
     this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');
@@ -2877,9 +3026,17 @@ export class SiMode {
     return (def?.label ?? key).replace(/ \(private, never printed\)$/, '');
   }
 
+  /** Mentions in the boxes of a page that keeps its own (the title page, a scheme, an X-ray structure) as they are now. */
+  private relabelPages(): void {
+    for (const b of [...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? [])]) b.relabel();
+    this.xrayPage?.relabel();
+  }
+
   private relabel(): void {
     for (const b of this.boxes) b.relabel();
     for (const t of this.tables) t.relabel();
+    for (const f of this.figures) f.relabel();
+    this.relabelPages();
     // the header's ID, name and completion count, in place (the fields being typed in stay as they are)
     this.headPaint?.();
   }
@@ -2915,6 +3072,7 @@ export class SiMode {
       this.kindLabels = byKind;
       this.kindAutoLabels = autoByKind;
       for (const b of this.boxes) { b.relabel(); b.refreshObjects(); }
+      this.relabelPages();
       for (const t of this.tables) { t.relabel(); const k = labelKey('table', t.id); t.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
       for (const f of this.figures) { f.relabel(); const k = labelKey('figure', f.id); f.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
     } catch { /* (the kinds' names show instead) */ } finally {
@@ -3274,6 +3432,10 @@ export class SiMode {
     const wasKey = was instanceof HTMLElement && this.page.contains(was) && /^(INPUT|SELECT|TEXTAREA)$/.test(was.tagName) ? [...focusKeys(this.page)].find(([, e]) => e === was)?.[0] ?? '' : '';
     const wasText = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { value: was.value, from: was.selectionStart, to: was.selectionEnd } : null;
     this.page.replaceChildren(out);
+    // (another page starts at its top)
+    if (key0 !== JSON.stringify(this.pick)) this.page.scrollTop = 0;
+    // (what is drawn, when the page chosen was gone)
+    this.lastPick = JSON.stringify(this.pick);
     for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
       const back = focusKeys(this.page).get(wasKey);
@@ -6309,10 +6471,11 @@ export class SiMode {
     this.go({ kind: 'compound', id: c.id });
     if (!key) return;
     requestAnimationFrame(() => {
-      const row = this.page.querySelector<HTMLElement>(`.si-field[data-key="${CSS.escape(key)}"]`);
+      // (the structure is in the page's header, not in a field of its own)
+      const row = this.page.querySelector<HTMLElement>(key === 'structure' ? '.si-cpd-head .si-struct' : `.si-field[data-key="${CSS.escape(key)}"]`);
       if (!row) return;
       scrollToItem(row, 'center');
-      row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button')?.focus({ preventScroll: true });
+      (row.matches('button') ? row : row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button'))?.focus({ preventScroll: true });
       row.classList.remove('si-flash');
       void row.offsetWidth;
       row.classList.add('si-flash');
@@ -6636,23 +6799,28 @@ export class SiMode {
      */
     const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
       const list = cloneJson(reports()) as Json[];
-      const i = list[at] && JSON.stringify(list[at]) === was.now ? at : list.findIndex((x) => JSON.stringify(x) === was.now);
+      // (one that had no id can have got one since, from another program or as it was read again, with a label from the live
+      // link and its parts in another order: it is known by the rest of it)
+      const then = JSON.parse(was.now) as Json;
+      const isIt = (x: Json): boolean => JSON.stringify(x) === was.now;
+      const bare = (x: Json): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || partText(then.label))).sort().map((k) => [k, x[k]]));
+      const isNamed = (x: Json): boolean => !partText(then.id) && !!partText(x.id) && bare(x) === bare(then);
+      const i = [isIt, isNamed].reduce((got, is) => (got >= 0 ? got : list[at] && is(list[at]) ? at : list.findIndex(is)), -1);
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
     // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
-    const lines: { now: string }[] = [];
+    const lines: { now: string; isGone: boolean }[] = [];
     reports().forEach((r, at) => {
-      let gone = false;
-      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '' };
+      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
       lines.push(shown);
       const nucleus = (json: string): string => partText((JSON.parse(json) as Json).nucleus);
       // (typed in a line and the line then removed: its box, saved as the page goes, has no report to change)
-      const edit = (part: Json): Promise<void> => (gone ? Promise.resolve() : change(at, shown, (list, i) => {
+      const edit = (part: Json): Promise<void> => (shown.isGone ? Promise.resolve() : change(at, shown, (list, i) => {
         // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
-        // none there, or one another line shows, it is a new one)
+        // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
-        const there = list[at] && !(id && partText(list[at].id)) && partText(list[at].nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: '' }, part);
         if (!to) list.push(next);
@@ -6672,7 +6840,7 @@ export class SiMode {
       rm.type = 'button';
       rm.title = 'Remove this report';
       // (a second click before the page is drawn again finds the report gone: it removes nothing, not the last one)
-      rm.addEventListener('click', () => void this.act(() => { if (gone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { gone = true; }); }));
+      rm.addEventListener('click', () => void this.act(() => { if (shown.isGone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { shown.isGone = true; }); }));
       line.append(sel, box.el, rm);
       body.append(line);
     });
@@ -7381,7 +7549,7 @@ export class SiMode {
     const got = await ask(k ? 'Rename Scheme Page' : 'Rename Section', [{ name: 'name', label: 'Name', value: now }], { ok: 'Rename' });
     if (!got || !got.name.trim() || got.name.trim() === now) return;
     await this.act(async () => {
-      if (k) { k.data.name = got.name.trim(); await p.saveScheme(k); } else await p.renameSection(sec!.id, got.name);
+      if (k) await renameScheme(p, k, got.name); else await p.renameSection(sec!.id, got.name);
     });
     this.shownKey = '';
     this.refresh();
@@ -8209,7 +8377,11 @@ export class SiMode {
         this.go({ kind: 'warnings' });
         return;
       case 'spelling':
-        if (!nextMisspelled(this.page)) this.host.flash(typingPrefs.spelling ? 'No misspelled words on this page.' : 'The spelling check is off (Edit ▸ Typing and Spelling).');
+        // (the words are gone to on the SI page: shown again if it was hidden)
+        if (this.pageCollapsed) this.setPageCollapsed(false);
+        if (typingPrefs.spelling) await spellerReady();
+        if (this.project !== p || nextMisspelled(this.page)) return;
+        this.host.flash(!typingPrefs.spelling ? 'The spelling check is off (Edit ▸ Typing and Spelling).' : siSpellingProblem() || 'No misspelled words on this page.', siSpellingProblem() ? 8000 : undefined);
         return;
       case 'save-snapshot-docx':
         if (this.host.saveSnapshotDocx) await this.host.saveSnapshotDocx(p);
@@ -8395,7 +8567,7 @@ export class SiMode {
     }
     if (c) { this.go({ kind: 'compound', id: c.id }); return; }
     if (pv && page >= 0) { pv.goToPage(page); return; }
-    if (!pv && /^S?\d+$/i.test(w)) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
+    if (!pv && isPageNumber(w, pageSettings(p.settings))) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
     this.host.flash(`No compound has the ID “${w}”${pv ? ', and no page is numbered that' : ''}.`);
   }
 
@@ -8842,7 +9014,8 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
+  const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**

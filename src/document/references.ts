@@ -186,8 +186,15 @@ const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|
 /** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
 const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
+/** An institution's name in another language, by its first word: Institut d'Example, Università di Example; but Banco M. J. is a person's, with initials. */
+const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
+/** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr. (Banco BCP is a bank). */
+const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+/** Whether a name is an institution's by its first word. */
+const isInstitution = (name: string): boolean => INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
-export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
+export const groupLike = (name: string): boolean => isInstitution(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
 
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, with a word that says it is a group, or an acronym: U.S. EPA). */
 export function surname(author: string): string {
@@ -195,7 +202,7 @@ export function surname(author: string): string {
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
-  if (groupLike(a) && (GROUP_WORD.test(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
+  if (groupLike(a) && (GROUP_WORD.test(a) || isInstitution(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
   // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
   // (and a suffix or degree after the name)
@@ -207,8 +214,8 @@ export function surname(author: string): string {
 
 /** Family names of two letters, which in capitals look like initials (XU, NG). */
 const TWO_LETTERS = new Set('AI AN AO AU BA BI BO CU DE DO DU ED EK FU GE GO GU HA HE HO HU IM IP JI JO JU KE KO KU LE LI LO LU LV LY MA MO MU MY NA NG NI OH OU PI PU QI QU RA RO SI SO SU SY TA TO TU TY UM VO VU WU XI XU YE YI YU ZU'.split(' '));
-/** Whether a word is a person's initials: J, J., J.A., JA, or three capitals that can't be said as a word (JTB). */
-const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
+/** Whether a word is a person's initials: J, J., J.A., JA, J-P, or three capitals that can't be said as a word (JTB). */
+const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}\.?(?:[-‐‑–]\p{Lu}\.?){1,3}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {
@@ -559,7 +566,25 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untaggedAll = (text: string): string => withoutTags(text, isTag);
+const untaggedAll = (text: string): string => withoutTags(typedBrackets(text), isTag).replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
+
+/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
+const OPEN = '\uFDD0', CLOSE = '\uFDD1';
+/**
+ * Text with &lt; and &gt; round a word with tags of its own (the mean radius &lt;<named-content>r</named-content>&gt;) marked: brackets
+ * someone typed, which stay when the word's tags have gone and <r> looks like one. Not round what is a title's own tag then
+ * (<i>), which any later reading of the title would take out, nor round a tag written as entities (with a property or a slash).
+ */
+const typedBrackets = (text: string): string => {
+  const bare = text.replace(/[\uFDD0\uFDD1]|&#(?:x0*fdd[01]|0*6497[67]);/gi, '');
+  // (the names of the tags closed in entities: an opening one of those is a tag, not a word in brackets)
+  const closed = new Set(Array.from(bare.matchAll(/&(?:lt|#0*60|#x0*3c);\/([a-z][\w:.-]{0,60})/gi), (m) => m[1].toLowerCase()));
+  return bare.replace(/&(?:lt|#0*60|#x0*3c);((?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}){1,20})(?:&(?:gt|#0*62|#x0*3e);|>)/gi, (all, inside: string) => {
+    const word = `<${plainTitle(inside.replace(/<[^<>]*>/g, ''))}>`;
+    const tag = /^<(?:\/|!--)|=|\/>$/.test(word) || closed.has(tagName(word));
+    return !/<\/|\/>/.test(inside) || tag || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
+  });
+};
 /**
  * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
  * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.
@@ -666,7 +691,10 @@ const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
 /** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a font's or box's command and its group (\mathrm{2+}, \mbox{2+}), a command or one character. */
-const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|[mh]box|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
+
+/** One font's or box's command straight inside another's, \mbox{\mathrm{2+}}. */
+const FONT_IN_FONT = /\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{\s*(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\})\s*\}/g;
 
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
 const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
@@ -708,6 +736,27 @@ function ceAsText(t: string): string {
   return out + t.slice(from);
 }
 
+/** Whether what stands between two dollar signs is the text between two prices, "$5 and $10": a space before the second and a digit after it. */
+const isTwoPrices = (between: string, after: string | undefined): boolean => /\s\$\$?$/.test(between) && /^\d/.test(after ?? '');
+
+/** \ensuremath{…} outside math between two private-use marks, however deep its braces go: delatex reads what is between them as math. */
+function ensuredMath(t: string): string {
+  if (!t.includes('\\ensuremath')) return t;
+  const close = closingBraces(t);
+  let out = '', from = 0;
+  const next = /\$\$?[^$]*\$\$?|\\ensuremath\s*\{/g;
+  // bounded: each turn starts after the sign or command the one before found
+  for (let m; (m = next.exec(t)); ) {
+    // (two prices, $5 and $10, are no math)
+    if (m[0].startsWith('$') && isTwoPrices(m[0], t[next.lastIndex])) { next.lastIndex = m.index + 1; continue; }
+    const start = m.index + m[0].length, end = close.get(start - 1);
+    if (m[0].startsWith('$') || m.index < from || end === undefined || t.slice(start, end).includes('$')) continue;
+    out += `${t.slice(from, m.index)}\ue010${t.slice(start, end)}\ue011`;
+    from = end + 1;
+  }
+  return out + t.slice(from);
+}
+
 /**
  * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, subscripts
  * on the line ($_2$ → 2) and superscripts raised ($^{13}$C → ¹³C, $10^6$ → 10⁶), other commands, math signs and braces dropped.
@@ -718,6 +767,7 @@ export function delatex(text: string): string {
   t = ceAsText(t);
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
+  t = ensuredMath(t);
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
     return (letter + (LATEX_ACCENTS[mark] ?? '')).normalize('NFC');
@@ -730,11 +780,16 @@ export function delatex(text: string): string {
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
   /** A group in two pairs of braces, {{2+}}, in one. */
-  const onePair = (m: string) => { for (let k = 0; k < 3 && m.includes('{{'); k++) m = m.replace(/\{\{([^{}]*)\}\}/g, '{$1}'); return m; };
+  const onePair = (m: string) => {
+    for (let k = 0; k < 3 && m.includes('{{'); k++) m = m.replace(/\{\{([^{}]*)\}\}/g, '{$1}');
+    for (let k = 0; k < 3; k++) { const one = m.replace(FONT_IN_FONT, '$1'); if (one === m) break; m = one; }
+    return m;
+  };
   const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
-  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
-    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
-  t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
+  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
+  const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
+  t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');

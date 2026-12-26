@@ -18,7 +18,7 @@ export function shortMark(mark: string): string {
 export const LONG_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
 
 /** The fonts of signs rather than letters: a character of one is kept at U+F020 to U+F0FF, as Word keeps it. */
-export const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+export const SIGN_FONT = /^(wingdings|webdings|marlett|(?:itc )?zapf ?dingbats|monotype sorts|mt extra|ms outlook|ms reference (?:specialty|[12]\b)|bookshelf symbol)/i;
 /** The largest size Word gives text, in points. */
 const MOST_SIZE = 1638;
 /**
@@ -92,6 +92,17 @@ export class CaptionRefs {
     const obj: DocObject = { kind: 'ref', target: -1 }, shown: RefText = { name, runs };
     this.refs.set(obj, shown);
     return { obj, shown };
+  }
+
+  /** A copy of a reference, in a cell an .odt says to repeat, refers to the same name. */
+  copied(from: DocObject, to: DocObject): void {
+    const shown = this.refs.get(from);
+    if (shown) this.refs.set(to, shown);
+  }
+
+  /** How many characters a reference's text takes, which each copy of it may be given. */
+  weight(ref: DocObject): number {
+    return this.refs.get(ref)?.runs.reduce((n, r) => n + r.text.length, 0) ?? 0;
   }
 
   /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */

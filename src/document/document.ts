@@ -28,7 +28,7 @@ import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
 import { innerObjects, objectsInText, type PageOf } from './inner-objects';
-import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
+import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
@@ -84,7 +84,7 @@ export interface NamedStyle {
    * write back while that list is in the file. Its paragraphs are lists here as read; one that isn't
    * says so to Word (list 0).
    */
-  wnum?: { num: string; ilvl?: number };
+  wnum?: { num: string; ilvl?: number; /** Its indent and first line as read, where the list's level gives its paragraphs theirs (the style sets none with the numbering): not written while they are so. */ ind?: string };
 }
 
 /**
@@ -1701,6 +1701,31 @@ function hfObjects(t: Pick<DocText, 'objects'> & Partial<Pick<DocText, 'hf' | 'p
 }
 
 /**
+ * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
+ * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
+ * footer, which needs nothing worked out where it is the only field there.
+ */
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
+  const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
+  if (forHf && theirs.length < 2) return all;
+  for (const [id] of theirs) {
+    const o = objects[id];
+    if (o?.kind === 'form') all.set(id, formShown(o));
+    else if (o?.kind === 'si') all.set(id, o.text || '??');
+    else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
+  }
+  const doc = { ...t, shown: all };
+  for (const words of [false, true]) {
+    const cache = {};
+    for (const [id, para] of theirs) {
+      const o = objects[id];
+      if (o?.kind === 'field' && (o.code === 'ref') === words) all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+    }
+  }
+  return all;
+}
+
+/**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
@@ -1751,6 +1776,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
     let everything: Map<number, string> | null = null;
+    // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
+    const labels = new Map<number, string>();
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1764,33 +1791,32 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
+      let label = labels.get(target);
+      if (label === undefined) {
+        let again = false;
+        label = labelText(text, target, (i) => { const x = objectAtChar(lined, i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        if (!again) labels.set(target, label);
+      }
+      shown.set(id, label);
     }
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    // (what the fields in the headers and footers show too, for a reference to a bookmark round one: the text's own, and theirs)
-    const all = new Map(shown), doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown: all };
-    const theirs = order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; }) ? hfObjects(t, gone).filter(([id]) => !all.has(id)) : [];
-    for (const [id] of theirs) {
-      const o = t.objects[id];
-      if (o?.kind === 'form') all.set(id, formShown(o));
-      else if (o?.kind === 'si') all.set(id, o.text || '??');
-      else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
-    }
-    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those)
+    let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
+    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
     for (const words of [false, true]) {
-      const cache = {}, show = (id: number, para: number): string | undefined => {
+      const refs = words && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; });
+      if (refs) doc = { ...doc, shown: withHfFields(doc, pages, pageCount) };
+      const cache = {};
+      for (const id of order) {
         const o = t.objects[id];
-        if (o?.kind !== 'field' || (o.code === 'ref') !== words) return undefined;
-        const text = fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
-        all.set(id, text);
-        return text;
-      };
-      for (const [id, para] of theirs) show(id, para);
-      for (const id of order) { const text = show(id, at.get(id) ?? 0); if (text !== undefined) shown.set(id, text); }
+        if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
+        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
+        shown.set(id, text);
+        doc.shown.set(id, text);
+      }
     }
   }
   return shown;

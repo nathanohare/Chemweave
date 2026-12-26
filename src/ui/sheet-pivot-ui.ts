@@ -4,6 +4,7 @@
 // right-click menu on a report refresh it, change how its numbers are summed or shown, show the
 // records behind a number, chart it, and take it away.
 
+import { whyAway } from './sheet-away';
 import { afterPress } from './after-press';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
@@ -11,6 +12,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { contentsIn } from '../sheet/cell-holds';
 import { MAX_ROWS, MAX_COLS, rangeName, inRange, sameRange } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
@@ -23,6 +25,8 @@ import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot
 export interface PivotUiHost {
   readonly view: SheetView;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 type Area = 'filters' | 'cols' | 'rows' | 'values';
@@ -96,7 +100,8 @@ export class SheetPivots {
   private current(f = this.fieldsOf): { sheet: Sheet; pt: PivotTable } | null {
     if (!f) return null;
     const pt = f.sheet.pivots.find((p) => p.id === f.id);
-    return pt && this.wb.sheets.includes(f.sheet) ? { sheet: f.sheet, pt } : null;
+    // (no workbook is showing once the last one is closed under a window)
+    return pt && this.host.view.wb?.sheets.includes(f.sheet) ? { sheet: f.sheet, pt } : null;
   }
 
   /**
@@ -104,6 +109,8 @@ export class SheetPivots {
    * report grows over cells in use, and refuses when it would run into another PivotTable.
    */
   private async apply(s: Sheet, changed: PivotTable, label: string, quiet = false): Promise<boolean> {
+    // (typing still open goes in first: the report and the question are made with it)
+    this.view.commitEdit();
     const pt = withoutExcelFields(this.wb, s, changed);
     const rep = reportOf(this.wb, s, pt);
     if (typeof rep === 'string') { this.host.flash(rep, 6000); return false; }
@@ -111,17 +118,21 @@ export class SheetPivots {
     const problem = placeProblem(s, pt, R);
     if (problem) { this.host.flash(problem, 6000); return false; }
     const wb = this.wb, was = s.pivots.find((p) => p.id === pt.id);
+    // (what the cells it takes hold: agreed to for these, not for what is typed into them while the question is open)
+    const held = (): string => contentsIn(s, R);
     if (wouldCover(s, pt, R) && !quiet) {
+      const before = held();
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
-      if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${this.view.wb !== wb ? 'another workbook is showing now' : 'the PivotTable was changed meanwhile'}.`, 6000); return false; }
+      if (this.view.wb === wb) this.view.commitEdit();
+      if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${whyAway(this.host, wb) ?? (wb.sheets.includes(s) ? 'the PivotTable was changed meanwhile' : 'its sheet was deleted')}.`, 6000); return false; }
       // (looked at again after the question: the sheet may change while it is open, and data added may make the report larger)
       const again = reportOf(wb, s, pt);
       if (typeof again === 'string' || rangeName(reportRange(pt, again)) !== rangeName(R)) { this.host.flash(typeof again === 'string' ? again : `${label} was not done: the data changed meanwhile, and the report now takes other cells. Try again.`, 6000); return false; }
       const now = placeProblem(s, pt, R);
       if (now) { this.host.flash(now, 6000); return false; }
+      if (held() !== before) { this.host.flash(`${label} was not done: the cells it would replace were changed meanwhile. Try again.`, 6000); return false; }
     }
-    this.view.commitEdit();
     // (on the PivotTable's own sheet, whichever is showing now)
     wb.edit(label, () => writePivot(s, pt), this.view.sheet === s ? this.view.place() : { sheet: s, sel: R });
     this.view.refresh();
@@ -132,7 +143,8 @@ export class SheetPivots {
   }
 
   private change(label: string, fn: (pt: PivotTable) => PivotTable, of = this.fieldsOf): void {
-    const away = this.fieldsWin?.guard?.();
+    // (a window opened for a PivotTable asks about that one; the Fields window may be on another sheet's by now)
+    const away = of?.id === this.fieldsOf?.id && of?.sheet === this.fieldsOf?.sheet ? this.fieldsWin?.guard?.() : undefined;
     // (the window is made again from the PivotTable the next time its workbook shows)
     if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
     const c = this.current(of);

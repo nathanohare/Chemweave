@@ -17,7 +17,7 @@ import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
-import { soundCrystalLook, soundShapeField } from './clip-check';
+import { soundChart, soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
@@ -67,6 +67,8 @@ import { wedgeEnd } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 /** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
+/** Said when a chart's or an equation's own data in the file is damaged. */
+const DAMAGED_DATA_NOTE = 'The data of a chart or equation in this file is damaged, so it came in as a picture.';
 /** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
 export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
 /** What is said of a label whose mass number is on an atom of an abbreviation in it, ¹⁸O in OAc. */
@@ -1946,18 +1948,19 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
                 extra = pictureSettings(got);
               }
             } catch { extra = {}; }
-            let chart: ChartBox | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
-            } catch { chart = undefined; }
-            let math: ShapeMath | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === MATH_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ShapeMath : undefined;
-              if (typeof got?.tex === 'string' && got.size > 0) math = got;
-            } catch { math = undefined; }
+            // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
+            const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
+              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
+              // (nor is anything said of a picture not asked for, or changed in ChemDraw, whose data no longer counts)
+              if (tag === null || !trusted || !pic) return undefined;
+              try { const got = JSON.parse(tag) as T; if (sound(got)) return got; } catch { /* cut off */ }
+              if (!(stats.otherNotes ?? []).includes(DAMAGED_DATA_NOTE)) other(DAMAGED_DATA_NOTE);
+              return undefined;
+            };
+            const box = kept<ChartBox>(CHART_TAG, soundChart);
+            let chart = box && freshBox(withoutBook(box));
+            // (its color may be any a command line figure is given, black or #f00)
+            let math = kept<ShapeMath>(MATH_TAG, (got) => !!got && got.size > 0 && soundShapeField('math', { ...got, color: undefined }) && (got.color === undefined || typeof got.color === 'string'));
             let fx: PictureFx | undefined;
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_FX_TAG)?.getAttribute('Value');
@@ -3187,7 +3190,7 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
     // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
-    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
+    const px = rasterSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;

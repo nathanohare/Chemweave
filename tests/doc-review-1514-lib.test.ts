@@ -214,7 +214,8 @@ describe('PubMed author names', () => {
     expect(csl.author).toEqual([{ family: 'Smith', given: 'J. A.', suffix: 'Jr.' }, { family: 'Doe', given: 'Jane' }, { literal: 'Example Group' }]);
     expect(refFromCsl(csl).authors).toEqual(r.authors);
     const record = endNoteRecord(r);
-    expect(record).toContain('<author>Smith, J. A., Jr.</author><author>Doe, Jane</author><author>Example Group</author>');
+    // (a group's name ends with a comma, as EndNote's own manual says to type a corporate author; coordinators #2520)
+    expect(record).toContain('<author>Smith, J. A., Jr.</author><author>Doe, Jane</author><author>Example Group,</author>');
     const back = fromEndNote(`<EndNote><Cite>${record}</Cite></EndNote>`)!.items[0].ref;
     expect(textOf(back)).toContain('Smith, J. A., Jr.');
     expect(cslFromRef({ ...back, live: undefined }).author).toEqual(csl.author);

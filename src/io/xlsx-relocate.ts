@@ -442,7 +442,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
     const relBlock = cells !== 'own' && here && !whole && !!r.b && (!r.a.absRow || !r.b.absRow);
     const relative = relBlock || (cells !== 'own' && here && !whole && !r.b && !r.a.absRow);
-    if (relative && went === 'unknown') { lost = true; return r; }
+    // ('gone': the formula's own row was taken out, so its single cells are not known, while a block's ends are as the grid lists them)
+    if (relative && (went === 'unknown' || (went === 'gone' && !r.b))) { lost = true; return r; }
     const stays = relative && went === 'stay';
     const listedEnds = (stays || (relBlock && went !== 'with')) && !!o.rowListed;
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
@@ -482,7 +483,7 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
 }
 
 /** How a formula's cell came to be elsewhere than the grid says, for its references with a relative row (moveFormula's `went`). */
-export type Went = 'with' | 'stay' | 'unknown';
+export type Went = 'with' | 'stay' | 'unknown' | 'gone';
 
 /** A row or column Excel took out (its place in a reference is #REF!, or shrinks a block). */
 const GONE = -1;
@@ -752,7 +753,7 @@ interface Block extends Range { on: string; /** Read through a defined name. */ 
  * The blocks a formula reads other than by references of its own to a cell or a block: whole columns (A:A), and all that the
  * defined names in it stand for, and the names in those. `of` gives a formula's, as the cell at (row, col) of `sheet` reads it.
  */
-function wideReader(names: readonly BookName[]): (formula: string, sheet: string, row: number, col: number) => Block[] {
+function wideReader(names: readonly BookName[], sheets: ReadonlySet<string>): (formula: string, sheet: string, row: number, col: number) => Block[] {
   const by = new Map<string, BookName>();
   // (a sheet's own name wins over the workbook's on that sheet, and the first of two alike)
   const keyFor = (on: string | undefined, name: string) => `${(on ?? '').toLowerCase()}!${name.toLowerCase()}`;
@@ -789,8 +790,9 @@ function wideReader(names: readonly BookName[]): (formula: string, sheet: string
     const met = new Set<string>(), todo = own.words.map((word) => ({ word, home: sheet }));
     for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
       const { sheet: on, name } = nameParts(next.word);
-      // (Data!Amounts: the name of that sheet's own, and no other)
-      const n = on !== undefined ? by.get(keyFor(on, name)) : by.get(keyFor(next.home, name)) ?? by.get(keyFor(undefined, name));
+      // (Data!Amounts: that sheet's own, or the workbook's where it has none; nothing where there is no such sheet)
+      if (on !== undefined && !sheets.has(on.toLowerCase())) continue;
+      const n = on !== undefined ? by.get(keyFor(on, name)) ?? by.get(keyFor(undefined, name)) : by.get(keyFor(next.home, name)) ?? by.get(keyFor(undefined, name));
       if (!n) continue;
       // (a sheet's own name reads its own sheet's cells and names, wherever it is used)
       const home = n.on ?? next.home, key = `${keyFor(n.on, n.name)} ${home.toLowerCase()}`;
@@ -809,21 +811,26 @@ function wideReader(names: readonly BookName[]): (formula: string, sheet: string
  * hold the same (ModelSheet.held): Excel is given those formulas as values, so when it moves a cell one of them reads (cut
  * and pasted) nothing in the file says so but these (cutAway). `names`: the workbook's defined names, which formulas read cells by too.
  */
-export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = []): void {
+export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [], /** The names of all the workbook's sheets. */ all: readonly string[] = sheets.map((x) => x.name)): void {
   /** By sheet and column, the rows read, as blocks. */
   const read: ReadRows = new Map();
   let wide = 0;
+  // (a block that many formulas read is noted once, so it takes its columns' room once)
+  const noted = new Set<string>();
   for (const { ms, name } of sheets) for (const x of ms.cells) {
     if (!x.formula) continue;
     for (const r of formulaRefs(x.formula)) {
       if (r.broken || (r.kind !== 'cell' && r.kind !== 'range')) continue;
       const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      const on = (r.sheet ?? name).toLowerCase(), key = blockKey({ on, r1, r2, c1, c2 });
+      if (noted.has(key)) continue;
+      noted.add(key);
       if ((wide += c2 - c1 + 1) > 10 * MAX_HELD) return;
-      noteRows(read, (r.sheet ?? name).toLowerCase(), r1, r2, c1, c2);
+      noteRows(read, on, r1, r2, c1, c2);
     }
   }
   // whole columns, and what names stand for: each noted as well while all of it is within the limit, the smallest first
-  const of = wideReader(names), blocks = new Map<string, Block>();
+  const of = wideReader(names, new Set(all.map((n) => n.toLowerCase()))), blocks = new Map<string, Block>();
   for (const { ms, name } of sheets) for (const x of ms.cells) {
     if (!x.formula) continue;
     const reads = of(x.formula, name, x.r, x.c);
@@ -982,7 +989,7 @@ const MAX_PLACES = 5_000_000;
  * rows or columns were put into or taken out of, where a cell's place is not known. Of what whole columns and the workbook's
  * defined names (`names`, as they are now) read, all that was in it when saved is compared with all that is in it now.
  */
-export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[], names: readonly BookName[] = []): number {
+export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[], names: readonly BookName[] = [], /** The names of all the workbook's sheets. */ all: readonly string[] = sheets.map((x) => x.s.name)): number {
   const empty = (v: Wrote | undefined) => v === undefined || v === null || v === '';
   /** The cells whose place is empty now, by sheet (its name now) and column as saved, rows in order. */
   const left = new Map<string, Map<number, { row: number; h: number; n: number }[]>>();
@@ -999,13 +1006,15 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     }
     if (cols.size) left.set(s.name.toLowerCase(), cols);
   }
-  const of = wideReader(names);
+  const of = wideReader(names, new Set(all.map((n) => n.toLowerCase())));
   /** What each formula reads by whole columns and names, as saved and as it is now. */
   const wide = new Map<PutBack, { was: Block; is: Block }[]>();
-  for (const { s, ms, put } of sheets) for (const f of put) {
+  // (a sheet Excel gave another name goes by its name now throughout, as the formulas put back do)
+  const nameNow = new Map(sheets.map(({ s, ms }) => [ms.name.toLowerCase(), s.name.toLowerCase()]));
+  for (const { s, put } of sheets) for (const f of put) {
     const is = of(f.formula, s.name, f.r, f.c);
     if (!is.length) continue;
-    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on, r1, c1, r2, c2 })) : of(f.x.formula!, ms.name, f.x.r, f.x.c);
+    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 })) : of(f.x.formula!, s.name, f.x.r, f.x.c);
     if (saved.length === is.length) wide.set(f, is.map((b, i) => ({ was: saved[i], is: b })));
   }
   if (!gone.size && !wide.size) return 0;
@@ -1063,8 +1072,8 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
         if (row !== null && col !== null && spillHash(v ?? null) !== h) places.set(keyOf(r, c), empty(v) ? 'empty' : 'other');
       }
       for (const l of cols.values()) l.sort((a, b) => a.r - b.r);
-      heldBy.set(ms.name.toLowerCase(), cols);
-      moved.set(ms.name.toLowerCase(), places);
+      heldBy.set(on, cols);
+      moved.set(on, places);
       nowBy.set(on, cellsByCol(raw.keys(), (k) => raw.get(k) ?? null, [...blocks.values()].filter((b) => b.on === on)));
     }
     nowN = countOf(new Set(heldN.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
@@ -1364,7 +1373,8 @@ export function restoreSheet(
       const own = m.rowListed ? m.rowListed(x.r) : m.row(x.r);
       const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
       // (its blocks' relative ends as the cells around it say how it got there, once its own row is known and it isn't there)
-      const went = own !== undefined && own !== null && !placed ? wentOf(x, own, p) : undefined;
+      // (its own row taken out, while its value is in another: cut and pasted there or sorted there first, which can't be told)
+      const went = own === null ? 'gone' : own !== undefined && !placed ? wentOf(x, own, p) : undefined;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed, went);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });

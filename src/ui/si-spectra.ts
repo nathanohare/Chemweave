@@ -407,8 +407,8 @@ export class SiSpectraPage {
   move(step: number): Promise<void> { return (this.moves = this.moves.then(() => this.moveNow(step), () => this.moveNow(step))); }
 
   private async moveNow(step: number): Promise<void> {
-    // (an order kept now would leave out the files still being read)
-    if (this.loading) return;
+    // (an order kept now would leave out the files still being read; a page drawn anew since, after a move that failed, has another order)
+    if (this.loading || !this.el.isConnected) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;
@@ -634,8 +634,10 @@ export class SiSpectraPage {
       let resizing = false;
       // resizing keeps the box's centre when it was dragged somewhere of its own, else its corner
       const dragged = eff.x !== undefined && eff.y !== undefined;
+      // (that corner's own handle: from the corner across from it, as it can't be dragged away from itself)
+      const [left, top] = corner && corner === `${eff.corner.startsWith('bottom') ? 's' : 'n'}${eff.corner.endsWith('right') ? 'e' : 'w'}` ? [eff.corner.endsWith('right'), eff.corner.startsWith('bottom')] : [!eff.corner.endsWith('right'), !eff.corner.startsWith('bottom')];
       const anchor = dragged ? { x: g.box.x + g.box.w / 2, y: g.box.y + g.box.h / 2 }
-        : { x: eff.corner.endsWith('right') ? g.box.x + g.box.w : g.box.x, y: eff.corner.startsWith('bottom') ? g.box.y + g.box.h : g.box.y };
+        : { x: left ? g.box.x : g.box.x + g.box.w, y: top ? g.box.y : g.box.y + g.box.h };
       const rect = (box.offsetParent as HTMLElement).getBoundingClientRect();
       const ptAt = (cx: number, cy: number) => ({ x: (cx - rect.left) / k, y: (cy - rect.top) / k });
       const startDist = Math.max(4, Math.hypot(ptAt(x0, y0).x - anchor.x, ptAt(x0, y0).y - anchor.y));
@@ -673,8 +675,21 @@ export class SiSpectraPage {
         box.removeEventListener('pointercancel', up);
         if (!moved) return;
         // (a box moved after it was made smaller on blank space keeps that size with its new place: its x and y are written too)
-        if (resizing) void this.resized(Number(result.struct_scale));
-        else void this.write((page) => { Object.assign(page, result); }, 'page');
+        // (one put on blank space that has none for the new size: it stays where it is, at that size, rather than being made small again)
+        const scale = Number(result.struct_scale), own = this.effective(), e = this.current;
+        const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
+        const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
+        if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
+          const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
+          void this.write((page) => {
+            Object.assign(page, { x: eff.x, y: eff.y });
+            const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
+            this.setScale(own, ofFile ? 'file' : 'page', scale, e);
+            if (ofFile) { if (Object.keys(own).length) item.layout = own; else delete item.layout; }
+          }, 'page');
+        }
+        else if (resizing) void this.resized(scale);
+        else void this.write((page) => { Object.assign(page, result); if (result.struct_scale !== undefined) this.setScale(page, 'page', scale, e); }, 'page');
       };
       box.addEventListener('pointermove', move);
       box.addEventListener('pointerup', up);
@@ -683,9 +698,14 @@ export class SiSpectraPage {
     return box;
   }
 
+  /** The structure's size among a page's or a file's own settings (`own`): the size it has anyway is none of its own, as in set(). */
+  private setScale(own: Json, scope: 'file' | 'page', scale: number, e: SiSpectraPage['current']): void {
+    if (same(this.inherited(scope, e ?? undefined).struct_scale, scale)) delete own.struct_scale; else own.struct_scale = scale;
+  }
+
   /** Resized by a corner: as typing the structure size (a page with a size of its own keeps it there, so the box keeps its new size). */
   private async resized(scale: number): Promise<void> {
-    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) await this.write((page) => { page.struct_scale = scale; }, 'page');
+    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) { const e = this.current; await this.write((page) => { this.setScale(page, 'page', scale, e); }, 'page'); }
     else await this.set('struct_scale', scale);
   }
 
