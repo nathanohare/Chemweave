@@ -20,7 +20,7 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, porphyrinAt, peroxideAfter, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { CARBOXYLATE, CHAIN_END, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, peroxideAfter } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -324,9 +324,9 @@ function bareGroups(label: string): string | null {
   return other ? null : named;
 }
 
-/** Halides, a hydride or a methyl written before a metal, ClFe(TPP), ClBrPd(PPh3)2 or HRh(CO)(PPh3)3, and the rest, which is the same complex with them after it. */
+/** Halides, a hydride or alkyls and aryls written before a metal, ClFe(TPP), ClBrPd(PPh3)2, HRh(CO)(PPh3)3 or PhPd(PPh3)2Br, and the rest, which is the same complex with them after it. */
 function groupsFirst(label: string): [string, string] | null {
-  const m = /^((?:(?:Cl|Br|I|F|H|Me)\d?|\((?:Cl|Br|I|F|H|Me)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
+  const m = /^((?:(?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\d?|\((?:Cl|Br|I|F|H|Me|Et|Ph|Bn|Mes)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
   return m && leadingMetal(m[2]) !== null ? [m[1], m[2]] : null;
 }
 
@@ -350,7 +350,11 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     const parts = metalLabelParts(plain.text, true, ext, plain.charge);
     return parts && { ...parts, charge: plain.charge };
   }
-  label = plain.text;
+  // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
+  label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
+  // (a CH2CH2 between two donors, TiO(C2H4)OMe or PdCl2PPh2(C2H4)PPh2, is part of one ligand, not an ethylene: not counted)
+  const chain = /(?:[ONS]|[NP](?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2)\(C2H4\)([ONPS][^()]{1,12})(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
+  if (chain && CHAIN_END.test(chain[1]) && before.split('(').length === before.split(')').length) return null;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);
@@ -428,7 +432,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
   if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
-  if (first) label = first[1] + first[0];
+  // (each in brackets: the Me3 of Me3Pt(C2H4)I is not on the I it comes after)
+  if (first) label = first[1] + first[0].replace(/\(?([A-Z][a-z]*)\)?/g, '($1)');
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
   label = countedInBrackets(organicAnions(label, ext), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
@@ -466,7 +471,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
       // (an N whose O has a group of its own, PdNOMe, PdNOiPr or PdNOAc, is no nitrosyl, nor is PdNOH; RuNOH(PPh3)3 and Fe(CO)3NOH have one and a hydride)
       if (!ligands.length && /^NOH$/.test(rest)) return null;
-      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|Si(?:Me|Et|Ph|iPr)3|CH3|CF3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest)) return null;
+      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|Si(?:Me|Et|Ph|iPr|\((?:CH3|Me|Et|Ph|i-?Pr|OMe|OEt)\))3|SiMe2(?:Ph|t-?Bu|\(t-?Bu\))|CH3|CD3|CH2Cl|CF3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest)) return null;
       const known = knownGroupAt(rest);
       const chain = chainGroupAt(rest);
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {
@@ -474,7 +479,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       } else if (known && known.length > t[3].length) {
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
-      } else if (HYDRIDE_HEADS.has(t[3])) {
+      } else if (HYDRIDE_HEADS.has(t[3]) && t[3] !== 'Sn') {
         const h = /^H(?![a-z])(\d*)/.exec(rest.slice(t[0].length));
         // (a count of 0, as in PdOH0, is no formula: not read, as PdCl0 isn't)
         if (h && h[1] && !(Number(h[1]) >= 1)) return null;
@@ -780,8 +785,9 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
  */
 const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−⁺⁻]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
 
-/** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
-const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
+/** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3, SnCl3), make one group. */
+// duplicate-ok: atoms that hold hydrogens beside a metal; the one in chem/nmr/features.ts is the carbon-13 model's fixed list, in its order
+const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se', 'Sn']);
 /** Of those, the ones with a lone pair, which may hold one group more as a neutral donor (NH₃, OH₂, SMe₂). */
 const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
 
@@ -796,6 +802,9 @@ const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  */
 function chainGroupAt(text: string): { name: string; order: number } | null {
   // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
+  // (a carboxylate written from its O2, on the metal by one oxygen: O2CH, O2CC2H5)
+  const acid = text.startsWith('O2C') ? CARBOXYLATE.exec(text.slice(3)) : null;
+  if (acid) return { name: text.slice(0, 3) + acid[0], order: 1 };
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];
   if (!HYDRIDE_HEADS.has(head)) return null;
@@ -821,7 +830,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
       continue;
     }
     const hal = /^(?:F|Cl|Br|I)(?![a-z])/.exec(at);
-    if (hal && (current === 'C' || current === 'Si' || current === 'Ge')) {
+    if (hal && (current === 'C' || current === 'Si' || current === 'Ge' || current === 'Sn')) {
       const d = digits(pos + hal[0].length), n = Number(d || 1);
       if (n > free) break;
       if (n < 1) return null;
@@ -845,8 +854,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
       continue;
     }
     // (its groups in brackets: Si(CH3)3 is SiMe3)
-    const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d]{1,10})\)([23]?)/.exec(at) : null;
-    if (boxed && Number(boxed[2] || 1) <= free && (/^(?:CH3|C2H5|CH3CH2|F|Cl|Br|I)$/.test(boxed[1]) || nicknameAt(boxed[1]) === boxed[1])) {
+    const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d-]{1,10})\)([23]?)/.exec(at) : null, name = boxed?.[1].replace(/-/g, '');
+    if (boxed && Number(boxed[2] || 1) <= free && name && (/^(?:O?(?:CH3|C2H5|CH3CH2|CH2CH3)|O(?:Me|Et|Ph|[in]?Pr|[int]?Bu|SiMe3)|F|Cl|Br|I)$/.test(name) || nicknameAt(name) === name)) {
       free -= Number(boxed[2] || 1); pos += boxed[0].length;
       continue;
     }
@@ -860,7 +869,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     }
     break;
   }
-  if (!best || best.end <= head.length) return null;
+  // (a stannyl only with its three groups, PdSnCl3; else the tin is a metal of its own)
+  if (!best || best.end <= head.length || (head === 'Sn' && best.free)) return null;
   // (only a carbon is read as joined by more than one bond: NMe is left to labelClass)
   const order = head === 'C' && best.free > 0 ? 1 + best.free : 1;
   return { name: text.slice(0, best.end), order };
@@ -1206,8 +1216,8 @@ function countedMetal(doc: Doc, id: number): boolean {
   // (nor a contracted group's: its name need not say what is on the metal)
   // (typed with lowered digits, Cp₂Fe is Cp2Fe)
   if (isMetalAtom(a) || (a?.label && !a.group && /[₀-₉]/.test(a.label) && isMetalAtom({ ...a, label: plainLabel(a.label).text }))) return !(a?.label && (a.group || NICKNAMES[a.label]));
-  const first = !!a?.label && !!groupsFirst(a.label.trim());
-  if (!a?.label || !(first || a.label.includes('[')) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
+  const text = a?.label ? plainLabel(a.label).text.trim() : '', first = !!groupsFirst(text);
+  if (!a?.label || !(first || a.label.includes('[') || bracketedSalt(text)) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);
   return !!parts && (parts.sealed || first) && isMetal(parts.z) && parts.ligands.length > 0;
 }
@@ -1562,9 +1572,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
+      // (a phosphole's PH or PMe, drawn with a circle, gives its pair as the P with its hydrogen drawn does)
+      if (head?.z === 15 && plain.length === 1 && plain[0].order === 1 && !a.charge && !head.charge && !a.radical && all.filter((b) => b.order === 1.5 && !outsideValence(b)).length === 2 && g && (head.hCount ?? 0) + g.bonds.filter((x) => x.a === 0 || x.b === 0).length === 1) {
+        const { room: r } = ringRoom(doc, id);
+        if (r && r % 2 === 0) { pair(id, metalOf(plain[0]), a.label); continue; }
+      }
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;
       // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
       const room = low === undefined ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + a.charge) ?? 0;
+      if (a.label === 'N=O' && !a.charge && !a.radical && !others && capsMetals('N=O')) continue;
       share1(a.label, room, plain);
       if (a.label === 'N=O' && !a.charge && !a.radical && plain.length === 1 && plain[0].order === 1) for (const r of xRows.get(id) ?? []) bentRows.add(r);
       continue;
@@ -1577,7 +1593,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
     if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
-    const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && plain.length === 1 && plain[0].order === 1;
+    const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1;
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)

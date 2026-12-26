@@ -140,11 +140,12 @@ export function excelFitKind(f: SeriesFit | undefined): string {
   return t ? [t.join(''), f.intercept ?? '', f.forward || '', f.backward || '', !!f.showEq, !!f.showR2].join('|') : '';
 }
 
-function trendlineXml(f: SeriesFit, color: string): string {
+/** A trendline; `paint`: its series' fill, which it takes where it has no color of its own. */
+function trendlineXml(f: SeriesFit, paint: string): string {
   const t = Object.prototype.hasOwnProperty.call(FIT_TYPE, f.kind) ? FIT_TYPE[f.kind] : null;
   if (!t) return '';
   const [type, order] = t;
-  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${fill(f.color ?? color)}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
+  return `<c:trendline><c:spPr><a:ln w="19050" cap="rnd">${f.color ? fill(f.color) : f.scheme ? `<a:solidFill>${f.scheme}</a:solidFill>` : paint}<a:prstDash val="sysDash"/></a:ln></c:spPr>` +
     `${v('trendlineType', type)}${order ? v('order', order) : ''}` +
     `${f.forward ? v('forward', f.forward) : ''}${f.backward ? v('backward', f.backward) : ''}${f.intercept !== undefined ? v('intercept', f.intercept) : ''}` +
     `${v('dispRSqr', !!f.showR2)}${v('dispEq', !!f.showEq)}` +
@@ -171,9 +172,9 @@ function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined, i
  * of the value, which Excel takes with its sign, so peaks below zero run up to it), with no caps,
  * in the series' colour.
  */
-function sticksXml(color: string, width: number): string {
+function sticksXml(paint: string, width: number): string {
   return `<c:errBars>${v('errDir', 'y')}${v('errBarType', 'minus')}${v('errValType', 'percentage')}${v('noEndCap', true)}${v('val', 100)}` +
-    `<c:spPr><a:ln w="${Math.round(width * 9525)}" cap="flat">${fill(color)}</a:ln></c:spPr></c:errBars>`;
+    `<c:spPr><a:ln w="${Math.round(width * 9525)}" cap="flat">${paint}</a:ln></c:spPr></c:errBars>`;
 }
 
 const MARKER_NAME: Record<MarkerShape, string> = { circle: 'circle', square: 'square', diamond: 'diamond', triangle: 'triangle', cross: 'x', none: 'none' };
@@ -216,8 +217,8 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
-  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
-  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
+  const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, paint(color)) : '';
+  const errs = sticks ? sticksXml(paint(color), s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
@@ -507,7 +508,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const chartTitle = readTitle(kid(ch, 'title'));
   putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
-  if (kid(chartSp, 'noFill')) chart.background = 'none';
+  if (kid(chartSp, 'noFill')) chart.background = 'none'; else setScheme(chart, chartSp);
   // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
   // title's size kept here is not taken for one changed in Excel
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
@@ -659,6 +660,9 @@ const groundIn = (sp: Element | null): string | undefined => {
   return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
 };
 
+/** A chart's background that is one color of the theme, kept as that (Chart.backgroundScheme). */
+const setScheme = (chart: Chart, sp: Element | null): void => { const scheme = kid(sp, 'solidFill') ? paintIn(sp)?.scheme : undefined; if (scheme) chart.backgroundScheme = scheme; };
+
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
   const sc = kid(ax, 'scaling');
@@ -767,8 +771,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
-      if (tc && tc !== s.color) f.color = tc;
+      const tc = paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr'));
+      if (tc?.color && tc.color !== s.color) f.color = tc.color;
+      else if (tc?.scheme && (s.color || tc.scheme !== s.scheme)) f.scheme = tc.scheme;
       s.fit = f;
     } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
@@ -779,8 +784,9 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && dir === 'minus' && bool(eb, 'noEndCap')) {
       // sticks to zero: a mass spectrum (a plus bar runs away from zero, to twice the value: an error bar)
       s.sticks = true;
-      const ebc = (paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr')))?.color;
-      if (ebc) s.color = ebc;
+      const ebc = paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr'));
+      if (ebc?.color) s.color = ebc.color;
+      else if (ebc?.scheme) { s.color = undefined; s.scheme = ebc.scheme; }
       const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
       if (s.marker === 'none') delete s.marker;
@@ -960,6 +966,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind !== 'combo' && grouping === 'percentStacked') chart.percent = true;
   if (bgNone) chart.background = 'none';
   else if (bg && bg !== '#ffffff') chart.background = bg;
+  else if (!bg) setScheme(chart, chartSp);
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
   if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
   // the title's own text size, where it is not the usual (1.4 times the chart's): a 14 pt title on 14 pt text stays 14 pt (F-V-05)

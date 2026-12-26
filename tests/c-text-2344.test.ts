@@ -194,7 +194,8 @@ describe('Import SI: er, dr and ee', () => {
     for (const t of ['97 to 3 er before recrystallization', 'er 97 to 3 before recrystallization']) expect(read(`White solid (45 mg, 90%). 99% ee, ${t}.`).left.join(' '), t).toContain(t);
     for (const t of ['er (97 to 3) before recrystallization', '(97 to 3) er before recrystallization', 'er (HPLC) 97 to 3 before recrystallization', 'er of 97 to 3 before recrystallization', '97 to 3 er (from 90 to 10 er alcohol)'])
       expect(read(`White solid (45 mg, 90%). 99% ee, ${t}.`).left.join(' '), t).toContain(t);
-    expect(read('Yellow oil (45 mg, 90%, 97 to 3 er (from 90 to 10 er alcohol)).').left.join(' ')).toContain('97 to 3 er (from 90 to 10 er alcohol)');
+    // (only the alcohol's: its own er was read)
+    expect(read('Yellow oil (45 mg, 90%, 97 to 3 er (from 90 to 10 er alcohol)).')).toMatchObject({ ee: '97:3 er', left: ['from 90 to 10 er alcohol'] });
     for (const t of ['er: (97 to 3) before recrystallization', 'er (97 to 3; HPLC) before recrystallization']) expect(read(`94% ee, ${t}.`).left.join(' '), t).toContain(t);
     expect(read('88 to 12 er, er (97:3, HPLC).').left.join(' ')).toContain('88 to 12 er, er (97:3, HPLC)');
     expect(read('White solid (45 mg, 90%, 10:1 dr (starting material recovered)).').dr).toBe('10:1');
