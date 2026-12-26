@@ -561,12 +561,14 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   // read in one pass)
   const closes = bracketCloses(data);
   // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbon = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
+  const carbonHeading = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
   const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text.replace(/\[[^\]]{0,1000}\]/g, ' '))), headings = [...whole.matchAll(HEADING)];
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
+  // (a list with no heading of its own is of the nucleus the report is kept under)
+  const carbon = carbonHeading || (!headings.length && isCarbon(plainDigits(nucleus)));
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
