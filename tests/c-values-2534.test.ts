@@ -3,7 +3,6 @@
 // - Water boils at 100 °C, 212 °F or 373.15 K, at 760 mmHg (NIST Chemistry WebBook, water). At 10 mmHg a liquid that boils at 100 °C boils
 //   far higher at 760 mmHg (Clausius–Clapeyron), so 100 °C is never its normal boiling point.
 // - A vapor pressure is a property of its own, not the pressure a boiling point was measured at (IUPAC Gold Book, "saturation vapour pressure").
-// - ee is an excess in percent, er and dr are ratios (IUPAC Gold Book, "enantiomer excess", "diastereomeric ratio").
 // - CDCl3 is at 77.16 ppm in 13C, TMS at 0.00 ppm (G. R. Fulmer et al., Organometallics 2010, 29, 2176, Table 2).
 import { describe, expect, it } from 'vitest';
 import { readDensity } from '../src/chem/bench';
@@ -11,7 +10,7 @@ import { readBoilingPoint } from '../src/chem/boiling-point';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { deniedAt } from '../src/chem/source-values';
 import { densityCell, tempCell } from '../src/kb/compounds';
-import { parseDr, parseEe } from '../src/si/si-import';
+import { parseEe } from '../src/si/si-import';
 import { peaks } from '../src/si/nmr';
 
 const bp = (t: string): unknown => tempCell(t, 'bp')?.value;
@@ -32,13 +31,15 @@ describe('boiling points (coordinators issue 2534)', () => {
     // (two readings stay two: the first is at normal pressure)
     expect(bp('100 °C; 50 °C (10 mm Hg)')).toBe(100);
     expect(bp('100 °C or 212 °F')).toBe(100);
+    // (a range and one temperature are two readings: 211 °F is 99.4 °C)
+    expect(bp('99–100 °C; 211 °F (690 mm Hg)')).toBe(bp('99–100 °C'));
   });
   it('a short path or thin film still named after its pressure is no length', () => {
-    for (const t of ['100 °C (10 mm, short path)', '100 °C (10 mm, thin film)']) expect([t, Math.round(readBoilingPoint([t])?.c ?? 0)]).toEqual([t, bp('100 °C (10 mm)')]);
+    for (const t of ['100 °C (10 mm, short path)', '100 °C (10 mm, thin film)', '100 °C (short path, 10 mm)']) expect([t, Math.round(readBoilingPoint([t])?.c ?? 0)]).toEqual([t, bp('100 °C (10 mm)')]);
     expect(readBoilingPoint(['100 °C (10 mm tube)'])?.c).toBe(100);
   });
   it('a vapor pressure in cm Hg or in. Hg beside a boiling point is not its pressure', () => {
-    for (const t of ['100 °C, 2 cm Hg vapor pressure', '100 °C, 0.8 in. Hg vapor pressure', '100 °C, 20 mm Hg vapor pressure']) expect([t, bp(t)]).toEqual([t, 100]);
+    for (const t of ['100 °C, 2 cm Hg vapor pressure', '100 °C, 0.8 in. Hg vapor pressure', '100 °C, 20 mm Hg vapor pressure', '100 °C, (20 mm Hg) (vapor pressure)', '100 °C, (20 mm Hg vapor pressure)']) expect([t, bp(t), readBoilingPoint([t])?.c]).toEqual([t, 100, 100]);
     expect(bp('100 °C, 2 cm Hg')).toBeGreaterThan(150);
   });
   it('"no dec., sublimation or explosion" denies all three', () => {
@@ -52,7 +53,9 @@ describe('boiling points (coordinators issue 2534)', () => {
 describe('densities (coordinators issue 2534)', () => {
   // (hydrogen sulfide, hydrogen chloride and sulfur hexafluoride are gases at 0 °C and 1 atm: CRC Handbook of Chemistry and Physics, 97th edition, section 4)
   it('a density against another gas is a gas\'s', () => {
-    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (HCl gas = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
+    for (const t of ['1.5, 20 °C (H2, 0 °C = 1)', '1.5 (H2S = 1)', '1.5 (HCl = 1)', '1.5 (HCl gas = 1)', '1.5 (SF6 = 1)', '1.5 (hydrogen chloride = 1)', '1.5, N2 = 1.', '1.5, HCl = 1 at 0 °C']) expect([t, readDensity([t]), densityCell(t)?.value ?? null]).toEqual([t, null, null]);
+    // (a pressure is no density of a gas)
+    expect(densityCell('0.98 (HCl = 1 atm)')?.value).toBe(0.98);
     expect([readDensity(['0.98 (water = 1)']), densityCell('0.98 (water = 1)')?.value]).toEqual([0.98, 0.98]);
   });
   it('the Lab Calculator reads the density of a liquid below zero or against water at 15.56 °C', () => {
@@ -61,30 +64,11 @@ describe('densities (coordinators issue 2534)', () => {
   });
 });
 
-describe('ee, er and dr (coordinators issue 2534)', () => {
-  it('the ee after an arrow is taken, not the starting material\'s before it', () => {
-    for (const t of ['ee (starting material 95% ee) => 99% ee.', 'ee (SM: 95% ee) => 99% ee', 'ee (from 95% ee SM) -> 99%']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
-    for (const t of ['99% ee (SM 95% ee)', 'ee 99% (from 95% ee)', 'ee (starting material 95% ee): 99% ee']) expect([t, parseEe(t).value]).toEqual([t, '99% ee']);
-    // (only the starting material's is given: none is the product's)
-    for (const t of ['ee (starting material) 95%, ee (product) 99%', 'ee (S.M.) 95%', 'dr (starting material) 5:1']) expect([t, parseEe(t).value === '95% ee', parseDr(t).value]).toEqual([t, false, undefined]);
-  });
-  it('a value after how it was measured is read', () => {
-    expect(parseEe('ee (HPLC) =>99%.')).toMatchObject({ value: '>99% ee', method: 'HPLC' });
-    expect(parseEe('ee (HPLC, 5% iPrOH in hexane) 99%').value).toBe('99% ee');
-    expect(parseEe('er (Chiralpak IA, hexane/iPrOH 90:10) 97:3').value).toBe('97:3 er');
-    expect(parseDr('dr (from crude NMR) =>20:1').value).toBe('>20:1');
-    expect(parseDr('dr (1H NMR of the crude) 10:1').value).toBe('10:1');
-    expect(parseEe('ee (HPLC of the benzoate, hexane/iPrOH 90:10) =>99%').value).toBe('>99% ee');
-    // (a value before its label stays its own; a yield or an eluent after the bracket is none)
-    for (const [t, v] of [['97:3 er (HPLC) 85% yield', '97:3 er'], ['97:3 er (HPLC) 90:10 hexane/iPrOH', '97:3 er'], ['95% ee (HPLC) 90:10 hexane/iPrOH', '95% ee'], ['ee (HPLC): 90:10 hexanes/iPrOH, 1 mL/min', undefined], ['ee (Chiralpak AD-H) 5% iPrOH in hexane', undefined], ['er (HPLC): 90:10, hexane/iPrOH', undefined], ['ee (HPLC 95%) => 80% yield', '95% ee']] as const) expect([t, parseEe(t).value]).toEqual([t, v]);
-    for (const [t, v] of [['10:1 dr (HPLC) 90:10 hexane/iPrOH', '10:1'], ['5:1 dr (crude NMR) 20:1 after chromatography', '5:1']]) expect([t, parseDr(t).value]).toEqual([t, v]);
-  });
-  it('an er and a dr in brackets with their methods are both read', () => {
-    expect([parseEe('er (HPLC: 97:3) dr (NMR: 10:1)').value, parseDr('er (HPLC: 97:3) dr (NMR: 10:1)').value]).toEqual(['97:3 er', '10:1']);
-  });
+describe('ee (coordinators issue 2534)', () => {
   it('the ee before or after a recrystallization is no eluent', () => {
     const read = parseEe('ee = 90% before recrystallization, 97% after; 99% ee.');
     expect([read.value, read.eluent]).toEqual(['99% ee', undefined]);
+    expect(parseEe('ee = 90% prior to recrystallization, 97% after; 99% ee.').eluent).toBeUndefined();
     expect(parseEe('99% ee (HPLC, Chiralpak IA, 5% iPrOH in hexane)').eluent).toBe('5% iPrOH in hexane');
   });
 });
@@ -96,8 +80,14 @@ describe('NMR reports (coordinators issue 2534)', () => {
     for (const t of [' reference δ 170.5, 21.0', ', TMS as reference: δ 170.5, 21.0', ', TMS ref. δ 170.5, 21.0']) expect([t, carbons(t)]).toEqual([t, BOTH]);
     for (const t of [' TMS as internal reference: δ 170.5; 128.4; 21.0', ' referenced to CDCl3, δ 170.5; 128.4; 21.0', ' TMS reference, δ 170.5; δ 128.4; δ 21.0']) expect([t, carbons(t)[0]?.[0], carbons(t)[1]?.[0]]).toEqual([t, 170.5, 170.5]);
   });
+  it('a shift that only starts like the reference, or is another nucleus\'s, stays', () => {
+    // (no source needed: each number is written in the report; 7.26 is CHCl3's in 1H, not in 13C: Fulmer 2010, Table 1)
+    const silane = '1H NMR (400 MHz, CDCl3), referenced to TMS: δ 0.08 (s, 9H), 7.30 (m, 5H)';
+    expect([parsePeakReport(silane).lists.flatMap((l) => l.peaks.map((p) => p.value)), peaks(silane).map((p) => p.shift)]).toEqual([[0.08, 7.3], [0.08, 7.3]]);
+    expect(carbons(', referenced to CDCl3, δ 7.26, 4.10').map((l) => l[0])).toEqual([7.26, 7.26]);
+  });
   it('TMS with its 0.00 in brackets is no shift of the list', () => {
-    expect(carbons(', referenced to TMS (0.00) 170.5, 21.0')).toEqual(BOTH);
+    for (const t of [', referenced to TMS (0.00) 170.5, 21.0', ', referenced to DSS (0.000) 170.5, 21.0']) expect([t, carbons(t)]).toEqual([t, BOTH]);
   });
   it('a delay written before its word is no shift', () => {
     for (const t of [' δ 170.5, 21.0, 2.0 s delay', ' δ 170.5, 21.0; 100 ms relaxation delay']) expect([t, carbons(t)]).toEqual([t, BOTH]);

@@ -258,9 +258,9 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
  */
 const NEXT_TEMP = /([-−]?\d+(?:\.\d+)?)\s*(°\s*[CF]|deg(?:ree)?s?\s*[CF]|[CF]|K)(?![A-Za-z])/g;
 
-/** The text with a ";" or an "or" between one reading and the same one in another unit as an equals sign, "100 °C; 212 °F (10 mm Hg)" as "100 °C = 212 °F (10 mm Hg)": what follows is of both. */
+/** The text with a ";" or an "or" between one reading and the same one in another unit as an equals sign, "100 °C; 212 °F (10 mm Hg)" as "100 °C = 212 °F (10 mm Hg)": what follows is of both. Not the end of a range, "99–100 °C; 211 °F". */
 export const unitsJoined = (text: string): string => text.replace(/([-−]?\d{1,5}(?:\.\d{1,3})?)( ?(?:° ?|deg[a-z]{0,6}\.? ?)?)([CFK])( ?; ?| or )(?=([-−]?\d{1,5}(?:\.\d{1,3})?) ?(?:° ?|deg[a-z]{0,6}\.? ?)?([CFK])(?![A-Za-z]))/g,
-  (m, a: string, deg: string, u: string, _between: string, b: string, w: string) => (u !== w && Math.abs(toCelsius(a, u) - toCelsius(b, w)) <= 1.5 ? `${a}${deg}${u} = ` : m));
+  (m, a: string, deg: string, u: string, _between: string, b: string, w: string, at: number, all: string) => (u !== w && !/\d\s?(?:[-–—−]|to)\s?$/.test(all.slice(Math.max(0, at - 8), at)) && Math.abs(toCelsius(a, u) - toCelsius(b, w)) <= 1.5 ? `${a}${deg}${u} = ` : m));
 
 /** Where the text after a reading in `unit` at `c` °C stops being about it: the next other reading, or its end. */
 export function ownPart(text: string, unit: string, c: number): string {
@@ -410,7 +410,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
-  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:at |@ ?)?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[CFcf]|K))?\s?=\s?1(?:\.0+)?(?![\d.]|\s?%)\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:at |@ ?)?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[CFcf]|K))?\s?=\s?1(?:\.0+)?(?=\s?(?:$|[);,]|\.(?!\d)|at\s|@))\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */

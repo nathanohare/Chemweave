@@ -73,8 +73,10 @@ export function pressureAtStart(text: string, ranged = false): { mmHg: number; l
 const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|i\.? ?d|o\.? ?d|long|wide|length|width)\b/i;
 /** A still named after its pressure, "10 mm, short path": no length's word. */
 const STILL = /^[\s,;()]{0,4}(?:short[- ]path|(?:thin|falling|wiped)[- ]film)/i;
+/** And before it, "short path, 10 mm". */
+const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)[\s,;:()]{0,4}$/i;
 /** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
-const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20).replace(STILL, '')));
+const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index).replace(STILL_BEFORE, '')) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20).replace(STILL, '')));
 /** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
 const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|cells?|cuvette|bore|diam(?:eter)?|i\.? ?d\.?|o\.? ?d\.?) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
 /** The text without such lengths. */
@@ -144,7 +146,7 @@ function tidy(text: string): string {
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?:e-?\d{1,3})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|cm ?Hg|in\.? ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
+const VAPOR_AFTER = /, ?\(?\d{1,6}(?:\.\d{1,4})?(?:e-?\d{1,3})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|cm ?Hg|in\.? ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi) ?\)? ?,? ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
 /** The text without such pressures (as many characters). */
 export const withoutVaporAfter = (text: string): string => text.replace(VAPOR_AFTER, (m) => '; '.padEnd(m.length));
 /** A pressure after a comma that a colon gives to the next temperature: the ", 10 mm Hg: " of "100 °C, 10 mm Hg: 120 °C". */
@@ -228,7 +230,7 @@ function readings(text: string): Reading[] {
  * others can't be carried there or are estimated above it; `how` says what happens there.
  */
 export function readBoilingPoint(texts: string[]): BoilingPoint | null {
-  const all = texts.flatMap((t) => readings(t).map((r) => ({ ...r, breaks: saysItBreaksDown(t) })));
+  const all = texts.flatMap((t) => { const breaks = saysItBreaksDown(t); return readings(t).map((r) => ({ ...r, breaks })); });
   const boils = all.filter((r) => !r.breaksAt);
   const from = boils.length ? boils : all;
   const as = (r: Reading): BoilingPoint => ({ c: r.c, estimate: false, ...(r.how ? { how: r.how } : {}) });

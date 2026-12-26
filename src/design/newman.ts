@@ -221,6 +221,12 @@ function withHydrogens(g: MiniGraph, order: number): MiniGraph {
   return { ...g, atoms: g.atoms.map((a, i) => (a.hCount !== undefined || a.charge || a.aromatic || a.dummy ? a : { ...a, hCount: implicitHydrogens(a.z, used[i], 0) })) };
 }
 
+/** Whether the atom a label joins by is the one written first, C≡CH, CH=CH2, and not the last, as in HC≡C, H2C=CH or PhCH=CH, typed for the left already. */
+function startsAtJoin(label: string, group: MiniGraph, order: number): boolean {
+  const [first, next] = tokenize(label), z = first && elementNumber(first.text), join = withHydrogens(group, order).atoms[0];
+  return z !== undefined && z !== 1 && z === join.z && (next?.text === 'H' ? next.count : 0) === (join.hCount ?? 0);
+}
+
 /**
  * A label the layout draws as typed on the left, such as C≡CH, with its bond at the wrong end, written so that the bond meets the
  * joining atom: HC≡C, H2C=CH. Only a way of writing it that is read as the same group, joined by the same atom, and drawn as it is written.
@@ -228,11 +234,18 @@ function withHydrogens(g: MiniGraph, order: number): MiniGraph {
 function typedForLeft(label: string, order: number): string {
   if (drawnOnLeft(label) !== label) return label;
   const group = labelGraph(label, order);
-  if (!group || group.atoms.length < 2) return label;
+  if (!group || group.atoms.length < 2 || !startsAtJoin(label, group, order)) return label;
   return [reversedLabel(label), turnedByGroups(label)].find((t) => {
-    const read = t !== null && t !== label && drawnOnLeft(t) === t ? labelGraph(t, order) : null;
+    // (not one that ends in a bracket, H3CC(=O), whose bond the canvas would draw to what is in it)
+    const read = t !== null && t !== label && !/\)\d*$/.test(t) && drawnOnLeft(t) === t ? labelGraph(t, order) : null;
     return read !== null && sameGroupGraph(withHydrogens(group, order), withHydrogens(read, order), 0);
   }) ?? label;
+}
+
+/** The element that a label with a double or triple bond, typed for the left already, joins by: the C of HC≡C, H2C=CH and N≡C. */
+function joinedElement(label: string, order: number): string | undefined {
+  const group = tokenize(label).some(isBondSign) ? labelGraph(label, order) : null;
+  return group && !startsAtJoin(label, group, order) ? SYMBOLS[group.atoms[0].z] : undefined;
 }
 
 /**
@@ -246,7 +259,7 @@ export function sawhorseLabel(label: string, left: boolean, order = 1): { el: st
   const bare = label.slice(lead.length);
   const isotopes = saysIsotope(tokenize(label));
   // (the O of ¹⁸OiPr and the N of ¹⁵NiPr, not an Oi or nickel)
-  const el = (isotopes ? /^[A-Z](?=iPr|tBu)/.exec(bare)?.[0] : undefined) ?? /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
+  const el = (isotopes ? /^[A-Z](?=iPr|tBu)/.exec(bare)?.[0] : undefined) ?? (left && !isotopes ? joinedElement(label, order) : undefined) ?? /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
   const turned = (t: string) => (!left ? t : isotopes ? storedForLeft(t) : typedForLeft(t, order));
   const dt = el === 'D' ? 2 : el === 'T' ? 3 : 0;
   if (dt && bare === el) return { el, label: bare, isotope: dt };

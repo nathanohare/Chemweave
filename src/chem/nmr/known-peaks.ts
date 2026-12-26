@@ -166,12 +166,12 @@ const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3
  *  capillary"; [2] the word after it, a solvent or not ("lock: 25 °C"). */
 const LOCK_FIRST = /(^|[^A-Za-z\d])lock(?:ed)?(?:\s{1,3}(?:solvent|signal))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3}(?:on|to|with)\s{1,3}(?:the\s{1,3})?)([^\s,;()[\]]{1,20})(?:\s{1,3}(?:signal|resonance))?(?:\s{1,3}(?:in\s{1,3})?(?:an?\s{1,3})?(?:external|coaxial|capillary|insert|tube)){0,2}(?![^\s,;()[\].])/gi;
 /** What a reader of a report's solvent gives with each lock written before its solvent left out; where nothing else is named, with it
- *  as one written after it, "C6D6 lock", which the readers know. */
+ *  as one written after it, "C6D6 lock", which the readers know; not one in a capillary, which is never the sample's. */
 export function readWithoutLockFirst<T>(text: string, read: (text: string) => T | null, nameOf: (got: T) => string): T | null {
   const locks: string[] = [];
   const bare = text.replace(LOCK_FIRST, (all, before: string, solvent: string) => (isSolvent(solvent) ? `${before} ` : all));
   if (bare === text) return read(text);
-  const got = read(bare) ?? read(text.replace(LOCK_FIRST, (all, before: string, solvent: string) => { if (!isSolvent(solvent)) return all; locks.push(preferredSolvent(solvent)?.name ?? solvent); return `${before}${solvent} lock`; }));
+  const got = read(bare) ?? read(text.replace(LOCK_FIRST, (all, before: string, solvent: string) => { if (!isSolvent(solvent)) return all; if (/(?:external|coaxial|capillary|insert|tube)$/i.test(all)) return `${before} `; locks.push(preferredSolvent(solvent)?.name ?? solvent); return `${before}${solvent} lock`; }));
   // (a sample in a solvent with no deuterium, "CH2Cl2, lock: C6D6", has none of those the readers give)
   return got && locks.includes(nameOf(got)) && namesProtiated(bare.slice(0, preambleEnd(bare))) ? null : got;
 }
@@ -641,7 +641,7 @@ function onlyReference(before: string, after: string): boolean {
   return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
 }
 /** A reference's own shift after its δ, "ref. δ 77.16", "reference: CDCl3 δ 77.16"; [1] what stands before it, [2] the words, [3] the shift, [4] its number. Not "TMS as reference: δ 170.5", which starts the list. */
-const REFERENCE_DELTA = /(^|[^A-Za-z\d-])((?:[Rr]ef(?:erence[d]?)?)\.?(?:\s{0,3}(?:to|at|is|[:=,])){0,2}\s{0,3}(?:[A-Z][A-Za-z\d]{1,9}(?:-d\d)?\s{0,3}(?:at\s|[,:=])?\s{0,3})?)(δ\s{0,3}[CH]?\s{0,3}[=:]?\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?)(?![\d.]\d|\s{0,3}\()/g;
+const REFERENCE_DELTA = /(^|[^A-Za-z\d-])((?:[Rr]ef(?:erence[d]?)?)\.?(?:\s{0,3}(?:to|at|is|[:=,])){0,2}\s{0,3}(?:[A-Z][A-Za-z\d]{1,9}(?:-d\d)?\s{0,3}(?:at\s|[,:=])?\s{0,3})?)(δ\s{0,3}[CH]?\s{0,3}[=:]?\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?)(?!\d|\.\d|\s{0,3}\()/g;
 /** What a reference that is named before its word is: "TMS as internal reference", "H3PO4 reference", "CDCl3 δ 77.16 as reference". */
 const NAMED_BEFORE = /(?:\bas\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:in|ex)ternal\s{1,3})?|(?:TMS|DSS|TSP|H3PO4|CFCl3|CCl3F|standard|silane)\s{0,3},?\s{0,3}(?:(?:in|ex)ternal\s{1,3})?)$/i;
 /**
@@ -653,10 +653,12 @@ function withoutReferenceShift(text: string): string {
     .replace(REFERENCE_DELTA, (m, before: string, words: string, shift: string, value: string, at: number) => {
       if (NAMED_BEFORE.test(text.slice(Math.max(0, at - 40), at + before.length))) return m;
       const v = Number(value), solvent = /TMS|DSS|TSP|H3PO4|CFCl3/.test(words) ? null : preferredSolvent(words) ?? preferredSolvent(text.slice(Math.max(0, at - 120), at));
-      const its = Math.abs(v) <= 0.05 || (!!solvent && (residualPeaks(solvent.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || residualPeaks(solvent.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
+      // (of the spectrum's own nucleus, where it is said: 7.26 in a 13C list is a peak of the compound's)
+      const nucleus = [...text.slice(Math.max(0, at - 200), at).matchAll(/(?:13|¹³)C(?![A-Za-z\d])|(?:1|¹)H(?![A-Za-z\d])/g)].pop()?.[0].slice(-1);
+      const its = Math.abs(v) <= 0.05 || (!!solvent && ((nucleus !== 'H' && residualPeaks(solvent.name, '13C').some((x) => Math.abs(x - v) <= 0.3)) || (nucleus !== 'C' && residualPeaks(solvent.name, '1H').some((x) => Math.abs(x - v) <= 0.03))));
       return its ? before + words + ' '.repeat(shift.length) : m;
     })
-    .replace(/((?:TMS|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,2}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
+    .replace(/((?:TMS|DSS|TSP|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,3}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
 }
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",

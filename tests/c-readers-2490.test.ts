@@ -37,8 +37,9 @@ describe('a 1H shift with its temperature in square brackets', () => {
       expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}, 3.10 (s, 3H)`), t).toEqual(both([7.26, 6.85, 3.1]));
       expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}`), t).toEqual(both([7.26, 6.85]));
     }
-    for (const t of ['[rt]', '[25 C]', '[+25 °C]', '[ca. 298 K]', '[298 K, CDCl3]', '[−20.0 °C]']) expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}, 3.10 (s, 3H)`), t).toEqual(both([7.26, 6.85, 3.1]));
+    for (const t of ['[rt]', '[25 C]', '[+25 °C]', '[ca. 298 K]', '[298 K, CDCl3]', '[−20.0 °C]', '[RT]']) expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}, 3.10 (s, 3H)`), t).toEqual(both([7.26, 6.85, 3.1]));
     expect(shifts('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ppm [298 K], 3.10 (s, 3H)')).toEqual(both([7.26, 6.85, 3.1]));
+    expect(shifts('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 3.10 (s, 3H), -0.50 [298 K]')).toEqual(both([7.26, 3.1, -0.5]));
     // (a coupling constant or a retention time with its temperature is no shift)
     for (const t of ['; J 7.2 [298 K] Hz', ', 3J = 7.25 [298 K] Hz', '. tR = 5.25 [25 °C] min']) expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 3.10 (s, 3H)${t}`), t).toEqual(both([7.26, 3.1]));
     // (a temperature that ends the heading, given both ways: 25 °C is 298 K, 0 °C being 273.15 K, BIPM SI Brochure, 9th edition, section 2.3.1)
@@ -62,6 +63,10 @@ describe('a lock written before its solvent', () => {
   it('gives none for a sample in a solvent with no deuterium', () => {
     for (const h of ['(400 MHz, CH2Cl2, lock: C6D6)', '(400 MHz, CH2Cl2, locked to C6D6 at 298 K)', '(400 MHz, CH2Cl2, lock: C6D6 298 K)']) expect(solvent(h), h).toEqual(both(''));
   });
+  // no source needed: a capillary beside the sample holds no solvent of the sample's
+  it('gives none where only a lock in a capillary is named', () => {
+    for (const h of ['(400 MHz, lock: C6D6 in a capillary)', '(400 MHz, lock: C6D6 insert)']) expect(solvent(h), h).toEqual(both(''));
+  });
   // no source needed: the one solvent each header names
   it('is the solvent where no other is named, and a temperature after it is none', () => {
     for (const h of ['(400 MHz, lock: CDCl3)', '(400 MHz, CDCl3 lock)', '(400 MHz, lock: chloroform-d)', '(lock: CDCl3)', '(400 MHz, CDCl3, lock: 25 °C)', '(400 MHz, CDCl3, lock on)']) expect(solvent(h), h).toEqual(both('CDCl3'));
@@ -82,12 +87,17 @@ describe('a group on the left of a sawhorse', () => {
   it('is written with its bond at the right atom and read as the same group', () => {
     // no source needed: each is the same group, written from its other end
     for (const [label, left] of [['C≡CH', 'HC≡C'], ['CH=CH2', 'H2C=CH'], ['CH2CH=CH2', 'H2C=CHCH2'], ['CH2C≡CH', 'HC≡CCH2'], ['C≡CCH3', 'H3CC≡C'], ['CH=CHCH3', 'H3CCH=CH'], ['CH=CHPh', 'PhCH=CH'], ['C≡N', 'N≡C'], ['CH=O', 'O=CH'],
-      ['CH=CHCO2H', 'HO2CCH=CH'], ['CH=NOH', 'HON=CH'], ['CH=C(CH3)2', '(H3C)2C=CH'], ['C≡CSiMe3', 'Me3SiC≡C'], ['N=C=O', 'O=C=N'], ['C(=O)CH3', 'H3CC(=O)']]) {
+      ['CH=CHCO2H', 'HO2CCH=CH'], ['CH=NOH', 'HON=CH'], ['CH=C(CH3)2', '(H3C)2C=CH'], ['C≡CSiMe3', 'Me3SiC≡C'], ['N=C=O', 'O=C=N']]) {
       const s = sawhorseLabel(label, true);
       expect(drawn(s.label), label).toBe(left);
       expect(read(s.label, s.el), label).toBe(read(label, s.el));
       expect(sawhorseLabel(label, false).label, label).toBe(label);
     }
+  });
+  it('typed for the left already stays, and is on its own atom', () => {
+    // no source needed: HC≡C, H2C=CH and N≡C are joined by their last C
+    for (const label of ['HC≡C', 'H2C=CH', 'PhCH=CH', 'O=CH', 'N≡C', 'H2C=CHCH2']) expect(sawhorseLabel(label, true), label).toEqual({ el: 'C', label });
+    expect(sawhorseLabel('O=C=N', true)).toEqual({ el: 'N', label: 'O=C=N' });
   });
   it('is read with the bond it has', () => {
     // no source needed: the same group, written from its other end
@@ -96,7 +106,7 @@ describe('a group on the left of a sawhorse', () => {
     expect(read(s.label, s.el, 2)).toBe(read('CHCH=CH2', 'C', 2));
   });
   it('that the canvas turns round itself, or draws in no other way, stays as typed', () => {
-    for (const label of ['CO2CH3', 'CH2CH3', 'CH(CH3)2', 'B(OH)2', 'NO2', 'N3', 'CF3', 'Ph', 'iPr', '(CH2)3OH', 'H', 'OH']) expect(sawhorseLabel(label, true).label, label).toBe(label);
+    for (const label of ['CO2CH3', 'CH2CH3', 'CH(CH3)2', 'B(OH)2', 'NO2', 'N3', 'CF3', 'Ph', 'iPr', '(CH2)3OH', 'H', 'OH', 'C(=O)CH3']) expect(sawhorseLabel(label, true).label, label).toBe(label);
   });
   it('is drawn so in the projection', () => {
     const doc = new Doc(), g = (label: string, angle: number) => ({ label, angle, size: 1 });
@@ -123,6 +133,19 @@ describe('Unassign in Keyboard Shortcuts', () => {
     expect(new Keymap(km.overrides()).lookup('command', chord, minus)).toBeUndefined();
     // (the older shortcut is still there under its own name)
     expect(km.lookup('command', 'Alt+/')).toBe('command save');
+  });
+  it('and putting an action back to its keys does not either', () => {
+    const chord = chordOf(minus)!, km = new Keymap({ command: { 'Alt+/': 'command save' } });
+    km.bind('command', chord, 'command print', minus);
+    km.resetAction('command', 'command print');
+    expect(km.lookup('command', chord, minus)).toBeUndefined();
+  });
+  it('a file of thousands of shortcuts is read in no time', () => {
+    const many: Record<string, string | null> = {};
+    for (let i = 0; i < 20000; i++) many[`Alt+${i}-`] = null; // bounded: a fixed count
+    const at = performance.now();
+    new Keymap({ command: many });
+    expect(performance.now() - at).toBeLessThan(1500);
   });
   it('writes nothing down where there is no older shortcut', () => {
     const km = new Keymap({ command: { 'Alt+-': 'command print' } });

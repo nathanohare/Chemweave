@@ -116,7 +116,7 @@ function pressureAfter(rest: string, ranged = false, c = NaN): { mmHg: number; l
     // (after a comma only, "100 °C, 5 mm pressure", where no other temperature comes that it could be of: "100 °C, 10 mm Hg: 120 °C")
     // (nor after a bracket, "78 °C (172 °F), 44 mm Hg (vapor pressure)"; the same temperature in another unit is no other, "100 °C, 10 mm Hg (212 °F)")
     const past = at && other ? rest.slice(at[0].length + other.length).replace(ANY_TEMP, (m, v: string, u1?: string, u2?: string, u3?: string) => (Math.abs(toCelsius(v, (u1 ?? u2 ?? u3)!.toUpperCase()) - c) <= 1.5 ? '' : m)) : '';
-    if (at && /,\s{0,3}[([]?$/.test(at[0].trim()) && other && (/^ ?,? ?\(?(?:sat(?:urated|\.)? )?vapou?r/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
+    if (at && /,\s{0,3}[([]?$/.test(at[0].trim()) && other && (/^ ?\)? ?,? ?\(?(?:sat(?:urated|\.)? )?vapou?r/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   // (a gauge pressure, "at 1 atm gauge", isn't the one it boiled at)

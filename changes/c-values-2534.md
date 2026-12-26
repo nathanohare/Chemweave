@@ -4,9 +4,6 @@ Fixed: Knowledge Base: A vapor pressure in cm Hg or in. Hg beside a boiling poin
 Fixed: Knowledge Base and Lab Calculator: "No dec., sublimation or explosion below 150 °C" is read as a denial of all three, so 150 °C is no longer taken for a boiling point.
 Fixed: Knowledge Base and Lab Calculator: A gas's density against another gas, as in "1.5 (HCl = 1)" or "1.5, 20 °C (H2, 0 °C = 1)", is no longer read as a liquid's.
 Fixed: Lab Calculator: A density with its temperatures in the label, as in "Density (liquid, -20/4): 0.98", is read.
-Fixed: SI Project: In "ee (starting material 95% ee) => 99% ee" the product's 99% is read, not the starting material's ee.
-Fixed: SI Project: An ee, er or dr with how it was measured between the label and the value, as in "ee (HPLC) =>99%" or "dr (from crude NMR) =>20:1", is read.
-Fixed: SI Project: In "er (HPLC: 97:3) dr (NMR: 10:1)" both ratios are read.
 Fixed: SI Project: An ee "before recrystallization" is no longer entered as the eluent.
 Fixed: Check NMR Data and SI Project: The shift of the reference after its own δ, as in "ref. δ 77.16; δ 170.5, 21.0", is no longer listed with the compound's.
 Fixed: Check NMR Data and SI Project: The 0.00 of "referenced to TMS (0.00)" is no longer listed as a shift.
