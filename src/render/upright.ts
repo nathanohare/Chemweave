@@ -2,25 +2,28 @@
 // browser shows them upright; PDF, EPS, SVG and Office files hold the picture's own pixels, so what
 // those files get is turned here to look as it does on the screen.
 
-import { pictureTurn, pngChunk, shownPictureSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
+import { crc32, pictureTurn, pngChunk, pngTurns, shownPictureSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
 import { pngWithDpi } from './emf-read';
 import { dataUrl, fromDataUrl } from './images';
 
 // (image/pjpeg: an older name for the same)
 const JPEG = /^image\/p?jpe?g$/;
+// (image/x-png: the same for a PNG)
+const PNG = /^image\/(?:x-)?png$/;
 /** The kinds of picture that can say how they are turned. */
-const TURNS = /^image\/(?:p?jpe?g|png)$/;
+const TURNS = /^image\/(?:p?jpe?g|(?:x-)?png)$/;
 
 /** The Exif orientation (2 to 8) of a picture given as a data URL; 1 for one shown as it is stored, or anything else. */
 export function srcTurn(src: string): number {
   // (only the start is decoded, as much as pictureTurn looks at: base64 has 4 characters for 3 bytes)
-  const at = /^data:image\/(?:p?jpe?g|png)[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
-  if (at < 0) return 1;
+  const kind = /^data:image\/(?:p?jpe?g|((?:x-)?png))[;,]/i.exec(src), at = kind ? src.indexOf(';base64,') : -1;
+  // (a PNG where the browser shows every one as stored is not looked at)
+  if (at < 0 || (kind![1] && !pngTurns.on)) return 1;
   try {
     const start = (code: string) => { const bin = atob(code), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
     const end = at + 8 + TURN_WITHIN / 3 * 4, b = start(src.slice(at + 8, end));
     // (a PNG with a lot written before its pixels: all of it)
-    return pictureTurn(end < src.length && /^data:image\/png/i.test(src) && pngChunk(b, 'eXIf') === undefined ? start(src.slice(at + 8)) : b);
+    return pictureTurn(end < src.length && kind![1] && pngChunk(b, 'eXIf') === undefined ? start(src.slice(at + 8)) : b);
   } catch { return 1; }
 }
 
@@ -58,12 +61,16 @@ function keepMade(from: Uint8Array, to: { mime: string; bytes: Uint8Array }): { 
   return to;
 }
 
-/** A PNG made of another, marked with the resolution that one gives (pHYs, 11.3.4.3: pixels a meter), `k` times as many pixels. */
+/**
+ * A PNG made upright of another, marked with the resolution that one gives across and down (pHYs, 11.3.4.3: pixels a
+ * meter; a chunk with a wrong checksum gives none), `k` times as many pixels.
+ */
 function sameDpi(made: Uint8Array, from: { mime: string; bytes: Uint8Array }, k = 1): Uint8Array {
-  const b = from.bytes, c = from.mime === 'image/png' ? pngChunk(b, 'pHYs') : null;
-  if (!c || c.end - c.at !== 17 || b[c.at + 16] !== 1) return made;
-  const perMeter = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(c.at + 8);
-  return perMeter ? pngWithDpi(made, perMeter * 0.0254 * k) : made;
+  const b = from.bytes, c = PNG.test(from.mime) ? pngChunk(b, 'pHYs') : null, dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (!c || c.end - c.at !== 17 || b[c.at + 16] !== 1 || dv.getUint32(c.end) !== crc32(b.subarray(c.at + 4, c.end))) return made;
+  // (one turned a quarter has its own rows across)
+  const [x, y] = (pictureTurn(b) >= 5 ? [12, 8] : [8, 12]).map((o) => dv.getUint32(c.at + o) * k);
+  return x >= 0.5 && y >= 0.5 ? pngWithDpi(made, x * 0.0254, y * 0.0254) : made;
 }
 
 /**

@@ -9133,7 +9133,8 @@ const tabsWatch = new MutationObserver(() => fitSoon());
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
 void document.fonts?.ready.then(() => fitSoon());
-void askPngTurns();
+/** Known before a file the app was started with is opened (a second at most, should the browser not answer). */
+const pngTurnsAsked = Promise.race([askPngTurns(), new Promise<void>((ok) => { setTimeout(ok, 1000); })]);
 
 /** The file tabs sit in the menu bar beside the menus (to start with), or on a row of their own (View > Window and Colours). */
 let tabsInMenu = true;
@@ -18221,7 +18222,7 @@ async function startWordObjects(): Promise<void> {
 }
 
 /** Files the computer asked the app to open while it runs, opened one after another. */
-let outsideOpens: Promise<unknown> = Promise.resolve();
+let outsideOpens: Promise<unknown> = pngTurnsAsked;
 
 /** The files the desktop app was opened with (double-clicked, or Open with), and any opened while it runs. */
 async function openOutsideFiles(): Promise<void> {
@@ -18235,6 +18236,7 @@ async function openOutsideFiles(): Promise<void> {
     await listen<string[]>('open-files', (e) => {
       for (const p of e.payload) outsideOpens = outsideOpens.then(() => afterModalWindows()).then(() => openRecent(p)).catch((err) => console.error('open files:', err));
     });
+    await pngTurnsAsked;
     // the tabs open before an update, first (a file double-clicked to start the app then opens beside them)
     made = await reopenTabsAfterUpdate().catch(() => null);
   } finally {
