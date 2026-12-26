@@ -116,18 +116,28 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+    /** What is round an atom, up to so many bonds away, in words: two atoms of one kind have the same. */
+    const around = (k: number, from: number, deep: number): string => (deep ? bondsOf(k).filter((x) => x.to !== from).map((x) => `${x.order}${g.atoms[x.to].z}/${g.atoms[x.to].hCount ?? 0}/${g.atoms[x.to].charge}(${around(x.to, k, deep - 1)})`).sort().join() : '');
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
-    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was)
-    if (g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
+    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. Boron takes none, so a dative bond to it drawn at no letter is from the N or O of an allyl group)
+    if ((at || otherIsMetal(doc, lines[0], id)) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
     const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
     // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
     const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
     const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
-    const k = donors.includes(drawn) && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : best.length === 1 || first === 2 ? best[0] : undefined;
+    // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
+    const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && !(x.z === 8 && x.hCount) && best.every((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
+    // (several that are the same, the oxygens of a sulfone or a diether: the first. Several that differ are for the person to tell: Check Structure asks)
+    // (CO2, CS2 or SO3 on a metal is bound by its C or S, or a C=O, which nobody can tell from the label: Miessler, Inorganic Chemistry, 5th ed., ch. 14)
+    if (!at && g.bonds.length > 1 && g.bonds.every((b) => b.order === 2 && (b.a === 0 || b.b === 0))) return out;
+    const kind = (b: number) => `${g.atoms[b].z} ${around(b, -1, 3)}`, isOneKind = best.length > 0 && best.every((b) => kind(b) === kind(best[0]))
+      // (a plain line from a sulfone, whose O is a poor donor, may be a bond of its carbon)
+      && (given || best.length === 1 || !bondsOf(best[0]).some((x) => x.order === 2 && g.atoms[x.to].z === 16));
+    const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
