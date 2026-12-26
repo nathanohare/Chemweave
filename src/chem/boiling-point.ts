@@ -81,10 +81,10 @@ const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)(?:(?: (?:
 const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 60), m.index).replace(STILL_BEFORE, '').slice(-24)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 60).replace(STILL, '').slice(0, 16)) || /^ ?[x×] ?\d/i.test(text.slice(m.index + m[0].length)) || /\d ?(?:mm ?)?[x×] ?$/i.test(text.slice(Math.max(0, m.index - 12), m.index)));
 /** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
 const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|cells?|cuvette|bore|diam(?:eter)?|i\.? ?d\.?|o\.? ?d\.?) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
-/** The two sides of something, "2 mm × 5 mm", "2 × 5 mm". */
-const SIDES = /\d{1,4}(?:\.\d{1,3})? ?(?:mm ?)?[x×] ?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
-/** The text without such lengths. */
-export const withoutLengths = (text: string): string => text.replace(SIDES, ' ').replace(LENGTH_SAID, ' ');
+/** The sides of something, "2 mm × 5 mm", "2 × 5 mm"; not a power of ten that lost its raised digits, "1 x 102 mm". */
+const SIDES = /\d{1,4}(?:\.\d{1,3})? ?(?:mm ?[x×]|[x×](?! ?10\d?(?!\d))) ?\d{1,4}(?:\.\d{1,3})?(?: ?(?:mm ?)?[x×] ?\d{1,4}(?:\.\d{1,3})?)? ?mm(?![a-z]|[ ./(,-]{0,2}(?:hg|mercury|of|pressure))/gi;
+/** The text without such lengths (the size of a film is left: what is distilled as a film is distilled under vacuum). */
+export const withoutLengths = (text: string): string => (/\bfilm\b|\bshort[- ]path/i.test(text) ? text : text.replace(SIDES, ' ')).replace(LENGTH_SAID, ' ');
 /**
  * The same before a temperature, where a bare "mm" is a pressure only when something says so: a colon or "pressure" after it, or
  * "bp", "boiling point", "pressure", "at" or "under" straight before it ("bp (10 mm) 100 °C", "pressure 3 mm, 100 °C").
@@ -99,7 +99,7 @@ export function pressureBefore(before: string, later: boolean, ranged = false): 
   if (sub) return toNum(sub[1]);
   const raised = !later || /: ?$/.test(t) ? raisedBefore(t) : null;
   if (raised !== null) return raised;
-  if (/\bvapou?r/i.test(t)) return null;
+  if (/(?:^|[^A-Za-z])vapou?r/i.test(t)) return null;
   const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
   if (!m) return null;
   if (!(later ? /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?: ?$/i : /^ ?\]? ?\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?(?:,? ?\(?pressure\)?(?:,? ?\(?(?:gauge|gage|g)\)?)?)?\)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
@@ -197,7 +197,7 @@ function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
-  for (const clause of inOneUnit(tidy(text)).replace(VAPOR_AFTER, '; ').split(/;|\bvapou?r\b/i)) {
+  for (const clause of inOneUnit(tidy(text)).replace(VAPOR_AFTER, '; ').split(/;|(?:^|[^A-Za-z])vapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
