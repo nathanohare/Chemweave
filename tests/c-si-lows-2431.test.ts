@@ -294,6 +294,20 @@ it('typing over an NMR report that another program deleted leaves the edited one
   fifth.commit();
   await tick(40);
   expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-4 put in', 'n-5 five, typed']);
+  // (taken out by another program: the report of another line with the same text is not it, nor is one of two put in)
+  const typed = async (shown: Json[], then: Json[]): Promise<string[]> => {
+    await p.setValue(c, 'nmr', shown);
+    inside(mode).nmrEditor(document.createElement('div'), c);
+    const box = (inside(mode).boxes as unknown as SiRichBox[]).at(-shown.length)!;
+    await p.setValue(c, 'nmr', then);
+    box.el.textContent = 'typed';
+    box.commit();
+    await tick(40);
+    return (valuesOf(c).nmr as Json[]).map((r) => `${String(r.id ?? '')} ${String(r.text)}`);
+  };
+  const minor: Json = { id: 'n-6', label: 'minor', nucleus: '1H', text: 'six' };
+  expect(await typed([{ nucleus: '1H', text: 'six' }, minor], [minor])).toEqual(['n-6 six', ' typed']);
+  expect(await typed([{ nucleus: '1H', text: 'six' }], [{ id: 'n-7', nucleus: '13C', text: 'put in' }, { ...minor, id: 'n-8' }, { ...minor, id: 'n-9', label: 'major' }])).toEqual(['n-7 put in', 'n-8 six', 'n-9 six', ' typed']);
 });
 
 describe('text pasted or dropped into an SI text', () => {

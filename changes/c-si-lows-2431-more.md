@@ -4,3 +4,4 @@ Fixed: Schemes: a structure put back from the Trash whose picture or drawing can
 Fixed: SI tables: footnotes that can't be saved twice in a row are not replaced by another program's.
 Fixed: Review tab: a reference that two people added and one of them deleted is listed as deleted once.
 Fixed: Review tab: a decision about a comment opened again keeps the comment's words of that time.
+Fixed: SI Project: typing in an NMR report that another program took out no longer replaces another report with the same text.

@@ -6841,8 +6841,10 @@ export class SiMode {
       const then = JSON.parse(was.now) as Json;
       const isIt = (x: Json): boolean => JSON.stringify(x) === was.now;
       const bare = (x: Json): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || partText(then.label))).sort().map((k) => [k, x[k]]));
-      const isNamed = (x: Json): boolean => !partText(then.id) && !!partText(x.id) && bare(x) === bare(then);
-      const i = [isIt, isNamed].reduce((got, is) => (got >= 0 ? got : list[at] && is(list[at]) ? at : list.findIndex(is)), -1);
+      // (not one that another line shows, and of several only the one in its place)
+      const others = new Set(lines.flatMap((x) => (x === was ? [] : [partText((JSON.parse(x.now) as Json).id)])));
+      const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && bare(x) === bare(then) ? [k] : []));
+      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : named.length === 1 || named.includes(at) ? (named.includes(at) ? at : named[0]) : -1;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
