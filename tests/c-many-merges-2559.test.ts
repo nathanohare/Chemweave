@@ -101,7 +101,9 @@ describe('Merged cells over other merged cells in a file', () => {
     const zip = unzipSync(await writeXlsx(book, { box: () => ({ w: 60, h: 40 }), picture: async () => null })), name = 'xl/worksheets/sheet1.xml', xml = new TextDecoder().decode(zip[name]);
     expect(xml).toContain('<mergeCell ref="E1:F1"/>');
     zip[name] = new TextEncoder().encode(xml.replace('<mergeCell ref="E1:F1"/>', '<mergeCell ref="A1:B2"/><mergeCell ref="B2:C2"/>'));
-    expect((await readXlsx(zipSync(zip))).book.sheets[0].merges).toEqual([R('B2:C2')]);
+    const got = await readXlsx(zipSync(zip));
+    expect(got.book.sheets[0].merges).toEqual([R('B2:C2')]);
+    expect([/in tables/, /over other merged cells/].map((x) => x.test(got.warnings.join(' ')))).toEqual([true, false]);
   });
 
   it('leave no two that overlap, however many there are, and none out that lies clear', () => {

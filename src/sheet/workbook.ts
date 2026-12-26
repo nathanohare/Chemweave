@@ -6347,7 +6347,7 @@ export function growToMerges(sheet: Sheet, r: Range): Range {
     mergeSides.set(list, (sides = { count: list.length, order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)], apart: mergesApart(list).length === list.length }));
   }
   // (a small one, as each of the thousands Find All can select: only a block with a cell on its edge and one past it makes it larger)
-  if (sides.apart) for (let grown = true; grown && 2 * (out.r2 - out.r1 + out.c2 - out.c1 + 2) <= EDGE_CELLS; ) { // bounded: it is larger each time, up to EDGE_CELLS
+  if (sides.apart && list.length > FEW_BLOCKS) for (let grown = true; grown && 2 * (out.r2 - out.r1 + out.c2 - out.c1 + 2) <= EDGE_CELLS; ) { // bounded: it is larger each time, up to EDGE_CELLS
     grown = false;
     const { r1, c1, r2, c2 } = out;
     const meet = (row: number, col: number): boolean => {
