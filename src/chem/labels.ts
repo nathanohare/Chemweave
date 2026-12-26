@@ -6513,7 +6513,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   if (ext === 0 && (charge ? charge === -1 && /^(?:O2C|O3S|O2S|S2C)$/.test(raw.trim()) : /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim()))) return true;
   // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
   // (with a halogen on it, B12H11I²⁻ or B12Cl12²⁻, and with its charge as −− or beside it, too)
-  if (/^B(?:[5-9]|[1-9]\d)(?:(?:H|F|Cl|Br|I)\d{0,2}){1,2}(?:[²³⁴]?[⁻−-]|[⁻−-]{2,4})$/.test(numberFirst(charge < 0 ? `${raw.trim()}−` : raw.trim()))) return true;
+  if (/^B(?:[5-9]|[1-9]\d)(?:(?:H|F|Cl|Br|I)\d{0,2}){1,2}(?:[²³⁴]?[⁻−-]|[⁻−-]{2,4})$/.test(numberFirst(charge < 0 && !/[+⁺\-−⁻]$/.test(raw.trim()) ? `${raw.trim()}−` : raw.trim()))) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)

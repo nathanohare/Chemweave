@@ -14,6 +14,12 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
 const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
 
+/** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
+export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
+  const own = carboxylateBeside(a) ? doc.adj.get(a.id) ?? [] : [], b = own.length === 1 ? doc.bonds.get(own[0]) : undefined;
+  return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
+}
+
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
  * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
@@ -35,7 +41,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
-  if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateBeside(a)) return false;
+  if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);

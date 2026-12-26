@@ -39,7 +39,8 @@ describe('a label whose last atom has its charge, with the same charge beside it
     }
   });
   it('is still written with the charge where that is on its first atom', async () => {
-    expect(writeCdxml(typed('NH3+', 1, 6).doc)).toMatch(/Charge="1"/);
+    // (on the label's own node, not only on the atoms in it)
+    for (const label of ['NH3+', 'NMe3+', 'PPh3+', 'SMe2+']) expect(writeCdxml(typed(label, 1, 6).doc), label).toMatch(/<n [^>]*Charge="1"[^>]*>\s*(?:<fragment|<t)/);
     expect(await again('NH3+', 1, 6)).toBe('C[NH3+]');
     // no source needed: nitrite, a listed ion on its own
     expect(await again('NO2-', -1)).toBe('O=N[O-]');
@@ -61,6 +62,16 @@ describe('CO2, CS2, SO2 or SO3 on a metal with its − beside it', () => {
       expect(count(label, -1, 26), label).toEqual(count(`${label}−`, 0, 26));
     }
   });
+  it('is counted the same with the − typed and beside it', () => {
+    for (const label of ['CO2−', 'SO3−']) expect(count(label, -1, 26), label).toEqual(count(label, 0, 26));
+  });
+  it('has no false warning between a carbon and a metal', () => {
+    for (const label of ['CO2', 'CS2', 'SO3']) {
+      const { doc, id } = typed(label, -1, 26);
+      doc.edit('Draw', () => doc.addBond(id, doc.addAtom(14, 0, 6).id));
+      expect(atomWarnings(doc, doc.atoms.get(id)!), label).toEqual([]);
+    }
+  });
   it('still gives a lone pair with no charge', async () => {
     expect(await read('SO2', 0, 26)).toContain('->[Fe]');
   });
@@ -80,7 +91,7 @@ describe('a cluster or metal hydride that has no structure here', () => {
 
 describe('a borane cage, however its charge is given', () => {
   it('is said to have no structure, not read as a chain', async () => {
-    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0]] as const) {
+    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['B12H12²⁻', -1], ['B12H12²⁻', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0]] as const) {
       expect(await read(label, charge), label).toBeNull();
       expect(flagged(label, charge), label).not.toEqual([]);
     }
@@ -122,6 +133,9 @@ describe('Electron Count and a charge after ^ or with a dash after its raised nu
       expect(count(label).length, label).toBe(1);
       expect(count(label), label).toEqual(count(same));
     }
+    expect([count('[Mo2]^4+'), labelCharge('[Mo2]^4+'), labelCharge('[Hg2]^2+')]).toEqual([count('[Mo2]⁴⁺'), 4, 2]);
+    // (the ² of R²– or Ar²– says which group it is, and the dash is no charge)
+    for (const label of ['R²–', 'Ar²–', 'OR²–']) expect(labelCharge(label), label).not.toBe(-2);
     // (after a cluster's count the digit is still unclear)
     expect(countElectrons(typed('Sn9^2-').doc, typed('Sn9^2-').id)[0].notes.join()).toContain('or its charge');
     // no source needed: platinum(II) in tetrachloroplatinate(2−), and the charges typed

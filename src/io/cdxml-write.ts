@@ -1522,7 +1522,7 @@ class CdxmlWriter {
   /** Whether an atom's charge is the one its label's text has on a later atom, the N of CH2NH3+: on the node it would be read as the CH2's. */
   private isTexts(a: Atom): boolean {
     if (!a.label || a.group || chargeBeside(a) === a.charge) return false;
-    const bare = a.label.trim().replace(/(?:\^?[2-8]?[+\-−–]{1,3}|\([2-8]?[+\-−–]\)|[²³⁴-⁸]?[⁺⁻]{1,3})$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
+    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
     // (nor a listed ion alone, NO2−, written with every atom; nor one with no structure, whose node keeps its charge: MnO4− on a bond)
     if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
     return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m) => [m.z, m.charge] as const));
