@@ -284,13 +284,17 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const root = projectRoot([...byPath.keys()]);
   if (root === null) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
   const folder = new MemoryFolder(where);
+  // ("Example" and "example" are one folder where the project is unpacked, as ownFoldersIn has it)
+  const under = (p: string): boolean => p.slice(0, root.length).toLowerCase() === root.toLowerCase();
   for (const [p, v] of byPath) {
-    if (!p.startsWith(root)) continue;
+    if (!under(p)) continue;
     const rel = p.slice(root.length);
+    // (refused as at the top of the zip, above: it could be saved, and not opened again)
+    if (rel === '__proto__') throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${rel}". Open it in the desktop app.`);
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
-  for (const [p, note] of renamed) if (p.startsWith(root)) folder.renamed.push(note);
+  for (const [p, note] of renamed) if (under(p)) folder.renamed.push(note);
   folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
 }

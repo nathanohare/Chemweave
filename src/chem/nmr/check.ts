@@ -156,6 +156,15 @@ export { plainDigits };
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(text).lists;
 
+/** The heading of a DEPT list: "13C DEPT-135 NMR (…)", "DEPT-135 13C NMR (…)", "13C NMR DEPT-135 (…)" or "DEPT-90 δ" (a DEPTQ has every carbon, as a ¹³C list). */
+const DEPT_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\b(DEPT|Dept)(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/g;
+/** The heading of a DEPTQ list, "DEPTQ (…)", "13C DEPTQ NMR (…)" or "DEPTQ-135 13C NMR (…)": it shows every carbon, so it is read as "13C NMR (…)". */
+const DEPTQ_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\bDEPT-?Q(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/gi;
+/** Where a heading starts: the text's start, a new line or the end of a sentence; not "13C NMR and DEPT NMR" or "from DEPT NMR", which only name it. */
+const HEADS_ITS_LIST = /(?:^|\n|[.;])\s{0,3}$/;
+/** A heading that goes on over a line's end, "13C NMR and⏎DEPT NMR". */
+const GOES_ON = /(?:[&+/]|\b(?:and|or|from|with|by|via|using|the))\s{0,3}$/i;
+
 /** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
 export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
@@ -182,16 +191,26 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
-    .replace(LITERATURE_SQUARE, ' '))));
+    .replace(LITERATURE_SQUARE, ' '))))
+    .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
   const inside = pairedInside(t);
   const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
+  // (a DEPT leaves some carbons out, so its list is no 13C list, and neither its heading nor the δC right after that starts one)
+  const depts = [...t.matchAll(DEPT_LIST)].filter((d) => !inside(d.index!) && HEADS_ITS_LIST.test(t.slice(Math.max(0, d.index! - 4), d.index!)) && !GOES_ON.test(t.slice(Math.max(0, d.index! - 9), d.index!)));
+  for (const d of depts) {
+    const end = d.index! + d[0].length;
+    for (let k = marks.length - 1; k >= 0; k--) {
+      const m = marks[k];
+      if (m.at >= d.index! && (m.at < end || (m.head && m.nuc === '13C' && m.at - end < 160 && /^\s{0,3}(?:\((?:[^()]|\([^()]{0,40}\)){0,120}\))?[\s:,;=]{0,4}$/.test(t.slice(end, m.at))))) marks.splice(k, 1);
+    }
+  }
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
-  const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
+  const ends = [...[...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')), ...depts].sort((a, b) => a.index! - b.index!);
   // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
   const stops = ends.map((m) => m.index!).filter((x) => !inside(x) || (t[x] === '(' && (!x || !inside(x - 1) || /[)\]}]/.test(t[x - 1]))));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
