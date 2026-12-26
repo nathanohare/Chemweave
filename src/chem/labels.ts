@@ -5758,6 +5758,19 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
+/** A graph with each ring of six carbons that has its double and single bonds by turns, as the Ligand Library's have, as an aromatic one. */
+function ringsAromatic(g: MiniGraph): MiniGraph {
+  const near = g.atoms.map(() => [] as { to: number; b: number; order: number }[]), ring = new Set<number>();
+  g.bonds.forEach((b, i) => { near[b.a].push({ to: b.b, b: i, order: b.order }); near[b.b].push({ to: b.a, b: i, order: b.order }); });
+  const walk = (start: number, at: number, path: number[]): boolean => near[at].some(({ to, b, order }) => {
+    if (order !== (path.length % 2 ? 1 : 2) || path.includes(b) || g.atoms[to].z !== 6) return false;
+    if (path.length === 5 ? to === start : to !== start && walk(start, to, [...path, b])) { ring.add(b); return true; }
+    return false;
+  });
+  g.atoms.forEach((a, i) => { if (a.z === 6) walk(i, i, []); });
+  return ring.size ? { ...g, bonds: g.bonds.map((b, i) => (ring.has(i) ? { ...b, order: 1.5 } : b)) } : g;
+}
+
 /** The rings of six aromatic carbons in a graph that have four of them free, with a hydrogen: phenylenes. `joined`: the first atom has a bond to the rest. */
 function phenylenes(g: MiniGraph, joined: boolean): number[][] {
   const near: number[][] = g.atoms.map(() => []), degree: number[] = g.atoms.map((_, i) => (i === 0 && joined ? 1 : 0)), seen = new Set<number>(), out: number[][] = [];
@@ -5787,7 +5800,7 @@ function deuterated(label: string, ext: number, charge: number, mass: number, li
   const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
   if (!g) return own;
   const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(parseSmiles(NICKNAMES[t.text]), true).length > 0)));
-  const rings = other ? [] : phenylenes(g, ext > 0);
+  const rings = other ? [] : phenylenes(ringsAromatic(g), ext > 0);
   if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
   for (const i of rings.flat()) {
@@ -6496,9 +6509,11 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
   const many = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
   // (O2C−, O3S−, O2S− and S2C− with nothing at their carbon or sulfur: a group with a bond missing, not a chain of oxygens or sulfurs)
-  if (ext === 0 && !charge && /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim())) return true;
+  // (its − typed, or beside it)
+  if (ext === 0 && (charge ? charge === -1 && /^(?:O2C|O3S|O2S|S2C)$/.test(raw.trim()) : /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim()))) return true;
   // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
-  if (/^B(?:[5-9]|[1-9]\d)H\d{1,2}[²³⁴]?[⁻−-]$/.test(raw.trim())) return true;
+  // (with a halogen on it, B12H11I²⁻ or B12Cl12²⁻, and with its charge as −− or beside it, too)
+  if (/^B(?:[5-9]|[1-9]\d)(?:(?:H|F|Cl|Br|I)\d{0,2}){1,2}(?:[²³⁴]?[⁻−-]|[⁻−-]{2,4})$/.test(numberFirst(charge < 0 ? `${raw.trim()}−` : raw.trim()))) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
@@ -6856,6 +6871,10 @@ export function laterAtom(label: string, ext: number, read: number, ch: number, 
 
 const groupGraphs = new Map<string, MiniGraph>();
 
+/** Whether a label with a charge of 2 or more beside it and no bond names a metal whose symbol is a group's too, Ac, Pr or Np: its ion Ac³⁺, not an acetyl. */
+export const isMetalIonBeside = (a: { label?: string | null; charge?: number; group?: string }): boolean =>
+  !a.group && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0);
+
 /**
  * What an atom's label stands for: a contracted label's own group (the SMILES kept on the atom
  * when it was contracted, whatever nicknames this session has), otherwise the label read as
@@ -6881,7 +6900,7 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
   if (a.charge === -1 && ext === 1 && /^(?:S(?:O2|\(O\)2|\(O2\))|O2S)$/.test(a.label?.trim() ?? '')) return SULFINIC;
   // (Ac, Pr or Np alone with a charge of 2 or more beside it, as a file has Ac3+, is the metal: no acetyl or propyl has two)
-  if (ext === 0 && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0)) {
+  if (ext === 0 && isMetalIonBeside(a)) {
     return { atoms: [{ z: elementNumber(a.label!.trim())!, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
   }
   // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)

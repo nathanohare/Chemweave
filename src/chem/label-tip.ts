@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { isMetal, isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
-import { NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, startsWithOxide } from './labels';
+import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, startsWithOxide } from './labels';
 import { oneCharge } from '../label-charge';
 import { chargeAsUsual } from './typed-charge';
 import { withLabelCharge } from './label-own-marks';
@@ -197,6 +197,12 @@ function isGroupCation(label: string): boolean {
   return first?.charge === 1 && (first.z === 6 || first.z === 16);
 }
 
+/** Whether a label is a phosphine, arsine or stibine with its three groups, P(C6H4Me)3, which is a molecule on its own. */
+function isPnictine(label: string): boolean {
+  const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && !NICKNAMES[label] ? labelGraph(label, 0) : null, head = g?.atoms[0];
+  return !!g && !!head && !head.charge && [15, 33, 51].includes(head.z) && g.bonds.filter((b) => !b.a || !b.b).reduce((t, b) => t + b.order, head.hCount ?? 0) === 3;
+}
+
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
 const readWholeOnly = (label: string): boolean => startsWithOxide(label) ||
   (!labelGraph(label, 1) || labelOverValent(label, 1).length > 0) && !!labelGraph(label, 0) && !labelOverValent(label, 0).length;
@@ -232,8 +238,8 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
   if (!bonds.length && a.label && (ionCharge(a, doc) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
-  // (nor has a group typed with a + as its own cation, Et+, Ts+ or tBu+: its carbon or sulfur has the charge where the bond would be)
-  if (!bonds.length && onContactsOnly(doc, a.id) && a.label && !a.group && !a.charge && isGroupCation(a.label.trim())) return [];
+  // (nor has a group with a + as its own cation, typed or beside it, Et+, Ts+ or tBu+: its carbon or sulfur has the charge where the bond would be; nor Ac with 3+, the metal)
+  if (!bonds.length && onContactsOnly(doc, a.id) && a.label && !a.group && (isMetalIonBeside(a) || (a.charge === 1 ? isGroupCation(`${a.label.trim()}+`) : !a.charge && isGroupCation(a.label.trim())))) return [];
   // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give; a metal's oxide is below)
   if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
@@ -251,6 +257,8 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
     const oxo = (ext: number) => labelGraph(a.label!.trim(), ext)?.bonds.find((b) => !b.a || !b.b)?.order === 2;
     if (oxo(0) && !oxo(1)) return [];
   }
+  // (nor a phosphine, arsine or stibine typed from its P, As or Sb with three bonds to its groups, P(C6H4Me)3 or P(Tol)3)
+  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && !a.charge && isPnictine(a.label.trim())) return [];
   // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
   if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
   // (nor a metal's label whose ligands are counted by its state, PdOMe2: the whole Pd(OMe)2, not a group with an ether on it)

@@ -25,13 +25,13 @@ import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
-import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
+import { signIsTheTexts, labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { chargeBeside } from '../label-charge';
+import { chargeBeside, oneCharge } from '../label-charge';
 import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
 import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
@@ -1470,7 +1470,7 @@ class CdxmlWriter {
         }
       }
       const body = label;
-      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
+      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) && oneCharge(a).label === a.label ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
     const sym = a.isotope === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z] ?? '?';
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
@@ -1500,7 +1500,7 @@ class CdxmlWriter {
   private nodeCore(n: Element, a: Atom, holder?: Element): void {
     const labelled = a.label !== null;
     this.set(n, 'Element', !labelled && a.z !== 6 ? a.z : labelled ? n.getAttribute('Element') : null);
-    this.set(n, 'Charge', (a.hybrid ? hybridFileCharge(a) : a.charge) || null);
+    this.set(n, 'Charge', (a.hybrid ? hybridFileCharge(a) : this.isTexts(a) ? 0 : a.charge) || null);
     this.set(n, 'Isotope', a.isotope || null);
     this.set(n, 'color', this.colorAttr(a.color));
     this.set(n, 'LabelSize', a.s && a.s !== 1 ? f2(a.s * this.doc.style.labelSize) : null);
@@ -1517,6 +1517,13 @@ class CdxmlWriter {
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
     this.set(n, 'HDash', a.hDot === 'dash' ? 'yes' : null);
     this.set(n, 'xyz', a.xyz ? a.xyz.map(f2).join(' ') : null);
+  }
+
+  /** Whether an atom's charge is the one its label's text has on a later atom, the N of CH2NH3+: on the node it would be read as the CH2's. */
+  private isTexts(a: Atom): boolean {
+    if (!a.label || a.group || chargeBeside(a) === a.charge) return false;
+    const bare = a.label.trim().replace(/(?:\^?[2-8]?[+\-−–]{1,3}|\([2-8]?[+\-−–]\)|[²³⁴-⁸]?[⁺⁻]{1,3})$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
+    return !!g && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m) => [m.z, m.charge] as const));
   }
 
   /**
@@ -1567,7 +1574,8 @@ class CdxmlWriter {
 
   /** What a text label means chemically, in ChemDraw's terms. */
   private labelChemistry(n: Element, a: Atom): void {
-    const label = chargeAsUsual(a.label!);
+    // (O2(-) with a − beside it is superoxide with one charge, O2 with that −: oneCharge)
+    const label = chargeAsUsual(oneCharge(a).label!);
     // one ChemDraw couldn't interpret, as the file had it, while it is unchanged
     if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === a.label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
@@ -1652,7 +1660,7 @@ class CdxmlWriter {
     const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
     if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
-    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && this.raisedIon(n, a, label)) return;
+    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
     if (!g && label.includes('[') && this.typedChain(n, a, label, donations, true)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }

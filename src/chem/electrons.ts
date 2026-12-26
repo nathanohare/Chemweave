@@ -27,6 +27,7 @@ import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
+import { carboxylateBeside } from '../label-charge';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -805,9 +806,9 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
 /**
  * Whether a metal has only a typed charge, and one that may be a charge of more than one or a count and a
  * charge of one ((PPh3)2Pd2+, Hg22+, Fe(CO)12−): a label not read for its ligands that ends in a digit and
- * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket, [Fe(CN)5NO]2−, is clear.
+ * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket or a caret, [Fe(CN)5NO]2− or [Mo2Cl8]^4−, is clear.
  */
-const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−⁺⁻]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]^])\d[+\-−⁺⁻]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3, SnCl3), make one group. */
 // duplicate-ok: atoms that hold hydrogens beside a metal; the one in chem/nmr/features.ts is the carbon-13 model's fixed list, in its order
@@ -1282,7 +1283,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (and one typed on a labeled carbon of a ring held by its middle, or by a line to each atom, the CH− or CMe− of a Cp)
   const inRingOn = (id: number) => { const spokes = doc.haptoWritten(id)?.spokes; return !!doc.centresOf.get(id)?.length || (!!spokes?.size && (doc.adj.get(id) ?? []).some((bid) => spokes.has(bid))); };
   const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : inRingOn(id) ? ringCarbonCharge(a) : 0);
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a || carboxylateBeside(a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -1290,7 +1291,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** The part of it counted against the metal (see `metalSide` below): what the oxidation state and the count use. */
   const counted = new Map<number, number>(metals.map((m) => [m, 0]));
   const count = (into: Map<number, number>, m: number | undefined, q: number) => { if (m !== undefined && q) into.set(m, into.get(m)! + q); };
-  for (const id of frag) count(drawn, near.get(id), chargeAt(id));
+  // (a CO2 or CS2 with its − beside it has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
+  for (const id of frag) count(drawn, near.get(id), carboxylateBeside(doc.atoms.get(id)!) ? -1 : chargeAt(id));
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
   const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
@@ -1559,7 +1561,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps, not its text; a label written with its
       // joining atom last, H2NCH2CH2 or HOCH2, from that atom, as labelDonates reads it: its C shares
       // an electron, X, and a chelate's second line is the N's lone pair, L)
-      const g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(a.label, others);
+      const own = carboxylateBeside(a), g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(own ? `${a.label}−` : a.label, others), q = own ? 0 : a.charge;
       const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
       // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
       // a bridging CN: as the molfile writer joins them)
@@ -1582,7 +1584,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           plain.splice(0, plain.length, ...rest);
         }
       }
-      if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
+      if (!own && labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
       // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
       if (!a.group) {
@@ -1595,7 +1597,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         }
       }
       const head = g?.atoms[0];
-      const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
+      const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + q) : undefined;
       // (a phosphole's PH or PMe, drawn with a circle, gives its pair as the P with its hydrogen drawn does)
       if (head?.z === 15 && plain.length === 1 && plain[0].order === 1 && !a.charge && !head.charge && !a.radical && all.filter((b) => b.order === 1.5 && !outsideValence(b)).length === 2 && g && (head.hCount ?? 0) + g.bonds.filter((x) => x.a === 0 || x.b === 0).length === 1) {
         const { room: r } = ringRoom(doc, id);
@@ -1604,7 +1606,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;
       // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
       // (a carbocation, CF3+, has no pair to give: its line is the bond it was drawn as)
-      const room = low === undefined || (head!.z === 6 && (head!.charge ?? 0) + a.charge > 0) ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + a.charge) ?? 0;
+      const room = low === undefined || (head!.z === 6 && (head!.charge ?? 0) + q > 0) ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + q) ?? 0;
       if (a.label === 'N=O' && !a.charge && !a.radical && !others && capsMetals('N=O')) continue;
       share1(a.label, room, plain);
       if (a.label === 'N=O' && !a.charge && !a.radical && plain.length === 1 && plain[0].order === 1) for (const r of xRows.get(id) ?? []) bentRows.add(r);

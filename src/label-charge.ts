@@ -13,7 +13,7 @@ export function labelCharge(label: string | null | undefined): number {
   label = numberFirst(NICKNAMES[label.trim()] ? label.trim() : chargeAsUsual(label.trim())).replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
   // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
   // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
-  label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) => [...digits].map((c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('') + sign);
+  label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) => digits + (sign === '+' ? '⁺' : '⁻'));
   // (a metal alone whose symbol is a group's name too, Pr3⁺ and Ac3⁺: its ion, as the label is read)
   // (and with all of it on the line, Ac3+)
   const lone = oneAtomsCharge(/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|Bk)[2-4]\+$/.test(label) ? `${label.slice(0, -1)}⁺` : label);
@@ -40,10 +40,13 @@ export function chargeBeside(a: { charge: number; label?: string | null; group?:
 /** The atom with a charge its label says too left to the label (chargeBeside): what reads the label with the atom's charge reads one charge. */
 export function oneCharge<A extends { charge: number; label?: string | null; group?: string }>(a: A): A {
   // (O2-, O3- and S2- with a charge of −1 are superoxide, ozonide and disulfide with one charge: the digit is a count there, not the charge)
-  const oxygens = a.charge === -1 && !a.group ? /^(O[23]|S2|N2)[-–−]$/.exec(a.label ?? '') : null;
+  const oxygens = a.charge === -1 && !a.group ? /^(O[23]|S2|N2)(?:[-–−]|\([-–−]\)|\^[-–−])$/.exec(a.label?.trim() ?? '') : null;
   if (oxygens) return { ...a, label: oxygens[1] };
   return a.charge && !chargeBeside(a) ? { ...a, charge: 0 } : a;
 }
+
+/** Whether a label is a carboxylate, dithiocarboxylate, sulfinate or sulfonate with its − beside it, CO2, CS2, SO2 or SO3 with −1: joined by its carbon or sulfur, which shares its bond to a metal, with the charge on an oxygen or the other sulfur. */
+export const carboxylateBeside = (a: { charge: number; label?: string | null; group?: string }): boolean => a.charge === -1 && !a.group && /^(?:CO2|O2C|CS2|S2C|SO[23]|O[23]S)$/.test(a.label?.trim() ?? '');
 
 /** An atom's charge as drawn: its own, or else the one its label writes. */
 export function atomCharge(a: { charge: number; label?: string | null }): number {

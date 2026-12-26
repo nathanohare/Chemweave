@@ -18,6 +18,13 @@ export function plainSigns(text: string): string {
  * brackets, NH3(+) or SO4(2-), after a caret, Fe^2+ or NH4^+, or with an en dash for the minus, CO2–. Any other label as it is.
  */
 export function chargeAsUsual(text: string): string {
+  // (with its sign first, Fe(+2), too)
+  const first = /\(([+\-−–])([2-8])\)\s{0,3}$/.exec(text);
+  if (first) text = `${text.slice(0, first.index)}(${first[2]}${first[1]})`;
+  // (its number raised and a dash for the sign, PtCl₄²–)
+  if (/[A-Za-z0-9₀-₉)\]][²³⁴-⁸]–\s{0,3}$/.test(text)) return `${text.trimEnd().slice(0, -1)}⁻`;
+  // (N2(+) and N2^+, a diazonium group: no ion has one nitrogen and 2+)
+  if (/^N2(?:\(\+\)|\^\+)\s{0,3}$/.test(text)) return 'N2⁺';
   const m = /[A-Za-z0-9₀-₉)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
   if (!m) return text;
   const before = text.slice(0, m.index + 1), one = /^(?:[A-Z][a-z]?[\d₀-₉]|\[[A-Z][a-z]?[\d₀-₉]\])$/.exec(before.trim());
