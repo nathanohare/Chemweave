@@ -223,7 +223,7 @@ describe('where an accepted proposal lands', () => {
   it('reading the page for the question stops when another page comes to the front', () => {
     const b = fn('async function assistantItems(');
     expect(b).toContain('readsDrawing(mode)');
-    const first = b.indexOf('await smilesOf(picked, chemistryFrom())');
+    const first = b.indexOf('await smilesOf(chemistryLeft(from, picked), from)');
     expect(first).toBeGreaterThan(-1);
     expect(b.slice(first)).toMatch(/if \(gone\(\)\) return null;/);
     // (after each wait: the selection, a step's species, a polymer in it, and the whole drawing)
