@@ -166,6 +166,17 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
+/**
+ * The total (pageTotalOf) of a document less the paragraphs taken out of it on saving: `before` and `after`, each
+ * paragraph's page label with them and without, so a page whose label is gone is not counted.
+ */
+export function pagesLeft(before: string[] | undefined, after: string[] | undefined, pageCount: number | undefined): number | undefined {
+  const all = pageTotalOf(before, pageCount);
+  if (all === undefined || !before || !after || before === after) return all;
+  const kept = new Set(after);
+  return Math.max(1, all - new Set(before.filter((x) => !kept.has(x))).size);
+}
+
 export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects' | 'hf'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string>; shown?: Map<number, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
   if (o.code === 'page') return pageNumberAs(o, num);
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));

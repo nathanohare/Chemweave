@@ -335,17 +335,30 @@ function partsOf(t: TableData, def: TableStyleDef, r: number, c: number): { part
   return out;
 }
 
+/** What a part of the style other than the whole table (its heading row, say) says of one side of a cell: a line, "none", or nothing (undefined). */
+function partLine(t: TableData, def: TableStyleDef, r: number, c: number, side: BorderSide): BorderLine | undefined {
+  let got: BorderLine | undefined;
+  for (const p of partsOf(t, def, r, c)) if (p.part !== def.parts.whole) got = p.part.borders?.[edgeOf(t, p, r, c, side)] ?? got;
+  return got;
+}
+/** Whether a part of the style takes the line off one side of a cell, as Word's "nil" does: no part over it draws one there. */
+export const partTakesOff = (t: TableData, def: TableStyleDef, r: number, c: number, side: BorderSide): boolean => partLine(t, def, r, c, side)?.style === 'none';
+
+/** The line of a style's part that one side of a cell is on: an outer one of the part, or one between its cells. */
+function edgeOf(t: TableData, p: { r0: number; r1: number; c0: number; c1: number }, r: number, c: number, side: BorderSide): StyleEdge {
+  if (side === 'top') return r === p.r0 ? 'top' : 'insideH';
+  if (side === 'bottom') return r + rowSpanOf(t, r, c) - 1 >= p.r1 ? 'bottom' : 'insideH';
+  if (side === 'left') return c === p.c0 ? 'left' : 'insideV';
+  return c + spanOf(t, r, c) - 1 >= p.c1 ? 'right' : 'insideV';
+}
+
 /** The style's line on one side of a cell (null for none). */
 function styleSide(t: TableData, def: TableStyleDef, r: number, c: number, side: BorderSide): BorderLine | null {
-  const lastR = r + rowSpanOf(t, r, c) - 1, lastC = c + spanOf(t, r, c) - 1;
   let got: BorderLine | null = null;
   for (const p of partsOf(t, def, r, c)) {
     const b = p.part.borders;
     if (!b) continue;
-    const edge: StyleEdge = side === 'top' ? (r === p.r0 ? 'top' : 'insideH')
-      : side === 'bottom' ? (lastR === p.r1 ? 'bottom' : 'insideH')
-        : side === 'left' ? (c === p.c0 ? 'left' : 'insideV') : (lastC === p.c1 ? 'right' : 'insideV');
-    const x = b[edge];
+    const x = b[edgeOf(t, p, r, c, side)];
     if (x) got = x.style === 'none' ? null : x;
   }
   return got;
@@ -362,6 +375,15 @@ function pick(a: Edge | null | undefined, b: Edge | null | undefined): Edge | nu
   if (!na) return nb;
   if (!nb) return na;
   return weight(nb) > weight(na) ? nb : na;
+}
+/** The line two cells share (null: no cell there). One a part of the style takes off for either is not drawn by the whole table's lines for the other, as in Word. */
+function sharedEdge(t: TableData, def: TableStyleDef, a: { r: number; c: number } | null, aSide: BorderSide, b: { r: number; c: number } | null, bSide: BorderSide): Edge | null {
+  const x = a ? sideOf(t, def, a.r, a.c, aSide) : null, y = b ? sideOf(t, def, b.r, b.c, bSide) : null;
+  if (a && b && !x?.own && !y?.own) {
+    const pa = partLine(t, def, a.r, a.c, aSide), pb = partLine(t, def, b.r, b.c, bSide);
+    if ((pa?.style === 'none' && (!pb || pb.style === 'none')) || (pb?.style === 'none' && !pa)) return null;
+  }
+  return pick(x, y);
 }
 const norm = (e: Edge): Edge | null => (e.style === 'none' ? null : e);
 
@@ -404,7 +426,7 @@ export function resolveTable(t: TableData, kept?: Record<string, TableStyleDef>)
     for (let c = 0; c < m; c++) {
       const up = r > 0 ? coveringCell(t, r - 1, c) : null, down = r < n ? coveringCell(t, r, c) : null;
       if (up && down && same(up, down)) { row.push(null); continue; }
-      row.push(pick(up ? sideOf(t, def, up.r, up.c, 'bottom') : null, down ? sideOf(t, def, down.r, down.c, 'top') : null));
+      row.push(sharedEdge(t, def, up, 'bottom', down, 'top'));
     }
     h.push(row);
   }
@@ -414,7 +436,7 @@ export function resolveTable(t: TableData, kept?: Record<string, TableStyleDef>)
     for (let c = 0; c <= m; c++) {
       const left = c > 0 ? coveringCell(t, r, c - 1) : null, right = c < m ? coveringCell(t, r, c) : null;
       if (left && right && same(left, right)) { row.push(null); continue; }
-      row.push(pick(left ? sideOf(t, def, left.r, left.c, 'right') : null, right ? sideOf(t, def, right.r, right.c, 'left') : null));
+      row.push(sharedEdge(t, def, left, 'right', right, 'left'));
     }
     v.push(row);
   }

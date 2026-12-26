@@ -43,6 +43,9 @@ export interface SeriesFit {
   forward?: number;
   backward?: number;
   color?: string;
+  /** The line's color as one of the file's theme, and what it looks like there (not saved), as a series has them (Series.scheme, themeColor). */
+  scheme?: string;
+  themeColor?: string;
   /** List the line in the legend (as Excel does); off leaves it out. */
   legend?: boolean;
   /** Where the equation sits, as a fraction of the plot (dragged by hand); unset: beside the line's end. */
@@ -222,6 +225,8 @@ export interface Chart {
   fontSize?: number;
   /** The chart's background colour; 'none' for see-through (on slides). Unset: white. */
   background?: string;
+  /** The background as the color of the theme that the file read gives it in, until it is worked out in that theme (themeLook): saved as the color it is then. */
+  backgroundScheme?: string;
   /** Draw the thin border round the chart (on unless turned off). */
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */
