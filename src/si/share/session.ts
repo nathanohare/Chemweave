@@ -39,6 +39,9 @@ const TRIES = 5;
  * that has not changed is believed only once that step is over (`isSure`).
  */
 const CLOCK_STEP_MS = 2000;
+/** How long a change file that could not be read is left alone before it is tried again, and the longest that wait becomes. */
+const BROKEN_WAIT_MS = 15_000;
+const BROKEN_WAIT_MAX_MS = 5 * 60_000;
 /** How long the look that follows a check for news may use what that check listed of the Changes folder. */
 const LIST_AGAIN_MS = 1000;
 /** How long a file beside the project that is no second version of it is left unread (it may be written anew). */
@@ -477,7 +480,7 @@ export class Session {
 
   private async takeProject(problems: Problem[]): Promise<void> {
     // (when the reading starts, not when it ends: the stamp is of the file as it was then, and a large project takes a while to read)
-    const readAt = this.now().getTime(), before = this.readAt;
+    const readAt = this.now().getTime();
     // (its stamp first: reading a large project takes a while, and mostly nothing is new in it)
     const now = await this.store.stamp();
     if (this.stamp !== null && now === this.stamp && this.isSure(now)) { this.looked.set('', this.stamp); return; }
@@ -485,21 +488,23 @@ export class Session {
     try { at = await this.store.project(); } catch (e) {
       // (half arrived, or broken: this person's work goes on, and it is read again once it changes)
       this.looked.set('', await this.store.stamp().catch(() => null));
-      this.readAt = readAt;
+      // (`readAt` stays where it was: nothing of the file was read, so the next look is as unsure of it as this one)
       problems.push({ what: 'damaged', where: '', detail: e instanceof Error ? e.message : String(e) });
       return;
     }
     this.looked.set('', at?.stamp ?? null);
-    this.readAt = readAt;
     // (gone: saved again whole, as it is here)
-    if (!at) { this.stamp = null; this.shared = new Set(); return; }
+    if (!at) { this.readAt = readAt; this.stamp = null; this.shared = new Set(); return; }
     // (the same stamp from the step the file was read in BEFORE this one says nothing: what was read is
     // looked at, which is what settles it. Measured from that read, not from this one, which is always within its own step.)
-    if (at.stamp === this.stamp && this.isSure(at.stamp, before)) return;
+    if (at.stamp === this.stamp && this.isSure(at.stamp)) { this.readAt = readAt; return; }
     const got = await this.openShared(at.files, problems);
+    // (turned away (an archive that can't be opened, a merge that was rolled back): what it holds is still unread,
+    // so `readAt` stays where it was and the next look asks about this stamp again)
     if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
     this.keepRest(at.files);
     at.accept?.();
+    this.readAt = readAt;
     this.stamp = at.stamp;
     this.shared = new Set(got.history.state.entries.map((e) => e.id));
   }
@@ -590,20 +595,34 @@ export class Session {
   private listedAt = 0;
   /** When each change file was last read, whether or not it could be used: one that can't be read yet is of its own step too. */
   private tried = new Map<string, number>();
+  /** A change file that could not be read, by the stamp it had then: tried again after `wait`, which doubles, so a file that stays broken is not read at every look. */
+  private broke = new Map<string, { stamp: string; at: number; wait: number; what: Problem['what'] }>();
 
   /** The change files as they are now; `problems` says which can't be read. */
   private async readAll(problems: Problem[]): Promise<Map<string, ChangeFile>> {
     const out = new Map<string, ChangeFile>(), all = await this.listChanges(), names = new Set(all.map((f) => f.name));
     for (const n of [...this.read.keys()]) if (!names.has(n)) this.read.delete(n);
     for (const n of [...this.tried.keys()]) if (!names.has(n)) this.tried.delete(n);
+    for (const n of [...this.broke.keys()]) if (!names.has(n)) this.broke.delete(n);
     this.looked = new Map([['', this.looked.get('') ?? null], ...all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f): [string, string] => [f.name, f.stamp])]);
     for (const { name, stamp } of all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const was = this.read.get(name);
       // (a stamp from the disk's own step around the last read says nothing: the file is read again until the step is over)
       if (was?.stamp === stamp && this.isSure(stamp, was.at)) { out.set(name, was.file); continue; }
+      // (one that broke and has not changed since is left alone for a while, instead of being read at every look;
+      // what was read of it before, if anything, stays until it can be read again)
+      const broke = this.broke.get(name);
+      if (broke && broke.stamp === stamp && this.listedAt < broke.at + broke.wait) { problems.push({ what: broke.what, where: name }); continue; }
       const bytes = await this.store.readChange(name).catch(() => null), f = bytes ? readChangeFile(bytes) : 'partly';
       this.tried.set(name, this.listedAt);
-      if (typeof f === 'string') { problems.push({ what: f === 'partly' ? 'later' : f, where: name }); continue; }
+      if (typeof f === 'string') {
+        const wait = broke && broke.stamp === stamp ? Math.min(broke.wait * 2, BROKEN_WAIT_MAX_MS) : BROKEN_WAIT_MS;
+        const what = f === 'partly' ? 'later' as const : f;
+        this.broke.set(name, { stamp, at: this.listedAt, wait, what });
+        problems.push({ what, where: name });
+        continue;
+      }
+      this.broke.delete(name);
       this.read.set(name, { stamp, file: f, at: this.listedAt });
       out.set(name, f);
     }
