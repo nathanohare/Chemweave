@@ -55,13 +55,8 @@ export function cellsToAreas(keys: number[]): Range[] {
 export function foundAreas(s: Sheet, keys: number[]): Range[] {
   if (!s.merges.length) return cellsToAreas(keys);
   const merged = new Set<number>();
-  // (each cell looked up in the merged blocks, or the merged blocks in the cells, whichever is less)
   const all = new Set(keys);
-  for (const m of s.merges) {
-    if ((m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) <= all.size) {
-      for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (all.has(keyOf(r, c))) merged.add(keyOf(r, c));
-    } else for (const k of all) if (inRange(m, rowOf(k), colOf(k))) merged.add(k);
-  }
+  for (const k of all) if (s.mergeAt(rowOf(k), colOf(k))) merged.add(k);
   if (!merged.size) return cellsToAreas(keys);
   const out = cellsToAreas([...all].filter((k) => !merged.has(k)));
   for (const k of merged) out.push({ r1: rowOf(k), c1: colOf(k), r2: rowOf(k), c2: colOf(k) });
