@@ -32,6 +32,15 @@ describe('The ion of an HRMS line', () => {
     for (const s of ['; 2M+H 545.2170', '; [2M+H]+ 545.2170', ', 545.2170 [2M+H]+', '; [M+Na]+ C16H16NaO4+ 295.0941']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ formula: 'C16H16O4' });
     for (const s of [' [M+H]+', ' ([M+H]+), 295.0941 [M+Na]+', ', [M+H]+ 273.1118', ', [M+H]+; 2M+H 545.2170', ', [M+H]+, 295.0941 [M+Na]+']) expect(stored(`C16H17O4+ 273.1121${s}`), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
     expect(stored('[M+H]+ C16H17O4+ 273.1121; [2M+H]+ 545.2170')).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
+    // (two ions with their adducts and m/z in an order of their own, an ion of the other charge, and a percentage after an adduct)
+    for (const s of ['C16H17O4+ / 2M+H 273.1121 / 545.2170', 'C16H17O4+ 273.1121; 545.2170 2M+H', 'C16H17O4+ 273.1121; [M−H]− 271.0976', 'C16H17O4+ 273.1121; 2M−H 271.0976']) expect(stored(s), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
+    for (const s of ['C16H17O4 273.1121 [M+H]+ (100.00%), 272.1043 [M]+', 'C16H17O4 [M+H]+ 273.1121; [M+Na]+ 295.0941', 'C16H17O4 273.1121 [M+H]+, 295.0941 [M+Na]+']) expect(stored(s), s).toMatchObject({ adduct: '[M+H]+', formula: 'C16H16O4' });
+    // (where nothing says whose an adduct is, no formula is taken from the line, and a warning says so)
+    for (const s of ['C16H17O4 273.1121 [M+Na]+ 295.0941', 'C16H17O4 273.1121; [M+H]+, [M+Na]+', 'C16H17O4 / 2M+H 273.1121 / 545.2170']) {
+      const into = I.newCompound('1', 'Example'); I.parseData(`HRMS (ESI) m/z: calcd for ${s}; found 273.1118.`, into);
+      expect(into.values.hrms, s).not.toHaveProperty('formula');
+      expect(into.warnings.join(' '), s).toContain('it is not clear which adduct belongs to C16H17O4');
+    }
     // (the metal's H stays where only the second ion is in brackets)
     expect(stored('C33H25IrN3+/[(ppy)3IrH]++ 656.1672')).toEqual(stored('C33H25IrN3+ 656.1672'));
   });
@@ -41,6 +50,8 @@ describe('The ion of an HRMS line', () => {
     expect(stored('M–H C10H10NO2− 176.0717')).toMatchObject({ adduct: '[M−H]−', formula: 'C10H11NO2' });
     expect(stored('2M+₁₅NH₄ 340.1000')).toMatchObject({ adduct: '[2M+¹⁵NH4]+' });
     for (const s of ['M+H−H2O', '2M+H−H2O']) expect(JSON.stringify(stored(`${s} 162.0913`)), s).not.toMatch(/"formula":"H2O/);
+    // (two protons, C10H15NO2 less two H)
+    expect(stored('M+2H C10H15NO2 90.5545')).toMatchObject({ adduct: '[M+2H]2+', formula: 'C10H13NO2' });
     // (not M+ alone)
     expect(JSON.stringify(stored('M+2H C10H15NO2 90.5545'))).not.toContain('[M]+');
   });
