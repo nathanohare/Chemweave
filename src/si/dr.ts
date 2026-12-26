@@ -44,9 +44,6 @@ const RATIO_BEFORE = /^(.*?)(?:([<>≥≤])\s?)?(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\
 /** Whether what RATIO_BEFORE found is a clock time, "12:30", or a number and a value after it, "3: 10", not a ratio, which adds up to 100, ends in 1 or goes on from more parts. */
 const timeOrNumber = ([all, before, , a, b]: RegExpExecArray): boolean => !/\d\s?:\s?$/.test(before) && b !== '1' && Math.abs(Number(a) + Number(b) - 100) > 0.2
   && ((/^\d\d?$/.test(a) && Number(a) < 24 && /^[0-5]\d$/.test(b)) || /:\s/.test(all.slice(before.length)) && !/\s:/.test(all.slice(before.length)));
-/** Whether the ratio after "1:20 dr." is one of the next sentence, "5:1 mixture of rotamers", and what is before the label no time by its word, "at 12:30". */
-const ratioOfNext = (before: string, rest: string): boolean => !/\b(?:at|after|by|until|from|to|for)\s?$/i.test(before)
-  && /^\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+\s(?:mixture|v\/v|(?:n-)?(?:hex|hept|pent)ane|petrol|cyclohexane|toluene|EtOAc|DCM|CH2Cl2|MeOH|E\/Z)/i.test(rest);
 /** How much of a text after a label is looked at for its ratio. */
 const NEXT_REACH = 160;
 
@@ -67,7 +64,7 @@ export function ratioAfterIsOwn(text: string, end: number): boolean {
   if (text[from - 1] === '.' && /^\s/.test(rest)) {
     const own = RATIO_BEFORE.exec(text.slice(Math.max(0, from - 48), from));
     // (as it is printed, 3:2 or 83.3:16.6; but "at 12:30 dr. 90:10" and "Compound 3: 10 dr. 5:1" have a time and a number before the label)
-    if (own && !(!own[2] && timeOrNumber(own) && !(/^\d+\s?:\d/.test(own[0].slice(own[1].length)) && ratioOfNext(own[1], rest))) && !LABEL_LAST.test(own[1])) return false;
+    if (own && !(!own[2] && timeOrNumber(own)) && !LABEL_LAST.test(own[1])) return false;
   }
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);
