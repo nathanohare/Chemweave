@@ -19,6 +19,7 @@
 // next problem on the page. Where the browser can't draw highlights (older Linux and Mac web
 // views) its own spelling check is left on.
 
+import { putChar } from './si-insert';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
@@ -377,13 +378,6 @@ function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
 }
 
 const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
-
-/** One character of a text put in place of another, with the caret or selection where it was (replaceData moves one after it to before it). */
-function putChar(t: Text, i: number, c: string): void {
-  const sel = getSelection(), { anchorNode, anchorOffset, focusNode, focusOffset } = sel ?? { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 };
-  t.replaceData(i, 1, c);
-  if (sel && anchorNode && focusNode && (anchorNode === t || focusNode === t)) sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-}
 
 /** The characters at these places of a box's text ordinary spaces, where the browser made them non-breaking ones. */
 function ordinary(box: HTMLElement, places: readonly number[]): void {

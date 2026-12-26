@@ -8,6 +8,13 @@ function placesIn(box: HTMLElement): { nodes: [Text, number][]; length: number }
   return { nodes, length };
 }
 
+/** One character of a text put in place of another, with the caret or selection where it was (replaceData moves one after it to before it). */
+export function putChar(t: Text, i: number, c: string): void {
+  const sel = getSelection(), { anchorNode, anchorOffset, focusNode, focusOffset } = sel ?? { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 };
+  t.replaceData(i, 1, c);
+  if (sel && anchorNode && focusNode && (anchorNode === t || focusNode === t)) sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+}
+
 /**
  * `html` put over the selection in `box`. The browser makes a space beside it, or at its edges, a non-breaking
  * one, which would be saved as if it had been typed (400&nbsp;MHz): one that was plain is made plain again.
@@ -25,7 +32,7 @@ export function putHtml(box: HTMLElement, html: string): boolean {
   // (each place beside or at an edge of what was put in, with the character there should be)
   for (const [at, was] of [[from - 1, text[from - 1]], [from, added[0]], [end - 1, added[added.length - 1]], [end, after[0]]] as const) {
     const n = was === ' ' ? nodes.find(([x, i]) => at >= i && at < i + x.length) : undefined;
-    if (n && n[0].data[at - n[1]] === '\u00a0') n[0].replaceData(at - n[1], 1, ' ');
+    if (n && n[0].data[at - n[1]] === '\u00a0') putChar(n[0], at - n[1], ' ');
   }
   return isDone;
 }
