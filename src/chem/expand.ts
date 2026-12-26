@@ -8,7 +8,7 @@ import { labelCharge, oneCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
@@ -595,8 +595,8 @@ function readV3000(lines: string[]): RawMol {
  * negativeChargeSite says and the molfile writer reads it), and `dropH` an explicit hydrogen on that
  * atom the charge replaces (-1 for none). `outside` is the head's bond total outside the molfile.
  */
-function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, outside = 0): { at: number; dropH: number } {
-  if (q >= 0) return { at: head, dropH: -1 };
+function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, outside = 0, /** The metal of a CpSn on its own. */ ring?: number): { at: number; dropH: number } {
+  if (q >= 0) return { at: q && ring !== undefined ? ring : head, dropH: -1 };
   const zs = raw.atoms.map((p) => ({ z: elementNumber(p.sym) ?? 0, charge: p.chg }));
   const used = raw.atoms.map(() => 0);
   const hOn = raw.atoms.map(() => -1);
@@ -742,7 +742,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
-  const site = labelChargeSite(raw, f, q, dummy);
+  const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0)) : -1;
+  const site = labelChargeSite(raw, f, q, dummy, 0, ring < 0 ? undefined : ring);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
