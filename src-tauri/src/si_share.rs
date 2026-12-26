@@ -147,9 +147,9 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether what is there now is known not to be the version with the stamp `over`.
+/// Whether what is there now is not the version with the stamp `over`, or can't be told to be.
 fn is_another(target: &Path, over: Option<&str>) -> bool {
-    stamp_at(target).is_ok_and(|s| s.as_deref() != over)
+    !stamp_at(target).is_ok_and(|s| s.as_deref() == over)
 }
 
 /// Put the project file in the place of the one with the stamp `over` (None: there was none).
