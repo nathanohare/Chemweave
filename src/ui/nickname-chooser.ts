@@ -50,7 +50,8 @@ export class NicknameChooser {
 
   private render(): void {
     const q = this.filter.value.trim().toLowerCase();
-    const names = Object.keys(NICKNAMES).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+    // (not the names a complex's label is read by inside, η2-C2H4)
+    const names = Object.keys(NICKNAMES).filter((n) => !/^[ηκ]/.test(n)).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
     // names starting with what was typed first, then those containing it
     this.shown = q
       ? [...names.filter((n) => n.toLowerCase().startsWith(q)), ...names.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q))]

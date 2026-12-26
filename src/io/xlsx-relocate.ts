@@ -815,13 +815,18 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
   /** By sheet and column, the rows read, as blocks. */
   const read: ReadRows = new Map();
   let wide = 0;
+  // (a block that many formulas read is noted once, so it takes its columns' room once)
+  const noted = new Set<string>();
   for (const { ms, name } of sheets) for (const x of ms.cells) {
     if (!x.formula) continue;
     for (const r of formulaRefs(x.formula)) {
       if (r.broken || (r.kind !== 'cell' && r.kind !== 'range')) continue;
       const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+      const on = (r.sheet ?? name).toLowerCase(), key = blockKey({ on, r1, r2, c1, c2 });
+      if (noted.has(key)) continue;
+      noted.add(key);
       if ((wide += c2 - c1 + 1) > 10 * MAX_HELD) return;
-      noteRows(read, (r.sheet ?? name).toLowerCase(), r1, r2, c1, c2);
+      noteRows(read, on, r1, r2, c1, c2);
     }
   }
   // whole columns, and what names stand for: each noted as well while all of it is within the limit, the smallest first
