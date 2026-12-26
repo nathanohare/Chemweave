@@ -126,7 +126,7 @@ describe('Expand Label at a stereocenter', () => {
       const doc = new Doc(), t = (turn * Math.PI) / 180;
       let id = 0, bond = 0;
       doc.edit('Draw', () => {
-        id = doc.addAtom(0, 0, 6, { label: text, enhStereo: 'abs' } as never).id;
+        id = doc.addAtom(0, 0, 6, { label: text, enhStereo: { type: 'abs' } }).id;
         bond = doc.addBond(id, doc.addAtom(14.4 * Math.cos(t), 14.4 * Math.sin(t), 7).id, 1, display)!.id;
         doc.addBond(id, doc.addAtom(-14.4 * Math.cos(t), -14.4 * Math.sin(t), 8).id, 1);
       });
