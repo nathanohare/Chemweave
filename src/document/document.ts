@@ -1776,6 +1776,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
     let everything: Map<number, string> | null = null;
+    // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
+    const labels = new Map<number, string>();
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1789,7 +1791,13 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
+      let label = labels.get(target);
+      if (label === undefined) {
+        let again = false;
+        label = labelText(text, target, (i) => { const x = objectAtChar(lined, i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        if (!again) labels.set(target, label);
+      }
+      shown.set(id, label);
     }
   }
   // (citations in footnotes too, as note styles put them)
