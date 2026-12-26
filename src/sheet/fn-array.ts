@@ -236,7 +236,7 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const rows = rowsOf(args[0]);
       const p = picks(args, 1, rows.length);
-      return isError(p) ? p : array(p.map((i) => rows[i]));
+      return isError(p) ? p : p.length * (rows[0]?.length ?? 0) > MAX_ARRAY ? ERR.num('The array would be too large') : array(p.map((i) => rows[i]));
     },
   },
   CHOOSECOLS: {
@@ -244,7 +244,7 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const rows = rowsOf(args[0]);
       const p = picks(args, 1, rows[0]?.length ?? 0);
-      return isError(p) ? p : array(rows.map((r) => p.map((j) => r[j])));
+      return isError(p) ? p : p.length * rows.length > MAX_ARRAY ? ERR.num('The array would be too large') : array(rows.map((r) => p.map((j) => r[j])));
     },
   },
   // TOCOL and TOROW(array, [ignore: 0 nothing, 1 blanks, 2 errors, 3 both], [by column])

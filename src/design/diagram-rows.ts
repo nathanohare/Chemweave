@@ -12,7 +12,7 @@
 import { chemRuns } from '../text/chemtext';
 import { labelFromParts, labelParts, type LabelPart } from './energy';
 import type { Contents } from '../model';
-import { DIAGRAM_BY_ID, diagramStructureLines, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
+import { DIAGRAM_BY_ID, diagramStructureLines, laneName, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
 import { ICON_PREFIX, iconInfo, iconsLoaded, leadingIcon } from './icons';
 import { parseTaskLine } from './timescale';
 import { minOf } from '../io/min-max';
@@ -266,7 +266,7 @@ export function rowLane(row: DiagramRow): { lane: string; words: string; wordsRi
 
 /** `words` with `Lane: ` put in front; the words are not read, so a colon in them stays. */
 function withLane(level: number, words: string, wordsRich: LabelPart[] | undefined, lane: string): DiagramRow {
-  const clean = lane.replace(/:/g, '').trim().slice(0, 40).trim();
+  const clean = laneName(lane);
   return composeRow(level, !clean ? '' : words ? `${clean}: ` : `${clean}:`, words, '', wordsRich);
 }
 

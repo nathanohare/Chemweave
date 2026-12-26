@@ -13,7 +13,7 @@
 // goes to the Trash. Removed boxes go to the Trash as SI Assistant's "scheme_box" items, which
 // it restores into their step. The scheme's compounds are kept in the order of their boxes.
 
-import { bareName, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
+import { bareName, ChangedOutsideError, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme, valuesOf } from './project';
 
 const valuesOfCompound = (c: SiCompound): Json => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
 import { newId } from './ids';
@@ -120,7 +120,7 @@ export async function addBox(p: SiProject, k: SiScheme, where: string, index?: n
   if (!list) throw new Error('That step is no longer in the scheme.');
   const box: Json = { id: newId('b') };
   list.splice(index === undefined ? list.length : Math.max(0, Math.min(index, list.length)), 0, box);
-  await p.saveScheme(k);
+  await savedOr(p, k, () => { if (list.includes(box)) list.splice(list.indexOf(box), 1); });
   return box;
 }
 
@@ -129,8 +129,19 @@ export async function addStep(p: SiProject, k: SiScheme, index?: number): Promis
   const steps = editorData(k).steps;
   const st: Step = { id: newId('st'), top: '', bottom: '', products: [{ id: newId('b') }] };
   steps.splice(index === undefined ? steps.length : Math.max(0, Math.min(index, steps.length)), 0, st);
-  await p.saveScheme(k);
+  await savedOr(p, k, () => { if (steps.includes(st)) steps.splice(steps.indexOf(st), 1); });
   return st;
+}
+
+/** Two boxes or steps changed places, and the scheme's compounds with them; back again when that can't be saved. */
+async function swapped<T>(p: SiProject, k: SiScheme, list: T[], i: number, j: number): Promise<void> {
+  const [a, b] = [list[i], list[j]], swap = (): void => { [list[i], list[j]] = [list[j], list[i]]; syncChildren(k); };
+  swap();
+  // (another program can have put a box or step in before them meanwhile: they are found where they are now)
+  await savedOr(p, k, () => {
+    const [x, y] = [list.indexOf(a), list.indexOf(b)];
+    if (x >= 0 && y >= 0 && (y < x) === (i < j)) { [list[x], list[y]] = [b, a]; syncChildren(k); }
+  });
 }
 
 /** Move a box left (-1) or right (+1) among its neighbours; false when it can't go further. */
@@ -139,9 +150,7 @@ export async function moveBox(p: SiProject, k: SiScheme, id: string, delta: numb
   if (!f) return false;
   const i = f.list.indexOf(f.box), j = i + delta;
   if (j < 0 || j >= f.list.length) return false;
-  [f.list[i], f.list[j]] = [f.list[j], f.list[i]];
-  syncChildren(k);
-  await p.saveScheme(k);
+  await swapped(p, k, f.list, i, j);
   return true;
 }
 
@@ -150,9 +159,7 @@ export async function moveStep(p: SiProject, k: SiScheme, id: string, delta: num
   const steps = editorData(k).steps;
   const i = steps.findIndex((s) => s.id === id), j = i + delta;
   if (i < 0 || j < 0 || j >= steps.length) return false;
-  [steps[i], steps[j]] = [steps[j], steps[i]];
-  syncChildren(k);
-  await p.saveScheme(k);
+  await swapped(p, k, steps, i, j);
   return true;
 }
 
@@ -182,9 +189,9 @@ const PICTURE_KEYS = ['picture_source', 'image_bond_pt', 'image_bond_override'];
  * compound) go to the Trash, never deleted: as a "scheme_box" item, which either program puts
  * back as a box of its own in the same step, so the old structure can be had again.
  */
-async function trashSuperseded(p: SiProject, k: SiScheme, box: Json, own: { picture: string[]; structure: string[] }): Promise<void> {
+async function trashSuperseded(p: SiProject, k: SiScheme, box: Json, own: { picture: string[]; structure: string[] }): Promise<string | null> {
   const files = [...own.picture, ...own.structure];
-  if (!files.length) return;
+  if (!files.length) return null;
   const base = (f: string): string => f.slice(f.lastIndexOf('/') + 1);
   const kept: Json = {};
   const old: Json = { id: text(box.id) };
@@ -195,7 +202,7 @@ async function trashSuperseded(p: SiProject, k: SiScheme, box: Json, own: { pict
   }
   if (own.structure.length) { kept.structure = base(own.structure[0]); old.structure = text(box.structure); }
   const where = findBox(k, text(box.id))?.where ?? START;
-  await p.trashFiles(files, 'scheme_box', `earlier structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box: old, files: kept });
+  return p.trashFiles(files, 'scheme_box', `earlier structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box: old, files: kept });
 }
 
 /**
@@ -271,9 +278,11 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   const own = await ownFiles(p, k, f.box);
   // (the structure is written first: when it can't be, the box keeps its picture, on disk and here)
   const rel = own.structure.length ? text(f.box.structure) : await freePath(p, k, text(f.box.id), '.mol');
-  await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+  const was = { ...f.box }, earlier = await earlierFile(p, join(k.folder, rel), molblock);
+  let entry: string | null = null;
+  await p.folder.writeText(join(k.folder, rel), stored(molblock));
   try {
-    await trashSuperseded(p, k, f.box, { picture: own.picture, structure: [] });
+    entry = await trashSuperseded(p, k, f.box, { picture: own.picture, structure: [] });
   } catch (e) {
     // (the picture couldn't go to the Trash: the box keeps it, and the MOL file made for it now becomes
     // its structure, so no file is left that nothing names; drawing again writes over that file)
@@ -282,12 +291,34 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   }
   for (const key of ['picture', ...PICTURE_KEYS]) delete f.box[key];
   f.box.structure = rel;
-  await p.saveScheme(k);
+  // (not saved: the box has its picture or its earlier drawing again, here and in the folder)
+  await savedOr(p, k, () => {
+    for (const key of ['structure', 'picture', ...PICTURE_KEYS]) if (key in was) f.box[key] = was[key]; else delete f.box[key];
+  }, async () => {
+    if (entry) for (const x of own.picture) await p.untrash(entry, x);
+    await earlier();
+  });
 }
 
-/** Save the scheme; when that fails, what was changed is put back (`back`), so typing it again is a change to save. */
-async function savedOr(p: SiProject, k: SiScheme, back: () => void): Promise<void> {
-  try { await p.saveScheme(k); } catch (e) { back(); throw e; }
+/** A MOL file's text as it is stored: with a line end. */
+const stored = (molblock: string): string => (molblock.endsWith('\n') ? molblock : `${molblock}\n`);
+
+/** What puts a MOL file about to be written over with `next` back as it was, or removes it when it was not there; one that another program wrote since stays. */
+async function earlierFile(p: SiProject, path: string, next: string): Promise<() => Promise<void>> {
+  const had = (await p.folder.exists(path)) ? await p.folder.readText(path) : null;
+  return async () => {
+    try { if ((await p.folder.readText(path)) === stored(next)) await (had === null ? p.folder.remove(path) : p.folder.writeText(path, had)); } catch { /* (the reason was said already) */ }
+  };
+}
+
+/** Save the scheme; when that fails, what was changed is put back (`back`), so typing it again is a change to save, and so are the files changed with it (`files`). */
+export async function savedOr(p: SiProject, k: SiScheme, back: () => void, files?: () => Promise<void>): Promise<void> {
+  try { await p.saveScheme(k); } catch (e) {
+    // (refused over another program's change: what is in memory is that program's now)
+    if (!(e instanceof ChangedOutsideError)) back();
+    await files?.();
+    throw e;
+  }
 }
 
 /** A box's ID label (typed, or a mention "@{c-…}"), its yield (null: automatic) or the label's offset (pt). */
@@ -331,29 +362,43 @@ export async function setConditionsAlign(p: SiProject, k: SiScheme, stepId: stri
   const st = findStep(k, stepId);
   if (!st) return;
   const key = `${which}_align` as const;
-  if (align) st[key] = align; else delete st[key];
-  await p.saveScheme(k);
+  const was = st[key], now = align || undefined;
+  if (now) st[key] = now; else delete st[key];
+  await savedOr(p, k, () => { if (st[key] === now) { if (was) st[key] = was; else delete st[key]; } });
 }
 
 /** A structure for the conditions (a MOL file): its id, for the text (@struct{s-…}). */
 export async function addInlineStructure(p: SiProject, k: SiScheme, molblock: string): Promise<string> {
   const sid = newId('s');
   const rel = await freePath(p, k, sid, '.mol');
-  await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+  await p.folder.writeText(join(k.folder, rel), stored(molblock));
   editorData(k).inline[sid] = { structure: rel };
-  await p.saveScheme(k);
+  try { await p.saveScheme(k); } catch (e) {
+    delete editorData(k).inline[sid];
+    await p.folder.remove(join(k.folder, rel)).catch(() => {});
+    throw e;
+  }
   return sid;
+}
+
+/** A structure put in for conditions that then could not be saved with it: taken out again, with its file. */
+export async function dropInlineStructure(p: SiProject, k: SiScheme, sid: string): Promise<void> {
+  const inl = editorData(k).inline, rel = isObj(inl[sid]) ? text((inl[sid] as Json).structure) : '';
+  delete inl[sid];
+  // (what can't be saved or removed now is only unused: the reason was said already)
+  await p.saveScheme(k).catch(() => {});
+  if (rel) await p.folder.remove(join(k.folder, rel)).catch(() => {});
 }
 
 /** A structure in the conditions drawn again (a MOL file). */
 export async function setInlineStructure(p: SiProject, k: SiScheme, sid: string, molblock: string): Promise<void> {
   const inl = editorData(k).inline;
-  const e = isObj(inl[sid]) ? (inl[sid] as Json) : (inl[sid] = {});
-  let rel = text(e.structure);
-  if (!rel) rel = await freePath(p, k, sid, '.mol');
-  await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
+  const had = isObj(inl[sid]), e = had ? (inl[sid] as Json) : {};
+  const was = text(e.structure), rel = was || (await freePath(p, k, sid, '.mol')), earlier = await earlierFile(p, join(k.folder, rel), molblock);
+  await p.folder.writeText(join(k.folder, rel), stored(molblock));
   e.structure = rel;
-  await p.saveScheme(k);
+  inl[sid] = e;
+  await savedOr(p, k, () => { if (!had) delete inl[sid]; else if (!was) delete e.structure; }, earlier);
 }
 
 /** A box shows one of the scheme's compound pages (which has no box yet). */
@@ -363,15 +408,38 @@ export async function linkCompound(p: SiProject, k: SiScheme, id: string, compou
   if (!f || !c) return;
   if (allBoxes(k).some(([b]) => b.compound === compoundId)) throw new Error('That compound is already shown by another box.');
   // a compound with no structure takes the box's
-  const own = text(f.box.structure);
-  if (!p.hasStructure(c) && own) {
-    const mol = await p.folder.readText(join(k.folder, own));
-    if (mol) await p.setStructure(c, mol);
-  }
-  f.box.compound = compoundId;
-  delete f.box.label;
+  const mol = p.hasStructure(c) ? '' : await ownMol(p, k, f.box);
+  // (the structure first: a scheme never shows a compound whose structure is not there; a link that can't be saved leaves the compound as it was)
+  const undrawn = mol ? await drawnFirst(p, c, mol) : undefined;
+  await savedOr(p, k, showCompound(k, f.box, compoundId), undrawn);
+}
+
+/** Gives a compound without one its structure, and what takes it out again; one that can't be saved is taken out at once. */
+async function drawnFirst(p: SiProject, c: SiCompound, mol: string): Promise<() => Promise<void>> {
+  const values = valuesOf(c), was = isObj(values.structure) ? { ...(values.structure as Json) } : undefined;
+  const out = async (save = true): Promise<void> => { await p.dropStructure(c, was, save).catch(() => { /* (the reason was said already) */ }); };
+  // (refused, its file was not saved: nor is it now, which would replace what another program has there)
+  try { await p.setStructure(c, mol); } catch (e) { await out(false); throw e; }
+  return () => out();
+}
+
+/** The structure of a box's own as a MOL file ('' for none). */
+async function ownMol(p: SiProject, k: SiScheme, box: Json): Promise<string> {
+  const own = text(box.structure);
+  return own ? (await p.folder.readText(join(k.folder, own))) ?? '' : '';
+}
+
+/** A box given its compound, whose ID is its label then; what puts it, and the order of the scheme's compounds, back as they were. */
+function showCompound(k: SiScheme, box: Json, id: string): () => void {
+  const was = { ...box }, order = [...k.children];
+  box.compound = id;
+  delete box.label;
   syncChildren(k);
-  await p.saveScheme(k);
+  return () => {
+    for (const key of ['compound', 'label']) if (key in was) box[key] = was[key]; else delete box[key];
+    k.children.length = 0;
+    pushAll(k.children, order);
+  };
 }
 
 /** A box becomes a compound: a new compound page of the scheme (an ID, a data page) takes its structure. */
@@ -382,17 +450,8 @@ export async function markAsCompound(p: SiProject, k: SiScheme, id: string, name
   if (linked) return linked;
   let at = 0;
   for (const [b] of allBoxes(k)) { if (b.id === id) break; if (boxCompound(k, b)) at++; }
-  const c = await p.addSchemeCompound(k, at, name);
-  const own = text(f.box.structure);
-  if (own) {
-    const mol = await p.folder.readText(join(k.folder, own));
-    if (mol) await p.setStructure(c, mol);
-  }
-  f.box.compound = c.id;
-  delete f.box.label;
-  syncChildren(k);
-  await p.saveScheme(k);
-  return c;
+  // (saved at once: when it can't be, no page without its box is left)
+  return p.addSchemeCompound(k, at, name, await ownMol(p, k, f.box), (c) => showCompound(k, f.box, c.id));
 }
 
 /** A box stops showing its compound (the compound page stays; the box keeps a copy of its structure and picture). */
@@ -462,7 +521,7 @@ export async function takeCompoundFiles(p: SiProject, k: SiScheme, box: Json, c:
     }
   }
   // (`after`: the caller sends them to the Trash itself, once what it is doing can no longer fail)
-  if (after) { const was = { ...box }; after.push(() => trashSuperseded(p, k, was, old)); } else await trashSuperseded(p, k, box, old);
+  if (after) { const was = { ...box }; after.push(async () => { await trashSuperseded(p, k, was, old); }); } else await trashSuperseded(p, k, box, old);
   delete box.compound;
   delete box.structure;
   delete box.picture;
@@ -521,9 +580,10 @@ function differences(values: Partial<SchemeLayout>, base: SchemeLayout): Json {
 /** A scheme's own layout (only what differs from the project's defaults). */
 export async function setSchemeLayout(p: SiProject, k: SiScheme, values: Partial<SchemeLayout>): Promise<void> {
   const diff = differences(values, projectLayout(p));
-  const d = editorData(k);
+  const d = editorData(k), was = d.layout;
   if (Object.keys(diff).length) d.layout = diff; else delete d.layout;
-  await p.saveScheme(k);
+  const now = d.layout;
+  await savedOr(p, k, () => { if (d.layout === now) { if (was) d.layout = was; else delete d.layout; } });
 }
 
 /**
@@ -539,6 +599,20 @@ export function storeProjectLayout(p: SiProject, values: Partial<SchemeLayout>):
 }
 /** storeProjectLayout, saved. */
 export async function setProjectLayout(p: SiProject, values: Partial<SchemeLayout>): Promise<void> {
+  const held = (): Json => (isObj(p.settings.schemes) ? (p.settings.schemes as Json) : {});
+  const was = p.settings.schemes === undefined ? undefined : { ...held() };
   storeProjectLayout(p, values);
-  await p.saveSettings();
+  const mine = { ...held() };
+  try { await p.saveSettings(); } catch (e) {
+    // (setting by setting: another program's change to one of the others, taken in before the save failed, stays)
+    if (!(e instanceof ChangedOutsideError)) {
+      const now = { ...held() }, same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+      for (const key of new Set([...Object.keys(was ?? {}), ...Object.keys(mine)])) {
+        if (same(mine[key], was?.[key]) || !same(now[key], mine[key])) continue;
+        if (was && Object.hasOwn(was, key)) now[key] = was[key]; else delete now[key];
+      }
+      if (was === undefined && !Object.keys(now).length) delete p.settings.schemes; else p.settings.schemes = now;
+    }
+    throw e;
+  }
 }
