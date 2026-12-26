@@ -838,7 +838,7 @@ export function isCited(text: string, at: number): boolean {
 }
 /** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", "2.0 s delay", which are no shifts (as many characters). */
 export const withoutDelays = (text: string): string => text
-  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
+  .replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:[.,]\d{1,3})?\s{0,3}m?s(?:ec(?:s|onds?)?)?(?![A-Za-z])/gi, (m) => ' '.repeat(m.length))
   .replace(/(^|[^\w.])\d{1,4}(?:[.,]\d{1,3})?\s{0,3}-?m?s(?:ec(?:onds?)?\.?)?\s{1,3}(?:(?:relaxation|acquisition|recovery|recycl(?:e|ing)|pulse|interpulse)\s{1,3})?delay(?![A-Za-z])/gi, (m, before: string) => before.padEnd(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */

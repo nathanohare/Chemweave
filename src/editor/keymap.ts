@@ -612,11 +612,13 @@ export class Keymap {
     const back = Object.entries(ch).filter(([k, a]) => a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)).map(([k]) => k);
     // (all of them out first: one that goes too keeps nothing under its old name)
     for (const k of back) delete ch[k];
-    const ends = endsOf(ch);
-    for (const k of back) {
+    // (each one given back can be another's old name, so until none is; bounded: each round gives back one at least)
+    for (let again = true; again;) {
+      const ends = endsOf(ch);
+      again = false;
       // (a shortcut kept under the name such a key had before would do its work again on a German or French
       // keyboard, as in bind: the default is written down, or that there is none)
-      if (underOldName(ch, k, ends)) ch[k] = DEFAULT_KEYS[ctx][k] ?? null;
+      for (const k of back) if (!Object.hasOwn(ch, k) && underOldName(ch, k, ends)) { ch[k] = DEFAULT_KEYS[ctx][k] ?? null; again = true; }
     }
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
@@ -644,7 +646,7 @@ export class Keymap {
       for (const [k, v] of given) if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       // (that a key does nothing says something only of one that has a default, or an old name that is in use)
       const ends = endsOf(ch);
-      for (const [k, v] of given) if (v === null && (k in DEFAULT_KEYS[ctx] || underOldName(ch, k, ends))) ch[k] = null;
+      for (const [k, v] of given) if (v === null && (Object.hasOwn(DEFAULT_KEYS[ctx], k) || underOldName(ch, k, ends))) ch[k] = null;
       if (Object.keys(ch).length) this.changes[ctx] = ch;
     }
     for (const ctx of CTX_IDS) this.rebuild(ctx);

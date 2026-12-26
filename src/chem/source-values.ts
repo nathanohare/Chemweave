@@ -28,7 +28,7 @@ export const toCelsius = (s: string, unit: string): number => {
 export const withLeadingZero = (s: string): string => s.replace(/(^|[^\d\p{L}])\.(?=\d)/gu, (_m, pre: string) => `${pre}0.`);
 
 /** The text with a minus written apart from its number ("min, - 2 °C", "MP: - 25 °C") joined to it. A dash after a word or another value ("20 °C - 25 °C") is no minus. */
-export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\s?)[−–-]\s(?=\d)/g, '$1$2-');
+export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈]|\d ?to )(\s?)[−–-]\s(?=\d)/g, '$1$2-');
 
 /** What a compound does at a temperature its source gives, other than melt or boil. */
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
@@ -406,7 +406,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
-  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?gas| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:gas|vapou?r|(?:di|mon|tri)?oxide|sulfide|chloride|bromide|fluoride|hexafluoride))?(?:,? ?(?:gas|vapou?r)| ?\((?:g|gas)\))?(?:,? ?(?:and |at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|[sn]tp)){0,2}\s?=\s?1(?:\.0+)?(?=\s?(?:$|[)\];,]|\.(?!\d)|at\s|@|STP\b|[([](?!\s?(?:atm|m?bars?|[hkm]?Pa|torr|mm(?: ?Hg)?|psi[ag]?)\b)))\)?)/i.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */

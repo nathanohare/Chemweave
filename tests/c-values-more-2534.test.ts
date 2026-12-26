@@ -44,6 +44,10 @@ describe('Keyboard Shortcuts (coordinators issue 2534)', () => {
       km.resetAction('command', 'command print');
       expect([keys, km.overrides()]).toEqual([keys, {}]);
     }
+    // (a default given back that is another's old name)
+    const back = new Keymap({ command: { 'Ctrl+6': 'command save', 'Ctrl+-': 'command print', 'Ctrl+[': 'command print' } });
+    back.resetAction('command', 'command print');
+    expect(back.overrides()).toEqual({ command: { 'Ctrl+6': 'command save', 'Ctrl+-': 'command zoom-out', 'Ctrl+[': null } });
     const km = new Keymap({});
     km.setOverrides({ command: { 'Alt+-': null, 'Alt+/': 'command nonexistent' } });
     expect(km.overrides()).toEqual({});

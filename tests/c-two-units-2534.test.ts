@@ -21,6 +21,18 @@ describe('a boiling point in two units with one pressure', () => {
   it('keeps two different temperatures, and a vapor pressure, as they are', () => {
     for (const t of ['100 °C (250 °F), 10 mm Hg', '100 °C at 760 mm Hg (212 °F), 10 mm Hg', '100 °C or 212 °F, 10 mm Hg at 25 °C', '100 °C or 212 °F, 10 mm Hg vapor pressure', '100 °C (212 °F); 10 mm Hg', '100 °C (212 °F)', '99–100 °C (212 °F), 10 mm Hg', '100 °C or 212 °F, 3 mm, tube', '100 °C or 212 °F, 760 mm Hg', '100 °C or 212 °F 1 atm', '100 °C; 212 °F, 10 mm Hg (25 °C)', '100 °C or 212 °F, 10 mm Hg, 25 °C', '100 °C or 212 °F, 10 mm Hg at about 25 °C', '100 °C or 212 °F, 10 mm Hg at 20-25 °C', '100 °C or 212 °F, 10 mm Hg at room temperature', '100 °C or 212 °F, 10 mm Hg: 20 °C']) expect(inOneUnit(t)).toBe(t);
   });
+  it('leaves a first value with a pressure of its own, and the notes on another temperature', () => {
+    for (const t of ['760 mm Hg: 100 °C; 210 °F at 695 mm Hg', ...['(approx. 25 °C)', '(20–25 °C)', '(room temp)', '(P_vapor)'].map((n) => `100 °C or 212 °F, 10 mm Hg ${n}`)]) expect(inOneUnit(t)).toBe(t);
+    // (a note on what it does later is no other value's)
+    expect(inOneUnit('100 °C (212 °F); 373 K, 10 mm Hg (decomposes at 150 °C)')).toBe('100 °C, 10 mm Hg (decomposes at 150 °C)');
+    expect(kb('− 42 to − 41 °C (− 44 to − 42 °F), 10 mm Hg')).toEqual(kb('-42 to -41 °C, 10 mm Hg'));
+  });
+  it('finds the pressure after a size in mm, and no small one in "2 x 1000 mm"', () => {
+    expect(readBoilingPoint(['100 °C (2 mm × 5 mm) at 0.1 atm'])).toEqual(readBoilingPoint(['100 °C at 0.1 atm']));
+    expect(kb('100 °C (2 mm × 5 mm) at 0.1 atm')).toEqual([null, false]);
+    expect([readBoilingPoint(['180 °C at 2 x 1000 mm']), kb('180 °C at 2 x 1000 mm')]).toEqual([null, [null, false]]);
+    expect(readBoilingPoint(['56 °C (Pvapor = 230 mm Hg at 25 °C)'])).toMatchObject({ c: 56, estimate: false });
+  });
   it('keeps the °C of three units', () => {
     // (80 °C is 353.15 K and 176 °F)
     expect(inOneUnit('353.2 K (176 °F; 80 °C) at 10 mm Hg')).toMatch(/^80 °C\)? at 10 mm Hg$/);
