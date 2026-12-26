@@ -14,7 +14,7 @@ import { spillText, type SpillHit } from '../sheet/spill-guard';
 import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, extractCovers, extractsReplaced, showAllRows,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, splitLines, textToColumnsMerge, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, copyUnderMerge, extractCovers, extractsReplaced, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -142,6 +142,9 @@ function open(w: ReturnType<typeof windowOf>, first?: HTMLElement | null): void 
 export function copyMeetsList(dest: { row: number; col: number }, L: Range): boolean {
   return dest.row <= L.r2 && dest.col <= L.c2 && dest.col + (L.c2 - L.c1) >= L.c1;
 }
+
+/** What the cells of a block hold, and what they show with nothing of their own (an array's or a property column's results), to tell whether that changed while a question was open. */
+const shownIn = (s: Sheet, area: Range | null): string => (area ? JSON.stringify([area, contentsIn(s, area), [...s.values].filter(([k]) => inRange(area, rowOf(k), colOf(k)) && calculatedAt(s, k)).sort((a, b) => a[0] - b[0])]) : '');
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
 const readRange = (t: string): Range | null => typedRange(t);
@@ -423,7 +426,7 @@ export class SheetData {
     ref.placeholder = 'B5 or A1:C9';
     ref.spellcheck = false;
     const special = button('Special…', '', 'Go to cells of a kind: blanks, constants, formulas, notes, differences, precedents…');
-    special.addEventListener('click', () => { w.close(); this.goToSpecial(); });
+    special.addEventListener('click', () => { const gone = whyAway(this.host, s); if (gone) { w.fail(`Go To was not done: ${gone}.`); return; } w.close(); this.goToSpecial(); });
     w.buttons.prepend(special);
     const reference = row('Reference', ref);
     addInfo(reference.firstElementChild, 'Enter a cell, a range, a sheet name, or a sheet and cell, such as Sheet2!A1.');
@@ -709,17 +712,15 @@ export class SheetData {
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
       if (!first.over) { go(); return undefined; }
-      // (what the cells it writes to hold, and show with nothing of their own)
-      const held = (out: Range | null): string => (out ? JSON.stringify([out, contentsIn(s, out), [...s.values].filter(([k]) => inRange(out, rowOf(k), colOf(k)) && calculatedAt(s, k)).sort((a, b) => a[0] - b[0])]) : '');
       // (asked again when those cells, which more text in the source makes wider, were changed while the question was open)
-      const question = (now: ReturnType<typeof plan>, changed = false): void => { const before = held(now.out); void askChoice('Text to Columns', `${changed ? 'The cells to split were changed meanwhile, and there' : 'There'}'s already data here. Do you want to replace it?`, [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
+      const question = (now: ReturnType<typeof plan>, changed = false): void => { const before = shownIn(s, now.out); void askChoice('Text to Columns', `${changed ? 'The cells to split were changed meanwhile, and there' : 'There'}'s already data here. Do you want to replace it?`, [{ value: 'ok', label: 'Replace', primary: true }, { value: 'cancel', label: 'Cancel' }], 'cancel')
         .then((c) => {
           if (c !== 'ok') return;
           const gone = whyAway(this.host, s);
           if (gone) { this.host.flash(`Text to Columns was not done: ${gone}.`, 6000); return; }
           const next = plan(), other = next.split !== now.split;
           if (next.why) this.host.flash(next.why, 6000);
-          else if (next.over && (other || held(next.out) !== before)) question(next, other);
+          else if (next.over && (other || shownIn(s, next.out) !== before)) question(next, other);
           else if (other) this.host.flash('Text to Columns was not done: the cells to split were changed meanwhile.', 6000);
           else go();
         }); };
@@ -990,9 +991,11 @@ export class SheetData {
           if (!fitsOnSheet({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 })) {
             return 'The copied rows do not fit on the sheet: choose a cell further up or to the left.';
           }
+          const under = copyUnderMerge(s, { list: L, criteria: C, copyTo: dest }, pass);
+          if (under) return `${rangeName(under)} is merged, so a value copied there would be hidden. Unmerge it first (Home, Merge) or choose another cell to copy to.`;
           const block = rangeName({ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 });
           const others = extractsReplaced(s, { list: L, criteria: C, copyTo: dest }, pass.length);
-          const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => contentsIn(s, x))].join(' ');
+          const held = [block, ...[{ r1: dest.row, c1: dest.col, r2: dest.row + pass.length, c2: dest.col + L.c2 - L.c1 }, ...others].map((x) => shownIn(s, x))].join(' ');
           if (held !== agreed && extractCovers(s, { list: L, criteria: C, copyTo: dest }, pass.length)) {
             void ask('Replace the cells?', [], { ok: 'Replace', note: `The copied rows would overwrite existing cell data (${block}).${others.length ? ` The earlier copy they cover part of (${others.map(rangeName).join(', ')}) would be cleared.` : ''} Replace it?` }).then((ok) => {
               if (!ok || !w.d.isConnected) return;

@@ -36,7 +36,8 @@ describe('Text to Columns', () => {
   const split = (meanwhile: (s: ReturnType<typeof setup>) => void, first: (s: ReturnType<typeof setup>) => void = () => {}, to = '$A$1') => {
     const s = setup();
     s.wb.edit('fill', () => { s.sheet.setInput(0, 0, 'a,b'); s.sheet.setInput(0, 1, 'old'); first(s); });
-    s.mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    const rows = s.sheet.cell(2, 0) ? 2 : 0;
+    s.mode.view.select({ r1: 0, c1: 0, r2: rows, c2: 0 }, { r: 0, c: 0 });
     asked.during = [() => meanwhile(s)];
     s.part('data').textToColumns();
     const d = last();
@@ -56,6 +57,9 @@ describe('Text to Columns', () => {
     const later = split((x) => x.wb.edit('Merge', () => merge(x)));
     await vi.waitFor(() => expect(later.said).toEqual([expect.stringMatching(/^A1:B1 is merged/)]));
     expect(later.sheet.cell(0, 0)?.input).toBe('a,b');
+    // (nor is one hidden under a merged cell split: only "a,b" and what shows)
+    const hidden = split(() => {}, (x) => { x.sheet.setInput(1, 0, 'c,d'); x.sheet.setInput(2, 0, 'hidden'); x.sheet.setMerges([{ r1: 1, c1: 0, r2: 2, c2: 0 }]); });
+    await vi.waitFor(() => expect(hidden.sheet.cell(1, 1)?.input).toBe('d'));
     // (a merged cell elsewhere, or one whose top-left cell takes the piece, is in no one's way)
     const down = split(() => {}, (x) => x.sheet.setMerges([{ r1: 0, c1: 1, r2: 2, c2: 1 }]));
     await vi.waitFor(() => expect(down.sheet.cell(0, 1)?.input).toBe('b'));
@@ -85,6 +89,15 @@ it('Axes of a combination chart are changed after its series were put in another
   asked.during = [() => s.wb.edit('order', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [d, b, c] } as unknown as Chart]))];
   await charts.axes();
   expect([s.said, s.sheet.charts[0].y.min]).toEqual([[], 1]);
+  // (a column put in before the data moves every series' cells, and none of them to the other axis)
+  asked.answer = { ...asked.answer, ymin: '3' };
+  asked.during = [() => s.wb.edit('Insert Column', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [one('E', true), one('C', false), one('D', false)] } as unknown as Chart]))];
+  await charts.axes();
+  expect([s.said, s.sheet.charts[0].y.min]).toEqual([[], 3]);
+  // (the same values as columns and as a line on the second axis)
+  s.wb.edit('same', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [b, { ...b, secondary: true }] } as unknown as Chart]));
+  await charts.axes();
+  expect([s.said, s.sheet.charts[0].y2?.min]).toEqual([[], 2]);
 });
 
 it('Custom Value and Edit Sparkline Data say that the workbook was closed before anything about what was typed', async () => {
@@ -112,25 +125,40 @@ it('Go To goes nowhere on another sheet that came up while its window was open',
   d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   expect(d.querySelector('.dv-problem')?.textContent).toBe('Go To was not done: another sheet is showing now.');
   expect(goTo).not.toHaveBeenCalled();
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Special…')!.click();
+  expect(last()).toBe(d);
 });
 
-it('Advanced Filter shows no old problem while it asks whether to replace cells', () => {
-  const s = setup();
-  s.wb.edit('fill', () => { ['Name', 'one', 'two'].forEach((x, r) => s.sheet.setInput(r, 0, x)); s.sheet.setInput(1, 5, 'mine'); });
-  s.mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
-  s.part('data').advancedFilter();
-  const d = last(), submit = () => d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })), box = (hint: string) => d.querySelector<HTMLInputElement>(`input[placeholder="e.g. ${hint}"]`)!;
-  const copy = d.querySelector<HTMLInputElement>('input[value="copy"]')!, problem = d.querySelector<HTMLElement>('.dv-problem')!;
-  copy.checked = true;
-  copy.dispatchEvent(new Event('change', { bubbles: true }));
-  box('$A$1:$D$40').value = '$A$1:$A$3';
-  submit();
-  expect([problem.hidden, problem.textContent]).toEqual([false, expect.stringMatching(/^Enter a cell to copy/)]);
-  asked.answer = null as never;
-  box('$K$1').value = '$F$1';
-  submit();
-  expect(asked.titles).toEqual(['Replace the cells?']);
-  expect(problem.hidden).toBe(true);
+describe('Advanced Filter', () => {
+  /** Its window for the list in A1:B3, to copy it to F1. */
+  const filter = (fill: (s: ReturnType<typeof setup>) => void) => {
+    const s = setup();
+    s.wb.edit('fill', () => { ['Name', 'one', 'two'].forEach((x, r) => { s.sheet.setInput(r, 0, x); s.sheet.setInput(r, 1, r ? String(r) : 'No.'); }); fill(s); });
+    s.mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    s.part('data').advancedFilter();
+    const d = last(), box = (hint: string) => d.querySelector<HTMLInputElement>(`input[placeholder="e.g. ${hint}"]`)!, copy = d.querySelector<HTMLInputElement>('input[value="copy"]')!;
+    copy.checked = true;
+    copy.dispatchEvent(new Event('change', { bubbles: true }));
+    box('$A$1:$D$40').value = '$A$1:$B$3';
+    return { ...s, problem: d.querySelector<HTMLElement>('.dv-problem')!, to: (v: string) => { box('$K$1').value = v; d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); } };
+  };
+  it('shows no old problem while it asks whether to replace cells', () => {
+    const { problem, to } = filter((s) => s.sheet.setInput(1, 5, 'mine'));
+    to('');
+    expect([problem.hidden, problem.textContent]).toEqual([false, expect.stringMatching(/^Enter a cell to copy/)]);
+    asked.answer = null as never;
+    to('$F$1');
+    expect(asked.titles).toEqual(['Replace the cells?']);
+    expect(problem.hidden).toBe(true);
+  });
+  it('copies nothing under a merged cell, and says which', () => {
+    const { problem, to, sheet } = filter((s) => s.sheet.setMerges([{ r1: 1, c1: 5, r2: 2, c2: 6 }]));
+    to('$F$1');
+    expect(problem.textContent).toMatch(/^F2:G3 is merged/);
+    expect(sheet.cell(1, 6)?.input || '').toBe('');
+    to('$J$1');
+    expect(sheet.cell(2, 9)?.input).toBe('two');
+  });
 });
 
 it('Paste Special puts no value under cells merged while it asked about compound labels', async () => {

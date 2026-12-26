@@ -873,6 +873,13 @@ export function coveredMerges(s: Sheet, target: Range, holds: (i: number, j: num
   });
 }
 
+/** A merged block that would hide a cell of an Advanced Filter's copy of the list's header and these rows, `pass`. */
+export function copyUnderMerge(s: Sheet, f: AdvancedFilter & { copyTo: { row: number; col: number } }, pass: number[]): Range | null {
+  const rows = [f.list.r1, ...pass], { row, col } = f.copyTo;
+  const holds = (r: number, c: number): boolean => cellHoldsContent(s.cell(r, c)) || calculatedAt(s, keyOf(r, c));
+  return coveredMerges(s, { r1: row, c1: col, r2: row + pass.length, c2: col + f.list.c2 - f.list.c1 }, (i, j) => holds(rows[i], f.list.c1 + j))[0] ?? null;
+}
+
 /** What a paste that leaves a merged cell as it is says. */
 export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge), or use Paste.`;
 
@@ -1010,10 +1017,11 @@ export interface SplitLine { r: number; parts: string[] }
 /** The cells of a Text to Columns that are split, and their pieces (formulas and structures stay as they are). */
 export function splitLines(s: Sheet, R: Range, o: SplitOptions): SplitLine[] {
   const end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow));
-  const lines: SplitLine[] = [];
+  // (one hidden under a merged cell is no cell to split)
+  const lines: SplitLine[] = [], under = s.underMerge(R);
   for (let r = R.r1; r <= end; r++) {
     const cell = s.cell(r, R.c1);
-    if (cell?.structure || cell?.input?.startsWith('=')) continue;
+    if (cell?.structure || cell?.input?.startsWith('=') || under(r, R.c1)) continue;
     const v = s.values.get(keyOf(r, R.c1));
     if (v === undefined || v === null || v === '') continue;
     const text = typeof v === 'string' ? v : s.shownText(r, R.c1);
