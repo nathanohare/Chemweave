@@ -6,7 +6,7 @@
 // sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
 
 import { DiskFolder, type SiFolder } from '../si/folder';
-import { isEarlier, plainFiles, READ_BEFORE } from '../si/merge/history';
+import { isEarlier, isFromManuscript, plainFiles, READ_BEFORE } from '../si/merge/history';
 import { ChangeCounter, packSkips, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
@@ -68,12 +68,16 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
  */
 export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>): Promise<boolean> {
   const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
+  const made: string[] = [];
+  for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) made.push(...(await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
+  // (findings dismissed stay in the project: a copy that leaves them out is written another way, below)
+  const isOnlyRead = made.every((p) => p === READ_BEFORE);
   // (what was read of a manuscript, maybe one deleted since: it is read again when it is needed)
   // (emptied past the change counter: nothing of the project is changed by it)
-  if (await folder.exists(READ_BEFORE)) await new DiskFolder(w.root, call).writeBytes(READ_BEFORE, new TextEncoder().encode('{}'));
+  if (isOnlyRead && made.length) await new DiskFolder(w.root, call).writeBytes(READ_BEFORE, new TextEncoder().encode('{}'));
   const own = await folder.readBytes('project.json'), was: Files = new Map(own ? [['project.json', own]] : []);
-  // (as it is: nothing in it has to be written another way)
-  if (lowered(was) === was && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
+  // (as it is: nothing in it has to be left out or written another way)
+  if (isOnlyRead && lowered(was) === was && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
   const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = await to.stamp();
   try {
     await pack(w.root, from.path, skip);

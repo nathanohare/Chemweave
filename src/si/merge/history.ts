@@ -334,8 +334,13 @@ export const isEarlier = (path: string): boolean => {
 };
 /** What the Manuscript check read from the project's manuscripts, one deleted since too (ms-check.ts): it is made again when it is missing. */
 export const READ_BEFORE = 'manuscript/check.json';
+/**
+ * Whether this is something Chemweave made from the manuscripts: what the check read, and the findings dismissed, which hold their
+ * words, who and why; in capitals, as a damaged one set aside and as a sync service's conflict copy too ("dismissed (Example Lab's conflicted copy).json").
+ */
+export const isFromManuscript = (path: string): boolean => /^manuscript\/(?:check|dismissed)(?![a-z])[^/]*\.json$/i.test(path);
 /** A project's files with nothing of its earlier versions (Save a Copy Without History). */
-export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p) && p.toLowerCase() !== READ_BEFORE));
+export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p) && !isFromManuscript(p)));
 
 const KINDS = new Set<Kind>(['at', 'json', 'quiet', 'obj', 'order', 'lines', 'rows', 'tree', 'thread', 'text', 'blob']);
 const isText = (v: unknown): v is string => typeof v === 'string';

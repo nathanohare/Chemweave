@@ -323,7 +323,7 @@ describe('Save a Copy Without History', () => {
       zip = new Uint8Array(await packMemoryInTurns(left));
     };
     const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack);
-    return { done, packs, sent: sent.length, files: unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files };
+    return { done, packs, folder, sent: sent.length, files: unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files };
   };
   it('gives a copy of a project that is open by itself the format of one that isn’t shared, in one write', async () => {
     const at = await alone({ 'project.json': '{"format_version": 2}', 'notes.txt': 'x', [HISTORY_FILE]: '{}', 'snapshots/a.zip': 'x' });
@@ -340,6 +340,15 @@ describe('Save a Copy Without History', () => {
       expect([at.done, text(at.files.get('manuscript/check.json')).includes('Draft'), at.files.has('manuscript/Draft 2.docx')], String(format)).toEqual([true, false, true]);
     }
     expect([...plainFiles(new Map(Object.entries(files).map(([p, t]) => [p, enc(t)]))).keys()]).toEqual(['manuscript/Draft 2.docx']);
+  });
+  it('leaves out the findings dismissed in the Manuscript check, which stay in the project', async () => {
+    const kept = '{"k": {"message": "The yield of Example is 80%", "by": "Researcher"}}', made = ['manuscript/dismissed.json', 'manuscript/dismissed.damaged-2026-01-01_120000.json', "manuscript/check (Researcher's conflicted copy).json", 'Manuscript/Check-2.json'];
+    for (const p of made) {
+      const at = await alone({ 'project.json': '{"format_version": 1}', 'manuscript/Draft.docx': 'x', [p]: kept });
+      expect([at.done, [...at.files.keys()].sort()], p).toEqual([true, ['manuscript/Draft.docx', 'project.json']]);
+      expect(text(at.folder.files.get(p)), p).toBe(kept);
+    }
+    expect([...plainFiles(new Map(['manuscript/checklist.json', ...made].map((p) => [p, enc('{}')]))).keys()]).toEqual(['manuscript/checklist.json']);
   });
   it('does not write over what was saved there after it was chosen', async () => {
     let n = 0;
