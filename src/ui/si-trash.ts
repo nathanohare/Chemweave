@@ -153,7 +153,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
   empty.addEventListener('click', () => void busy(async () => {
     await emptyTrash(p);
     say.textContent = 'The Trash was emptied.';
-  }, 'Empty Trash', async () => (await askChoice('Empty Trash', `Delete all ${entries.length} item${entries.length === 1 ? '' : 's'} in the Trash permanently? Edit ▸ Undo brings them back while this step is still in the Undo history and the project is open; after that they can’t be restored.${inHistory(entries.length)}`, [{ value: 'keep', label: 'Cancel' }, { value: 'empty', label: 'Empty Trash', primary: true }], 'keep')) === 'empty'));
+  }, 'Empty Trash', async () => (await askChoice('Empty Trash', `Delete ${entries.length === 1 ? 'the item' : `all ${entries.length} items`} in the Trash permanently? Edit ▸ Undo brings ${entries.length === 1 ? 'it' : 'them'} back while this step is still in the Undo history and the project is open; after that ${entries.length === 1 ? 'it' : 'they'} can’t be restored.${inHistory(entries.length)}`, [{ value: 'keep', label: 'Cancel' }, { value: 'empty', label: 'Empty Trash', primary: true }], 'keep')) === 'empty'));
   close.addEventListener('click', () => d.close());
   list.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown' && ev.key !== 'Enter') return;

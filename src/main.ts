@@ -13703,6 +13703,8 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   const file = await siTarget(target.ref.path, tab);
   if (!file) return;
   if (p.file && (samePath(file, p.file) || await isLinkTo(file, p.file))) { await showError(`${baseName(file)} is the project itself, which keeps its history: choose another name for the copy.`); return; }
+  // (what was there as it was chosen: something saved there since is not written over)
+  const stampNow = (): Promise<string | null> => siCall<string | null>('si_share_stamp', { project: file }).catch(() => null), over = await stampNow();
   await siSavesDone(st);
   const { saveSharedTo, savePlainTo, hasChangesBeside } = await import('./ui/si-share');
   // (what others changed is in a folder beside a shared project: opened there again, the copy would have it, and the history, back)
@@ -13721,7 +13723,7 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     try {
       const files = await siFiles();
       if (!(await mayBe())) return false;
-      if (!(live ? await saveSharedTo(live, file, siCall, true) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip)))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip)))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
     rememberFile(file);
     flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);

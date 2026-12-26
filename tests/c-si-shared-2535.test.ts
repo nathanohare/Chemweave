@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { LiveProject, WHOLE_EVERY } from '../src/si/share/live';
 import { DiskStore } from '../src/si/share/disk';
 import { HISTORY_DIR, HISTORY_FILE, type Files } from '../src/si/merge/items';
-import { isEarlier, isHistory } from '../src/si/merge/history';
+import { isEarlier, isHistory, plainFiles } from '../src/si/merge/history';
 import { MemoryFolder, type SiFolder } from '../src/si/folder';
 import { packMemoryInTurns, unpackToMemory } from '../src/si/unpack-memory';
 import * as share from '../src/ui/si-share';
@@ -98,6 +98,23 @@ describe('Save As of a shared project', () => {
       expect([a.get(C), kinds.length, kinds.filter((k) => k === 'check').length]).toEqual(['72', 2, 1]);
       expect((await next.save()).saved).toBe(true);
     }
+  });
+
+  it('of a project never shared before, which someone else saved again before it was read here, takes back neither', async () => {
+    const { a } = await two(), cloud = new Cloud(), other = new Computer(cloud, 'LAPTOP'), third = new Computer(cloud, 'DESKTOP-3');
+    // (the file as the app packs it, with no history)
+    other.put('P.chemsi', new Map([...a.disk.files].filter(([p]) => !p.startsWith('build/'))));
+    settle(cloud);
+    const c = await new Program(third, 'C').open();
+    await c.set(C2, '83');
+    expect((await c.live.save()).saved).toBe(true); settle(cloud);
+    const was = a.get(C2);
+    expect(was).not.toBe('83');
+    await a.set(C, '72');
+    const next = await goOn(a, other, { changes: 0 });
+    expect([a.get(C), a.get(C2)]).toEqual(['72', '83']);
+    expect((await next.save()).saved).toBe(true); settle(cloud); await c.live.sync();
+    expect([c.get(C), c.get(C2)]).toEqual(['72', '83']);
   });
 
   it('leaves out of the new file, not of the project, what was deleted for good', async () => {
@@ -273,6 +290,8 @@ describe('Save a Copy Without History', () => {
     let zip = new Uint8Array();
     const call = (async (cmd: string, args: unknown, opts?: { headers: Record<string, string> }) => {
       if (cmd === 'si_share_stamp') return '1:1';
+      const to = cmd === 'write_binary_file' ? decodeURIComponent(opts!.headers.path).replace(/\\/g, '/') : '';
+      if (to.startsWith('/w/x/P/')) folder.files.set(to.slice(7), args as Uint8Array);
       if (cmd === 'si_share_project') return new Uint8Array([1, ...zip]).buffer;
       if (cmd === 'si_share_replace') { sent.push({ at: opts?.headers.project, bytes: args as Uint8Array }); return o.isTaken ? null : '1:2'; }
       return null;
@@ -292,6 +311,20 @@ describe('Save a Copy Without History', () => {
     expect((await alone({ 'project.json': '{"format_version": 2}' }, { isTaken: true })).done).toBe(false);
     // (one with that format already is packed as any other is)
     expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' })).packs).toEqual(['/d/Copy.chemsi']);
+  });
+  it('leaves out what was read of a manuscript, one deleted for good too', async () => {
+    const files = { 'manuscript/check.json': '{"sources": [{"file": "Draft.docx"}]}', 'manuscript/Draft 2.docx': 'x' };
+    for (const format of [1, 2]) {
+      const at = await alone({ 'project.json': `{"format_version": ${format}}`, ...files });
+      expect([at.done, text(at.files.get('manuscript/check.json')).includes('Draft'), at.files.has('manuscript/Draft 2.docx')], String(format)).toEqual([true, false, true]);
+    }
+    expect([...plainFiles(new Map(Object.entries(files).map(([p, t]) => [p, enc(t)]))).keys()]).toEqual(['manuscript/Draft 2.docx']);
+  });
+  it('does not write over what was saved there after it was chosen', async () => {
+    let n = 0;
+    const it = command({ siCall: async () => String(n++) });
+    await it.run(null);
+    expect([it.packed, it.said.at(-1)]).toEqual([[], expect.stringContaining('was changed by another program')]);
   });
   it('writes nothing for a project of a newer format', async () => {
     await expect(alone({ 'project.json': '{"format_version": 3}' })).rejects.toThrow('newer version');

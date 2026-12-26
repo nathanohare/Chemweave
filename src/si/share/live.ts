@@ -7,7 +7,7 @@
 // - `hasNews` says whether anything came from others since: cheap enough to ask every few seconds.
 
 import type { SiFolder } from '../folder';
-import { hashOf, type Files } from '../merge/items';
+import { hashOf, HISTORY_FILE, type Files } from '../merge/items';
 import { withoutHistory } from '../merge/history';
 import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
@@ -66,14 +66,19 @@ export class LiveProject {
     const it: { live: LiveProject | null } = { live: null }, who = o.saved?.who ?? newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
     const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
     const isTyped = (): boolean => !!o.saved && o.saved.changes !== at.changes();
-    let got = await Session.open(at.store, copy, at.me, { who, now: at.now, isTyped: isTyped(), saved: o.saved?.files });
+    // (the changes that the file was saved with: its folder has them as it was packed)
+    const kept = o.isThere && !o.saved?.files ? await at.folder.readBytes(HISTORY_FILE).catch(() => null) : null;
+    let known = new Set<string>();
+    if (kept) try { known = new Set((JSON.parse(new TextDecoder().decode(kept)) as { entries: { id: string }[] }).entries.map((e) => e.id)); } catch { /* not one that can be read: opening the file says so */ }
+    const open = () => Session.open(at.store, copy, at.me, { who, now: at.now, isTyped: isTyped(), saved: o.saved?.files, known });
+    let got = await open();
     if (!got) return null;
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
       let isIn = false;
       // (something typed while the copy is read or backed up: read again, and noted before others' changes are taken in)
       for (let i = 0; i < 3 && !isIn; i++) {
-        if (i && !(got = await Session.open(at.store, copy, at.me, { who, now: at.now, isTyped: isTyped(), saved: o.saved?.files }))) return null;
+        if (i && !(got = await open())) return null;
         const before = got.typed ?? await copy.read(), its = withoutHistory(got.files);
         if (!got.typed && isTyped()) continue;
         const differ = [...new Set([...its.keys(), ...before.keys()])].filter((p) => { const x = its.get(p), y = before.get(p); return isOurs(p) && !(x && y && hashOf(x) === hashOf(y)); });

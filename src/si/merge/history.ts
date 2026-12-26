@@ -332,8 +332,10 @@ export const isEarlier = (path: string): boolean => {
   const [top, ...rest] = path.split('/');
   return isHistory(top) || top === 'snapshots' || (top.toLowerCase() === 'snapshots' && rest.length === 1 && ownInSpecial('snapshots', rest[0], false));
 };
+/** What the Manuscript check read from the project's manuscripts, one deleted since too (ms-check.ts): it is made again when it is missing. */
+export const READ_BEFORE = 'manuscript/check.json';
 /** A project's files with nothing of its earlier versions (Save a Copy Without History). */
-export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p)));
+export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p) && p.toLowerCase() !== READ_BEFORE));
 
 const KINDS = new Set<Kind>(['at', 'json', 'quiet', 'obj', 'order', 'lines', 'rows', 'tree', 'thread', 'text', 'blob']);
 const isText = (v: unknown): v is string => typeof v === 'string';

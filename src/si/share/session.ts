@@ -207,8 +207,9 @@ export class Session {
    * `isTyped`: the working copy is there already, as this file was saved from it, with something changed in it since:
    * that is noted first, beside what the person saw, and only then is what others changed taken in. `saved`: the
    * file as it was saved (Save As), which someone else may have saved again by now: it is gone on from that one.
+   * `known`: the changes that were in the file as it was saved, for one saved without its files being at hand.
    */
-  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date; isTyped?: boolean; saved?: Files | null }): Promise<{ session: Session; files: Files; /** With `isTyped`: the working copy's files as they were read. */ typed: Files | null; got: Got } | null> {
+  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date; isTyped?: boolean; saved?: Files | null; known?: ReadonlySet<string> }): Promise<{ session: Session; files: Files; /** With `isTyped`: the working copy's files as they were read. */ typed: Files | null; got: Got } | null> {
     const at: { files: Files; stamp: string | null; accept?(): void } | null = o.isTyped && o.saved ? { files: o.saved, stamp: null } : await store.project();
     if (!at) return null;
     const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
@@ -217,6 +218,14 @@ export class Session {
     s.keepRest(at.files); s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
+    // (typed in since, and someone else saved the file again before it was read here: what was typed was typed on the one
+    // before theirs, and is noted as that, so that the two are put together and neither takes back the other)
+    const before = o.isTyped && !o.saved && o.known ? history.state.entries.findIndex((e) => !o.known!.has(e.id) && !isOutside(e)) : -1;
+    if (before >= 0) {
+      s.shared = new Set(history.state.entries.slice(0, before).map((e) => e.id));
+      s.history = { ...history, state: stateAt(history.state, before), ranks: new Map([...history.ranks].filter(([id]) => s.shared.has(id))) };
+      s.stamp = null;
+    }
     if (o.isTyped) await s.record();
     const typed = o.isTyped ? s.files : null, got = await s.takeIn(false);
     if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(its); }
