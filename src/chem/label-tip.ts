@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { isMetal, isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
-import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, startsWithOxide } from './labels';
 import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
@@ -189,8 +189,8 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
   });
 }
 
-/** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one. */
-const readWholeOnly = (label: string): boolean =>
+/** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
+const readWholeOnly = (label: string): boolean => startsWithOxide(label) ||
   (!labelGraph(label, 1) || labelOverValent(label, 1).length > 0) && !!labelGraph(label, 0) && !labelOverValent(label, 0).length;
 
 /**
