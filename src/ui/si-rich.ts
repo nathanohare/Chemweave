@@ -11,8 +11,10 @@ import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksTe
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
+import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -187,6 +189,15 @@ function splitObjectLine(box: HTMLElement): void {
   }
 }
 
+/**
+ * Whether an element with a data-ref is a link of the SI text: one whose id the text can hold, or an empty one that
+ * the text had already, as a box drew it. Any other was dropped in from another page: its words count, not its id.
+ */
+function isLink(el: HTMLElement): boolean {
+  const ref = el.dataset.ref!;
+  return isWritableRef(ref) || (/^(?:c|struct|cite):[ \t,]*$/.test(ref) && /^si-(?:mention|cite|inline-struct)$/.test(el.className));
+}
+
 /** The editor's HTML as paragraphs (`multiline` false: a line break is a space). */
 function read(box: HTMLElement, multiline = true): Paragraph[] {
   const out: Paragraph[] = [];
@@ -220,8 +231,7 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    // (an id no SI text can hold, dropped in from another page: its words, not a link)
-    if (node.dataset.ref && isWritableRef(node.dataset.ref)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    if (node.dataset.ref && isLink(node)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -230,14 +240,9 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (k === 'sub') g.valign = 'sub';
     else if (k) (g as Record<string, unknown>)[k] = true;
     // a browser's own formatting (bold set with a style rather than a tag)
-    const st = node.style;
-    if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
-    else if (st.fontWeight === 'normal' || (st.fontWeight && Number(st.fontWeight) < 600)) delete g.bold;
-    if (st.fontStyle === 'italic') g.italic = true;
-    else if (st.fontStyle === 'normal') delete g.italic;
-    if (/underline/.test(st.textDecoration)) g.underline = true;
-    if (st.verticalAlign === 'super') g.valign = 'super';
-    else if (st.verticalAlign === 'sub') g.valign = 'sub';
+    const css = cssLook(node);
+    for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
+    if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
@@ -411,7 +416,7 @@ export class SiRichBox {
       const left = { out: false };
       const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
       // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
-      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (clean && (hasFormatting(clean) || left.out)) { putHtml(el, clean); return; }
       if (left.out) return;
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
       if (!raw && !html && pasteLacksText(e.clipboardData)) {
@@ -801,7 +806,7 @@ export class SiRichBox {
 
   /** Mentions show their compounds' IDs as they are now. */
   relabel(): void {
-    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (!s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
+    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (isLink(s) && !s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
   }
 
   /**
