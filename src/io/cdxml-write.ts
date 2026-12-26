@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -1584,13 +1584,17 @@ class CdxmlWriter {
     // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
     // coordinators #1346)
     const joins = new Map<number, { k: number; dative: boolean }>(), ends = a.group ? new Map<number, { k: number; gives: boolean }>() : metalEnds(this.doc, a.id);
-    if (!a.group) {
-      const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
-      const all = valenceOfBonds(own.map((b) => b.order));
+    // (a contracted label too, where its group is its text read as written: the N of a contracted CH2CH2NH2)
+    const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const all = valenceOfBonds(own.map((b) => b.order)), group = a.group ? atomLabelGraph(a, all, this.doc.degree(a.id)) : null;
+    const kept = group && group.atoms.length > 1 && readAsWritten(labelGraph(label, all, this.doc.degree(a.id)), group) ? group : null;
+    if (!a.group || kept) {
       for (const b of own) {
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         if (!at || donations.has(b.id)) continue;
-        const j = labelJoinAt(label, all, at, joinValence(b), otherIsMetal(this.doc, b, a.id));
+        const metal = otherIsMetal(this.doc, b, a.id);
+        // (a contracted label's line to a metal is an ordinary bond, as in a molfile)
+        const j = kept && metal ? { k: laterAtom(label, all, all, at, joinValence(b), metal, kept), gives: false } : labelJoinAt(label, all, at, joinValence(b), metal, kept);
         if (j.k) joins.set(b.id, { k: j.k, dative: j.gives });
       }
       // (a line whose atom one line at a time can't tell, the O of PhCH2OH or acetone or the S of PhCH2SMe
@@ -1604,17 +1608,17 @@ class CdxmlWriter {
       .filter((b) => !outsideValence(b) && !donations.has(b.id) && !joins.get(b.id)?.dative).map((b) => b.order));
     // (a hand-drawn dative, hydrogen or ionic bond meeting a later atom of the label joins that atom
     // too, taking none of its valence, as the molfile writer's endOf joins it)
-    if (!a.group) {
+    if (!a.group || kept) {
       for (const bid of this.doc.adj.get(a.id) ?? []) {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
-        const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
+        const start = !a.group && !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
         if (start) joins.set(b.id, { k: start, dative: false });
         // (nor one whose donor was found above, the O of PhCH2OH for an arrow at its first character)
         if (!at || !outsideValence(b) || donations.has(b.id) || ends.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
-        const { k } = labelJoinAt(label, ext, at, 0, metal);
+        const { k } = labelJoinAt(label, ext, at, 0, metal, kept);
         // (a dative one to a metal is that atom's lone pair, as one at the label's first atom is, headDonations)
         const dative = b.display === 'dative' && metal;
         if (k || dative) joins.set(b.id, { k: k ?? 0, dative });

@@ -7,7 +7,7 @@ import { isMetal, isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, startsWithOxide } from './labels';
-import { oneCharge } from '../label-charge';
+import { labelCharge, oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
 import { aloneGraph, ionCharge, isLoneCompound, readSpecies } from './species';
@@ -226,6 +226,11 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (!bonds.length && a.label && (ionCharge(a, doc) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
   // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give; a metal's oxide is below)
   if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
+  // (nor has a whole carbocation or carbanion, CF3+ or CHCl2+: on a bond its charge would be read on a halogen)
+  if (!bonds.length && a.label && !a.group && !a.charge && labelCharge(a.label)) {
+    const ion = (ext: number) => { const g = labelGraph(a.label!.trim(), ext), x = g?.atoms[0]; return !!x && x.z === 6 && !!x.charge && g!.bonds.reduce((t, b) => t + (b.a && b.b ? 0 : b.order), x.hCount ?? 0) === 3; };
+    if (ion(0) && !ion(1)) return [];
+  }
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)

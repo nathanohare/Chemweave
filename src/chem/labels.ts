@@ -589,11 +589,16 @@ function onlyThisGroup(name: string, smi: string): boolean {
   return /R|Ar|Het/.test(name) && !readsAsFormula(name, false) && readsAsFormula(name, true);
 }
 
+/** Whether a text's reading and a file's group are one group, charges and mass numbers too (NMe3 over [N+](C)(C)C is a name for that ion). */
+const saysGroup = (read: MiniGraph | null, g: MiniGraph | null): boolean => !!read && !!g && readAsWritten(read, g) && read.atoms.every((x, i) => (x.charge ?? 0) === (g.atoms[i].charge ?? 0) && (x.iso ?? 0) === (g.atoms[i].iso ?? 0));
+
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
+    // (nor a formula's text over the group it says, CH3CH2NH: as a name, none of its characters would tell an atom any more; labelAtomAt)
+    if (fromFile && !(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && saysGroup(labelGraph(name), atomLabelGraph({ group: smi }))) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
@@ -6597,9 +6602,10 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * keeps the label's first atom. `takes`: the valence the bond takes (0 for a dative bond); an atom
  * with no room for it is no answer either. `toMetal`: the bond's other end is a metal (a P or S is
  * then not held to its lowest valence: SOFT_DONORS). `others`: the label's other bonds, which its
- * first atom keeps (by default its valence less this bond's).
+ * first atom keeps (by default its valence less this bond's). `kept`: the group the label keeps, where it is the
+ * text read as written (readAsWritten): it says itself which atom has a charge.
  */
-export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false, others = ext - takes): number | null {
+export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false, others = ext - takes, kept?: MiniGraph | null): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   // (a metal complex read in another spelling, Pd[P(Ph)3]2 as Pd(PPh3)2: the characters of the text
   // as written are not those it was read from, so no character tells an atom; the first atom joins)
@@ -6617,8 +6623,9 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   if (k > 0) {
     // (nor the F of CCl2F+ or the Cl of CF2Cl-, whose charge is the carbon's in the label read without this bond; the Br of
     // CMe2Br+ on a carbon is a halonium's)
-    const q = g.atoms[k].charge;
-    if (takes > 0 && HALIDES.has(g.atoms[k].z) && Math.abs(q) === 1 && labelGraph(label, Math.max(0, ext - takes))?.atoms.some((x) => x.z === 6 && x.charge === q)) return null;
+    // (a kept group has a halogen's charge where it says: on the Br of C(F)(F)[Br+], or on the C of [C+](F)(F)Br, whose Br takes no bond; nor does a neutral Br under a typed +)
+    const own = HALIDES.has(g.atoms[k].z) ? kept?.atoms[k] : undefined, q = (own ?? g.atoms[k]).charge;
+    if (takes > 0 && HALIDES.has(g.atoms[k].z) && (own ? q < 0 || (!q && (/[+⁺]$/.test(label.trim()) || kept!.atoms.some((x) => x.z === 6 && x.charge))) : Math.abs(q) === 1 && labelGraph(label, Math.max(0, ext - takes))?.atoms.some((x) => x.z === 6 && x.charge === q))) return null;
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
     // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
@@ -6628,8 +6635,8 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
     // oxide, P(V), both at the S or P, Clayden, Organic Chemistry, 2nd ed., ch. 27)
     const z = g.atoms[k].z;
     const low = lowestValence(z);
-    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
-    const max = soft ? low : maxValence(z, g.atoms[k].charge);
+    const soft = SOFT_DONORS.has(z) && !q && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
+    const max = soft ? low : maxValence(z, q);
     if (max !== undefined && used + takes > max) return null;
     // (nor, in a label read from another atom than its first, one that would leave the atom it is read
     // from short of bonds, with the label's other bonds on it: MeSCH2, read from its CH2, joined at the
@@ -6753,7 +6760,7 @@ const HALOCARBON_DONORS = new Set([17, 35, 53]);
  * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first
  * label, CuNH2, joins a metal at its metal, as the molfile writer joins it).
  */
-export function labelJoinAt(label: string, ext: number, at: number, takes: number, toMetal: boolean): { k: number | null; gives: boolean } {
+export function labelJoinAt(label: string, ext: number, at: number, takes: number, toMetal: boolean, kept?: MiniGraph | null): { k: number | null; gives: boolean } {
   if (toMetal && takes === 1 && ext >= 1) {
     const d = labelAtomAt(label, ext - 1, at, 0);
     if (d) {
@@ -6774,10 +6781,11 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
       // (the atom's room for the line as an ordinary bond, in the label read without it, its first
       // atom keeping all the label's other bonds, ext − 1: counted one short, the O of CH2CH(Me)O
       // joined on by its CH2 too was taken for a full O)
-      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1, false, ext - 1) === null) || full(atom.z) || halocarbon(atom.z))) return { k: d, gives: true };
+      // (a kept group says itself which atom has a charge: one with a + has no pair to give)
+      if (atom && !(kept?.atoms[d] ?? atom).charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1, false, ext - 1) === null) || full(atom.z) || halocarbon(atom.z))) return { k: d, gives: true };
     }
   }
-  return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
+  return { k: labelAtomAt(label, ext, at, takes, toMetal, undefined, kept), gives: false };
 }
 
 /**
@@ -6785,9 +6793,9 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
  * atoms: `ext` is its valence with them and `read` without. Read so, the label can start from its other
  * end (Ph3PPdCl from its P, not its Cl), so the atom is the one of that reading. Null: its first atom.
  */
-export function laterAtom(label: string, ext: number, read: number, ch: number, takes: number, toMetal: boolean): number | null {
-  const k = labelAtomAt(label, ext, ch, takes, toMetal);
-  return k && read !== ext ? labelAtomAt(label, read, ch, takes, toMetal, read) ?? k : k;
+export function laterAtom(label: string, ext: number, read: number, ch: number, takes: number, toMetal: boolean, kept?: MiniGraph | null): number | null {
+  const k = labelAtomAt(label, ext, ch, takes, toMetal, undefined, kept);
+  return k && read !== ext ? labelAtomAt(label, read, ch, takes, toMetal, read, kept) ?? k : k;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();
