@@ -664,9 +664,9 @@ function givesEZ(a: Atom, ext: number): boolean {
   return /[/\\]/.test(a.group ?? (a.label ? NICKNAMES[a.label] : undefined) ?? '') || !!atomLabelGraph(a, ext)?.atoms.some((x) => x.dbl?.length);
 }
 
-/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. */
-export function plainWedges(doc: Doc, id: number): void {
-  const wedges = unsaidWedges(doc, doc.atoms.get(id));
+/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. `more`: other wedges from it to make plain too. */
+export function plainWedges(doc: Doc, id: number, more: readonly number[] = []): void {
+  const wedges = [...unsaidWedges(doc, doc.atoms.get(id)), ...more];
   for (const bid of wedges) doc.updateBond(bid, { display: 'solid' });
   // (nor an and/or mark, which says how sure an R or S is, unless a wedge stays on the label's first atom: the CHMe of CHMeCMe(OH))
   const far = labelBridge(doc, doc.atoms.get(id))?.second;
@@ -990,7 +990,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   let angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
   // (a wedge from the label says the R or S of its one group, the OH of CHOH, by the side of the bonds it is on, which stays: between the same two
   // bonds as in a file of the label.)
-  const unkept = groups.length === 1 ? extraMarks(doc, a.id) : [];
+  const unkept = groups.length === 1 ? extraMarks(doc, a.id, elementNumber(o.sym) ?? 0) : [];
   const sided = groups.length === 1 && doc.degree(a.id) > 1 ? sideBonds(doc, a.id).filter((bid) => !unkept.includes(bid) && wedgeEnd(doc, doc.bonds.get(bid)!)?.at === a.id) : [];
   if (sided.length) {
     const side = groupSide(doc, a.id);
@@ -1082,8 +1082,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
   // (of two wedges that say the same, or that contradict each other, a file of the label keeps one or none: with the group drawn they would be read otherwise)
-  for (const bid of unkept) doc.updateBond(bid, { display: 'solid' });
-  plainWedges(doc, a.id);
+  plainWedges(doc, a.id, unkept);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
   const head = elementNumber(o.sym) ?? 6;

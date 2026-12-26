@@ -71,13 +71,16 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
   return out;
 }
 
-/** Everything in the group of `goes` put in the group of `stay`. */
-function joinGroup(doc: Doc, stay: Atom, goes: Atom): void {
-  const { grp, grpName, grpPath } = stay, m = groupMembers(doc, goes.grp!), to = { grp, grpName, grpPath };
-  for (const id of m.atoms) doc.updateAtom(id, to);
-  for (const id of m.captions) doc.updateCaption(id, to);
-  for (const id of m.arrows) doc.updateArrow(id, to);
-  for (const id of m.shapes) doc.updateShape(id, to);
+/** Everything in the groups `goes`, and the atoms of no group in their structures, put in the group of `stay`. */
+function joinGroups(doc: Doc, stay: Atom, goes: ReadonlySet<number>): void {
+  const { grp, grpName, grpPath } = stay, to = { grp, grpName, grpPath }, all = new Set(goes).add(grp!);
+  const atoms = new Set([...doc.atoms.values()].filter((a) => a.grp !== undefined && all.has(a.grp)).map((a) => a.id));
+  // bounded: each atom is added once
+  for (const id of atoms) for (const n of doc.neighbors(id)) if (n.grp === undefined) atoms.add(n.id);
+  for (const id of atoms) if (doc.atoms.get(id)!.grp !== grp) doc.updateAtom(id, to);
+  for (const c of [...doc.captions.values()]) if (c.grp !== undefined && goes.has(c.grp)) doc.updateCaption(c.id, to);
+  for (const r of [...doc.arrows.values()]) if (r.grp !== undefined && goes.has(r.grp)) doc.updateArrow(r.id, to);
+  for (const x of [...doc.shapes.values()]) if (x.grp !== undefined && goes.has(x.grp)) doc.updateShape(x.id, to);
 }
 
 /**
@@ -92,35 +95,23 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (key[0] !== 'b' || was) continue;
     const b = doc.bonds.get(Number(key.slice(1)));
     if (!b) continue;
-    const ga = doc.atoms.get(b.a1), gb = doc.atoms.get(b.a2);
-    if (ga?.grp !== undefined && gb?.grp !== undefined && ga.grp !== gb.grp && before.get('a' + b.a1) !== null && before.get('a' + b.a2) !== null) {
-      // (a name given to one of them only is kept)
-      const [stay, goes] = !ga.grpName && gb.grpName ? [gb, ga] : [ga, gb];
-      joinGroup(doc, stay, goes);
-      continue;
+    // (a structure pasted or read is as it came: its atoms are new too)
+    const ends = [b.a1, b.a2].map((id) => doc.atoms.get(id)!), old = ends.filter((a) => before.get('a' + a.id) !== null);
+    const met = new Map<number, Atom>();
+    for (const a of old) if (a.grp !== undefined && !met.has(a.grp)) met.set(a.grp, a);
+    if (!met.size && old.length < 2) continue;
+    if (ends.every((a) => a.grp !== undefined) && old.length < 2) continue;
+    // (every group reached through atoms of none, on either side of the bond, before any is joined)
+    const next = ends.filter((a) => a.grp === undefined).map((a) => a.id), seen = new Set(next), direct = met.size;
+    while (next.length) for (const n of doc.neighbors(next.pop()!)) { // bounded: each atom is taken once
+      if (seen.has(n.id)) continue;
+      seen.add(n.id);
+      if (n.grp === undefined) next.push(n.id); else if (!met.has(n.grp)) met.set(n.grp, n);
     }
-    for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) {
-      const a = doc.atoms.get(from), o = doc.atoms.get(to);
-      // (a structure pasted or read is as it came: its atoms are new too)
-      if (a?.grp === undefined || !o || o.grp !== undefined || before.get('a' + from) === null) continue;
-      const next = [to], seen = new Set([from, to]);
-      while (next.length) {
-        const id = next.pop()!;
-        // (its group as it is now: another one met on the way may have taken it in)
-        const { grp, grpName, grpPath } = doc.atoms.get(from)!;
-        doc.updateAtom(id, { grp, grpName, grpPath });
-        for (const n of doc.neighbors(id)) {
-          if (seen.has(n.id)) continue;
-          seen.add(n.id);
-          if (n.grp === undefined) next.push(n.id);
-          // (atoms of no group, between this group and another: the bond joins the two)
-          else if (n.grp !== doc.atoms.get(from)!.grp) {
-            const here = doc.atoms.get(from)!;
-            if (!here.grpName && n.grpName) joinGroup(doc, n, here); else joinGroup(doc, here, n);
-          }
-        }
-      }
-    }
+    if (!met.size || (!direct && met.size < 2) || (met.size === 1 && !seen.size)) continue;
+    // (a name given to only some of them is kept)
+    const all = [...met.values()], stay = all[0].grpName ? all[0] : all.find((a) => a.grpName) ?? all[0];
+    joinGroups(doc, stay, new Set([...met.keys()].filter((g) => g !== stay.grp)));
   }
 }
 

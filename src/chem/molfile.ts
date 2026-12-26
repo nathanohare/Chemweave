@@ -1658,15 +1658,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     // (a stereocenter with one more group in its label, CMe or CHOH between two bonds or more, is drawn as well as one whose groups all are)
     const drawnOn = (doc.adj.get(id) ?? []).filter((bid) => endOf(id, doc.bonds.get(bid)!) === base);
-    // (two in a straight line leave it no side of the page: it has none then)
-    const inLine = (): boolean => {
-      const at = doc.atoms.get(id)!, [p, r] = drawnOn.map((bid) => { const b = doc.bonds.get(bid)!; return doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; });
-      const cross = (p.x - at.x) * (r.y - at.y) - (p.y - at.y) * (r.x - at.x);
-      return Math.abs(cross) < 0.05 * Math.hypot(p.x - at.x, p.y - at.y) * Math.hypot(r.x - at.x, r.y - at.y);
-    };
     // (with two groups in it, CMe(OH), nothing drawn says which is where)
     const oneGroup = g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
-    const oneOn = drawnOn.length >= 2 && !(drawnOn.length === 2 && inLine()) && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && oneGroup;
+    // (two in a straight line leave its group no side of the page: a wedge says nothing then)
+    const straight = inLine(doc, id, drawnOn);
+    const oneOn = drawnOn.length >= 2 && !straight && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && oneGroup;
+    if (straight && oneGroup && !isMetal(g.atoms[0].z)) for (const bid of drawnOn) if (wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id) unsaid.add(bid);
     const three = oneOn && drawnOn.length === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves) : null;
     if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
     g.atoms.forEach((ga, k) => {
@@ -2155,18 +2152,23 @@ function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: numb
 export function groupSide(doc: Doc, id: number): { x: number; y: number } | null {
   const at = doc.atoms.get(id)!, ends = sideBonds(doc, id).map((bid) => { const b = doc.bonds.get(bid)!; return doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; });
   const x = ends.reduce((t, e) => t + at.x - e.x, 0) / ends.length, y = ends.reduce((t, e) => t + e.y - at.y, 0) / ends.length;
-  if (ends.length === 2) {
-    const [p, q] = ends.map((e) => ({ x: e.x - at.x, y: at.y - e.y })), P = Math.hypot(p.x, p.y) || 1, Q = Math.hypot(q.x, q.y) || 1;
-    if (Math.abs(p.x * q.y - p.y * q.x) < 0.05 * P * Q) {
-      // (square to the line: on the side the bend leaves, or where there is none the side the first group of a label laid out along no bond is on: 60° below the line to the right)
-      const nx = p.y / P, ny = -p.x / P, bend = -(nx * q.x + ny * q.y), side = Math.abs(bend) > 1e-6 * Q ? bend : nx / 2 - ny * Math.sqrt(0.75);
-      return side < 0 ? { x: -nx, y: -ny } : { x: nx, y: ny };
-    }
-  }
   return (ends.length > 2 ? besideWedge(doc, id) : null) ?? (Math.hypot(x, y) > 1e-6 ? { x, y } : null);
 }
-/** The wedges from a label with three bonds that a file of it leaves out: all but the one kept of several that agree (keptMark), and all that contradict each other. */
-export function extraMarks(doc: Doc, id: number): number[] {
+/** Whether these two bonds of an atom are in a straight line. */
+function inLine(doc: Doc, id: number, bids: readonly number[]): boolean {
+  if (bids.length !== 2) return false;
+  const at = doc.atoms.get(id)!, [p, r] = bids.map((bid) => { const b = doc.bonds.get(bid)!; return doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; });
+  const cross = (p.x - at.x) * (r.y - at.y) - (p.y - at.y) * (r.x - at.x);
+  return Math.abs(cross) < 0.05 * Math.hypot(p.x - at.x, p.y - at.y) * Math.hypot(r.x - at.x, r.y - at.y);
+}
+/**
+ * The wedges from a label with one group on its first atom that a file of it leaves out: with three bonds, all but the one kept of several that agree
+ * (keptMark), and all that contradict each other; with two in a straight line, any. None of a metal's (element `z`), which say what is in front.
+ */
+export function extraMarks(doc: Doc, id: number, z: number): number[] {
+  if (isMetal(z)) return [];
+  const two = sideBonds(doc, id);
+  if (inLine(doc, id, two)) return two.filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
   const lines = sideBonds(doc, id).every((bid) => doc.bonds.get(bid)!.order === 1) ? marksAround(doc, id) : null, kept = lines && keptMark(lines);
   return (lines ?? []).filter((l) => l.up && l.bid !== kept).map((l) => l.bid);
 }

@@ -484,7 +484,7 @@ function massAndLabel(text: string): { mass: number; label: string; z: number } 
   if (/[²³⁴-⁹][⁺⁻]$/.test(m[3]) && plainFormula(m[3]) === m[3]) return own && /^[A-Z][a-z]?[²³⁴-⁹]/.test(m[3]) ? { mass, label: m[3], z: own } : null;
   if (/^[A-Z][a-z]?(?:H[2-9]?(?:D[2-9]?)?|D[2-9]?(?:H[2-9]?)?)?(?:[2-9]?[+\-−])?$/.test(label)) {
     // (the digit before a sign counts the atoms of ¹⁸O2⁻, ¹⁵N3- and ¹²⁷I3-, and after a hydrogen it is no charge: ¹³CH32-)
-    const digit = /[2-9][+\-−]$/.test(label) ? /[2-9][+\-−⁺⁻]$/.exec(m[3]) : null, el = SYMBOLS[own ?? 0];
+    const digit = /^[A-Z][a-z]?[2-9][+\-−]$/.test(label) ? /[2-9][+\-−⁺⁻]$/.exec(m[3]) : null, el = SYMBOLS[own ?? 0];
     if ((digit && (severalAtoms(m[3]) || digitsCountAtoms(el, digit[0]))) || /[HD](?:\d[2-9][+\-−]|[²³⁴-⁹][⁺⁻])$/.test(m[3]) || labelOverValent(label, 0).length) return null;
     return own ? { mass, label, z: own } : null;
   }
@@ -514,7 +514,9 @@ function plainFormula(text: string): string {
   const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
   // (one read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O₂⁻ no oxide)
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
-  return g && (!said || netCharge(g) === charge) ? plain : text;
+  // (nor as another species: N²⁻ alone is no N2 with a minus)
+  const alone = said && g ? readSpecies(plain)?.charge : undefined;
+  return g && (!said || (netCharge(g) === charge && (alone === undefined || alone === charge))) ? plain : text;
 }
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
@@ -10480,7 +10482,8 @@ export class Editor {
     }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
-    if (heavy) this.doc.updateAtom(id, { z: heavy.z, isotope: heavy.mass });
+    // (a contracted group of the same name had masses of its own)
+    if (heavy) this.doc.updateAtom(id, { z: heavy.z, isotope: heavy.mass, group: undefined });
   }
 
   private labelByRule(id: number, text: string, asElement: boolean): void {

@@ -52,8 +52,21 @@ describe('labels with a mass number', () => {
     for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O', '¹³CH₃CO', '¹³CH₃CH₂', '¹³CF₃C(O)', '¹³C₆H₅', '¹³C₂H₅', '²OMe', '¹⁴¹Pr³⁺', '¹⁴¹Pr⁺', '¹⁴¹PrH', '¹⁸O₂⁻', '¹⁵N₃⁻', '⁵⁷Fe₂³⁺', '¹³CH₃²⁻', '¹⁸O2⁻', '¹⁵N3-', '¹⁵N2+', '¹²⁷I3-', '¹³CH32-', '¹³CH5']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
   });
 
+  it('is read before a hydrogen count and a charge, and takes the place of a contracted group’s own', () => {
+    // (aqua and ammonio cations: IUPAC Red Book 2005, IR-3.2 for the mass number, IR-5.4 for the charge)
+    const water = onMethyl('¹⁸OH2+');
+    expect(water.doc.atoms.get(water.id)).toMatchObject({ isotope: 18, label: 'OH2+' });
+    expect(smilesOf(onMethyl('¹⁸OH2+').doc)).toBe(canonical('C[18OH2+]'));
+    expect(smilesOf(onMethyl('¹⁵NH3+').doc)).toBe(canonical('C[15NH3+]'));
+    const { doc, ed, id } = onMethyl('');
+    doc.edit('Contract', () => { doc.updateAtom(id, { label: 'OMe', z: 8, group: '[18O]C' }); });
+    doc.edit('Label', () => { ed.applyLabel(id, '¹⁷OMe'); });
+    // (no source needed: the same formula in both, C2H6O)
+    expect(smilesOf(doc)).toBe(canonical('C[17O]C'));
+  });
+
   it('is read on an ion whose raised charge would mean something else on the line', () => {
-    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['⁵⁷Fe³⁺', 26, 57, 3]] as const) {
+    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['⁵⁷Fe³⁺', 26, 57, 3], ['N²⁻', 7, 0, -2]] as const) {
       const doc = new Doc(), ed = editorOf(doc);
       let id = 0;
       doc.edit('Label', () => { id = doc.addAtom(0, 0, 6).id; ed.applyLabel(id, text); });
@@ -139,7 +152,7 @@ describe('Expand Label between two bonds', () => {
 describe('Expand Label at a stereocenter', () => {
   it('keeps R and S, whichever way the bonds go', () => {
     // (no source needed: the same drawing before and after, read by the same reader)
-    const turns = [[0, 180], [87, 135], [274, 216], [13, 193], [333, 280], [40, 160], [0, 90, 200], [10, 80, 150], [70, 190, 310], [15, 100, 260]];
+    const turns = [[87, 135], [274, 216], [333, 280], [40, 160], [0, 90, 200], [10, 80, 150], [70, 190, 310], [15, 100, 260]];
     for (const text of ['CHOH', 'CHF', 'COH', 'CF']) for (const ways of turns) for (const display of ['wedge', 'hash'] as const) for (const turn of [0, 45, 170]) {
       if (ways.length !== (text.startsWith('CH') ? 2 : 3)) continue;
       const doc = new Doc();
@@ -160,6 +173,37 @@ describe('Expand Label at a stereocenter', () => {
       expect(doc.atoms.get(id)!.label, name).toBeNull();
       expect(smilesOf(doc), name).toBe(before);
     }
+  });
+  it('has none in a drawing or a file where its two bonds are in a straight line, which leaves its group no side', () => {
+    for (const text of ['CHOH', 'CHMe']) for (const turn of [0, 45, 59, 60, 61, 90, 170, 240]) for (const display of ['wedge', 'hash'] as const) {
+      const doc = new Doc(), t = (turn * Math.PI) / 180;
+      let id = 0, bond = 0;
+      doc.edit('Draw', () => {
+        id = doc.addAtom(0, 0, 6, { label: text, enhStereo: 'abs' } as never).id;
+        bond = doc.addBond(id, doc.addAtom(14.4 * Math.cos(t), 14.4 * Math.sin(t), 7).id, 1, display)!.id;
+        doc.addBond(id, doc.addAtom(-14.4 * Math.cos(t), -14.4 * Math.sin(t), 8).id, 1);
+      });
+      const before = smilesOf(doc)!, name = `${text} ${turn} ${display}`;
+      expect(before, name).not.toContain('@');
+      const m = RDKit.get_mol(expandSmiles(doc, id, inPlaceSmiles(doc, doc.atoms.get(id)!)!))!, block = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => { expandInPlace(doc, id, block); });
+      expect(smilesOf(doc), name).toBe(before);
+      expect([doc.bonds.get(bond)!.display, doc.atoms.get(id)!.enhStereo], name).toEqual(['solid', undefined]);
+    }
+  });
+  it('leaves the wedges of a metal as they are drawn', () => {
+    const doc = new Doc(), bonds: number[] = [];
+    let id = 0;
+    doc.edit('Draw', () => {
+      id = doc.addAtom(0, 0, 27, { label: 'CoCl' }).id;
+      [70, 190, 310].forEach((w, i) => { const t = (w * Math.PI) / 180; bonds.push(doc.addBond(id, doc.addAtom(14.4 * Math.cos(t), 14.4 * Math.sin(t), 7).id, 1, (['wedge', 'hash', 'solid'] as const)[i])!.id); });
+    });
+    const m = RDKit.get_mol(expandSmiles(doc, id, inPlaceSmiles(doc, doc.atoms.get(id)!)!))!, block = m.get_molblock();
+    m.delete();
+    doc.edit('Expand Label', () => { expandInPlace(doc, id, block); });
+    expect(doc.atoms.get(id)!.label).toBeNull();
+    expect(bonds.map((b) => doc.bonds.get(b)!.display)).toEqual(['wedge', 'hash', 'solid']);
   });
   it('is so where several wedges say the same, and makes none up where they contradict each other', () => {
     for (const [ways, marks, stereo] of [[[70, 190, 310], ['wedge', 'wedge', 'solid'], true], [[0, 90, 200], ['hash', 'solid', 'hash'], null], [[70, 190, 310], ['wedge', 'hash', 'solid'], false], [[0, 90, 200], ['wedge', 'hash', 'solid'], null], [[0, 90, 180], ['wedge', 'wedge', 'solid'], null], [[10, 80, 190], ['wedge', 'solid', 'wedge'], null]] as const) {
@@ -202,6 +246,23 @@ describe('two groups', () => {
     expect(new Set([...doc.atoms.values(), ...doc.captions.values()].map((x) => `${x.grp} ${x.grpName}`))).toEqual(new Set(['2 Product']));
     doc.undo();
     expect(doc.atoms.get(from)!.grp).toBe(1);
+  });
+  it('are found through atoms of no group past another one, and from two such atoms bonded', () => {
+    for (const [a, z] of [[0, 1], [2, 3]]) {
+      const doc = new Doc();
+      editorOf(doc);
+      const ids: number[] = [];
+      doc.edit('Draw', () => {
+        // (a group, one with a name, two atoms of none and a third group in a row; and an atom of none on the first)
+        for (const more of [{ grp: 1 }, {}, {}, {}, { grp: 3 }, { grp: 2, grpName: 'Product' }]) ids.push(doc.addAtom(20 * ids.length, 0, 6, more).id);
+        doc.addBond(ids[1], ids[5], 1);
+        doc.addBond(ids[1], ids[2], 1);
+        doc.addBond(ids[3], ids[4], 1);
+        if (a) doc.addBond(ids[0], ids[3], 1); else doc.addBond(ids[2], ids[3], 1);
+      });
+      doc.edit('Bond', () => { doc.addBond(ids[a], ids[z], 1); });
+      expect([...doc.atoms.values()].map((x) => x.grpName), `${a}`).toEqual(Array(6).fill('Product'));
+    }
   });
 });
 
