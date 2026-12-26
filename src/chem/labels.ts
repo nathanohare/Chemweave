@@ -6505,10 +6505,11 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
   if (k > 0) {
     // (nor the F of CCl2F+ or the Cl of CF2Cl-, whose charge is the carbon's in the label read without this bond, or without
-    // others at later atoms too, as at the N of C(=N)F+)
+    // others at a later atom that can have them too, the N of C(=N)F+; the I of CH2I+ on a carbon is a halonium's)
     const q = g.atoms[k].charge;
     if (takes > 0 && HALIDES.has(g.atoms[k].z) && Math.abs(q) === 1) {
-      for (let rest = Math.min(ext - takes, 4); rest >= 0; rest--) if (labelGraph(label, rest)?.atoms.some((x) => x.z === 6 && x.charge === q)) return null; // bounded: a label's few bonds
+      const least = g.atoms.some((x, i) => i > 0 && i !== k && x.z > 1 && !HALIDES.has(x.z)) ? 0 : Math.max(0, ext - takes);
+      for (let rest = Math.min(ext - takes, 4); rest >= least; rest--) if (labelGraph(label, rest)?.atoms.some((x) => x.z === 6 && x.charge === q)) return null; // bounded: a label's few bonds
     }
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
@@ -6519,8 +6520,10 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
     // oxide, P(V), both at the S or P, Clayden, Organic Chemistry, 2nd ed., ch. 27)
     const z = g.atoms[k].z;
     const low = lowestValence(z);
-    // (a Cl or Br on a carbon, the Cl of CHClF, is full with that bond, as F is: with one more it would be no halogen there is)
-    const soft = (SOFT_DONORS.has(z) || z === 17 || z === 35) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
+    // (a Cl or Br on a carbon, the Cl of CHClF, is full with that bond, as F is: with one more it would be no halogen there is.
+    // One on a metal, the Cl of PdCl, can bridge to another)
+    if ((z === 17 || z === 35) && !g.atoms[k].charge && takes > 0 && !toMetal && used === 1 && g.bonds.some((b) => (b.a === k && g.atoms[b.b].z === 6) || (b.b === k && g.atoms[b.a].z === 6))) return null;
+    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
     const max = soft ? low : maxValence(z, g.atoms[k].charge);
     if (max !== undefined && used + takes > max) return null;
     // (nor, in a label read from another atom than its first, one that would leave the atom it is read

@@ -3,6 +3,7 @@
 // Coordinators #2337: the charge typed after the halogens of a carbon is the carbon's.
 
 import { describe, expect, it } from 'vitest';
+import { countElectrons } from '../src/chem/electrons';
 import { labelSmiles, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { readSpecies } from '../src/chem/species';
@@ -56,6 +57,32 @@ describe('a halogenated carbocation or carbanion typed as a formula', () => {
       const charged = new Set(lines.filter((l) => l.startsWith('M  CHG')).flatMap((l) => [...l.slice(9).matchAll(/(\d+) +(-?\d+)/g)].map((x) => Number(x[1]))));
       expect(symbols.filter((x, i) => ['F', 'Cl', 'Br'].includes(x) && !charged.has(i + 1) && bonds.filter((b) => b.includes(i + 1)).length > 1), label).toEqual([]);
     }
+  });
+  it('and a halogen that can have the bond keeps it: a bridging chloride, and a halonium', () => {
+    // (Source: IUPAC Gold Book, "halonium ions" (R2X+); Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 27, the chloride bridges of [PdCl2(PR3)]2)
+    const ends = (label: string, first: number, at: number, z: number): string[] => {
+      const doc = new Doc();
+      doc.edit('Draw', () => { const l = doc.addAtom(14.4, 0, first, { label }).id; if (first === 6) doc.addBond(doc.addAtom(0, 0, 6).id, l, 1); doc.addBond(l, doc.addAtom(28.8, 0, z).id, 1, 'solid', { beginAttach: at }); });
+      const lines = toMolfile(doc, [...doc.atoms.keys()]).molblock.split('\n'), v3 = lines.filter((l) => /^M {2}V30 \d/.test(l)).map((l) => l.slice(7).split(/\s+/)), n = Number(lines[3].slice(0, 3));
+      const symbols = v3.length ? v3.filter((x) => /[A-Z]/.test(x[1])).map((x) => x[1]) : lines.slice(4, 4 + n).map((l) => l.slice(31, 34).trim());
+      const bonds = v3.length ? v3.filter((x) => !/[A-Z]/.test(x[1])).map((x) => [Number(x[2]), Number(x[3])]) : lines.slice(4 + n, 4 + n + Number(lines[3].slice(3, 6))).map((l) => [Number(l.slice(0, 3)), Number(l.slice(3, 6))]);
+      return bonds.map((b) => b.map((i) => symbols[i - 1]).sort().join('-')).sort();
+    };
+    expect(ends('PdCl', 46, 2, 46)).toEqual(['Cl-Pd', 'Cl-Pd']);
+    expect(ends('PdBr', 46, 2, 46)).toEqual(['Br-Pd', 'Br-Pd']);
+    expect(ends('CH2I+', 6, 3, 6)).toEqual(['C-C', 'C-I', 'C-I']);
+    expect(ends('CF2Br+', 6, 3, 6)).toEqual(['Br-C', 'Br-C', 'C-C', 'C-F', 'C-F']);
+  });
+  it('and a carbocation gives a metal no pair of electrons', () => {
+    // (Source: Green, J. Organomet. Chem. 1995, 500, 127: an alkyl, one electron from it and one from the metal, is an X ligand)
+    const count = (label: string): number[] => {
+      const doc = new Doc();
+      let pd = 0;
+      doc.edit('Draw', () => { pd = doc.addAtom(0, 0, 46).id; doc.addBond(pd, doc.addAtom(14.4, 0, 6, { label }).id, 1); });
+      const c = countElectrons(doc, pd).find((x) => x.metal === pd)!;
+      return [c.l, c.x];
+    };
+    expect([count('CF3+'), count('CF3')]).toEqual([[0, 1], [0, 1]]);
   });
   it('stays as it was where the carbon has four bonds, or the charge is another atom’s', () => {
     // (Source: IUPAC Gold Book, "halonium ions", for a charge on the halogen of a carbon with four bonds)
