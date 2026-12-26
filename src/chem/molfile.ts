@@ -69,7 +69,7 @@ export interface MolExport {
   partialLeft?: number;
   /** Those partial bonds, by their atoms in the molfile (0-based), for a format that has them (CML's partial01). */
   partials?: [number, number][];
-  /** Wedges written as plain bonds: from a label that doesn't say which side its groups are on, CMe(OH) between two bonds (unsaidWedges). */
+  /** Wedges written as plain bonds: from a label that doesn't say which side its groups are on, CMe(OH) between two bonds (unsaidWedges), or CHMe with its bonds in a straight line. */
   wedgesUnsaid?: number;
   /** A metal's partial bonds to atoms bonded to one another, written as one hapto bond from them (partialContacts). */
   partialAsHapto?: number;
@@ -1041,6 +1041,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   let wedgesUnsaid = 0;
   // (wedges from a label with three bonds that are left to the one that says the same alone: keptMark)
   const unsaid = new Set<number>();
+  // (those of them with no wedge left at their atom that says the same: the reader is told)
+  const lost = new Set<number>();
   const inLabel: number[] = [];
   const genericAt: [number, string][] = [];
   const first = opts.stereo && ids.length ? doc.atoms.get(ids[0])! : { x: 0, y: 0 };
@@ -1669,7 +1671,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
     // (an and/or mark goes with the last wedge it is about)
     const wedges = drawnOn.filter((bid) => wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
-    if ((straight || three) && wedges.length && wedges.every((bid) => unsaid.has(bid))) sidesUnsaid = true;
+    if ((straight || three) && wedges.length && wedges.every((bid) => unsaid.has(bid))) { sidesUnsaid = true; for (const bid of wedges) lost.add(bid); }
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -1809,7 +1811,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // written plain. Only a ring of atoms the file holds, joined by bonds that count: not one closed
       // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
       // bond from each carbon), nor through a label that stands for more than one atom.)
-      if (sense && noSides.has(b.id)) wedgesUnsaid++;
+      if (sense && (noSides.has(b.id) || lost.has(b.id))) wedgesUnsaid++;
       const stereo = unsaid.has(b.id) || noSides.has(b.id) ? 0 : sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
         : order === 2 && b.order === 2 && drawn.display === 'wavy'
           && !drawnCisRing(doc, b, inSet) ? 3 : 0;
