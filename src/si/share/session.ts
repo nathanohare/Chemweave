@@ -22,7 +22,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
-import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
+import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, plainFiles, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
@@ -65,7 +65,7 @@ export interface Store {
 }
 
 /** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now; `clash`: it can't hold two files whose names differ only in capitals). */
-export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<string | null>; /** `backup`: the name of the backup that has `before` in it. */ apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files, who: string): Promise<void> }
+export interface Copy { read(): Promise<Files>; /** Whether a file of any kind, a hidden one too, is there. */ hasFile?(path: string): Promise<boolean>; backUp(files: Files): Promise<string | null>; /** `backup`: the name of the backup that has `before` in it. */ apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files, who: string): Promise<void> }
 
 /** `computer`: its name; `device`: an ID of this installation; `by`: the person's name. */
 export interface Me { by: string; computer: string; device: string }
@@ -299,8 +299,8 @@ export class Session {
   keep(isOff?: () => boolean): Promise<Got | null> {
     return this.inTurn(async () => {
       if (!(await this.record(isOff)) || isOff?.()) return null;
-      await this.writeOwn();
-      return this.takeIn(true);
+      await this.writeOwn(isOff);
+      return isOff?.() ? null : this.takeIn(true);
     });
   }
 
@@ -311,7 +311,8 @@ export class Session {
 
   private async saveNow(isOff?: () => boolean): Promise<Saved | null> {
     if (!(await this.record(isOff)) || isOff?.()) return null;
-    await this.writeOwn();
+    await this.writeOwn(isOff);
+    if (isOff?.()) return null;
     let got = await this.takeIn(true);
     // (what was wrong with the project file, or had not arrived, is so until it is read again)
     const add = (more: Got, isRead: boolean): void => {
@@ -332,6 +333,7 @@ export class Session {
         return { ...got, saved: true, sawCopies: true };
       }
       const at = await this.store.project().catch(() => null);
+      if (isOff?.()) return null;
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
@@ -367,8 +369,10 @@ export class Session {
   saveTo(store: Store, isPlain = false): Promise<boolean> {
     return this.inTurn(async () => {
       await this.record();
+      // (a hidden file taken out of the project since it was opened is not put back)
+      if (this.copy.hasFile) for (const p of [...this.rest.keys()]) if (!(await this.copy.hasFile(p))) this.rest.delete(p);
       const over = await store.stamp();
-      if (isPlain) return (await store.writeProject(withoutHistory(filesOf(this.state.view(this.who).items, this.blobs, new Map([...this.rest, ...this.files])).files), over)) !== null;
+      if (isPlain) return (await store.writeProject(plainFiles(filesOf(this.state.view(this.who).items, this.blobs, new Map([...this.rest, ...this.files])).files), over)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
       const id = copyId(this.history.id);
       return (await store.writeProject(this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null), over)) !== null;
@@ -653,8 +657,8 @@ export class Session {
 
   private isDone(id: string): boolean { return this.now().getTime() - Date.parse(this.done.get(id) ?? '') > KEEP_DAYS * 86400e3; }
 
-  /** This working copy's own change file: what this person changed, without what has been in the project file long enough. */
-  private async writeOwn(): Promise<void> {
+  /** This working copy's own change file: what this person changed, without what has been in the project file long enough. `isOff` (asked before each thing is written): it is not to be written any more. */
+  private async writeOwn(isOff?: () => boolean): Promise<void> {
     // (one that was gone from the project file and is in it again counts from now; of two times the later one, which only keeps it longer)
     for (const id of this.done.keys()) if (!this.shared.has(id)) this.done.delete(id);
     const now = this.now().toISOString();
@@ -670,9 +674,9 @@ export class Session {
     if (!entries.length && !done.size) { if (there) { await this.store.removeChange(name); this.read.delete(name); } return; }
     // (the files first: a change file never names one that was not written, or that has gone since)
     const start = hashOf(this.start), files = new Set(await this.store.files());
-    for (const h of [start, ...new Set(entries.flatMap(filesIn))]) { const b = h === start ? this.start : this.blobs.get(h); if (b && !(this.written.has(h) && files.has(h))) { await this.store.writeFile(h, b); this.written.add(h); } }
+    for (const h of [start, ...new Set(entries.flatMap(filesIn))]) { const b = h === start ? this.start : this.blobs.get(h); if (isOff?.()) return; if (b && !(this.written.has(h) && files.has(h))) { await this.store.writeFile(h, b); this.written.add(h); } }
     const out = writeChangeFile({ history: this.history.id, by: this.me.by, computer: this.me.computer, start, done, entries });
-    if (!there || hashOf(there) !== hashOf(out)) await this.store.writeChange(name, out);
+    if (!isOff?.() && (!there || hashOf(there) !== hashOf(out))) await this.store.writeChange(name, out);
   }
   private isOurs(name: string): boolean { return name.endsWith(` (${this.device})${CHANGE_FILE_EXT}`); }
 

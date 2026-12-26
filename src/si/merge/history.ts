@@ -318,8 +318,14 @@ export function historyFiles(h: History, blobs: Blobs, who: string | null = null
   return out;
 }
 
-/** A project's files without its history (Save a Copy Without History; and before writing a new one). */
+/** A project's files without its history (before writing a new one). */
 export const withoutHistory = (files: Files): Files => new Map([...files].filter(([p]) => p !== HISTORY_FILE && !p.startsWith(HISTORY_DIR + '/')));
+
+/** The names (in small letters) of what is in a project's own folder and has earlier versions of it: its history, and the zipped snapshots of a project that was a folder. */
+const EARLIER = [HISTORY_FILE, HISTORY_DIR, 'snapshots'].map((x) => x.toLowerCase());
+export const isEarlier = (path: string): boolean => EARLIER.includes(path.split('/')[0].toLowerCase());
+/** A project's files with nothing of its earlier versions (Save a Copy Without History). */
+export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p)));
 
 const KINDS = new Set<Kind>(['at', 'json', 'quiet', 'obj', 'order', 'lines', 'rows', 'tree', 'thread', 'text', 'blob']);
 const isText = (v: unknown): v is string => typeof v === 'string';

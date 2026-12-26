@@ -10,6 +10,7 @@ import { journalOf } from '../si/journal';
 import { deleteFromTrash, emptyTrash, KIND_NAMES, listTrash, restoreFromTrash, RESTORABLE, type TrashEntry } from '../si/trash';
 import { HISTORY_FILE } from '../si/merge/items';
 import type { SiProject } from '../si/project';
+import { isTauri } from '@tauri-apps/api/core';
 
 const when = (iso: string): string => {
   const d = new Date(iso);
@@ -111,8 +112,8 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
     reveal();
   };
   // (deleted for good from the Trash, it is still in what a shared project keeps of its earlier versions)
-  const inHistory = p.isShared || await p.folder.exists(HISTORY_FILE).catch(() => false)
-    ? ' The project’s history, which goes with the project file, still holds earlier versions of it: to send the project without them, use Project ▸ Save a Copy Without History.' : '';
+  const isKept = p.isShared || await p.folder.exists(HISTORY_FILE).catch(() => false);
+  const inHistory = (n: number): string => (isKept ? ` The project’s history, which goes with the project file, still holds earlier versions of ${n === 1 ? 'it' : 'them'}: to send the project without its history, use Project ▸ Save a Copy Without History${isTauri() ? '' : ' in the desktop app'}.` : '');
   // (each thing done here is one step of Undo, named as its button; `sure` asks first, before the step begins, so nothing saved while the question is open joins it)
   // (one at a time: a double-click or a held Enter on a row doesn't start a second Restore of what the first is putting back)
   let inFlight = false;
@@ -147,12 +148,12 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
     void busy(async () => {
       await deleteFromTrash(p, e.id);
       say.textContent = `Deleted “${e.name}”.`;
-    }, 'Delete from Trash', async () => (await askChoice('Delete from Trash', `Delete “${e.name}” permanently? Edit ▸ Undo brings it back while this step is still in the Undo history and the project is open; after that it can’t be restored.${inHistory}`, [{ value: 'keep', label: 'Cancel' }, { value: 'delete', label: 'Delete', primary: true }], 'keep')) === 'delete');
+    }, 'Delete from Trash', async () => (await askChoice('Delete from Trash', `Delete “${e.name}” permanently? Edit ▸ Undo brings it back while this step is still in the Undo history and the project is open; after that it can’t be restored.${inHistory(1)}`, [{ value: 'keep', label: 'Cancel' }, { value: 'delete', label: 'Delete', primary: true }], 'keep')) === 'delete');
   });
   empty.addEventListener('click', () => void busy(async () => {
     await emptyTrash(p);
     say.textContent = 'The Trash was emptied.';
-  }, 'Empty Trash', async () => (await askChoice('Empty Trash', `Delete all ${entries.length} item${entries.length === 1 ? '' : 's'} in the Trash permanently? Edit ▸ Undo brings them back while this step is still in the Undo history and the project is open; after that they can’t be restored.${inHistory}`, [{ value: 'keep', label: 'Cancel' }, { value: 'empty', label: 'Empty Trash', primary: true }], 'keep')) === 'empty'));
+  }, 'Empty Trash', async () => (await askChoice('Empty Trash', `Delete all ${entries.length} item${entries.length === 1 ? '' : 's'} in the Trash permanently? Edit ▸ Undo brings them back while this step is still in the Undo history and the project is open; after that they can’t be restored.${inHistory(entries.length)}`, [{ value: 'keep', label: 'Cancel' }, { value: 'empty', label: 'Empty Trash', primary: true }], 'keep')) === 'empty'));
   close.addEventListener('click', () => d.close());
   list.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown' && ev.key !== 'Enter') return;

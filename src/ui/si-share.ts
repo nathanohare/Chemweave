@@ -10,7 +10,7 @@ import { ChangeCounter, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
 import { CHANGE_FILE_EXT } from '../si/share/change-file';
-import type { Got, Me, Problem } from '../si/share/session';
+import { lowered, type Got, type Me, type Problem } from '../si/share/session';
 import type { Files } from '../si/merge/items';
 import type { Beside } from '../si/share/working';
 
@@ -54,6 +54,20 @@ export function saveSharedTo(live: LiveProject, path: string, call: Call, isPlai
   // (the hidden files its project file was opened with go along)
   if (from instanceof DiskStore) to.hidden = from.hidden;
   return live.saveTo(to, isPlain);
+}
+/** Whether the project file at `path` has others' changes in the folder beside it (also one that is not there any more). */
+export async function hasChangesBeside(path: string, call: Call): Promise<boolean> {
+  const at = new DiskStore(path, call);
+  return (await at.changeFiles()).length > 0 || (await at.files()).length > 0;
+}
+/** A project file saved without its history keeps no format only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared. */
+export async function lowerFormat(path: string, call: Call): Promise<void> {
+  const at = new DiskStore(path, call), got = await at.project();
+  if (!got) return;
+  const files = lowered(got.files);
+  if (files === got.files) return;
+  got.accept();
+  if (await at.writeProject(files, got.stamp) === null) throw new Error('another program changed it just now');
 }
 
 /**

@@ -13,7 +13,7 @@ import { withoutHistory } from '../merge/history';
 import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
 import { newWho, Session, type Copy, type Got, type Me, type Problem, type Reviewed, type ReviewStep, type Saved, type Store } from './session';
-import { WorkingCopy, type Beside } from './working';
+import { isOurs, WorkingCopy, type Beside } from './working';
 
 /** How long changes may be in the change file only before the project file is written too. */
 export const WHOLE_EVERY = 10 * 60_000;
@@ -58,7 +58,7 @@ export class LiveProject {
   /** The working copy, with others' changes going in only while nothing else changes it, and shown at once. */
   private static shown(copy: Copy, screen: () => Screen | null): Copy {
     return {
-      read: () => copy.read(), backUp: (f) => copy.backUp(f), remember: (h, w) => copy.remember!(h, w),
+      read: () => copy.read(), hasFile: (p) => copy.hasFile!(p), backUp: (f) => copy.backUp(f), remember: (h, w) => copy.remember!(h, w),
       apply: async (files, before, backup) => {
         const s = screen();
         if (!s) return copy.apply(files, before, backup);
@@ -77,9 +77,17 @@ export class LiveProject {
     if (!got) return null;
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
-      const before = await copy.read(), { saved } = o, isSince = saved && saved.changes !== at.changes();
-      const its = isSince ? withChanges(withoutHistory(got.files), saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map()), before) : withoutHistory(got.files);
-      if (await copy.apply(its, before, await copy.backUp(before)) !== true) return null;
+      const { saved } = o, was = saved && (saved.files ?? withoutHistory((await at.store.project())?.files ?? new Map()));
+      let isIn = false;
+      // (something typed while the copy is read or backed up: read again)
+      for (let i = 0; i < 3 && !isIn; i++) {
+        const before = await copy.read(), its = saved && was && saved.changes !== at.changes() ? withChanges(withoutHistory(got.files), was, before) : withoutHistory(got.files);
+        const differ = [...new Set([...its.keys(), ...before.keys()])].filter((p) => { const x = its.get(p), y = before.get(p); return isOurs(p) && !(x && y && hashOf(x) === hashOf(y)); });
+        isIn = await copy.apply(its, before, differ.length ? await copy.backUp(before) : null) === true;
+        // (the page shows what was here: it is to be drawn again)
+        if (isIn && differ.length) got.got.isChanged = true;
+      }
+      if (!isIn) return null;
     } else {
       const names = new Map<string, string>();
       for (const [path, b] of withoutHistory(got.files)) {

@@ -13686,24 +13686,36 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
 /** What a project's working copy held when Save As wrote it (null: what the file has), and its counter then: what is typed while a large one is packed is newer. */
 interface SiSavedAsT { files: ReadonlyMap<string, Uint8Array> | null; changes: number }
 
+/** Whether two paths are one file by a link: the same length and times to the last digit (a copy that kept both counts as it too). */
+async function isLinkTo(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([a, b].map((project) => siCall<string | null>('si_share_stamp', { project }).catch(() => null)));
+  return x !== null && x === y;
+}
+
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
-  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { HISTORY_DIR, HISTORY_FILE } = await import('./si/merge/items');
+  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { HISTORY_FILE } = await import('./si/merge/items');
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
-  // (one that is open by itself has its file's history, if there is one, in its own folder)
-  if (!tab || !st || !p.file || (!live && !(await p.folder.exists(HISTORY_FILE)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
-  const target = await saveFileDialog(`${baseName(p.file).replace(/\.chemsi$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+  // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
+  if (!tab || !st || (!live && !(await p.folder.exists(HISTORY_FILE)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
+  const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   const file = await siTarget(target.ref.path, tab);
   if (!file) return;
-  if (samePath(file, p.file)) { await showError(`${baseName(file)} is the project itself, which keeps its history: choose another name for the copy.`); return; }
+  if (p.file && (samePath(file, p.file) || await isLinkTo(file, p.file))) { await showError(`${baseName(file)} is the project itself, which keeps its history: choose another name for the copy.`); return; }
   await siSavesDone(st);
-  const [{ saveSharedTo }, { packSkips }] = await Promise.all([import('./ui/si-share'), import('./si/packed')]);
+  const [{ saveSharedTo, hasChangesBeside, lowerFormat }, { packSkips }, { isEarlier }] = await Promise.all([import('./ui/si-share'), import('./si/packed'), import('./si/merge/history')]);
+  // (what others changed is in a folder beside a shared project: opened there again, the copy would have it, and the history, back)
+  if (await hasChangesBeside(file, siCall).catch(() => false)) { await showError(`${baseName(file)} has a folder of changes beside it, from a shared project of that name, which would bring its earlier versions back: choose another name or folder for the copy.`); return; }
+  if (st.closed || st.discarded) return;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
     try {
-      if (!live) await (await siFiles()).pack(st.working.root, file, [...packSkips((await st.counter.entries('')).map((e) => e.name)), HISTORY_FILE, HISTORY_DIR]);
-      else if (!(await saveSharedTo(live, file, siCall, true))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (!live) {
+        const names = (await st.counter.entries('', { hidden: true })).map((e) => e.name);
+        await (await siFiles()).pack(st.working.root, file, [...packSkips(names), ...names.filter(isEarlier)]);
+        await lowerFormat(file, siCall);
+      } else if (!(await saveSharedTo(live, file, siCall, true))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}.`); return false; }
     rememberFile(file);
     flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
@@ -13790,7 +13802,12 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const p = await openSiWorking(w, file, { create: title });
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
-    if (tab && await saveSiFile(tab, 'saved', true)) await shareSiSaved(tab);
+    if (tab && await saveSiFile(tab, 'saved', true)) {
+      const st = siFileStates.get(p);
+      // (no AutoSave of the plain kind before it is shared)
+      if (st) st.sharing = true;
+      try { await shareSiSaved(tab); } finally { if (st) st.sharing = false; }
+    }
     return p;
   }
   const path = at ?? await pickFilePath([{ name: 'SI projects', extensions: [...packed.SI_OPEN_EXTS] }]).catch(async (e) => { await showError(String(e)); return null; });
