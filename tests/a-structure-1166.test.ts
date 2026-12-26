@@ -259,7 +259,7 @@ describe('typed counterions sent once, with a structure they belong to', () => {
       expect(body).toContain('for (const c of ions) doc.removeCaption(c.id);');
     }
     // (and both send the structures by the one function that gives the ions)
-    expect(part('async function assistantItems(', '\n}\n')).toContain('structuresSmiles(doc, frags,');
+    expect(part('async function assistantItems(', '\n}\n')).toContain('structuresSmiles(from, frags,');
     expect(part('read: async (which)', '\n  },')).toContain('structuresSmiles(shown, frags,');
   });
 });

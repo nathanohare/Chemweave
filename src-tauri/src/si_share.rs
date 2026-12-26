@@ -147,6 +147,11 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether what is there now is not the version with the stamp `over`, or can't be told to be.
+fn is_another(target: &Path, over: Option<&str>) -> bool {
+    !stamp_at(target).is_ok_and(|s| s.as_deref() == over)
+}
+
 /// Put the project file in the place of the one with the stamp `over` (None: there was none).
 /// Gives its stamp, or None when another is there now: then nothing was changed. It is written
 /// beside it first, and looked at again right before it takes its place.
@@ -168,7 +173,11 @@ fn replace(project: &Path, over: Option<&str>, bytes: &[u8], before: impl FnOnce
             return Ok(None);
         }
         if over.is_some() {
-            crate::folders::rename_retrying(&tmp, &target).map_err(failed)?;
+            // (looked at again before each try: while the synchronized folder holds the file, it may be putting another's there)
+            match crate::folders::rename_retrying_unless(&tmp, &target, || is_another(&target, over)) {
+                None => return Ok(None),
+                Some(done) => done.map_err(failed)?,
+            }
         } else {
             match crate::put_in_place_new(&tmp, &target, crate::link_or_rename_new, crate::folders::rename_retrying) {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
@@ -251,9 +260,11 @@ pub fn si_share_list(project: String) -> Result<serde_json::Value, String> {
 }
 /// The project file (no `copy`), or a second version of it.
 #[tauri::command(async)]
-pub fn si_share_project(project: String, copy: Option<String>) -> Result<tauri::ipc::Response, String> {
+pub fn si_share_project(app: tauri::AppHandle, project: String, copy: Option<String>) -> Result<tauri::ipc::Response, String> {
     let p = Path::new(&project);
     stem_of(p)?;
+    // (a project file may be a link, and one to the AI keys is not read; a second version that is a link is never read: `read`)
+    crate::ai::guard_key_file(&app, &project)?;
     let bytes = match copy {
         Some(rest) => read(&copy_at(p, &rest)?)?,
         None if stamp_at(p)?.is_none() => None,
@@ -345,6 +356,24 @@ mod tests {
         assert_eq!(replace(&p, None, b"four", || std::fs::write(&p, b"came").unwrap()).unwrap(), None);
         assert_eq!(std::fs::read(&p).unwrap(), b"came");
         assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn knows_another_version_before_each_try() {
+        let d = Dir::new("another");
+        let p = d.project();
+        assert!(!is_another(&p, None));
+        std::fs::write(&p, b"one").unwrap();
+        let one = stamp_at(&p).unwrap().unwrap();
+        assert!(!is_another(&p, Some(&one)));
+        assert!(is_another(&p, None));
+        std::fs::write(&p, b"theirs").unwrap();
+        assert!(is_another(&p, Some(&one)));
+        // (asked before a try, it leaves theirs there)
+        let tmp = d.0.join("tmp");
+        std::fs::write(&tmp, b"mine").unwrap();
+        assert!(crate::folders::rename_retrying_unless(&tmp, &p, || is_another(&p, Some(&one))).is_none());
+        assert_eq!(std::fs::read(&p).unwrap(), b"theirs");
     }
 
     #[test]
