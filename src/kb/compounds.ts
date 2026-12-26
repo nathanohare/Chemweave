@@ -240,7 +240,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (a pressure given but not read: before any vapor pressure the same text gives, and before the
     // next reading, whose pressure is its own; or a vacuum said before this reading, since the last
     // one or the last ";"; outside review of #1078)
-    const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
+    const own = boiling ? ownPart(seg.split(/\bvapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(withoutLengths(own)) || VACUUM_BEFORE.test(since));
     hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
   }
