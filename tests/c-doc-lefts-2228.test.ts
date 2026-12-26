@@ -138,21 +138,41 @@ describe('A group with a figure on another page', () => {
   /** Figure 5 on the first page, figure 6 of its group on the second. */
   const start = () => docMode({ runs: [objectRun(5, {}), { text: `${lines(60)}\n` }, objectRun(6, {}), { text: lines(120) }], objects: { 5: pic(0), 6: pic(150) }, paras: Array.from({ length: 180 }, () => ({})) } as unknown as Partial<DocText>);
 
-  it('dragged to another page, all of it goes to that page', async () => {
-    const { dm, f } = await start();
-    const { view } = dm as unknown as Inner;
+  /** A mouse that drags from one place in the document to another. */
+  const mouse = (dm: unknown) => {
+    const { view } = dm as Inner;
     view.toDoc = (x, y) => ({ x, y });
     view.scroller.setPointerCapture = () => {};
     for (const k of ['clientWidth', 'clientHeight']) Object.defineProperty(view.scroller, k, { value: 5000, configurable: true });
     const send = (kind: string, p: Vec) => view.scroller.dispatchEvent(new MouseEvent(kind, { bubbles: true, button: 0, clientX: p.x, clientY: p.y }));
+    return (from: Vec, to: Vec) => {
+      send('pointerdown', from);
+      send('pointermove', { x: (from.x + to.x) / 2 + 10, y: (from.y + to.y) / 2 });
+      send('pointermove', to);
+      send('pointerup', to);
+    };
+  };
+
+  it('dragged to another page, all of it goes to that page', async () => {
+    const { dm, f } = await start();
+    const drag = mouse(dm);
     expect([at(f, 5).page, at(f, 6).page]).toEqual([0, 1]);
     const before = f.t, o = at(f, 5), top = f.layout().pages[2].top;
-    send('pointerdown', { x: o.x + 50, y: o.y + 40 });
-    send('pointermove', { x: o.x + 60, y: top + 100 });
-    send('pointermove', { x: o.x + 50, y: top + 240 });
-    send('pointerup', { x: o.x + 50, y: top + 240 });
+    drag({ x: o.x + 50, y: o.y + 40 }, { x: o.x + 50, y: top + 240 });
     expect([at(f, 5).page, at(f, 6).page]).toEqual([2, 2]);
     expect(at(f, 6).x - at(f, 5).x).toBeCloseTo(150, 0);
+    f.ed.undo();
+    expect(f.t).toBe(before);
+  }, 60000);
+
+  it('moved within a page, the figure on another page comes to it, at its place there', async () => {
+    const { dm, f } = await start();
+    const drag = mouse(dm), lay = f.layout(), before = f.t, o = at(f, 5), other = at(f, 6);
+    const apart = other.y - lay.pages[1].top - (o.y - lay.pages[0].top);
+    drag({ x: o.x + 50, y: o.y + 40 }, { x: o.x + 80, y: o.y + 140 });
+    expect([at(f, 5).page, at(f, 6).page]).toEqual([0, 0]);
+    expect(at(f, 5).y - o.y).toBeCloseTo(100, 0);
+    expect(at(f, 6).y - at(f, 5).y).toBeCloseTo(apart, 0);
     f.ed.undo();
     expect(f.t).toBe(before);
   }, 60000);
