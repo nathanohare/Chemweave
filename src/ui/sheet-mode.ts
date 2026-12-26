@@ -290,6 +290,7 @@ export class SheetMode {
       key: (e) => this.outlineKey(e) || this.host.key(e),
       headerFooter: () => void this.page.headerFooter(),
       fileName: () => this.tab?.name ?? '',
+      cut: () => this.run('cut'),
       f3: (e) => this.f3(e),
       changed: () => this.selectionChanged(),
       contextMenu: (x, y, where) => (where === 'chart' ? this.charts.contextMenu(x, y) : where === 'tile' ? this.dashUi.contextMenu(x, y) : where === 'object' ? this.objects.contextMenu(x, y) : this.contextMenu(x, y, where)),

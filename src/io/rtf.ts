@@ -39,7 +39,7 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -811,11 +811,11 @@ class RtfReader {
     if (!this.listFields.length) return out;
     const paras = splitParagraphs(doc.runs), inList = new Set<number>();
     for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
-    const shown = fieldTexts(doc), none = () => '', known = new Map<string, ReadonlySet<string>>();
+    const shown = fieldTexts(doc), none = () => '', known = new Map<string, ReadonlySet<string>>(), docs = withAndWithoutEquations(doc);
     const itemsOf = (o: ListLines['o']): string[] => {
       const entries = (es: ReturnType<typeof tocEntries>) => es.flatMap((e) => (inList.has(e.para) ? [] : [e.text, `${e.num ?? ''} ${e.text}`]));
       const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
-      return o.kind === 'toc' ? entries(tocEntries(doc, o.levels)) : o.kind === 'tof' ? entries(tofEntries(doc, o.name, shown)) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
+      return o.kind === 'toc' ? entries(docs.flatMap((d) => tocEntries(d, o.levels))) : o.kind === 'tof' ? entries(docs.flatMap((d) => tofEntries(d, o.name, shown))) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
     };
     for (const { at, o, from, to } of this.listFields) {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
