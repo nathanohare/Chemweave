@@ -1017,7 +1017,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // character of the label it meets) picks its atom: F–CH2CH2–Cl has F and Cl on different carbons.
   const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number }>();
   // (and where metals' lines to a label join it when not one at a time by their characters: metalEnds)
-  const ends = new Map<number, { k: number; gives: boolean }>();
+  const ends = new Map<number, { of: number; k: number; gives: boolean }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
   const bridgeEnd = new Map<number, LabelBridge>();
   // (a lone compound or ion, by its label's atom, met only by hydrogen and ionic bonds)
@@ -1030,7 +1030,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole);
     const L = labelAt.get(id);
     const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
-    if (e && e.k < L.n) return L.base + e.k;
+    // (of the label that gives, not of a BF3 label at the bond's other end)
+    if (e && e.of === id && e.k < L.n) return L.base + e.k;
     // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
     if (L && id === b.a1 && !b.beginAttach && isOxideBond(doc, b)) return L.base + Math.min(oxideStart(doc, b), L.n - 1);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
@@ -1209,7 +1210,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a group with a bond at each end, NHCO: each line is its end's own bond, whatever character it is drawn to)
     if (labelBridge(doc, a)) continue;
     if (own.size) {
-      for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
+      for (const [bid, e] of own) { ends.set(bid, { ...e, of: id }); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
     }
     const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order), ...headOf(a));
