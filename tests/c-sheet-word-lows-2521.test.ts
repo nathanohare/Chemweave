@@ -37,6 +37,8 @@ describe('a formula that reads its own cell through INDIRECT', () => {
     // (these ask only where or how large the block is, or take another cell of it)
     expect(['=ROW(INDIRECT("A1"))', '=ROWS(INDIRECT("A1:A4"))', '=INDEX(INDIRECT("A1:A5"),2)', '=SUM(OFFSET(INDIRECT("A1"),1,0))', '=IF(TRUE,5,INDIRECT("A1"))', '=0*INDIRECT("B1")', '=VLOOKUP(7,INDIRECT("A1:B5"),1,FALSE)', '=SUBTOTAL(9,OFFSET(A2,-1,0,3,1))'].map((f) => first({ A1: f, A2: '7', B1: '=IF(TRUE,4,A1)' }))).toEqual([1, 4, 7, 7, 5, 0, 7, 7]);
     expect(first({ A1: '=high*1' }, [{ name: 'high', formula: '=ROWS(INDIRECT("A1:A4"))' }])).toBe(4);
+    // (these leave its own cell out, whatever they are given; a word in a text is no function)
+    expect(['=SUM(DROP(INDIRECT("A1:A2"),1))', '=SUM(TAKE(INDIRECT("A1:A2"),-1))', '=SUM(CHOOSEROWS(INDIRECT("A1:A2"),2))', '=0*INDIRECT("A1")+LEN("DROP(")'].map((f) => first({ A1: f, A2: '7' }))).toEqual([7, 7, 7, '#CIRC!']);
   });
 });
 
@@ -45,6 +47,9 @@ describe('the t distribution with 10^16 and more degrees of freedom', () => {
     // Φ(0.01) = 1/2 + φ(0)(x − x³/6 + …), Abramowitz & Stegun 26.2.10
     const phi = 0.5 + (0.01 - 0.01 ** 3 / 6 + 0.01 ** 5 / 40) / Math.sqrt(2 * Math.PI);
     for (const df of [1e16, 1e17, 1e18, 1e20]) expect(stats.tCdf(0.01, df), `${df}`).toBeCloseTo(phi, 12);
+    expect(stats.tCdf(0.01, 1e308)).toBeCloseTo(phi, 12);
+    // (two equal numbers of degrees of freedom: half of F is below 1, as F and 1/F are alike)
+    expect(stats.fCdf(1, 1e308, 1e308)).toBeCloseTo(0.5, 12);
   });
 });
 
@@ -55,12 +60,28 @@ describe('a formula saved for Excel', () => {
   it('is a dynamic array where a name stands for a block', async () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('Typing', () => {
-      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }, { name: 'one', formula: '=Sheet1!$A$1' }, { name: 'again', formula: '=data' }, { name: 'grows', formula: '=OFFSET(Sheet1!$A$1,0,0,COUNT(Sheet1!$A:$A),1)' }]);
+      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }, { name: 'one', formula: '=Sheet1!$A$1' }, { name: 'again', formula: '=data' }, { name: 'grows', formula: '=OFFSET(Sheet1!$A$1,0,0,COUNT(Sheet1!$A:$A),1)' },
+        { name: 'moved', formula: '=OFFSET(data,0,0)' }, { name: 'made', formula: '=INDIRECT("Sheet1!A1:A"&3)' }, { name: 'cell', formula: '=OFFSET(one,1,0)' }]);
       ['1', '2', '3'].forEach((v, r) => s.setInput(r, 0, v));
-      ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)', '=SUM(again*2)', '=SUM(grows*2)'].forEach((f, r) => s.setInput(r, 2, f));
+      ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)', '=SUM(again*2)', '=SUM(grows*2)', '=SUM(moved*2)', '=SUM(made*2)', '=SUM(cell*2)'].forEach((f, r) => s.setInput(r, 2, f));
     });
     const xml = strFromU8(unzipSync(await writeXlsx(wb, none))['xl/worksheets/sheet1.xml']);
-    expect([1, 2, 3, 4, 5, 6, 7].map((r) => xml.slice(xml.indexOf(`<c r="C${r}"`)).split('>')[0].includes(' cm="1"'))).toEqual([true, true, false, false, false, true, true]);
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => xml.slice(xml.indexOf(`<c r="C${r}"`)).split('>')[0].includes(' cm="1"'))).toEqual([true, true, false, false, false, true, true, true, true, false]);
+  });
+  // (Excel's own rule for a file from before arrays spilled: one value of the block, that of the formula's row)
+  it('stays an ordinary one where the file has it so, and is shown with @', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('Typing', () => {
+      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }]);
+      ['1', '2', '3'].forEach((v, r) => s.setInput(r, 0, v));
+      ['5', '=SUM(data*2)', '=SUM(data)'].forEach((f, r) => s.setInput(r, 2, f));
+    });
+    const files = unzipSync(await writeXlsx(wb, none));
+    changed(files, /worksheets\/sheet1\.xml$/, /<c r="C2"[^>]*>.*?<\/c>/, '<c r="C2"><f>SUM(data*2)</f><v>4</v></c>');
+    const { book: again } = await readXlsx(zipSync(files));
+    expect([again.sheet.formulas.get([...again.sheet.formulas.keys()][0]), again.sheet.value(1, 2), again.sheet.value(2, 2)]).toEqual(['=SUM(@data*2)', 4, 6]);
+    const xml = strFromU8(unzipSync(await writeXlsx(again, none))['xl/worksheets/sheet1.xml']);
+    expect(/<c r="C2"[^>]*>.*?<\/f>/.exec(xml)![0]).toBe('<c r="C2"><f>SUM(data*2)</f>');
   });
 });
 

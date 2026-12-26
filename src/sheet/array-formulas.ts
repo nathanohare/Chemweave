@@ -38,7 +38,7 @@ function takesArray(name: string, k: number): boolean {
 function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>): void {
   const isBlockName = (x: Node): boolean => x.t === 'name' && !!names?.has(nameParts(x.v).name.toUpperCase());
   switch (n.t) {
-    case 'name': if (value && !inArray && isBlockName(n)) out.push(0); return;
+    case 'name': if (value && !inArray && isBlockName(n)) out.push(n.i ?? 0); return;
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
@@ -86,14 +86,14 @@ function tree(text: string): Node | null {
   try { return parseFormula(text); } catch { return null; }
 }
 
-/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. */
-export function legacyFormula(text: string): string {
-  // only a block (A1:B9, A:A, 1:3) or a spill (A1#) can take an @, and each is written with : or #
-  if (!text.includes(':') && !text.includes('#')) return text;
+/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. `names`: those that stand for blocks (namesOfBlocks). */
+export function legacyFormula(text: string, names?: ReadonlySet<string>): string {
+  // only a block (A1:B9, A:A, 1:3), a spill (A1#) or a name for one can take an @, and the first two are written with : or #
+  if (!text.includes(':') && !text.includes('#') && !(names?.size && tokens(text)?.all.some((t) => t.t === 'name' && names.has(nameParts(t.v).name.toUpperCase())))) return text;
   const t = tree(text);
   if (!t) return text;
   const marks: number[] = [];
-  valueBlocks(t, true, marks, true);
+  valueBlocks(t, true, marks, true, false, false, false, names);
   if (!marks.length) return text;
   const toks = tokens(text);
   if (!toks) return text;
@@ -120,14 +120,20 @@ export function isDynamicWith(text: string, names: ReadonlySet<string> | undefin
   return marks.length > 0;
 }
 
-/** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width, INDIRECT("A1:A3"), or another such name. */
+/** Whether a text made in a formula is the address of a block, as far as its written parts say: "A1:A3", or "A1:A"&B1. */
+const writesBlock = (n: Node): boolean => (n.t === 'str' ? n.v.includes(':') : n.t === 'bin' && n.op === '&' && (writesBlock(n.l) || writesBlock(n.r)));
+
+/** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width or from a block, INDIRECT with a : in its text ("A1:A"&B1), or another such name. */
 export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {
   const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
   for (const { name, formula } of names) {
-    const n = tree(formula), low = name.toUpperCase();
+    const low = name.toUpperCase();
+    let n = tree(formula);
+    // (moved by rows and columns alone, it is as large as what it is moved from)
+    while (n?.t === 'fn' && n.name === 'OFFSET' && n.args.length < 4) n = n.args[0] ?? null; // bounded: one step for each OFFSET in the formula
     if (n?.t === 'ref' && (n.v.kind !== 'cell' || n.v.spill)) todo.push(low);
-    else if (n?.t === 'fn' && n.name === 'OFFSET' && n.args.length > 3) todo.push(low);
-    else if (n?.t === 'fn' && n.name === 'INDIRECT' && n.args[0]?.t === 'str' && n.args[0].v.includes(':')) todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'OFFSET') todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'INDIRECT' && n.args[0] && writesBlock(n.args[0])) todo.push(low);
     else if (n?.t === 'name') { const of = nameParts(n.v).name.toUpperCase(), list = users.get(of); if (list) list.push(low); else users.set(of, [low]); }
   }
   for (let k = 0; k < todo.length; k++) if (!out.has(todo[k])) { out.add(todo[k]); for (const user of users.get(todo[k]) ?? []) if (!out.has(user)) todo.push(user); } // bounded: each name is added once by the name it stands for

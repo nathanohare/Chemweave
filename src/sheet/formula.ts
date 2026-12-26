@@ -297,7 +297,7 @@ export type Node =
   | { t: 'bool'; v: boolean }
   | { t: 'err'; v: string }
   | { t: 'ref'; v: RefToken; i?: number }
-  | { t: 'name'; v: string }
+  | { t: 'name'; v: string; i?: number }
   | { t: 'neg'; x: Node }
   | { t: 'pct'; x: Node }
   | { t: 'bin'; op: string; l: Node; r: Node }
@@ -405,7 +405,7 @@ export function parseFormula(text: string): Node {
       case 'err': return { t: 'err', v: t.v };
       // (i: where it was written, counting tokens other than spaces)
       case 'ref': return { t: 'ref', v: t.v, i: p - 1 };
-      case 'name': return { t: 'name', v: t.v };
+      case 'name': return { t: 'name', v: t.v, i: p - 1 };
       case '(': {
         const e = expr(1);
         if (toks[p++]?.t !== ')') throw new FormulaSyntaxError('Unclosed parenthesis: add )');

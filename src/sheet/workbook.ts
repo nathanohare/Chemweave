@@ -3652,7 +3652,9 @@ const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
 /** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
-const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE)\s*\(/i;
+const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)?|FILTER|TRIMRANGE)\s*\(/i;
+/** A formula without its texts and quoted sheet names, where the name of a function is not one. */
+const wordsOf = (f: string): string => f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '');
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -4994,14 +4996,17 @@ export class Workbook {
   /** Of a ring of formulas that no longer change, the ones that read their own cell's value, themselves or through others of the ring. */
   private ringReaders(g: Graph, ring: number[]): Set<number> {
     const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY);
+    // (only the ring's own cells are noted: a block read can be millions)
+    const of = new Map<Sheet, Set<number>>();
+    for (const i of ring) { const { s, key } = g.nodes[i], at = of.get(s); if (at) at.add(key); else of.set(s, new Set([key])); }
     for (const i of ring) {
-      // (ROWS asks only how large a block is, INDEX and a lookup take one cell of it, SUBTOTAL leaves its own kind out and LET may not use it: whether these are circular is for the value to say)
-      if (PLACE_ONLY.test(g.nodes[i].text) || usesName(g.nodes[i].text, names)) continue;
-      this.cellsRead = new Map();
+      // (ROWS asks only how large a block is, INDEX and a lookup take one cell of it, DROP and TAKE some, SUBTOTAL leaves its own kind out and LET may not use it: whether these are circular is for the value to say)
+      if (PLACE_ONLY.test(wordsOf(g.nodes[i].text)) || usesName(g.nodes[i].text, names)) continue;
+      const seen = new Map<Sheet, Set<number>>();
+      this.cellsRead = { of, seen };
       this.madeRefs = [];
       try {
         this.evaluateNode(g.nodes[i]);
-        const seen = this.cellsRead;
         reads.set(i, ring.filter((j) => seen.get(g.nodes[j].s)?.has(g.nodes[j].key)));
       } finally { this.cellsRead = null; }
     }
@@ -6071,11 +6076,11 @@ export class Workbook {
     return value;
   }
 
-  /** The cells whose values are read while a formula is worked out, by sheet, where that is asked for (ownReaders). */
-  private cellsRead: Map<Sheet, Set<number>> | null = null;
+  /** Which of these cells (`of`) have their values read while a formula is worked out, by sheet, where that is asked for (ringReaders). */
+  private cellsRead: { of: Map<Sheet, Set<number>>; seen: Map<Sheet, Set<number>> } | null = null;
 
   private formulaValue(s: Sheet | undefined, key: number): Value {
-    if (this.cellsRead && s) { const of = this.cellsRead.get(s); if (of) of.add(key); else this.cellsRead.set(s, new Set([key])); }
+    if (this.cellsRead && s && this.cellsRead.of.get(s)?.has(key)) { const { seen } = this.cellsRead, at = seen.get(s); if (at) at.add(key); else seen.set(s, new Set([key])); }
     if (this.chemistryRead === null) this.observeChemistry(s?.chemistryFailureAt(key));
     if (this.watching) this.noteTableRead(s, key);
     return s?.values.get(key) ?? null;

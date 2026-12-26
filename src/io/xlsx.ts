@@ -67,7 +67,7 @@ import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNot
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
-import { sheetName, sourceRange } from '../sheet/pivot-sheet';
+import { isTableOnSheet, sheetName, sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
@@ -1316,7 +1316,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (s.condFormats.length) ms.condFormats = s.condFormats;
     // (a query table's part is in the file already)
     if (s.tables.length) ms.tables = s.tables.map(({ query: _query, ...t }) => t);
-    const both = book.names.filter((n) => n.sheet === s && s.tables.some((t) => t.name.toLowerCase() === n.name.toLowerCase())).map((n) => n.name);
+    const calledSo = new Set(s.tables.map((t) => t.name.toLowerCase())), both = calledSo.size ? book.names.filter((n) => n.sheet === s && calledSo.has(n.name.toLowerCase())).map((n) => n.name) : [];
     if (both.length) ms.namesOfTables = both;
     // (an Excel chart's own part is in the file already)
     if (s.charts.length && !own.dashboard) ms.charts = s.charts.map(({ file: _file, ...c }) => c);
@@ -2773,8 +2773,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const isTableOfFile = ({ sheet, name }: { sheet: string; name: string }): boolean => {
     const low = name.toLowerCase(), on = sheet.toLowerCase(), tables = tablesOfFile();
     if (definedNames.some((d) => d.getAttribute('name')?.toLowerCase() === low && allSheetEls[Number(d.getAttribute('localSheetId') ?? NaN)]?.getAttribute('name')?.toLowerCase() === on)) return false;
-    // (a sheet given another name in Excel is not in the file under the one our copy has)
-    return tables.get(on)?.has(low) ?? [...tables.values()].some((x) => x.has(low));
+    // (a sheet given another name in Excel is not in the file under the one our copy has, and the table may have moved to another sheet since; a workbook's name goes before that one)
+    return !!tables.get(on)?.has(low) || (!definedNames.some((d) => d.getAttribute('localSheetId') === null && d.getAttribute('name')?.toLowerCase() === low) && [...tables.values()].some((x) => x.has(low)));
   };
   /** The same when the workbook was saved here: by the tables our own copy has on that sheet. */
   const wasTable = (own: { sheet: string; name: string }): boolean => {
@@ -2841,6 +2841,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   leftOut.workbook(pkg, wbPath, sheetEls.map((el) => rels.get(rAttr(el, 'id') ?? '')?.type ?? ''), keepConnections);
   const keptQueries = new Set<string>();
   const definedNames = kids(kid(root, 'definedNames'), 'definedName');
+  const blocksNamed = namesOfBlocks(definedNames.map((d) => ({ name: d.getAttribute('name') ?? '', formula: readFileFormula(bareFormula(d.textContent)) })).filter((n) => n.name && n.formula && !isBuiltInName(n.name)));
   // (Excel saves a histogram's or box chart's references as hidden names of its own, _xlchart.v1.0 and so on, each naming the cells)
   const chartNames = new Map(definedNames.map((d) => [d.getAttribute('name') ?? '', d.textContent ?? '']).filter(([n]) => /^_xlchart\./i.test(n)) as [string, string][]);
   /** A histogram's or box chart's part with the cells in place of those names, so everything read from it (labels, levels, what it charts) finds them. */
@@ -3353,7 +3354,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
               countFormula(text);
               const isArray = f.getAttribute('t') === 'array';
               // a formula from before arrays spilled keeps working out one value (Excel shows it with @)
-              input = normalizeFormula(isArray ? readFileFormula(text) : legacyFormula(readFileFormula(text)), nameCase);
+              input = normalizeFormula(isArray ? readFileFormula(text) : legacyFormula(readFileFormula(text), blocksNamed), nameCase);
               const R = isArray ? parseRange(f.getAttribute('ref') ?? '') : null;
               // (a dynamic array Excel couldn't spill, #SPILL! for something typed in its way, fills
               // none of its block: what the file has there was typed, and is kept)
@@ -4157,7 +4158,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const file = pivotFiles.get(pt);
     // (a table written with its sheet, or with another sheet of the workbook that it was on, is that table, whose name is the workbook's own; a name of that sheet or of the workbook goes first)
     const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
-    if (file && on && book.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase())) && !book.names.some((n) => (!n.sheet || n.sheet === on) && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
+    if (file && on && (isTableOnSheet(book, own) || (book.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase())) && !book.names.some((n) => (!n.sheet || n.sheet === on) && n.name.toLowerCase() === own.name.toLowerCase())))) pt.source = file.source = own.name;
     // (and one on another sheet since, which the file names with no sheet)
     else if (file && own && file.source.trim().replace(/^=/, '').toLowerCase() === own.name.toLowerCase()) pt.source = file.source = `${pt.source.trim().startsWith('=') ? '=' : ''}${own.name}`;
     if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints, excelValues ??= fileValues(book)));
