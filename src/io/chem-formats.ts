@@ -1689,6 +1689,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   const idOf: string[] = [];
   const bonds: FBond[] = [];
   const index = new Map<string, number>();
+  // (the atoms each molecule element holds itself, and the ids that more than one of them gives an atom)
+  const ownIds = new Map<Element, Map<string, number>>(), repeated = new Set<string>();
   const groupTitle = new Map<string, { title: string; el: Element }>();
   const subs = subGroups(m);
   for (const s of subs) if (s.getAttribute('role') === 'SuperatomSgroup') groupTitle.set(s.getAttribute('id') ?? '', { title: s.getAttribute('title') ?? '', el: s });
@@ -1769,7 +1771,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
+        if (index.has(id)) repeated.add(id);
         index.set(id, atoms.length);
+        const mine = ownIds.get(owner);
+        if (mine) mine.set(id, atoms.length); else ownIds.set(owner, new Map([[id, atoms.length]]));
         idOf[atoms.length] = id;
         byId?.set(id, a);
         atoms.push(a);
@@ -1980,6 +1985,12 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // atoms by their ids (ChemAxon, Marvin Documents format; RDKit's Marvin reader), one group's
   // molecule inside another's when they are nested
   let otherGroups = othersIn;
+  // (an id that two molecules in this one both use is the atom of the nearest one round the group)
+  const atomOf = (id: string, group: Element): number | undefined => {
+    // bounded: 100 levels up
+    if (repeated.has(id)) for (let e: Element | null = group, up = 0; e && up < 100; up++) { const k = ownIds.get(e)?.get(id); if (k !== undefined) return k; if (e === m) break; e = e.parentElement; }
+    return index.get(id);
+  };
   // (a list of those still to read, as above, in the file's order)
   const grouped = kids(m, 'molecule').reverse();
   for (let s = grouped.pop(); s; s = grouped.pop()) {
@@ -1987,7 +1998,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const role = s.getAttribute('role');
     if (role === 'MultipleSgroup' || role === 'SruSgroup') {
       if (units.length >= MAX_REPEAT_UNITS) unitsLeft++;
-      else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = index.get(id); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : otherWay(s.getAttribute('connect')) ? { otherWay: true } : {}) });
+      else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = atomOf(id, s); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : otherWay(s.getAttribute('connect')) ? { otherWay: true } : {}) });
     } else if (role && OTHER_SGROUP.test(role)) otherGroups++;
     for (const deeper of kids(s, 'molecule').reverse()) grouped.push(deeper);
   }

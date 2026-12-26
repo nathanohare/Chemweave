@@ -92,7 +92,7 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     let text = '';
     const deps = {
-      doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
+      doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
       drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, smilesForCopy: async (molblock: string) => { text = molblock; return null; },
       flash: () => undefined, WHY: {}, NOTHING_TO_COPY: '', SELECT_STRUCTURE_TO_COPY: '', NO_STRUCTURE_TO_COPY: '', REPEAT_LEFT_SMILES: '', molfileNote: () => '', copyText: async (t: string) => { text = t; },
       withExtension: (n: string) => n, focusTab: () => ({ name: 'a' }), MOL: { extension: 'mol' }, saveCopy: async (_n: string, _t: unknown, write: (t: object) => Promise<void>) => write({}), writeFile: async (_r: unknown, _n: unknown, t: string) => { text = t; },
@@ -117,19 +117,19 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     }
   });
   it('and the Assistant and Copy Reaction are given the structure without it too', async () => {
-    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id, head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n')].join('\n');
+    const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id, head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
     /** What a function of main.ts gives the writers. */
     const given = async (code: string, call: string): Promise<Doc[]> => {
       const got: Doc[] = [], js = ts.transpileModule(`${head}\n${code}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
       const deps = {
-        doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, WHY: {}, chem: { ready: true, molToSmiles: async () => null }, flash: () => undefined, pickedStep: () => ({}),
+        doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true, molToSmiles: async () => null }, flash: () => undefined, pickedStep: () => ({}),
         stepSpecies: async (...a: unknown[]) => { got.push((a[5] ?? doc) as Doc); return [{ role: 'Conditions', repeatLeft: true }]; }, REPEAT_LEFT_SMILES: '',
         structuresSmiles: async (from: Doc) => { got.push(from); return { count: 0 }; }, picked: [new Set(ids)], items: [], gone: () => false,
       };
       await (new Function(...Object.keys(deps), `${js}; return ${call};`)(...Object.values(deps)) as () => Promise<unknown>)();
       return got;
     };
-    const copyReaction = part('async function copyReaction(', '\n}\n'), assistant = `async function ask() { ${part('const smilesOf = ', ';\n')} ${part('const got = await smilesOf(picked', ';\n')} }`;
+    const copyReaction = part('async function copyReaction(', '\n}\n'), assistant = `async function ask() { ${part('const smilesOf = ', ';\n')} ${part('const from = chemistryFrom(), got = await', ';\n')} }`;
     for (const [code, call] of [[copyReaction, '() => copyReaction("smiles")'], [assistant, 'ask']] as const) {
       expect((await given(code, call)).map((d) => d.bonds.size)).toEqual([6]);
       toggle(ed, out);
@@ -139,12 +139,12 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
   });
   it('and so are the library, the Draw window and a linked AI app', async () => {
     const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[0], ids[1])!.id;
-    const head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n')].join('\n');
+    const head = [part('const loneAtomStructure = ', ';\n'), part('const chemistryFrom = ', ';\n'), part('const chemistryLeft = ', ';\n')].join('\n');
     const library = part('async function selectedForLibrary(', '\n}\n'), draw = part('function selectionContents(', '\n}\n');
-    const linked = `function link(d, t) { ${part('const shown = chem.ready && d === doc', ';\n')} return shown; }`;
+    const linked = `function link(d, t) { ${part('const from = chem.ready && d === doc', ';\n')} return shown; }`;
     const js = ts.transpileModule([head, library, draw, linked].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const deps = {
-      doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
+      doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
       partsOf: () => [], structuresFor: async (from: Doc) => from.bonds.size, withSmiles: (n: number) => n, focusTab: () => 1, withoutHidden: (d: Doc) => d,
       copiedDrawing: (from: Doc, sel: { bonds: Set<number> }) => ({ contents: () => [from.bonds.size, sel.bonds.size] }),
     };
@@ -152,6 +152,44 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     expect(await run()).toEqual([6, 6, 6, 6]);
     toggle(ed, out);
     expect(await run()).toEqual([5, 5, 5, 5]);
+  });
+  /** CH3–CH2–Cl selected whole, and ethane beside it; with the bonds between the atoms, in order. */
+  const chloride = () => {
+    const doc = new Doc(), ids: number[] = [];
+    doc.edit('new', () => {
+      ([[0, 0, 6], [12, 7, 6], [24, 0, 17], [80, 0, 6], [92, 7, 6]] as const).forEach(([x, y, z]) => ids.push(doc.addAtom(x, y, z).id));
+      for (const [i, j] of [[0, 1], [1, 2], [3, 4]]) doc.addBond(ids[i], ids[j], 1);
+    });
+    const host = document.createElement('div'), scene = document.createElement('canvas'), over = document.createElement('canvas');
+    host.append(scene, over);
+    const ed = new Editor(doc, new Renderer(scene, over), host);
+    ed.paused = true;
+    // (picked by its bonds, as a click on each picks them)
+    ed.sel = selection({});
+    const click = (i: number, j: number) => toggle(ed, doc.bondBetween(ids[i], ids[j])!.id);
+    return { doc, ids, ed, click };
+  };
+  it('and an end atom whose bond is clicked out goes with it, whole structures asked for or not', () => {
+    const { doc, ids, ed, click } = chloride();
+    click(0, 1); click(1, 2); click(1, 2);
+    expect([...ed.sel.atoms].sort()).toEqual([ids[0], ids[1]].sort());
+    const from = extract.withoutLeftOut(doc, ed.copySelection()), whole = new Set(ids.slice(0, 3));
+    expect(from.bondBetween(ids[1], ids[2])).toBeUndefined();
+    expect(extract.structuresLeft(doc, from, [whole, new Set(ids.slice(3))], ed.sel.atoms).map((x) => [...x])).toEqual([ids.slice(0, 2), ids.slice(3)]);
+    // (a bond in the middle: a part on each side with something selected of it)
+    expect(extract.structuresLeft(doc, from, [whole], new Set(ids)).map((x) => [...x])).toEqual([ids.slice(0, 2), [ids[2]]]);
+  });
+  it('and a molecule nothing is selected of any more is whole', () => {
+    const { doc, ids, ed, click } = chloride();
+    click(0, 1); click(3, 4); click(3, 4);
+    expect(ed.sel.atoms.has(ids[3])).toBe(false);
+    expect(extract.withoutLeftOut(doc, ed.copySelection()).bonds.size).toBe(3);
+  });
+  it('and a frame round the structure does not bring the bond back', () => {
+    const { doc, ids, ed, click } = chloride();
+    doc.edit('Frame', () => { doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 34, y2: 17, frame: { atoms: [ids[0]], captions: [], arrows: [], shapes: [], padX: 7, padY: 7 } } as never); });
+    click(0, 1); click(1, 2); click(1, 2);
+    expect(extract.withoutLeftOut(doc, ed.copySelection()).bondBetween(ids[1], ids[2])).toBeUndefined();
   });
   it('writes the whole structure when nothing, or only one atom, is left selected', async () => {
     const { doc, ids, ed } = ring(), out = doc.bondBetween(ids[2], ids[3])!.id;
@@ -231,6 +269,31 @@ describe('CML: repeat units written as Marvin writes them', () => {
       const { doc } = sceneToDoc(readCmlFile(cml(role, title))!, ACS_1996);
       expect([doc.atoms.size, repeatGroups(doc).map((g) => [g.text, g.inner.length])]).toEqual([3, [[title, 1]]]);
     }
+  });
+  /** Three carbons in a zigzag named a1 to a3, the middle one in brackets with `title`, `x` further right. */
+  const unit = (title: string, x = 0, extra = ''): string => `<molecule id="m${x}"${extra}><atomArray>${[1, 2, 3].map((k) => `<atom id="a${k}" elementType="C" x2="${x + k * 1.3}" y2="${(k % 2) * 0.7}"/>`).join('')}</atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray><molecule id="sg${x}" role="MultipleSgroup" atomRefs="a2" title="${title}"/></molecule>`;
+  const groupsOf = (cml: string) => { const { doc } = sceneToDoc(readCmlFile(cml)!, ACS_1996); return { doc, groups: repeatGroups(doc) }; };
+  it('and with their brackets facing in where the file counts y downwards, as Chem4Word does', () => {
+    // (Chem4Word's namespace, from its source: github.com/Chem4Word/Version3)
+    for (const ns of ['', ' xmlns:c4w="http://www.chem4word.com/cml"']) {
+      const { doc, groups } = groupsOf(`<cml${ns}>${unit('4')}</cml>`);
+      expect(groups.map((g) => [g.text, g.inner.length]), ns).toEqual([['4', 1]]);
+      // (the left bracket is drawn from top to bottom one way, the right one the other)
+      const [l, r] = [...doc.shapes.values()].filter((x) => x.kind === 'bracket').sort((p, q) => p.x1 - q.x1);
+      expect(Math.sign(l.y2 - l.y1), ns).toBe(-Math.sign(r.y2 - r.y1));
+    }
+  });
+  it('and on the molecule that holds them, where another in the same one uses the same atom ids', () => {
+    const { doc, groups } = groupsOf(`<cml><molecule id="w">${unit('4')}${unit('3', 20)}</molecule></cml>`);
+    const at = (n: string) => groups.find((g) => g.text === n)!.inner.map((id) => doc.atoms.get(id)!.x);
+    expect(groups.map((g) => g.text).sort()).toEqual(['3', '4']);
+    expect(at('4')[0]).toBeLessThan(at('3')[0]);
+  });
+  it('and up to the same number in a reaction without an arrow as in any other file', () => {
+    const many = Array.from({ length: 210 }, (_, k) => `<reactant>${unit('4', 10 * k)}</reactant>`).join('');
+    const scene = readCmlFile(`<cml><reaction><reactantList>${many}</reactantList></reaction></cml>`)!;
+    expect(scene.mols.reduce((t, m) => t + (m.repeats?.length ?? 0), 0)).toBe(200);
+    expect(scene.mols.reduce((t, m) => t + (m.unitsLeft ?? 0), 0)).toBe(10);
   });
   it('and molecules one inside another, as deep as a file may have them, are not read by a call for each', { timeout: 30_000 }, () => {
     // (jsdom's parser takes most of the time this needs)

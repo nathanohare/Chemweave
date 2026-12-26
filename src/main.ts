@@ -61,7 +61,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { withoutLeftOut } from './io/extract-drawing';
+import { structuresLeft, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -4740,7 +4740,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const v3Of: [StepSpecies, () => string][] = [];
-  for (const w of stepMembers(doc, step.roles, items, m)) {
+  for (const member of stepMembers(doc, step.roles, items, m)) {
+    // (without what a bond Shift+clicked out of the selection cuts off it)
+    const w = from === doc ? member : { ...member, atoms: chemistryLeft(from, [new Set(member.atoms)]).flatMap((x) => [...x]) };
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
@@ -4826,7 +4828,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
     // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
-    const got = await smilesOf(picked, chemistryFrom());
+    const from = chemistryFrom(), got = await smilesOf(chemistryLeft(from, picked), from);
     if (gone()) return null;
     if (got.count) items.push({ id: 'selection', label: got.count === 1 ? 'the selected structure as SMILES' : `the ${got.count} selected structures as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
@@ -5019,8 +5021,8 @@ const liveHost: LiveHost = {
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
     // (with the ions typed as text and grouped with each: structuresSmiles, which takes all it needs from the drawing before it waits)
     // (and without a bond Shift+clicked out of the selection, as Copy as SMILES)
-    const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(chemistryFrom()) : null;
-    const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
+    const from = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? chemistryFrom() : null, shown = from && withoutHidden(from);
+    const frags = shown ? chemistryLeft(from!, chosenStructures()).map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
     const got = shown ? await structuresSmiles(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure()) : null;
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected: got?.smiles ?? [], ...(got?.note ? { selectedNote: got.note } : {}) };
   },
@@ -5888,6 +5890,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 
 /** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
 const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
+
+/** Structures of the drawing as chemistryFrom has them (`from`): without the parts a bond Shift+clicked out of the selection cuts off. */
+const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -9751,9 +9756,8 @@ async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   }
   const frags = chosenStructures();
   if (!frags.length) return WHY.library;
-  const atoms = new Set(frags.flatMap((f) => [...f]));
   // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
-  const from = chemistryFrom();
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
   return withSmiles(await structuresFor(from, partsOf(from, atoms), said), said);
 }
 
@@ -12525,9 +12529,8 @@ function selectionContents(): Contents | string {
   }
   const frags = chosenStructures();
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
-  const atoms = new Set(frags.flatMap((f) => [...f]));
   // (without a bond Shift+clicked out of the selection, as Copy)
-  const from = chemistryFrom();
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
   const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
   return copiedDrawing(from, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
 }
@@ -13189,7 +13192,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
 function siMenu(): MenuItem | null {
   // (a project open read-only can't take a structure)
   const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
-  const parts = partsOf(doc, new Set(chosenStructures().flatMap((f) => [...f])));
+  // (the structures addStructureToSi will take: selectedForLibrary)
+  const from = chemistryFrom(), parts = partsOf(from, new Set(chemistryLeft(from, chosenStructures()).flatMap((f) => [...f])));
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
   const items: MenuItem[] = [];
   for (const t of siMode ? tabs : []) {
