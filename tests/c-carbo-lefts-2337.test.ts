@@ -40,6 +40,9 @@ describe('a contracted label with its charge on a halogen', () => {
   it('and one whose charge is the carbon\'s has it on the carbon still', () => {
     const { doc } = labeled('CFBr+', [2], { group: '[C+](F)Br' });
     expect(smilesOf(doc)).toBe(canonical('C[C+](F)Br'));
+    // (the charged carbon a later one of the label, and a halide ion, which has no bond to give)
+    expect(smilesOf(labeled('CH2CFBr+', [5], { group: 'C[C+](F)Br' }).doc)).toBe(canonical('CC[C+](F)Br'));
+    expect(smilesOf(labeled('CF2Cl-', [3], { group: 'C(F)(F)[Cl-]' }).doc)).toBe(smilesOf(labeled('CF2Cl-', [0], { group: 'C(F)(F)[Cl-]' }).doc));
   });
 });
 
@@ -60,8 +63,13 @@ describe('Expand Label for a label with a typed charge between two bonds', () =>
       expect(smilesOf(doc), label).toBe(canonical(whole));
     }
   });
+  it('and leaves one whose charge its file has on another atom, by a contact to it', () => {
+    const { doc, id } = labeled('CF2+', [0]);
+    doc.edit('Contact', () => { doc.addBond(id, doc.addAtom(-14.4, 0, 8).id, 1, 'hydrogen'); });
+    expect(inPlaceSmiles(doc, doc.atoms.get(id)!)).toBeNull();
+  });
   it('and leaves one that would get a hydrogen it does not write, or that has no room, as it is', () => {
-    for (const [label, bonds] of [['NMe+', 2], ['NMe2+', 3], ['CN+', 2]] as const) {
+    for (const [label, bonds] of [['NMe+', 2], ['NMe2+', 3], ['CN+', 2], ['AlMe-', 2]] as const) {
       const { doc, id } = labeled(label, Array<number>(bonds).fill(0));
       expect(inPlaceSmiles(doc, doc.atoms.get(id)!), label).toBeNull();
     }

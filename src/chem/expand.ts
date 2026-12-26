@@ -911,6 +911,9 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
   const g = smi ? atomLabelGraph(a, taken) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
+  // (nor one whose charge would be on another atom without a contact or dative bond to it, as its file is read: AlCl2−, CF2+)
+  const file = own < taken && !a.group && labelCharge(a.label) ? atomLabelGraph(a, own) : g;
+  if (file?.atoms.some((x, i) => x.charge !== g.atoms[i]?.charge)) return null;
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
   if (!sym) return null;
@@ -945,7 +948,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (head.charge) {
     const bonds = valenceOfBonds([...inside, ...outside], head.z) + (head.hCount ?? 0);
     const most = maxValence(head.z, head.charge), metal = (doc.adj.get(a.id) ?? []).some((bid) => otherIsMetal(doc, doc.bonds.get(bid)!, a.id));
-    return !a.group && !metal && most !== undefined && bonds <= most && !implicitHydrogens(head.z, bonds, head.charge, radicalElectrons(a.radical)) ? smi : null;
+    return !a.group && !metal && !isMetal(head.z) && most !== undefined && bonds <= most && !implicitHydrogens(head.z, bonds, head.charge, radicalElectrons(a.radical)) ? smi : null;
   }
   // (a transition metal, zinc or magnesium has no one number of bonds to keep to)
   if (VALENCE[head.z] === undefined && isMetal(head.z)) return smi;

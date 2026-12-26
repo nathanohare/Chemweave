@@ -6507,9 +6507,9 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
   if (k > 0) {
     // (nor the F of CCl2F+ or the Cl of CF2Cl-, whose charge is the carbon's in the label read without this bond; the Br of
     // CMe2Br+ on a carbon is a halonium's)
-    // (a kept group has its charge where it says: on the Br of C(F)(F)[Br+], or on the C of [C+](F)(F)Br, whose Br takes no bond)
-    const q = (kept ?? g).atoms[k].charge;
-    if (takes > 0 && HALIDES.has(g.atoms[k].z) && (kept ? !q && !!kept.atoms[0].charge && kept.atoms[0].z === 6 : Math.abs(q) === 1 && labelGraph(label, Math.max(0, ext - takes))?.atoms.some((x) => x.z === 6 && x.charge === q))) return null;
+    // (a kept group has a halogen's charge where it says: on the Br of C(F)(F)[Br+], or on the C of [C+](F)(F)Br, whose Br takes no bond)
+    const own = HALIDES.has(g.atoms[k].z) ? kept?.atoms[k] : undefined, q = (own ?? g.atoms[k]).charge;
+    if (takes > 0 && HALIDES.has(g.atoms[k].z) && (own ? q < 0 || (!q && kept!.atoms.some((x) => x.z === 6 && x.charge)) : Math.abs(q) === 1 && labelGraph(label, Math.max(0, ext - takes))?.atoms.some((x) => x.z === 6 && x.charge === q))) return null;
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
     // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
