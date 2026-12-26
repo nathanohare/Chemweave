@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { molfileToSave } from '../src/io/chem-formats';
 import { atomWarnings } from '../src/chem/warnings';
+import { readSpecies } from '../src/chem/species';
 import { countElectrons } from '../src/chem/electrons';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,5 +80,14 @@ describe('These ligands written before their metal', () => {
       expect(state, before).toHaveLength(1);
     }
     same('(SPMe3)AuCl', 'Cl[Au]<-S=P(C)(C)C');
+    same('(Me3PO)2PdCl2', 'Cl[Pd](Cl)(<-O=P(C)(C)C)<-O=P(C)(C)C');
+    same('PdCl2(Et3PO)', 'Cl[Pd](Cl)<-O=P(CC)(CC)CC');
+    // (the oxygens and halides of MoO2Cl2 and VOCl2 each on the metal)
+    same('(OPMe3)2MoO2Cl2', 'O=[Mo](=O)(Cl)(Cl)(<-O=P(C)(C)C)<-O=P(C)(C)C');
+    same('(OPMe3)2UO2(NO3)2', 'O=[U](=O)(O[N+](=O)[O-])(O[N+](=O)[O-])(<-O=P(C)(C)C)<-O=P(C)(C)C');
+    same('(OPMe3)2VOCl2', 'O=[V](Cl)(Cl)(<-O=P(C)(C)C)<-O=P(C)(C)C');
+  });
+  it('and in a text box', () => {
+    for (const text of ['AuCl(SPPh3)', 'AuCl(Ph3PS)', '(Ph3PS)AuCl', '(Me3PSe)AuCl', 'W(CO)5(N2)']) expect(readSpecies(text), text).not.toBeNull();
   });
 });
