@@ -250,7 +250,7 @@ export function fitFonts(svg: string): FittedSvg {
   // (keyed as the faces used below are, so a face is given to resvg once)
   for (const f of plainRegular.slice(0, 1)) used.set(f.family + '|' + f.font.postScriptName, f);
   const fit = (src: string, depth: number): string => {
-    const out = fitTexts(src);
+    const out = fitTexts(fitPieces(src));
     // (a picture inside the picture, such as an EMF turned into SVG: its text gets its fonts too)
     return depth > 2 ? out : out.replace(/\bhref="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]*)"/g, (all, b64: string) => {
       try { return `href="data:image/svg+xml;base64,${Buffer.from(fit(Buffer.from(b64, 'base64').toString('utf8'), depth + 1)).toString('base64')}"`; } catch { return all; }
@@ -304,6 +304,16 @@ export function fitFonts(svg: string): FittedSvg {
     if (runs.length) { runs[0].text = open + runs[0].text; runs[runs.length - 1].text += close; }
     if (runs.length <= 1) return `<text${rest} font-family="${attr(runs[0]?.face.family ?? own[0]?.family ?? 'Chemweave arimo latin')}">${escape(runs[0]?.text ?? text)}</text>`;
     return `<text${rest} font-family="${attr(runs[0].face.family)}">${runs.map((r) => `<tspan font-family="${attr(r.face.family)}">${escape(r.text)}</tspan>`).join('')}</text>`;
+  });
+  /** The same for each piece of a text in pieces with fonts of their own, as the picture of an embedded workbook has them. */
+  const fitPieces = (src: string): string => src.replace(/<text\b([^>]*)>((?:<tspan\b[^>]*>[^<]*<\/tspan>)+)<\/text>/g, (_all, given: string, body: string) => {
+    const look = ['font-weight', 'font-style'].map((k) => [k, valueOf(given, k)] as const);
+    return `<text${given}>${body.replace(/<tspan\b([^>]*)>([^<]*)<\/tspan>/g, (piece, attrs: string, text: string) => {
+      if (valueOf(attrs, 'font-family') === undefined || !text) return piece;
+      const from = look.map(([k, v]) => (v !== undefined && valueOf(attrs, k) === undefined ? ` ${k}="${attr(v)}"` : '')).join('');
+      // (dx: the pieces stay in the line, one after another, with no places of their own)
+      return fitTexts(`<text${attrs}${from}${valueOf(attrs, 'dx') === undefined ? ' dx="0"' : ''}>${text}</text>`).replace(/^<text\b/, '<tspan').replace(/<\/text>$/, '</tspan>');
+    })}</text>`;
   });
   // (bold and italic faces of a file share its name, and resvg picks between them by the text's weight and style)
   return { svg: fit(svg, 0), fonts: [...used.values()].map((f) => f.data), defaultFamily: plainRegular[0]?.family ?? 'Chemweave arimo latin', missing: [...missing] };

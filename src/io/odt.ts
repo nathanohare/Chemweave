@@ -39,7 +39,7 @@ import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidPara
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkFileName, inkSteps, pagePenField, penOfFileName } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
-import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
+import { TOC_INDENT, listItems, listsAll, tocEntries, withAndWithoutEquations } from '../document/toc';
 import { kid, kids, unzipPackage, MediaFiles, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -544,7 +544,8 @@ class OdtReader {
 
   /** The tables of contents whose lines aren't all headings of the text as read (levels past the third, lines of marks or of other styles): a live one would lose those. */
   contentsKept(doc: DocText): Set<number> {
-    const items = [1, 2, 3].map((n) => listItems(this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
+    const docs = withAndWithoutEquations(doc);
+    const items = [1, 2, 3].map((n) => listItems(this.contents.some((c) => c.levels === n) ? docs.flatMap((d) => tocEntries(d, n)).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
     return new Set(this.contents.filter((c) => !listsAll(c.lines, items[c.levels - 1])).map((c) => c.at));
   }
 

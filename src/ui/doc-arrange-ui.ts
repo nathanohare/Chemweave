@@ -140,6 +140,8 @@ export class DocArrangeUI {
     const moved = withFloat(o, fl);
     const rest = others.map((x): [number, Partial<Float>] => {
       const b = boxes.find((q) => q.id === x);
+      // (one that comes from another page is placed from the page's corner, as that page's margins can be others)
+      if (b && where(x)?.page !== placed?.page) return [x, { x: page.left + from.x + b.x1 - x1, y: page.top + from.y + b.y1 - y1, xFrom: 'page', yFrom: 'page' }];
       if (b) return [x, { x: from.x + b.x1 - x1, y: from.y + b.y1 - y1, xFrom: 'margin', yFrom: 'margin' }];
       // (one not shown on this page, hidden for one: moved as far as the figure picked)
       const g = floatOf(f.t.objects[x])!;

@@ -12,7 +12,7 @@ import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagrap
 import { COMPOUND, fieldTexts, ownParagraph, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { outsideQuotes } from './index-toa';
-import { mathParts, mathText } from './math';
+import { mathParts } from './math';
 import { parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
@@ -78,9 +78,18 @@ const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== 
 /** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, an equation is its text, and a hidden caption number is nothing. */
 export const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string => {
   const o = t.objects[r.obj!];
-  if (o?.kind === 'math') return mathText(o.tex);
+  if (o?.kind === 'math') return mathParts(o.tex).map((p) => p.text).join('');
   return (o?.kind === 'note' || (r.sup && o?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
 };
+
+/**
+ * The document, and with it the document with nothing in its equations' places, if it has any: a contents or a table of figures saved without
+ * the equations of its lines (by this program before it listed them, or as Word equations, which a reader takes no text from) is told by that one.
+ */
+export function withAndWithoutEquations(t: DocText): DocText[] {
+  if (!Object.values(t.objects).some((o) => o.kind === 'math')) return [t];
+  return [t, { ...t, objects: Object.fromEntries(Object.entries(t.objects).map(([id, o]) => [id, o.kind === 'math' ? { ...o, tex: '' } : o])) }];
+}
 
 /** The headings down to `levels` (1 to 3) deep, in order, as plain text. `shown`: what each field shows, worked out here when a heading has one and it isn't given. */
 export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>): TocEntry[] {

@@ -1166,15 +1166,34 @@ function texElAt(e: Element, marks: boolean): string {
 }
 
 /** An equation's text as it reads (for finding text, and for places that only take plain text). */
-export function mathText(src: string): string { return mathParts(src, false).map((p) => p.text).join('').replace(/\s+/g, ' ').trim(); }
+export function mathText(src: string): string { return flatMath(parseMath(src)).replace(/\s+/g, ' ').trim(); }
 
 /** A piece of an equation's text on its line, or below or above it. */
 export interface MathPart { text: string; pos?: 'sub' | 'sup' }
-/** An equation's text in the pieces a line of plain text can show, for the contents: the scripts of K_a and x² below and above the line (`raised`), the rest as mathText writes it. */
-export function mathParts(src: string, raised = true): MathPart[] {
+/** An equation's text in the pieces a line of text can show, for the contents: the scripts of K_a, x² and [Cu(NH3)4]2+ below and above the line, the rest as mathText writes it. */
+export function mathParts(src: string): MathPart[] {
+  const parts = (n: MathNode): MathPart[] => {
+    const inside = (open: string, body: MathNode, close: string): MathPart[] => [{ text: open }, ...parts(body), { text: close }];
+    switch (n.t) {
+      case 'row': return n.kids.flatMap(parts);
+      case 'scr': return [...parts(n.base), ...([[n.sub, 'sub'], [n.sup, 'sup']] as const).flatMap(([at, pos]): MathPart[] => (at ? [{ text: signed(flatMath(at)), pos }] : []))];
+      case 'delim': return n.body.t === 'matrix' ? [{ text: flatMath(n) }] : inside(n.open, n.body, n.close);
+      case 'frac': return [...inside('(', n.num, ')/('), ...parts(n.den), { text: ')' }];
+      case 'sqrt': return n.index ? [{ text: flatMath(n) }] : inside('√(', n.body, ')');
+      default: return [{ text: flatMath(n) }];
+    }
+  };
+  return parts(parseMath(src));
+}
+
+/** The text of a script: one sign before or after it, a charge's or a power's, is part of it (2+, −3). */
+const signed = (s: string): string => s.replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
+
+/** The text of a part of an equation, as mathText has it. */
+function flatMath(root: MathNode): string {
   // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
   const term = (n: MathNode): string => {
-    const s = flat(n).replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
+    const s = signed(flat(n));
     return s.includes(' ') ? `(${s})` : s;
   };
   const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
@@ -1210,13 +1229,7 @@ export function mathParts(src: string, raised = true): MathPart[] {
       case 'matrix': return `[${n.rows.map((r) => r.map((c) => flat(c).trim()).join(', ')).join('; ')}]`;
     }
   };
-  const root = parseMath(src), out: MathPart[] = [];
-  for (const n of root.t === 'row' ? root.kids : [root]) {
-    if (!raised || n.t !== 'scr') { out.push({ text: flat(n) }); continue; }
-    out.push({ text: flat(n.base) });
-    for (const [at, pos] of [[n.sub, 'sub'], [n.sup, 'sup']] as const) if (at) out.push({ text: flat(at).replace(/\s+/g, ' ').trim(), pos });
-  }
-  return out;
+  return flat(root);
 }
 
 /**

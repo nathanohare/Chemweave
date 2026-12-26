@@ -5649,7 +5649,9 @@ export class DocumentMode {
     const offsets = objectOffsets(f.t.runs);
     const text = f.ed.text;
     // each figure anchored to a paragraph, with where its anchor and its top are now (one hidden, of its group: where it would be)
-    const boxes = boxesOf(f, [id, ...others]);
+    // (one of the group on another page: at its place there, on the dragged figure's page, where it goes with it)
+    const own = boxesOf(f, [id])[0];
+    const boxes = boxesOf(f, [id, ...others]).map((b) => (own ? boxOnPage(lay, b, pageOfBox(lay, own)) : b));
     const members = [...others, id].flatMap((x) => {
       const fl = floatOf(f.t.objects[x]);
       const placed = boxes.find((b) => b.id === x);

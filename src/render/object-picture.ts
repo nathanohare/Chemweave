@@ -108,13 +108,14 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   /** A cell's font, the theme's body font where it has none, as in the grid. */
   const body = book.theme ? themeOf(book.theme).minor : 'Calibri';
   const familyOf = (st: CellStyle | undefined) => `${cssFamily(st?.font || body)}, Carlito, Arial, sans-serif`;
-  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st), familyOf(st), `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
+  // (a cell set to Subscript or Superscript is smaller)
+  const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st) * (st?.pos ? 0.7 : 1), familyOf(st), `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
   const padOf = (st: CellStyle | undefined, align: string) => 3 + (align === 'center' ? 0 : 9 * (st?.indent ?? 0));
   const wrapped = new Map<string, string[]>();
   /** The lines of a cell with Wrap Text on, `w` wide. */
   const linesIn = (text: string, st: CellStyle | undefined, w: number) => {
     // (kept: the row's height and the drawing need the same lines)
-    const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, text]);
+    const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, st?.pos, text]);
     let got = wrapped.get(key);
     if (!got) wrapped.set(key, got = wrapWords(text, w, widthIn(st), true));
     return got;
@@ -128,7 +129,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       const st = s.shownStyleAt(r, c);
       if (st?.rotate && !s.mergeAt(r, c)) {
         const text = turnedLine(s.shownText(r, c)), a = (st.rotate * Math.PI) / 180, line = lineOf(st);
-        if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn(st)(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
+        if (text) h = Math.max(h, (st.rotate === 255 ? [...text].length * line : Math.abs(widthIn({ ...st, pos: undefined })(text) * Math.sin(a)) + Math.abs(line * Math.cos(a))) + 6);
       }
       if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && s.shownText(r, c)) h = Math.max(h, linesOf(s.value(r, c), s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
     }
@@ -184,7 +185,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       let text = shown.text;
       if (!text) continue;
       const align = st?.align ?? shown.align;
-      const size = sizeOf(st), lineH = lineOf(st), pad = padOf(st, align), widthOf = widthIn(st);
+      const size = sizeOf(st), lineH = lineOf(st), pad = padOf(st, align), widthOf = widthIn(st?.rotate ? { ...st, pos: undefined } : st);
       const x = align === 'right' ? right - pad : align === 'center' ? (left + right) / 2 : left + pad;
       const deco = [st?.underline ? 'underline' : '', st?.strike ? 'line-through' : ''].filter(Boolean).join(' ');
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${deco ? ` text-decoration="${deco}"` : ''}`;
@@ -210,9 +211,9 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // part of the text bold, red or raised, and the numbers of a formula lowered, as the grid shows them
       const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined, own = runs && runs.map((q) => q.text).join('') === text ? runs : undefined;
       const chem = typeof v === 'string' && showsChem(st?.chem, v, book.autoChem, runs);
-      const parts = own || chem || st?.pos ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
-      /** The parts of one line of the text, which starts at `from` in it. */
-      const lineParts = (line: string, from: number) => (parts ? cutPieces(parts, from, line.length) : null);
+      const parts = own || chem ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
+      /** The parts of one line of the text, which starts at `from` in it (a number's or a date's as it is fitted to its cell). */
+      const lineParts = (line: string, from: number) => (parts ? cutPieces(parts, from, line.length) : st?.pos ? lookPieces(line, { ...st, chem: false }, []) : null);
       const faceOf = ({ bold, italic, font, size: pt, pos }: RunLook): CellStyle => ({ bold, italic, font, size: (pt ?? 11) * (pos === 'sub' || pos === 'sup' ? 0.7 : 1) });
       const spans = (line: LookPart[]) => {
         let down = 0;
@@ -264,8 +265,8 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         const start = align === 'right' ? x - tw : align === 'center' ? x - tw / 2 : x, end = start + tw + 1;
         // (a cell with a bar, an icon or a sparkline keeps its lines)
         const drawnIn = (k: number) => !!cellMarks(s, r, k, xs[k + 1] - xs[k], ch, limits);
-        for (let k = c + 1; k <= to && xs[k] < end && !drawnIn(k); k++) runOver.add(`${r} ${k}`);
-        for (let k = c; k > from && xs[k] > start - 1 && !drawnIn(k - 1); k--) runOver.add(`${r} ${k}`);
+        for (let k = c + 1; k <= to && xs[k] < end; k++) if (!drawnIn(k)) runOver.add(`${r} ${k}`);
+        for (let k = c; k > from && xs[k] > start - 1; k--) if (!drawnIn(k - 1)) runOver.add(`${r} ${k}`);
       }
       texts.push(lineAt(text, 0, y, fit));
     }
