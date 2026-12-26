@@ -64,7 +64,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
       const rest = head?.outline && i > firstText ? head : undefined;
-      for (const r of part.runs) out.runs.push(rest && !isTable(r) ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color, bold: r.bold ?? rest.bold, italic: r.italic ?? rest.italic } : r);
+      for (const r of part.runs) out.runs.push(rest && !isTable(r) ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color } : r);
       let style = parts.length === 1 ? ps : i === 0 ? (broken ? without(ps, ['pageBreak', 'colBreak', 'section']) : { ...ps }) : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
