@@ -575,11 +575,16 @@ const OPEN = '\uFDD0', CLOSE = '\uFDD1';
  * someone typed, which stay when the word's tags have gone and <r> looks like one. Not round what is a title's own tag then
  * (<i>), which any later reading of the title would take out, nor round a tag written as entities (with a property or a slash).
  */
-const typedBrackets = (text: string): string => text.replace(/[\uFDD0\uFDD1]/g, '')
-  .replace(/&(?:lt|#60|#x3c);((?:[^<>&]|&(?!(?:lt|gt|#60|#62|#x3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#60|#62|#x3[ce]);)#?\w{1,30};){0,100}){1,20})&(?:gt|#62|#x3e);/gi, (all, inside: string) => {
+const typedBrackets = (text: string): string => {
+  const bare = text.replace(/[\uFDD0\uFDD1]|&#(?:x0*fdd[01]|0*6497[67]);/gi, '');
+  // (the names of the tags closed in entities: an opening one of those is a tag, not a word in brackets)
+  const closed = new Set(Array.from(bare.matchAll(/&(?:lt|#0*60|#x0*3c);\/([a-z][\w:.-]{0,60})/gi), (m) => m[1].toLowerCase()));
+  return bare.replace(/&(?:lt|#0*60|#x0*3c);((?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}){1,20})(?:&(?:gt|#0*62|#x0*3e);|>)/gi, (all, inside: string) => {
     const word = `<${plainTitle(inside.replace(/<[^<>]*>/g, ''))}>`;
-    return !inside.includes('</') || word.startsWith('</') || word.includes('=') || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
+    const tag = /^<(?:\/|!--)|=|\/>$/.test(word) || closed.has(tagName(word));
+    return !/<\/|\/>/.test(inside) || tag || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
   });
+};
 /**
  * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
  * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.

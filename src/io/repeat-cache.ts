@@ -76,7 +76,8 @@ export class TextAnswers<T> {
     const size = text.length + this.sizeOf(answer) + 100;
     if (size > MOST_CHARS) return answer;
     if (this.chars + size > MOST_CHARS) { this.made.clear(); this.chars = 0; }
-    this.made.set(text, answer);
+    // (a copy: a piece cut out of a longer text holds on to all of that text)
+    this.made.set(JSON.parse(JSON.stringify(text)) as string, answer);
     this.chars += size;
     return answer;
   }
