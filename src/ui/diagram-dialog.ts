@@ -8,8 +8,8 @@ import { bindNumericStep, setAutoNumber } from './num-range';
 import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
-  type DiagramCategory, type DiagramColours, type DiagramData,
+  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLines, newDiagram, renderDiagramDoc, shownText,
+  type DiagramCategory, type DiagramColours, type DiagramData, LANE_LETTERS, laneName,
 } from '../design/diagrams';
 import {
   findIcons, ICON_PREFIX, iconName, iconsLoaded, iconSvg, LAB_GROUP, loadIcons, whenIconsLoaded,
@@ -710,11 +710,23 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           box.className = `dg-chip ${cls}`;
           box.value = p0[key];
           box.setAttribute('aria-label', label);
-          box.addEventListener('input', () => {
+          const typed = (e: Event): void => {
+            // (a lane's name can't have a colon, which ends it in the drawing, and is short: said when what is typed or pasted is cut;
+            // words an input method is still composing are left alone until they are done)
+            const cut = key === 'lane' && !(e as InputEvent).isComposing && (box.value.includes(':') || box.value.replace(/\s+/g, ' ').trim().length > LANE_LETTERS), colon = box.value.includes(':');
+            if (cut) {
+              const before = box.value.slice(0, box.selectionStart ?? box.value.length), space = /[\s:]$/.test(before) && laneName(before) ? 1 : 0;
+              const at = laneName(before).length + space;
+              box.value = laneName(box.value);
+              box.setSelectionRange(at, at);
+            }
             rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
             if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
             edited();
-          });
+            if (cut) setStructError(colon ? LANE_COLON : LANE_CUT);
+          };
+          box.addEventListener('input', typed);
+          box.addEventListener('compositionend', typed);
           // (Enter goes to the item's words; it doesn't insert the diagram)
           box.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' || e.isComposing) return;
@@ -876,9 +888,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     // (a note on a change refused, that it would lose a structure, goes once something else is changed)
     const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
+    const LANE_CUT = `A lane’s name has ${LANE_LETTERS} characters at most, so the rest was left out.`;
+    const LANE_COLON = `A lane’s name can’t have a colon, so it was taken out. It has ${LANE_LETTERS} characters at most.`;
     const edited = (): void => {
       sample = false;
-      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN) setStructError(null);
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN || structNote.textContent === LANE_CUT || structNote.textContent === LANE_COLON) setStructError(null);
       later();
     };
 
@@ -1224,10 +1238,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       view.innerHTML = passStructs ? o.preview(cur, structs) : o.preview(cur);
       const svg = view.querySelector('svg');
       if (svg && !svg.querySelector('[data-item]')) {
-        const parts = diagramParts(cur);
+        const parts = diagramParts(cur), laneAt = cur.layout === 'swimlane' ? laneLines(cur) : [];
         const ns = 'http://www.w3.org/2000/svg';
         for (const s of parts.shapes) {
-          const lane = heldLane(s), line = lane ? laneLine(cur, lane) : heldLines(s)?.[0];
+          const lane = heldLane(s), line = lane ? laneAt[lane - 1] : heldLines(s)?.[0];
           if (!line) continue;
           const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
           const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
