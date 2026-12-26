@@ -69,6 +69,18 @@ describe('a dative bond drawn at no letter of a label', () => {
     expect(draw('CH3OCH2CH2OCH3', 5)).toEqual(both('B<-O(C)CCOC'));
   });
 
+  // (dimethyl sulfoxide by its O on boron and other hard acceptors, by its S or O on platinum, as written; hard acceptors take O before S: the same, ch. 6 and 9)
+  it('is from the O of a sulfoxide written first, and from an O before an S to boron', () => {
+    for (const label of ['OSMe2', 'O=SMe2']) expect([draw(label, 5).mol, draw(label, 78).mol], label).toEqual([canon('B<-O=S(C)C'), canon('[Pt]<-O=S(C)C')]);
+    expect(draw('Me2SO', 5)).toEqual(both('B<-O=S(C)C'));
+    expect(draw('HOCH2CH2SMe', 5)).toEqual(both('B<-OCCSC'));
+    expect(draw('HOCH2CH2SMe', 78).mol).toBe(canon('[Pt]<-S(C)CCO'));
+  });
+
+  it('is from the O of a silanol on a plain line too, never its Si', () => {
+    expect(draw('Ph3SiOH', 78, 'solid').mol).toBe(canon('[Pt]<-O[Si](c1ccccc1)(c1ccccc1)c1ccccc1'));
+  });
+
   // (magnesium has no d electrons for the π bond of an alkene: the same book, ch. 13; CO2 on a metal is bound by its C or its C=O: ch. 14)
   it('to magnesium is from the N of allylamine, and a plain line from CO2 to a metal stays at its C', () => {
     expect(draw('CH2=CHCH2NH2', 12).mol).toContain('[NH2]->[Mg');

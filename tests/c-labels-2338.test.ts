@@ -90,6 +90,9 @@ describe('An alkyne typed as HCC', () => {
   it('is still the CH=C of a chain between two atoms', () => {
     expect([read('HCCPh', 0, 2), read('HCCSiMe3', 0, 2)]).toEqual([{ smiles: canon('CC=C(C)c1ccccc1'), warnings: [] }, { smiles: canon('CC=C(C)[Si](C)(C)C'), warnings: [] }]);
   });
+  it('is not read so with more groups than the triple bond leaves room for', () => {
+    expect(read('HCCPh2', 0, 0).smiles).toBe(canon('CC(c1ccccc1)c1ccccc1'));
+  });
   it('is not taken for a ketene or a fluoride', () => {
     for (const x of ['HCCO', 'HCCF3', 'HCCH2']) expect(read(x, 0, 0).smiles ?? '', x).not.toContain('C#C');
   });

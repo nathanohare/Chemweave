@@ -5751,7 +5751,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // of its own written, HC≡C–. Not a ketene's or a nitrile's, HCCO and HCCN, a halide, HCCF3, nor HCCH2 and HCC(O)Me)
   if (ext <= 1 && !link && !NICKNAMES[label] && /^HCC(?:$|(?=[A-Z])(?!H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
     const own = readLabel(`HC≡C${label.slice(3)}`, ext, charge, mass, link);
-    return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2).map(([at, k]) => [at > 2 ? at - 1 : at, k])) };
+    // (nor HCCMe2 or HCCPh3, with more groups than the triple bond leaves room for)
+    if (!(ext ? readLabel(`HC≡C${label.slice(3)}`, 0, 0) : own).over.length) return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2).map(([at, k]) => [at > 2 ? at - 1 : at, k])) };
   }
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;
   if (aldehyde === '') return r;
