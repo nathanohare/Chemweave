@@ -86,6 +86,8 @@ export interface MNode {
   el: string;
   /** For a group label, the element and mass of the atom its bonds meet ("8^18" for an ¹⁸OMe), so an isotope on a label is held to as on an atom. */
   at?: string;
+  /** The atoms that a multicenter point (the middle of a ring on a metal) stands for. */
+  multi?: string[];
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
@@ -446,7 +448,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
-  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
+  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key, ...(a.multi ? { multi: a.multi.map(String) } : {}) };
   // a radical's dots where the still drawing puts them (a dot drawn by hand is a symbol, which the
   // animation doesn't draw, so the dots go in anyway; a radical-ion sign's dot is on its charge)
   if (a.radical && !(circled && a.radical === 'doublet' && charge)) {

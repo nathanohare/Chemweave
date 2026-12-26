@@ -225,18 +225,20 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
   const mech = mechanismLinks(doc, drawn);
   // (what an earlier arrow made, with a curved arrow to this one's starting material, reacts here too: A → B + C, then B + C → D)
-  const made = new Set(read.flatMap(({ roles }) => roles.products));
+  // (only what the same arrow made with it, and not where the person chose what this arrow uses)
+  const madeWith = new Map<string, string[][]>();
+  for (const { roles } of read) for (const ref of roles.products) { const l = madeWith.get(ref); if (l) l.push(roles.products); else madeWith.set(ref, [roles.products]); }
   const reach = 4.5 * doc.style.bondLength;
   for (const s of steps) {
     if (s.r.length !== 1) continue;
     const r = doc.arrows.get(s.arrow);
     if (!r) continue;
     const f = arrowFrame(r);
-    const g = s.r[0];
+    const g = s.r[0], sibling = (ref: string) => !r.step?.manual && !!madeWith.get(ref)?.some((l) => g.some((x) => l.includes(x.ref)));
     for (let more = true; more;) {
       more = false;
       for (const it of drawn) {
-        if ((claimed.has(it.ref) && !made.has(it.ref)) || s.p.flat().includes(it) || g.includes(it) || !wanted(it)) continue;
+        if ((claimed.has(it.ref) && !sibling(it.ref)) || s.p.flat().includes(it) || g.includes(it) || !wanted(it)) continue;
         const sp = inFrame(f, it.box);
         if ((sp.t1 + sp.t2) / 2 >= 0) continue;
         const byArrow = g.some((x) => mech.get(x.ref)?.has(it.ref));
