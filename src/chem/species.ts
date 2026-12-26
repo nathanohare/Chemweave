@@ -20,7 +20,7 @@ import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -1209,6 +1209,18 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
 export const abbreviatedCation = (label: string, read: Species | null): boolean =>
   read?.kind === 'cation' && !!read.name && !read.written && !!labelGraph(label.trim(), 0)?.atoms.some((x) => x.dummy || x.iso === 2);
 
+/**
+ * The atom of a lone compound's or ion's graph that a hydrogen or ionic bond drawn to character `at` of its label meets: the
+ * first of that letter's element, the Cl of AgCl. An abbreviated cation, whose letters are no elements: its N with the +. 0: none told.
+ */
+export function contactAtom(label: string, g: MiniGraph, at: number | undefined, abbreviated: boolean): number {
+  if (abbreviated) return Math.max(0, g.atoms.findIndex((x) => x.charge > 0));
+  if (!at) return 0;
+  const letter = [...label.matchAll(/[A-Z][a-z]?/g)].filter((m) => m.index <= at).pop();
+  const z = letter ? elementNumber(letter[0]) : undefined;
+  return z === undefined ? 0 : Math.max(0, g.atoms.findIndex((x) => x.z === z));
+}
+
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean => {
   if (a.charge || !a.label || !aloneGraph(a, 0)) return false;
@@ -1224,7 +1236,7 @@ export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'iso
  * out from its text.
  */
 export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>, bonds: number): MiniGraph | null {
-  if (!a.label || a.group || isGenericLabel(a.label)) return null;
+  if (!a.label || a.group || isGenericLabel(a.label) || isOwnName(a.label)) return null;
   // (superoxide with its electron drawn too, or an O-18 one, is that ion still)
   const ion = chargedDiatomic(a.label, 0, a.charge);
   if (ion || bonds || a.isotope || a.radical) return ion ?? null;

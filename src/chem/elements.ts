@@ -1058,7 +1058,9 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
-  const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
+  // (an acid read from the O of its own OH, HOCH2CO2H, counts with the others: not its alcohol)
+  const acidHead = q === -1 && used[head] <= own + 1e-6 && chalcogen(head) && !atoms[head].charge && hasH(head) && near(head).some((k) => near(k, 2).some((o) => o !== head && chalcogen(o)));
+  const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => ((i !== head || acidHead) && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
   const acid = open([8, 16, 34]), k = acid >= 0 || u === 2 ? acid : open([7]);
   return k >= 0 ? k : head;
 }

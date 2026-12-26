@@ -1151,7 +1151,7 @@ function ringRoom(doc: Doc, id: number): { room: number; first?: number } {
   for (const k of queue) {
     const a = at(k), isDonor = a.z === 7 || a.z === 15;
     // (a charged ring says itself which atoms have a pair)
-    if (a.charge || a.radical || (a.label && ionCharge(a))) return { room: 0 };
+    if (a.charge || a.radical || (a.label && ionCharge(a, doc))) return { room: 0 };
     // (bonds and groups it has besides: N-methylimidazole's NMe and pyrrole's NH have no room, nor has a C=O, nor the N two rings share)
     let outside = isDonor && a.label && !/^[NP]$/.test(a.label.trim()) ? 1 : 0, onMetal = false, inRing = 0;
     for (const bid of doc.adj.get(k) ?? []) {

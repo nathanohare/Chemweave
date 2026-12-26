@@ -5785,6 +5785,13 @@ function sideOnLigand(typed: string): boolean {
   });
 }
 
+/** A label that starts with an ethynyl group typed HCC: HCCPh, HCC(SiMe3), HCCtBu; not HCCO, HCCF3 or HCC(O)Me. */
+const ETHYNYL = /^HCC(?:$|(?=\(?(?:[A-Z]|(?:[int]|s|sec|tert)-?(?:Pr|Bu)))(?!\(?(?:H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr]))))/;
+/** Whether a label is a name a person has defined, DMP for a group of their own. */
+export const isOwnName = (label: string): boolean => !!NICKNAMES[label] && !BUILT_IN.has(label);
+/** Whether a name a person has defined starts at this character of a label. */
+const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => !BUILT_IN.has(n) && label.startsWith(n, at));
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with only the sign raised, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
@@ -5808,10 +5815,12 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   // (an ethynyl group with its triple bond left out, HCCPh, HCCSiMe3, HCCCH2OH or HCCPd(PPh3)2: a carbon with no hydrogens
   // of its own written, HC≡C–. Not a ketene's or a nitrile's, HCCO and HCCN, a halide, HCCF3, nor HCCH2 and HCC(O)Me)
-  if (ext <= 1 && !link && !NICKNAMES[label] && !NICK_NAMES.get('H')?.some((n) => !BUILT_IN.has(n) && label.startsWith(n)) && /^HCC(?:$|(?=[A-Z])(?!H(?![gfo])|[NOSF](?![a-z])|Cl|Br|I(?![nr])))/.test(label)) {
-    const own = readLabel(`HC≡C${label.slice(3)}`, ext, charge, mass, link);
+  if (ext <= 1 && !link && !NICKNAMES[label] && ETHYNYL.test(label) && !ownNameAt(label, 0) && !ownNameAt(label, 1) && !ownNameAt(label, 2)) {
+    // (HCCnBu and HCCsBu with their group in brackets, or its first letter would make copernicium or cesium of the carbon)
+    const rest = label.slice(3), boxed = /^[ns](?:Pr|Bu)$/.test(rest), text = `HC≡C${boxed ? `(${rest})` : rest}`;
+    const own = readLabel(text, ext, charge, mass, link);
     // (nor HCCMe2 or HCCPh3, with more groups than the triple bond leaves room for)
-    if (!(ext ? readLabel(`HC≡C${label.slice(3)}`, 0, 0) : own).over.length) return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2).map(([at, k]) => [at > 2 ? at - 1 : at, k])) };
+    if (own.g && !(ext ? readLabel(text, 0, 0) : own).over.length) return { ...own, pos: own.pos && new Map([...own.pos].filter(([at]) => at !== 2 && !(boxed && at === 4)).map(([at, k]) => [boxed && at > 4 ? at - 2 : at > 2 ? at - 1 : at, k])) };
   }
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;
   if (aldehyde === '') return r;
@@ -5994,7 +6003,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       const used = ext + kekulize(r.g).reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
       if (!s.hCount && used > ext && (used === 3 || (used === 5 && ext > 1))) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
       // (nor a thiol's between two atoms or more, HSCH2CH2NH2 with two bonds: four bonds, one of them to its hydrogen)
-      if (s.hCount === 1 && ext >= 2 && (used === 3 || used === 4)) r.over = [...r.over, { atom: 0, z: s.z, used: used + 1, max: used, h: 1 }];
+      if (s.hCount === 1 && ext >= 2 && (used === 3 || used === 4)) r.over = [...r.over, { atom: 0, z: s.z, used: used + 1, max: 2, h: 1 }];
     }
     // (a phosphonium typed without its +, HPCy3 or MePPh3, has four bonds; with H on a carbon it has five, which no one draws)
     const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
