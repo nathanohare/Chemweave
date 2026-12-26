@@ -12109,6 +12109,8 @@ export class Editor {
     this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
     this.requestOverlay();
   }
+  /** Go on ringing them for the same things selected again (their orbital drawn anew). */
+  keepMarks(was: Selection): void { if (this.marked?.sel === was) this.marked.sel = this.sel; }
 
   private drawOverlay(): void {
     this.captionEd?.place();

@@ -302,7 +302,7 @@ import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
-import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
+import { pageAngle, clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -2602,6 +2602,7 @@ editor.lobeLook = () => ({ look: (ORBITAL_LOOKS.some((k) => k.value === orbitalC
 
 /** Which way an orbital on this atom points when left to choose: hybrids away from its bonds, a single lobe into the most open space, others up. */
 function orbitalAngle(kind: OrbitalKind, atom: Atom | undefined): number {
+  if (atom && kind === 'p') return pageAngle(doc, atom.id);
   if (atom && kind === 'lobe') return angleOfDir(openDirection(takenDirections(doc, atom.id)));
   if (!atom || (kind !== 'sp' && kind !== 'sp2' && kind !== 'sp3')) return 0;
   let vx = 0, vy = 0;
@@ -2626,7 +2627,7 @@ function phaseColours(v: Record<string, string>): { colours?: [string, string] }
 function orbitalSpec(v: Record<string, string>, atom: Atom | undefined): OrbitalSpec {
   const kind = (ORBITAL_KINDS.some((k) => k.value === v.kind) ? v.kind : 'p') as OrbitalKind;
   const a = readAngle(v.angle);
-  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a ? { fixed: true } : {}), ...phaseColours(v) };
+  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a !== orbitalAngle(kind, atom) ? { fixed: true } : {}), ...phaseColours(v) };
 }
 
 /** A picture of an orbital as the window will draw it: on its atom with the atom's bonds, as it will look there. */
@@ -2704,8 +2705,8 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       // (made a p orbital, it faces the viewer as a new one does)
       if (patch.kind === 'p' && now.spec.kind !== 'p') spec.face = true;
       for (const k of ['flip', 'fixed', 'behind', 'style', 'face'] as const) if (!spec[k]) delete spec[k];
-      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted; 0 on a flat drawing is the usual one)
-      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { if (spec.up || spec.angle) spec.fixed = true; else delete spec.fixed; }
+      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted, but for the usual one on a flat drawing)
+      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { const at = orbitalAtom(doc, parts); if (spec.up || spec.angle !== orbitalAngle('p', at === undefined ? undefined : doc.atoms.get(at))) spec.fixed = true; else delete spec.fixed; }
       // a phase color changed: only that one, each orbital keeping its other color
       if (colour[0] || colour[1]) { const c = spec.colours ?? PHASE_COLOURS; spec.colours = [colour[0] ?? c[0], colour[1] ?? c[1]]; }
       // Auto: each points its own way on its own atom
@@ -2760,7 +2761,9 @@ function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
   });
   const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
   if (o && !settings && look.level === undefined) { const { level: _, ...rest } = o.look; piChoice = { ...rest, size: rest.size / doc.style.bondLength }; }
-  editor.sel = { ...editor.sel, shapes: new Set([...[...editor.sel.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
+  const was = editor.sel;
+  editor.sel = { ...was, shapes: new Set([...[...was.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
+  editor.keepMarks(was);
   editor.changed();
 }
 

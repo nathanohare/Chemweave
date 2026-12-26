@@ -26,7 +26,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isPiPart, LOBE_SCALES, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
+import { isSheet, isPiPart, LOBE_SCALES, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -202,6 +202,8 @@ export class StylePanel {
   pi: { restyle(shapeIds: number[], look: PiPatch, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
   /** The atom and the bond of a π system whose values are shown, by their places in it. */
   private piPick = { atom: 0, bond: 0 };
+  /** What to say of a value just typed that was out of its range, and where it was typed: said for as long as that box has the value it was changed to. */
+  private piLimit = { text: '', at: '' };
   /** Tie captions to the structure nearest each (Tie to Structure). */
   tie: ((captionIds: number[]) => void) | null = null;
   /** Electron Count's Insert as Table (set up by the app): the count's rows as a table beside the metal's structure. */
@@ -602,12 +604,13 @@ export class StylePanel {
     const L = this.doc.style.bondLength, ids = shapes.map((x) => x.id), look = first.look;
     // (the part of an atom at a node has nothing to style)
     const drawn = shapes.filter(shows);
-    const set = (patch: PiPatch, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
+    const set = (patch: PiPatch, settings?: PiSettings) => { this.key = ''; this.piLimit.text = ''; this.pi?.restyle(ids, patch, settings); };
     this.heading(objects.length > 1 ? `${objects.length} π Systems` : 'π Molecular Orbitals');
     const one = objects.length === 1 ? solutionOf(this.doc, first) : null;
     if (objects.length === 1 && !one) {
       const held = first.atoms.filter((a): a is number => a !== undefined && this.doc.atoms.has(a)), why = held.length ? piSystems(this.doc, held, true) : 'none';
       this.warning(!held.length ? 'These lobes are no longer attached to a structure.' : typeof why === 'string' && why !== 'none' ? NO_PI[why] : 'The atoms under these lobes are no longer a π system. The lobes stay as they were.');
+      if (look.sigma) this.piBonds(true, (v) => set({ sigma: v }));
       this.subheading('Outline and Fill');
       this.shapeControls(drawn, null);
       return;
@@ -628,8 +631,10 @@ export class StylePanel {
     }
     if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
     this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe at 100% scale, in bond lengths');
-    if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
-    if (!blended) {
+    // (a surface too small or large to be worked out is drawn as lobes, with their settings)
+    const lobes = !blended || !objects.some((o) => o.parts.some(isSheet));
+    if (lobes) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
+    if (lobes) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);
       if (look.near) {
@@ -642,8 +647,7 @@ export class StylePanel {
     // (a surface is always true to the angle a tilted molecule is seen at: its parts are where the atoms are in space)
     if (!blended || flat) this.view(!!look.side, (v) => set({ side: v }));
     if (!flat || look.side) this.layering(!!look.behind, (v) => set({ behind: v }));
-    this.select<'all' | 'single'>('Bonds', [['all', 'All Bonds'], ['single', 'Single Bonds']], look.sigma ? 'single' : 'all', (v) => set({ sigma: v === 'single' }));
-    this.tipOnLast('Single Bonds draws the double bonds under the orbitals as single bonds, since the lobes show their π electrons. Only the drawing changes: names, formulas and saved files keep the double bonds.');
+    this.piBonds(!!look.sigma, (v) => set({ sigma: v }));
     if (flat && this.pi) {
       const row = document.createElement('div');
       row.className = 'style-buttons';
@@ -669,6 +673,12 @@ export class StylePanel {
     }
     this.subheading(all ? 'Outline and Transparency' : 'Outline and Fill');
     this.shapeControls(drawn, null, all);
+  }
+
+  /** Whether the π bonds under the orbitals are drawn as single bonds. */
+  private piBonds(sigma: boolean, on: (sigma: boolean) => void): void {
+    this.select<'all' | 'single'>('Bonds', [['all', 'All Bonds'], ['single', 'Single Bonds']], sigma ? 'single' : 'all', (v) => on(v === 'single'));
+    this.tipOnLast('Single Bonds draws the double bonds under the orbitals as single bonds, since the lobes show their π electrons. Only the drawing changes: names, formulas and saved files keep the double bonds.');
   }
 
   /** The energy levels to click, the same as a list, and what is known of the one shown. */
@@ -717,11 +727,19 @@ export class StylePanel {
     const ownCount = (own.atoms?.size ?? 0) + (own.bonds?.size ?? 0) + (own.electrons !== undefined ? 1 : 0);
     this.group('Hückel Values', ownCount ? `${ownCount} Custom` : 'Automatic', () => {
       const num = (v: string): number | null | undefined => { if (v.trim() === '') return undefined; const n = Number(v.trim().replace(',', '.').replace('−', '-')); return Number.isFinite(n) ? n : null; };
-      const field = (label: string, value: number | undefined, auto: string, min: number, max: number, put: (v: number | undefined) => void, tip: string) => this.text(label, value === undefined ? '' : String(value), auto, (t) => {
+      const field = (label: string, value: number | undefined, auto: string, min: number, max: number, put: (v: number | undefined) => void, tip: string) => {
+        const here = (x: number | undefined) => [o.parts[0].orb!.id, this.piPick.atom, this.piPick.bond, label, x].join();
+        this.text(label, value === undefined ? '' : String(value), auto, (t) => {
         const v = num(t);
         if (v === null) { this.refresh(true); return; }
-        put(v === undefined ? undefined : Math.max(min, Math.min(max, v)));
+        const kept = v === undefined ? undefined : Math.max(min, Math.min(max, v)), minus = (x: number) => String(x).replace('-', '−');
+        put(kept);
+        if (kept === v) return;
+        this.piLimit = { text: `${label} can be from ${minus(min)} to ${minus(max)}, so ${minus(v!)} was changed to ${minus(kept!)}.`, at: here(kept) };
+        this.refresh(true);
       }, tip);
+        if (this.piLimit.text && this.piLimit.at === here(value)) this.warning(this.piLimit.text);
+      };
       const set = own.set ?? 'vancatledge', source = PARAMETER_SETS.find((x) => x.value === set)!;
       this.select<ParameterSet>('Parameters', PARAMETER_SETS.map((x): Opt<ParameterSet> => [x.value, x.label]), set, (v) => on({ ...own, set: v }));
       this.tipOnLast([`${source.source}.`, borrowedWords(s) ?? '', ...sys.notes].filter(Boolean).join(' '));
