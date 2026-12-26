@@ -52,6 +52,11 @@ export interface Plan {
    * C, in the step that makes B): on screen from then on, but not made by that step.
    */
   brought?: { [step: number]: number[] };
+  /**
+   * Atom ids on screen when step i starts that its arrow doesn't start from (A → B + C, then B → D: C, in the
+   * second step): they fade out, and none of them becomes an atom of what the step makes.
+   */
+  aside?: { [step: number]: number[] };
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -219,17 +224,21 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   // or drawn in line with them, belongs with them. Kept in reading order along the arrow.
   const claimed = new Set(read.flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below]));
   const mech = mechanismLinks(doc, drawn);
+  // (what an earlier arrow made, with a curved arrow to this one's starting material, reacts here too: A → B + C, then B + C → D)
+  // (only what the same arrow made with it, and not where the person chose what this arrow uses)
+  const madeWith = new Map<string, string[][]>();
+  for (const { roles } of read) for (const ref of roles.products) { const l = madeWith.get(ref); if (l) l.push(roles.products); else madeWith.set(ref, [roles.products]); }
   const reach = 4.5 * doc.style.bondLength;
   for (const s of steps) {
     if (s.r.length !== 1) continue;
     const r = doc.arrows.get(s.arrow);
     if (!r) continue;
     const f = arrowFrame(r);
-    const g = s.r[0];
+    const g = s.r[0], sibling = (ref: string) => !r.step?.manual && !!madeWith.get(ref)?.some((l) => g.some((x) => l.includes(x.ref)));
     for (let more = true; more;) {
       more = false;
       for (const it of drawn) {
-        if (claimed.has(it.ref) || g.includes(it) || !wanted(it)) continue;
+        if ((claimed.has(it.ref) && !sibling(it.ref)) || s.p.flat().includes(it) || g.includes(it) || !wanted(it)) continue;
         const sp = inFrame(f, it.box);
         if ((sp.t1 + sp.t2) / 2 >= 0) continue;
         const byArrow = g.some((x) => mech.get(x.ref)?.has(it.ref));
@@ -237,7 +246,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           const q = inFrame(f, x.box);
           return Math.max(0, q.t1 - sp.t2, sp.t1 - q.t2) <= reach;
         });
-        if (!byArrow && !inLine) continue;
+        if (!byArrow && (!inLine || claimed.has(it.ref))) continue;
         g.push(it);
         claimed.add(it.ref);
         more = true;
@@ -271,7 +280,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const groups: Item[][] = [];
   const arrows: (number | null)[] = [];
   const kinds: StepKind[] = [];
-  const brought: { [step: number]: number[] } = {};
+  const brought: { [step: number]: number[] } = {}, aside: { [step: number]: number[] } = {};
+  // (steps put before the first one since `brought` and `aside` were written)
+  let earlier = 0;
   const add = (g: Item[], kind: StepKind, arrow: number | null) => {
     if (groups.length) { arrows.push(arrow); kinds.push(kind); }
     groups.push(g);
@@ -301,7 +312,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (still.size) out.still = [...still];
-    if (Object.keys(brought).length) out.brought = brought;
+    const moved = (of: { [step: number]: number[] }) => Object.fromEntries(Object.entries(of).map(([k, ids]) => [Number(k) + earlier, ids]));
+    if (Object.keys(brought).length) out.brought = moved(brought);
+    if (Object.keys(aside).length) out.aside = moved(aside);
     if (texts.size) out.texts = [...texts];
     return out;
   };
@@ -344,7 +357,11 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           const made = new Set(products), extra = atomsOf(s.r[0]).filter((a) => !made.has(a));
           if (made.size && extra.length) brought[kinds.length] = extra;
         }
-        if (at < 0 && !shown) add(s.r[0], fresh || (spare && shares(atomsOf(s.r[0]), atomsOf(last))) ? 'next' : 'morph', pending);
+        if (at < 0 && !shown) add(s.r[0], fresh || spare ? 'next' : 'morph', pending);
+        if (shown) {
+          const from = new Set(atomsOf(s.r[0])), beside = atomsOf(last).filter((a) => !from.has(a));
+          if (beside.length) aside[kinds.length] = beside;
+        }
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
       pending = null;
@@ -356,7 +373,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       for (let k = 0; k < steps.length; k++) if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) { nxt = k; break; }
       // (the products wait for the next step's starting materials only when those hold all of them: the
       // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)
-      spare = nxt !== null && s.p.length === 1 && !within(prod, steps[nxt].r.flatMap(atomsOf));
+      spare = nxt !== null && !within(atomsOf(s.p[s.p.length - 1]), steps[nxt].r.flatMap(atomsOf));
       if (nxt === null || s.p.length > 1 || spare) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
       else pending = s.arrow;
       if (nxt === null) {
@@ -378,7 +395,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       for (const it of drawn) {
         if (used.has(it.ref) || !wanted(it)) continue;
         if (first.length === 1 && links.has(it.ref + '>' + first[0].ref)) {
-          groups.unshift([it]); arrows.unshift(null); kinds.unshift('turn'); used.add(it.ref); more = true; break;
+          groups.unshift([it]); arrows.unshift(null); kinds.unshift('turn'); earlier++; used.add(it.ref); more = true; break;
         }
         if (last.length === 1 && links.has(last[0].ref + '>' + it.ref)) {
           add([it], 'turn', null); used.add(it.ref); more = true; break;
@@ -595,7 +612,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
   let prev = scenes[0];
   const ts = Array.from({ length: probe }, (_, k) => k / (probe - 1));
   for (let i = 0; i + 1 < scenes.length; i++) {
-    const A = prev, Bdrawn = scenes[i + 1];
+    const Bdrawn = scenes[i + 1], beside = plan.aside?.[i];
+    let A = prev;
+    if (beside) { A = prev.translated(0, 0); A.aside = new Set(beside.map(String).filter((k) => prev.nodes.has(k))); }
     const arrow = plan.arrows[i];
     const kind = plan.kinds[i] ?? 'morph';
     const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
@@ -631,11 +650,12 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       }
     }
     if (kind === 'next') {
-      // another reaction: nothing pairs, so the one fades out and the other in where it stood
+      // another reaction: nothing becomes anything else, so the one fades out and the other in where it stood
       const map: Mapping = { nmap: new Map(), bmap: new Map(), shifts: new Map(), slides: [] };
-      // (a structure in both, a product the next reaction takes, stays where it is: the scenes lined up on it)
+      // (a structure in both, a product the next reaction takes, stays on screen where it is: the scenes lined up on it)
       const both = new Map([...A.nodes.keys()].filter((k) => Bdrawn.nodes.has(k)).map((k) => [k, k] as const));
       const B = align(A, Bdrawn, { ...map, nmap: both });
+      if (both.size) { map.nmap = both; map.bmap = matchBonds(A, B, both); }
       out.push({ A, B, map, opt: {}, swaps: new Map(), arrow, kind });
       prev = B;
       continue;

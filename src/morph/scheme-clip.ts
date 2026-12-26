@@ -16,6 +16,7 @@ import { distToSegment, type Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { colorChannels } from '../render/css-color';
 import { plainMeasure } from '../chem/reaction';
+import { standsBeside, usedAtoms } from './mapping';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
 /** A bond a step changes: `lines` 0 for the whole bond (its σ bond goes or comes), else how many π bonds. */
@@ -40,7 +41,10 @@ export function bondChanges(s: Step, brought: readonly number[] = []): BondChang
   const back = new Map([...carried].map(([a, b]) => [b, a]));
   // ring bonds that only change Kekulé form are the same aromatic ring drawn the other way
   const kek = s.opt.kekule?.[0] ?? new Set<string>();
+  // (a by-product of the step before, on screen beside what this one uses, keeps its bonds)
+  const beside = standsBeside(s.A, usedAtoms(s.A, s.map));
   for (const [k, b] of s.A.bonds) {
+    if (beside.has(b.b)) continue;
     const to = carried.get(k);
     if (to === undefined) { breaking.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(k)) continue;
@@ -245,8 +249,8 @@ export class SchemeClip {
     const byProduct = (i: number) => (atoms: number[]): boolean => {
       if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
       if (!over[i].size) return false;
-      const left = new Map(over[i]), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
-      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
+      const left = new Map(over[i]), beside = standsBeside(steps[i].A, usedAtoms(steps[i].A, steps[i].map)), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
+      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
       return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
     };
     this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]));
