@@ -184,6 +184,7 @@ describe('A protonated base with a + beside it', () => {
 
 describe('A minus beside a hydroxide complex or an acid', () => {
   it('goes on the metal of a hydroxide complex, whose hydrogens stay', () => {
+    // (tetrahydroxozincate and hexahydroxostannate(IV): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 29 and 10)
     alone('Zn(OH)4', 'O[Zn-2](O)(O)O', -2);
     alone('Sn(OH)6', 'O[Sn-2](O)(O)(O)(O)O', -2);
     alone('Pb(OH)4', 'O[Pb-2](O)(O)O', -2);

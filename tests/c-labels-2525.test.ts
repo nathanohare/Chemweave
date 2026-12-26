@@ -57,6 +57,7 @@ describe('An oxide or alkoxide of vanadium(V) with another ligand', () => {
     same('VO3Me(py)', 'O=[V](=O)OC.c1ccncc1');
     same('VO3Me(H2O)', 'O=[V](=O)OC.O');
     same('VO3Me', 'O=[V](=O)OC');
+    // (no source needed: a text that must not be in the answer)
     // (methanol joins by its O, which this text doesn't say, and an acetate has a charge: neither is read so)
     for (const x of ['VO3Me(MeOH)', 'VO3Me(OAc)', 'VO3Me(SPh)']) expect(canon(readSpecies(x)?.smiles ?? '') ?? '', x).not.toContain('CO[V]');
   });
