@@ -22,7 +22,7 @@ describe('the pressure of a boiling point (coordinators issue 2534)', () => {
   it('what it does at another temperature does not keep the two units apart', () => {
     expect(inOneUnit('100 °C (212 °F) at 10 mm Hg, decomposes at 150 °C')).toBe('100 °C at 10 mm Hg, decomposes at 150 °C');
     expect(inOneUnit('100 °C (212 °F) at 10 mm Hg [melts at 20 °C]')).toBe('100 °C at 10 mm Hg [melts at 20 °C]');
-    expect(inOneUnit('100 °C (212 °F), 10 mm Hg, 150 °C / 302 °F at 50 mm Hg')).toBe('100 °C, 10 mm Hg, 150 °C / 302 °F at 50 mm Hg');
+    expect(inOneUnit('100 °C (212 °F), 10 mm Hg, 150 °C / 302 °F at 50 mm Hg')).toBe('100 °C, 10 mm Hg, 150 °C at 50 mm Hg');
     // (a vapor pressure's temperature still does)
     expect(inOneUnit('100 °C (212 °F), 10 mm Hg at 25 °C')).toBe('100 °C (212 °F), 10 mm Hg at 25 °C');
   });
