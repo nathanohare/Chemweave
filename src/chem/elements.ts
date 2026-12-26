@@ -548,7 +548,7 @@ function ligandsOnly(text: string): boolean {
 /** Metals whose porphyrins take an O2, as dioxygen (Cr, Mn, Fe, Co, Ru, Rh: Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139) or as a peroxide or two oxides. */
 const DIOXYGEN_METALS: ReadonlySet<string> = new Set(['Ti', 'Cr', 'Mn', 'Fe', 'Co', 'Nb', 'Mo', 'W', 'Ru', 'Os', 'Rh', 'Ir']);
 /** The end of a label after a porphyrin's O2: nothing, or one ligand of one place in brackets, and the complex's charge. */
-const AFTER_O2 = /^(?:\((?:py|(?:[\dN]-?)?(?:Me)?Im|NMI|NH3|H3N|H2O|OH2?|CO|CN|NO|MeCN|NCMe|THF|thf|DMSO|dmso|P(?:Ph|Me|Et|Cy)3|PR3)\))?(?:$|[\].·•\s]|\d?[+\-−⁺⁻]$)/;
+const AFTER_O2 = /^(?:\((?:py|C5H5N|NC5H5|(?:[\dN]-?)?(?:Me)?Im|NMI|NH3|H3N|H2O|OH2?|CO|OC|CN|NO|MeCN|NCMe|CH3CN|NCCH3|THF|thf|OC4H8|C4H8O|DMSO|dmso|Me2SO|OSMe2|P(?:Ph|Me|Et|Cy)3|(?:Ph|Me|Et|Cy)3P|PR3)\))?(?:$|[\].·•\s]|\d?[+\-−⁺⁻]$)/;
 /**
  * Whether a porphyrin can stand after this start of a label with an O of its own ligand after it, the O2 of CoTPPO2: right after a metal that takes a dioxygen,
  * or with one aryl or methyl between them, FeC6F5TPPO2. After any other ligand, PdCl2TPPO2, or on another metal, ZnTPPO2, it is triphenylphosphine oxide.
@@ -569,6 +569,8 @@ export function porphyrinAt(start: string, rest: string): string | null {
   if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
   if (rest.startsWith('TPPO')) {
     const next = rest.slice(4), own = porphyrinWithO(start);
+    // (another carboxylate than peroxideAfter brackets is unread; not a carbonyl, a cyanide or water after two phosphine oxides)
+    if (/^2(?:C(?![a-z]|[ON](?![a-z]))|H(?![a-z\d]))/.test(next)) return '';
     if (!/^[A-Za-z\d]/.test(next) || /^(?:[3-6]|(?:Cl|Br|I|F)[2-4])/.test(next) || (next[0] === '2' && !(own && AFTER_O2.test(next.slice(1))))) return 'TPPO';
     // (a chloride and the phosphine oxide, or a hypochlorite and the porphyrin: which can't be told)
     if (own && /^(?:Cl|Br|I|F)(?![a-z])/.test(next)) return '';
@@ -603,6 +605,10 @@ function pseudohalidesBracketed(label: string): string {
  */
 export function peroxideAfter(label: string): string {
   const p = /(?:TPP|OEP)O2/.exec(label), start = p ? label.slice(0, p.index) : '', after = p ? label.slice(p.index + 5) : '';
+  // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
+  const acid = p ? /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/.exec(after) : null;
+  const metal = /^[[(]?([A-Z][a-z]?)/.exec(start)?.[1];
+  if (p && acid && metal && isMetal(elementNumber(metal) ?? 0) && !startsAsGroup(label)) return `${start}(${p[0].slice(0, 3)})(O2${acid[0]})${after.slice(acid[0].length)}`;
   if (p && porphyrinWithO(start) && AFTER_O2.test(after)) return `${start}(${p[0].slice(0, 3)})(O2)${after}`;
   return label.replace(/(^|\[)\(O2\)([A-Z][a-z]?)(?=[([A-Z])/, (all, open: string, m: string, at: number) =>
     (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));

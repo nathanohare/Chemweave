@@ -135,6 +135,8 @@ describe('Electron Count', () => {
   it('TPPO2 is the porphyrin with an O2 only on a metal that takes one, with no other ligand of two places', () => {
     // (Jones, Summerville and Basolo, Chem. Rev. 1979, 79, 139: the dioxygen complexes of metal porphyrins; triphenylphosphine oxide is a ligand of one place)
     for (const [text, plain] of [['ZnTPPO2', 'Zn(TPPO)2'], ['ZnTPPO4', 'Zn(TPPO)4'], ['CoTPPO4', 'Co(TPPO)4'], ['FeTPPO4', 'Fe(TPPO)4'], ['LaTPPO6', 'La(TPPO)6'], ['Co(TMEDA)TPPO2', 'Co(TMEDA)(TPPO)2'], ['Pd(BINAP)TPPO2', 'Pd(BINAP)(TPPO)2'], ['CoTPPO2Cl2', 'CoCl2(TPPO)2'], ['CoTPPO2', 'Co(TPP)(O2)'], ['CoOEPO2', 'Co(OEP)(O2)'], ['FeTPPO2(py)', 'Fe(TPP)(O2)(py)'], ['FeTPPO2(1-MeIm)', 'Fe(TPP)(O2)(1-MeIm)'], ['FeTPPO2(N-MeIm)', 'Fe(TPP)(O2)(N-MeIm)']] as const) expect([read(text, 0, false).smiles, state(text)], text).toEqual([read(plain, 0, false).smiles, state(plain)]);
+    // (a carboxylate or hydroperoxide on the porphyrin is no two phosphine oxides, on any metal; ligands spelled another way are read alike)
+    for (const [text, plain] of [['FeTPPO2CMe', 'Fe(TPP)(O2CMe)'], ['MnTPPO2CCF3', 'Mn(TPP)(O2CCF3)'], ['MnTPPO2CPh', 'Mn(TPP)(O2CPh)'], ['FeTPPO2H', 'Fe(TPP)(O2H)'], ['RuCl2TPPO2CO', 'RuCl2(TPPO)2(CO)'], ['FeTPPO2(C5H5N)', 'Fe(TPP)(O2)(C5H5N)'], ['FeTPPO2(Ph3P)', 'Fe(TPP)(O2)(Ph3P)'], ['FeTPPO2(CH3CN)', 'Fe(TPP)(O2)(CH3CN)'], ['FeTPPO2(OC4H8)', 'Fe(TPP)(O2)(OC4H8)']] as const) expect([read(text, 0, false).smiles, state(text)], text).toEqual([read(plain, 0, false).smiles, state(plain)]);
     // (a dioxygen, not two oxides or a hydroxide: no hydrogen on it, no summed formula with one more; the porphyrin's as above, with O2)
     expect(formula('CoTPPO2')).toBe('C44H28CoN4O2');
     expect(formula('FeTPPO2(py)')).toBe('C49H33FeN5O2');
