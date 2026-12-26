@@ -868,7 +868,7 @@ export function readNetcdfVariables(content: Uint8Array): [Record<string, unknow
       if (numrecs && (per * size > recsize || s.begin + (numrecs - 1) * recsize + per * size > content.length)) throw new ReportReadError('This netCDF file is damaged (its records don’t fit).');
       arr = [];
       // budget: no more records than the file has room for (fit, above)
-      for (let k = 0; k < numrecs; k++) append(arr, read(s.type, per, s.begin + k * recsize));
+      if (per) for (let k = 0; k < numrecs; k++) append(arr, read(s.type, per, s.begin + k * recsize));
     } else {
       const count = shape.reduce((a, b) => a * b, 1);
       if (s.begin + count * size > content.length) throw new ReportReadError('This netCDF file is damaged (a variable is cut off).');
@@ -890,7 +890,7 @@ export function readNetcdf(content: Uint8Array): ReportData {
   };
   const mz = scaled('mass_values'), inten = scaled('intensity_values');
   const index = vars.get('scan_index')![0].map(Math.trunc);
-  const counts = vars.has('point_count') ? vars.get('point_count')![0].map(Math.trunc) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s);
+  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s);
   const kind = String(gatts.experiment_type ?? '').toLowerCase();
   const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
@@ -1499,9 +1499,11 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
         continue;
       }
       const cells = new Map<number, string>();
+      // (a cell with no address stands after the last column so far)
+      let last = -1;
       for (const c of elements(row.inner, 'c')) {
         const ref = attr(c.attrs, 'r') ?? '';
-        const col = ref ? columnIndex(ref) : cells.size ? maxOf([...cells.keys()]) + 1 : 0;
+        const col = ref ? columnIndex(ref) : last + 1;
         if (col < 0 || col >= XLSX_MAX_COLUMN) continue;
         const t = attr(c.attrs, 't') ?? '';
         const vm = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(c.inner);
@@ -1510,6 +1512,7 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
         else if (t === 'inlineStr') text = cellString(c.inner);
         else { text = vm ? xmlText(vm[1]) : ''; if (!['str', 'b', 'e'].includes(t) && text) text = excelNumber(text); }
         cells.set(col, text);
+        last = Math.max(last, col);
       }
       if (!cells.size) continue;
       sparse.push(cells);

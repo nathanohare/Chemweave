@@ -1185,7 +1185,8 @@ class Compiler {
       if (cid && !linked) this.notes.push(`${where}: a box shows a compound that is no longer on the scheme page; its own copy of the structure is drawn.`);
       let mol = '';
       if (linked && this.p.hasStructure(linked)) mol = await this.p.readStructure(linked);
-      else if (str(b.structure)) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
+      // (a linked compound shown by a picture of its own: the box's earlier copy of a structure is not it)
+      else if (str(b.structure) && !(linked && str(dict(valuesOf(linked).structure).image_override))) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
       const contents = mol ? this.host.contentsOf(mol) : null;
       if (!contents) {
         if (str(b.picture) || (linked && str(dict(valuesOf(linked).structure).image_override))) this.notes.push(`${where}: a structure that is only a picture (no structure file) isn’t drawn in the scheme yet; omitted.`);

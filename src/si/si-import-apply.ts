@@ -485,7 +485,7 @@ async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[
     const id = String(gp.id);
     let name = g.name.trim() || String(gp.name);
     if (imported.has(low(name))) {
-      result.notes.push(`This import has two general procedures named ${name}, so the second was named ${String(gp.name)}. You can rename it on its page.`);
+      result.notes.push(`This import has more than one general procedure named ${name}, so this one was named ${String(gp.name)}. You can rename it on its page.`);
       name = String(gp.name);
     } else if (elsewhere.has(low(name))) {
       result.notes.push(`The project already has a ${name} in another section, so the imported one was named ${String(gp.name)}. You can rename it on its page.`);

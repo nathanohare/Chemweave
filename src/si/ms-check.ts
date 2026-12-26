@@ -140,7 +140,8 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
-  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
+  // (a file whose name starts with a dot is a hidden one, which the list leaves out: ".draft.docx" is kept as "draft.docx")
+  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim().replace(/^[. ]{1,200}/, '');
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
   return avoidDeviceName(n || 'file');
 };
@@ -1019,7 +1020,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         const [status, f, aF, bF] = await compareStructures(facts, smiles, molblock);
         const key = `structure:${P.idKey(label)}:${where}`;
         if (status === 'same') add('structure', `${label}: the structure agrees (${bF}).`, OK, aF, bF, where);
-        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
+        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the piece ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
         else if (status === 'isotope') add('structure', `${label}: ${where} and the SI have the same compound with different isotope labels (such as D for H, or ¹³C).`, PROBLEM, `${aF}, other isotopes`, bF, where, key, f);

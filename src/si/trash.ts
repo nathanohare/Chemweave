@@ -422,6 +422,10 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     if (isObj(x.data.figures)) for (const k of Object.keys(x.data.figures)) used.add(k);
     for (const m of ((await p.readSectionText(x).catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
   }
+  // (General Information's too: a table or figure of it can have this ID by now)
+  const front = await p.folder.readText('front/front.json').then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
+  if (isObj(front) && isObj(front.figures)) for (const k of Object.keys(front.figures)) used.add(k);
+  for (const m of ((await p.readFrontText('general').catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
   let id = str(e.info.object_id);
   const text = await p.readSectionText(s);
   const lines = text.split('\n');
@@ -438,7 +442,9 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
     const edited = new Set(names(e.info, 'edited_files'));
     for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-    const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
+    const bytes = await p.folder.readBytes(join(folder, item));
+    if (!bytes) throw new SiProjectError(`The picture ${item} in the Trash folder could not be read, so nothing was restored. Try again when no other program is using it.`);
+    const path = await p.addSectionPicture(s, stem + ext, bytes, others);
     let editRec: Record<string, unknown> | null = null;
     const orig = str(e.info.edited_original);
     if (orig && edited.has(orig) && isObj(e.info.edited)) {
