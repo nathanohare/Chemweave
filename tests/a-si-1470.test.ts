@@ -525,7 +525,7 @@ describe('AutoSave of an SI project', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   it('switched off stays off after Reload Project', async () => {
     const deps = (reopened: { autoSave: boolean | null }) => ({
-      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, showError: async () => {}, flash: () => {}, renderTabs: () => {},
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, siSettled: async () => {}, showError: async () => {}, flash: () => {}, renderTabs: () => {},
       ws: { noteChange: () => {}, close: async () => true },
       siTabOf: (p: { again?: boolean }) => (p.again ? reopened : { autoSave: false }),
     });
