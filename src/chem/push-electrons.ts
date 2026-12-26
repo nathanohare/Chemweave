@@ -225,7 +225,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', `“${doc.atoms.get(from.id)!.label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`, { arrows: [r.id], atoms: src });
       continue;
     }
-    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(chargeAsUsual(doc.atoms.get(from.id)!.label?.trim() ?? '')) : null;
+    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(doc.atoms.get(from.id)!.label?.trim() ?? '') : null;
     if (radicalIon) {
       say('error', `“${radicalIon[0]}” is read as ${/[2₂]/.test(radicalIon[0]) ? 'superoxide' : 'ozonide'}, and its label can't show the unpaired electron it keeps. Use Expand Label on it, then start the arrow at its O⁻.`, { arrows: [r.id], atoms: src });
       continue;

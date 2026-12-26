@@ -5930,8 +5930,6 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (items && !mass && !charge) items = diazoItems(items, ext);
     // (a hydrogen phosphate's 2− on its own, written from its oxygens, as OPO3 is read)
     if (items && ext === 0 && charge === -2 && !mass && label === 'O3PO') items = [...items.slice(1).reverse(), items[0]];
-    // (O2C− and O3S− on their own, as CO2− and SO3− are)
-    if (items && ext === 0 && !mass) items = anionFromCentre(items) ?? items;
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
     const lead = items?.[0];
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
@@ -6386,8 +6384,10 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
   const many = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
+  // (O2C−, O3S−, O2S− and S2C− with nothing at their carbon or sulfur: a group with a bond missing, not a chain of oxygens or sulfurs)
+  if (ext === 0 && !charge && /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim())) return true;
   // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
-  if (/^B(?:[5-9]|1\d)H\d{1,2}[²³⁴]?[⁻−-]$/.test(raw.trim())) return true;
+  if (/^B(?:[5-9]|[1-9]\d)H\d{1,2}[²³⁴]?[⁻−-]$/.test(raw.trim())) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)

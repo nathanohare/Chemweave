@@ -54,7 +54,7 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
     const again = async (doc: Doc) => (await read(readCdxml(writeCdxml(doc)).doc)).smiles;
     // no source needed: methylammonium, acetate and the ions typed
     for (const [label, smiles] of [['NH3(+)', 'C[NH3+]'], ['CO2–', 'CC(=O)[O-]'], ['CO2^-', 'CC(=O)[O-]']]) expect(await again(typed(label, 0, true).doc), label).toBe(smiles);
-    for (const [label, smiles] of [['CF3(-)', 'F[C-](F)F'], ['O2(-)', '[O][O-]'], ['Ac3+', '[Ac+3]'], ['Pr3+', '[Pr+3]'], ['Np4+', '[Np+4]']]) expect(await again(typed(label).doc), label).toBe(smiles);
+    for (const [label, smiles] of [['CF3(-)', 'F[C-](F)F'], ['Ac3+', '[Ac+3]'], ['Pr3+', '[Pr+3]'], ['Np4+', '[Np+4]']]) expect(await again(typed(label).doc), label).toBe(smiles);
   });
   it('is counted once by Electron Count', () => {
     const count = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id); };
@@ -89,10 +89,17 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
     }
   });
   it('is not read where the usual spelling has no structure', async () => {
-    for (const label of ['Cl2(-)', 'ReH9(2-)', 'C60(-)', 'C60(2-)', 'Sn9(4-)', 'Cl2^-', 'B12H12(2-)']) {
+    for (const label of ['Cl2(-)', 'ReH9(2-)', 'C60(-)', 'C60(2-)', 'Sn9(4-)', 'Cl2^-', 'B12H12(2-)', 'B20H18(2-)']) {
       expect((await alone(label))?.smiles ?? null, label).toBeNull();
       expect(flagged(label), label).not.toEqual([]);
     }
+  });
+  it('is left as typed after one element with a count, bonded', async () => {
+    // (the digit could be the charge's: O2− is an oxide, O2⁻ superoxide)
+    for (const label of ['O2(-)', 'O2^-', 'S2(2-)']) expect(flagged(label, 0, true), label).not.toEqual([]);
+  });
+  it('is written once in a ChemDraw file with the same one beside it', () => {
+    for (const [label, charge] of [['Fe(2+)', 2], ['NH4(+)', 1]] as const) expect(writeCdxml(typed(label, charge).doc), label).not.toMatch(/\)\d?\+/);
   });
   it('is read after a lowered count', async () => {
     // no source needed: the same ions with the count on the line
@@ -158,8 +165,11 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
     for (const [label, same] of [['O2C−', 'CO2−'], ['O2C-', 'CO2−'], ['O2C⁻', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−'], ['S2C−', 'CS2−']]) {
       expect(await atLeft(label), label).toEqual({ smiles: (await onMethyl(same)).smiles, warnings: [] });
     }
-    // (alone and with an en dash too)
-    for (const [label, same] of [['O2C−', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−']]) expect((await alone(label)).smiles, label).toBe((await alone(same)).smiles);
+    // (alone they have no bond at their carbon or sulfur, and are said to be unread)
+    for (const label of ['O2C−', 'O3S−', 'O2S-', 'S2C−']) {
+      expect((await alone(label))?.smiles ?? null, label).toBeNull();
+      expect(flagged(label), label).not.toEqual([]);
+    }
     expect((await atLeft('O2C–')).smiles).toBe('CC(=O)[O-]');
     expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
     // (a group past the carbon has its ester's oxygen first, as before; no source needed: MeO2C on a methyl is methyl acetate, drawn as the label writes it)

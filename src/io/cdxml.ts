@@ -3331,9 +3331,6 @@ export function chargelessSpan(text: string, charge: number | undefined): { from
 function writtenCharge(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
-  // (in brackets, NH3(+) or SO4(2-))
-  const inBrackets = /[A-Za-z0-9)\]]\(([2-8]?)([+\-−–])\)$/.exec(text);
-  if (inBrackets) return (inBrackets[2] === '+' ? 1 : -1) * Number(inBrackets[1] || 1) === charge ? { from: 0, to: inBrackets.index + 1 } : all;
   // (its sign first or doubled with any of it raised, SO4⁻², [PtCl4]⁻2, SO4⁻⁻)
   const signed = /[⁺⁻](?:\d{1,2}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})$|[-−–+][⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}$|⁺{2,9}$|⁻{2,9}$/.exec(text)?.[0];
   if (signed) {
