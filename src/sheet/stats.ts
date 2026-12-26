@@ -83,7 +83,7 @@ function betaFraction(a: number, b: number, x: number, y: number): number {
 export function betaInc(x: number, a: number, b: number, /** 1 − x, where it is known better than x says (x all but 1). */ y = 1 - x): number {
   if (x <= 0) return 0;
   if (y <= 0) return 1;
-  const front = betaFront(x, y, a, b), low = x <= a / (a + b);
+  const front = betaFront(x, y, a, b), low = x > 0.5 ? y >= b / (a + b) : x <= a / (a + b);
   const tail = front && front * (low ? betaFraction(a, b, x, y) : betaFraction(b, a, y, x));
   if (Number.isNaN(tail)) {
     // (a and b of 10^17 and more: the normal distribution, by the square root of how far below its top the curve is, Temme's leading term, DLMF 8.18(ii))

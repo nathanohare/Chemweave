@@ -3651,6 +3651,8 @@ const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2
 const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
+/** Functions given a block whose cells they need not all read, though they are here. */
+const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA)\s*\(/i;
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -4958,12 +4960,14 @@ export class Workbook {
   /**
    * Of formulas that no longer change, the ones that stand on their own result: with another value put in each cell of a ring
    * they do not come back to what they show. (One that only passes by itself, in the part of an IF not used or as ROW(INDIRECT("A1")), does.)
+   * And the ones that read their own cell's value and make nothing of it, =0*INDIRECT("A1") or =LEN(INDIRECT("A1")).
    */
   private ownReaders(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): number[] {
     if (![...made.values()].some((refs) => refs.length)) return [];
     const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
     const now = this.namesCalling(/\bNOW\s*\(/i);
     if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || usesName(g.nodes[i].text, now) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
+    const readers = this.ringReaders(g, ring);
     const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
     const about = ring.map((i) => { const { s, key } = g.nodes[i]; return { wanted: s.spillWanted.get(key), one: s.oneCellArrays.has(key), failure: s.chemistryFailures.get(key) }; });
     // (a number so large that one more is the same is doubled)
@@ -4984,7 +4988,28 @@ export class Workbook {
       if (one) s.oneCellArrays.add(key);
       if (failure) s.chemistryFailures.set(key, failure); else s.chemistryFailures.delete(key);
     });
-    return off;
+    return ring.filter((i) => readers.has(i) || off.includes(i));
+  }
+
+  /** Of a ring of formulas that no longer change, the ones that read their own cell's value, themselves or through others of the ring. */
+  private ringReaders(g: Graph, ring: number[]): Set<number> {
+    const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY);
+    for (const i of ring) {
+      // (ROWS asks only how large a block is, INDEX takes one cell of it and LET may not use it: what they read is for the value to say)
+      if (PLACE_ONLY.test(g.nodes[i].text) || usesName(g.nodes[i].text, names)) continue;
+      this.cellsRead = new Map();
+      this.madeRefs = [];
+      try {
+        this.evaluateNode(g.nodes[i]);
+        const seen = this.cellsRead;
+        reads.set(i, ring.filter((j) => seen.get(g.nodes[j].s)?.has(g.nodes[j].key)));
+      } finally { this.cellsRead = null; }
+    }
+    return new Set(ring.filter((i) => {
+      const to = [...(reads.get(i) ?? [])], been = new Set(to);
+      for (let k = 0; k < to.length && !been.has(i); k++) for (const j of reads.get(to[k]) ?? []) if (!been.has(j)) { been.add(j); to.push(j); } // bounded: each formula of the ring goes in once
+      return been.has(i);
+    }));
   }
 
   /**
@@ -6046,7 +6071,11 @@ export class Workbook {
     return value;
   }
 
+  /** The cells whose values are read while a formula is worked out, by sheet, where that is asked for (ownReaders). */
+  private cellsRead: Map<Sheet, Set<number>> | null = null;
+
   private formulaValue(s: Sheet | undefined, key: number): Value {
+    if (this.cellsRead && s) { const of = this.cellsRead.get(s); if (of) of.add(key); else this.cellsRead.set(s, new Set([key])); }
     if (this.chemistryRead === null) this.observeChemistry(s?.chemistryFailureAt(key));
     if (this.watching) this.noteTableRead(s, key);
     return s?.values.get(key) ?? null;

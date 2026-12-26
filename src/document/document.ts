@@ -1700,6 +1700,13 @@ function hfObjects(t: Pick<DocText, 'objects'> & Partial<Pick<DocText, 'hf' | 'p
   return out;
 }
 
+/** The fields of the headers and footers the view shown leaves out (`gone`): still in a saved file as tracked changes, showing what they do with everything counted (savedFieldTexts). */
+export function hfFieldsLeftOut(t: Parameters<typeof hfObjects>[0], gone?: (r: TextRun) => boolean): Set<number> {
+  const out = new Set(gone ? hfObjects(t).map(([id]) => id) : []);
+  if (out.size) for (const [id] of hfObjects(t, gone)) out.delete(id);
+  return out;
+}
+
 /**
  * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
  * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or

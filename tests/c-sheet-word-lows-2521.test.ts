@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2521 and #2519: formulas that read their own cell through INDIRECT, t with very many degrees of freedom, arrays of a name's
+// or a turned block's cells in an Excel file, PivotTable sources that share a name with a table, and tracked changes in Word files.
+// The numbers are made up unless a source is given.
+
+import { describe, expect, it } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
+import { parseRev, revText } from '../src/document/revisions';
+import { writeDocumentFile } from '../src/io/doc-files';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import type { TextRun } from '../src/model';
+import { needsDynamic } from '../src/sheet/array-formulas';
+import { newPivotId } from '../src/sheet/pivot';
+import { writePivot } from '../src/sheet/pivot-sheet';
+import { parseRange } from '../src/sheet/refs';
+import * as stats from '../src/sheet/stats';
+import { newTable } from '../src/sheet/table-styles';
+import { isError } from '../src/sheet/values';
+import { Workbook } from '../src/sheet/workbook';
+
+const SLOW = 60000;
+const at = (a: string): [number, number] => { const m = /^([A-Z])(\d+)$/.exec(a)!; return [Number(m[2]) - 1, m[1].charCodeAt(0) - 65]; };
+/** What A1 shows (an error by its code), with these cells typed. */
+const first = (cells: Record<string, string>, names: { name: string; formula: string }[] = []): unknown => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.edit('Typing', () => { if (names.length) wb.setNames(names); for (const [a, text] of Object.entries(cells)) s.setInput(...at(a), text); });
+  const v = s.value(0, 0);
+  return isError(v) ? v.code : v;
+};
+const none = { box: () => ({ w: 60, h: 40 }), picture: async () => null } as never;
+
+describe('a formula that reads its own cell through INDIRECT', () => {
+  it('is circular though its value does not depend on it', () => {
+    for (const f of ['=INDIRECT("A1")*0', '=0*INDIRECT("A1")', '=LEN(INDIRECT("A1"))', '=ISBLANK(INDIRECT("A1"))', '=COUNT(INDIRECT("A1:A3"))', '=0*INDIRECT("B1")']) expect(first({ A1: f, B1: '=A1' }), f).toBe('#CIRC!');
+    // (these ask only where or how large the block is, or take another cell of it)
+    expect(['=ROW(INDIRECT("A1"))', '=ROWS(INDIRECT("A1:A4"))', '=INDEX(INDIRECT("A1:A5"),2)', '=SUM(OFFSET(INDIRECT("A1"),1,0))', '=IF(TRUE,5,INDIRECT("A1"))', '=0*INDIRECT("B1")'].map((f) => first({ A1: f, A2: '7', B1: '=IF(TRUE,4,A1)' }))).toEqual([1, 4, 7, 7, 5, 0]);
+    expect(first({ A1: '=high*1' }, [{ name: 'high', formula: '=ROWS(INDIRECT("A1:A4"))' }])).toBe(4);
+  });
+});
+
+describe('the t distribution with 10^16 and more degrees of freedom', () => {
+  it('is the normal one near 0 too', () => {
+    // Φ(0.01) = 1/2 + φ(0)(x − x³/6 + …), Abramowitz & Stegun 26.2.10
+    const phi = 0.5 + (0.01 - 0.01 ** 3 / 6 + 0.01 ** 5 / 40) / Math.sqrt(2 * Math.PI);
+    for (const df of [1e16, 1e17, 1e18, 1e20]) expect(stats.tCdf(0.01, df), `${df}`).toBeCloseTo(phi, 12);
+  });
+});
+
+describe('a formula saved for Excel', () => {
+  it('is a dynamic array where INDEX is told its row by a turned block', () => {
+    expect(['=INDEX(A:A,TRANSPOSE(INDIRECT("B1:C1")))', '=INDEX(A:A,ROW(INDIRECT("A5")))'].map(needsDynamic)).toEqual([true, false]);
+  });
+  it('is a dynamic array where a name stands for a block', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('Typing', () => {
+      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }, { name: 'one', formula: '=Sheet1!$A$1' }]);
+      ['1', '2', '3'].forEach((v, r) => s.setInput(r, 0, v));
+      ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)'].forEach((f, r) => s.setInput(r, 2, f));
+    });
+    const xml = strFromU8(unzipSync(await writeXlsx(wb, none))['xl/worksheets/sheet1.xml']);
+    expect([1, 2, 3, 4, 5].map((r) => new RegExp(`<c r="C${r}"[^>]* cm="1"`).test(xml))).toEqual([true, true, false, false, false]);
+  });
+});
+
+/** A sheet Report with a PivotTable of Data!Runs; Data has a table Runs, and with `named` a name of its own called that too. */
+function book(named: boolean): Workbook {
+  const wb = new Workbook(['Report', 'Data']), [s, data] = wb.sheets;
+  wb.edit('Data', () => {
+    [['Run', 'Yield'], ['a', '5'], ['b', '7']].forEach((r, i) => r.forEach((v, c) => data.setInput(i, c, v)));
+    data.setTables([{ ...newTable(parseRange('A1:B3')!, []), name: 'Runs', columns: [{ name: 'Run' }, { name: 'Yield' }] } as never]);
+    if (named) wb.setNames([{ name: 'Runs', formula: '=Data!$A$1:$B$3', sheet: data }]);
+    s.setPivots([{ id: newPivotId(), name: 'P', source: '=Data!Runs', at: { row: 6, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, layout: 'compact', subtotals: true, grandRows: true, grandCols: true } as never]);
+    writePivot(s, s.pivots[0]);
+  });
+  return wb;
+}
+const changed = (files: Record<string, Uint8Array>, part: RegExp, from: string | RegExp, to: string): void => {
+  const n = Object.keys(files).find((k) => part.test(k))!, was = strFromU8(files[n]), now = was.replace(from, to);
+  expect(now, n).not.toBe(was);
+  files[n] = strToU8(now);
+};
+const CACHE = /pivotCacheDefinition\d+\.xml$/, BOOK = /xl\/workbook\.xml$/;
+const idOf = async (files: Record<string, Uint8Array>) => (await readXlsx(zipSync(files))).book.sheets[0].pivots![0].id;
+
+describe('a PivotTable of a name that a table on its sheet has too', () => {
+  it('is the one saved here while nothing changed, and another once it is the table', async () => {
+    const wb = book(true), id = wb.sheets[0].pivots![0].id, files = unzipSync(await writeXlsx(wb, none));
+    expect(await idOf({ ...files })).toBe(id);
+    // (Excel took the name away, and the PivotTable is of the table)
+    changed(files, BOOK, /<definedName [^>]*name="Runs"[^>]*>[^<]*<\/definedName>/, '');
+    changed(files, CACHE, '<worksheetSource name="Runs" sheet="Data"/>', '<worksheetSource name="Runs"/>');
+    expect(await idOf(files)).not.toBe(id);
+  });
+});
+
+describe('a PivotTable of a table', () => {
+  it('is another once a name of the workbook has the table\'s name', async () => {
+    const wb = book(false), id = wb.sheets[0].pivots![0].id, files = unzipSync(await writeXlsx(wb, none));
+    expect(await idOf({ ...files })).toBe(id);
+    changed(files, /tables\/table1\.xml$/, /name="Runs" displayName="Runs"/, 'name="Batches" displayName="Batches"');
+    changed(files, BOOK, '</sheets>', '</sheets><definedNames><definedName name="Runs">Data!$A$1:$B$3</definedName></definedNames>');
+    expect(await idOf(files)).not.toBe(id);
+  });
+});
+
+const rev = (kind: 'ins' | 'del', move?: string) => revText({ kind, author: 'Researcher', date: '2026-01-01T00:00:00Z', ...(move ? { move } : {}) });
+const doc = (t: Partial<DocText>): DocText => ({ ...newDocument(), ...t }) as DocText;
+const deps = (gone = false) => ({ picture: async () => null as never, svgToPng: async () => new Uint8Array(), ...(gone ? { gone: () => (r: TextRun) => parseRev(r.rev)?.kind === 'del' } : {}) }) as never;
+
+describe('many empty lines that were moved', () => {
+  it('are each looked at a few times in saving, however many there are', async () => {
+    const lines = (n: number) => doc({ runs: [{ text: `One${'\n'.repeat(n)}Two`, rev: rev('del', 'move1') }], paras: [{}, ...Array.from({ length: n }, () => ({ soft: true }))] });
+    // (counted, as the time says little on a busy machine: how often `some` is asked of a line with nothing in it)
+    const some = Array.prototype.some;
+    let looks = 0;
+    const saving = async (n: number) => {
+      looks = 0;
+      Array.prototype.some = function (this: unknown[], ...args: Parameters<typeof some>) { if (this.every((r) => (r as TextRun | undefined)?.text === '')) looks++; return some.apply(this, args); } as typeof some;
+      try { return await writeDocumentFile(lines(n), 'a.docx', deps()); } finally { Array.prototype.some = some; }
+    };
+    const file = await saving(400);
+    expect(looks).toBeLessThan(400 * 20);
+    expect(strFromU8(unzipSync(file)['word/document.xml']).match(/<w:moveFrom [^>]*><w:r><w:br\/>/g)?.length).toBe(400);
+  }, SLOW);
+});
+
+describe('a deleted Reference in a header', () => {
+  it('keeps the deleted words of its target in the file, as in the text', async () => {
+    const ref = (): DocObject => ({ kind: 'field', code: 'ref', target: 'Here' }) as never;
+    const t = doc({ runs: [{ text: 'Kept ' }, { text: 'cut', rev: rev('del') }], paras: [{ marks: ['Here'] }], objects: { 1: ref(), 2: ref() },
+      hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'See ' }, objectRun(1, {}), { text: ' or ' }, { ...objectRun(2, {}), rev: rev('del') }], paras: [{}] } } } as never });
+    const zip = unzipSync(await writeDocumentFile(t, 'a.docx', deps(true))), head = Object.keys(zip).filter((n) => /header\d*\.xml$/.test(n)).map((n) => strFromU8(zip[n])).join('');
+    const [stays, goes] = head.split(' or ');
+    expect([/Kept/.test(stays), /cut/.test(stays), /Kept cut/.test(goes)]).toEqual([true, false, true]);
+    const rtf = new TextDecoder('latin1').decode(await writeDocumentFile(t, 'a.rtf', deps(true))), from = rtf.indexOf('\\header');
+    expect(rtf.slice(from, rtf.indexOf('cut', from)).match(/Kept/g)?.length).toBe(2);
+  }, SLOW);
+});

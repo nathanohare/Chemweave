@@ -347,8 +347,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * on an axis, and only items the file's cache still lists (`items`: each field's shared items, by
  * key): the writer leaves the others out. Anything else Excel changed makes them differ.
  * `wroteEnd`: the last row of the block as written (the model keeps it), when known. `isTable`: whether a name
- * with a sheet before it is a table's, which means the same without the sheet, as another program may write it; `wasTable`: whether it was
- * when ours was saved.
+ * with a sheet before it (none: `sheet` is empty) is a table's, which means the same without the sheet, as another program may write it;
+ * `wasTable`: whether it was when ours was saved. A table and a name are not the same source, whatever they are called.
  */
 export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number, isTable?: (own: { sheet: string; name: string }) => boolean, wasTable = isTable): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
@@ -374,7 +374,10 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
     // Excel's change: a source shortened over rows that hold records is Excel's, coordinators #773)
     if (wroteEnd !== undefined && y.range.r2 !== Math.min(wroteEnd, x.range.r2)) return false;
   } else {
-    const named = (p: PivotTable, table = isTable) => { const text = p.source.trim().replace(/^=/, ''), own = sheetName(text); return (own && table?.(own) ? own.name : text).toLowerCase(); };
+    const named = (p: PivotTable, table = isTable) => {
+      const text = p.source.trim().replace(/^=/, ''), own = sheetName(text), isOne = !!table?.(own ?? { sheet: '', name: text });
+      return `${isOne ? 'table' : 'name'} ${(own && isOne ? own.name : text).toLowerCase()}`;
+    };
     if (x || y || named(a, wasTable) !== named(b)) return false;
   }
   // the hidden items, in any order

@@ -27,7 +27,7 @@ import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
-import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
+import { callsName, fileFormula, legacyFormula, needsDynamic, isDynamicWith, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
@@ -66,7 +66,7 @@ import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, sourcePrint, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
-import { nameTarget } from '../sheet/names';
+import { nameBlock, nameTarget } from '../sheet/names';
 import { sheetName, sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
@@ -836,6 +836,8 @@ export interface ModelSheet {
   pivots?: PivotTable[];
   /** Each PivotTable's block source as written, its last row (cut down to its records), by the PivotTable's name. */
   pivotEnds?: Record<string, number>;
+  /** The names of the sheet's own that a table on it has too: a source with the sheet before it, Data!Runs, is then the name. */
+  namesOfTables?: string[];
 }
 
 interface Model {
@@ -1261,8 +1263,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let anyFormula = false;
   // calls to defined names (LAMBDA ones) are dynamic array formulas in Excel
   const lambdaNames = new Set(book.names.map((n) => n.name.toUpperCase()));
+  // (and a name that stands for more than one cell, used as a value or for its rows' numbers, is an array)
+  const blockNames = new Set(book.names.filter((n) => { const R = nameBlock(n.formula)?.range; return R && (R.r2 > R.r1 || R.c2 > R.c1); }).map((n) => n.name.toUpperCase()));
   /** Whether a cell's formula goes to Excel as a dynamic array formula. */
-  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || needsDynamic(input) || callsName(input, lambdaNames) || !!s.cells.get(k)?.dynamic;
+  const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || isDynamicWith(input, blockNames) || callsName(input, lambdaNames) || !!s.cells.get(k)?.dynamic;
   const nameCase = book.nameCase();
   const persons = new Persons(book.excel?.persons);
   // (threaded comments' ids, each used once in the workbook)
@@ -1312,6 +1316,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (s.condFormats.length) ms.condFormats = s.condFormats;
     // (a query table's part is in the file already)
     if (s.tables.length) ms.tables = s.tables.map(({ query: _query, ...t }) => t);
+    const both = book.names.filter((n) => n.sheet === s && s.tables.some((t) => t.name.toLowerCase() === n.name.toLowerCase())).map((n) => n.name);
+    if (both.length) ms.namesOfTables = both;
     // (an Excel chart's own part is in the file already)
     if (s.charts.length && !own.dashboard) ms.charts = s.charts.map(({ file: _file, ...c }) => c);
     if (own.dashboard) ms.dashboard = own.dashboard;
@@ -2772,8 +2778,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   };
   /** The same when the workbook was saved here: by the tables our own copy has on that sheet. */
   const wasTable = (own: { sheet: string; name: string }): boolean => {
+    const low = own.name.toLowerCase(), has = (x: ModelSheet) => !!x.tables?.some((t) => String(t.name).toLowerCase() === low);
+    if (!own.sheet) return !!model?.sheets.some(has);
     const on = model?.sheets.find((x) => x.name.toLowerCase() === own.sheet.toLowerCase());
-    return on ? !!on.tables?.some((t) => String(t.name).toLowerCase() === own.name.toLowerCase()) : isTableOfFile(own);
+    return on ? has(on) && !on.namesOfTables?.some((n) => n.toLowerCase() === low) : isTableOfFile(own);
   };
   const listPath = listEl ? inFile(listEl) : undefined;
   for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
@@ -4361,7 +4369,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
     extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
-    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing,
+    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)

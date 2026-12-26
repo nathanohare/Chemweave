@@ -1,0 +1,8 @@
+Fixed: Spreadsheet: a formula that reads its own cell through INDIRECT shows #CIRC! even where its value does not depend on that cell, as =LEN(INDIRECT("A1")) in A1.
+Fixed: Spreadsheet: T.DIST and the other t functions are right near 0 with 10^16 and more degrees of freedom.
+Fixed: Excel files: a formula that gives INDEX its row or column from TRANSPOSE(INDIRECT(…)) is saved as a dynamic array formula.
+Fixed: Excel files: a formula that works on each cell of a named block, =SUM(ROW(data)) or =SUM(data*2), is saved as a dynamic array formula, so Excel shows the same number.
+Fixed: Excel files: a PivotTable whose source is a sheet's own name keeps its Chemweave settings when a table on that sheet has the same name.
+Fixed: Excel files: a PivotTable of a table is read as Excel changed it once a name of the workbook has taken the table's name.
+Fixed: Word files: a document with thousands of empty lines moved with Track Changes on is saved much faster.
+Fixed: Word files and Rich Text: a deleted Reference in a header or footer keeps all the words it showed, also those deleted with Track Changes on.
