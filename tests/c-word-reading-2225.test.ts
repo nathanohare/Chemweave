@@ -349,7 +349,8 @@ function tableInHeading(): DocText {
   const t = newDocument();
   const table = { cols: [60], rows: [[{ runs: [{ text: 'cell' }] }]], head: 0, lines: 'grid' } as unknown as TableData;
   t.objects = { 1: { kind: 'table', table }, 2: { kind: 'field', code: 'ref', target: 'Mark1' } as never };
-  t.runs = [{ text: 'Results ' }, { text: OBJECT_CHAR, obj: 1 }, { text: 'and more' }, { text: '\n' }, { text: 'See ' }, { text: OBJECT_CHAR, obj: 2 }];
+  // (a run has its style's bold itself: without it, it is not bold)
+  t.runs = [{ text: 'Results ', bold: true }, { text: OBJECT_CHAR, obj: 1 }, { text: 'and more', bold: true }, { text: '\n' }, { text: 'See ' }, { text: OBJECT_CHAR, obj: 2 }];
   t.paras = [{ style: 'Heading1', marks: ['Mark1'] }, {}];
   return t;
 }
@@ -367,7 +368,7 @@ describe('a heading with a table in its line', () => {
     // (a field there too)
     const f = tableInHeading();
     f.objects = { ...f.objects, 98: { kind: 'field', code: 'date' } as never };
-    f.runs = [...f.runs, { text: OBJECT_CHAR, obj: 98 }];
+    f.runs = [...f.runs, { text: OBJECT_CHAR, obj: 98, bold: true }];
     f.runs = f.runs.map((r) => ({ ...r, text: r.text.replace('\n', ' ') }));
     expect(tablesApart(f, true).t.runs.find((r) => r.obj === 98)).toMatchObject({ font: h.font, size: h.size, bold: h.bold });
   });
