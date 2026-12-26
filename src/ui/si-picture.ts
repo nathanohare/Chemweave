@@ -37,7 +37,16 @@ const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).to
 /** What a picture method gives with `deferWrite` starts with this: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */
 const PENDING_PICTURE = 'pending:';
 
-const onlyNewFiles = (s: UndoStep): boolean => s.changes.every((c) => c.kind === 'write' && c.before === null);
+/** Whether a step holds nothing but new files, some of them taken away again. */
+function onlyNewFiles(s: UndoStep): boolean {
+  const made = new Set<string>();
+  return s.changes.every((c) => {
+    if (c.kind === 'write') { made.add(c.path); return c.before === null; }
+    const mine = made.has(c.from);
+    made.add(c.to);
+    return mine;
+  });
+}
 
 /**
  * `f` (a picture written, and what shows it saved) as one step of Undo, run by `step`. When it

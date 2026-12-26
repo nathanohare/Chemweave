@@ -943,14 +943,11 @@ export class Sheet {
       for (const m of list) if (inRange(m, row, col)) return m;
       return null;
     }
-    if (this.mergeRows?.of !== list || this.mergeRows.count !== list.length) this.mergeRows = { of: list, count: list.length, ...byRowBands(list) };
-    const { low, tall } = this.mergeRows;
-    let first = Infinity;
-    for (const at of [low.get(Math.floor(row / BAND)), tall]) if (at) for (const i of at) { if (i >= first) break; if (inRange(list[i], row, col)) { first = i; break; } }
-    return list[first] ?? null;
+    if (this.mergeFind?.of !== list || this.mergeFind.count !== list.length) this.mergeFind = { of: list, count: list.length, at: mergeFinder(list) };
+    return this.mergeFind.at(row, col);
   }
-  /** The merged blocks by the rows they are in (byRowBands), for a sheet with many of them. */
-  private mergeRows: { of: Range[]; count: number; low: Map<number, number[]>; tall: number[] } | null = null;
+  /** Which merged block a cell is in (mergeFinder), for a sheet with many of them. */
+  private mergeFind: { of: Range[]; count: number; at: (row: number, col: number) => Range | null } | null = null;
 
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {
@@ -2721,12 +2718,10 @@ export class Sheet {
 
   /** Is a cell of a block one of those hidden under a merged cell (all but its top left one)? */
   underMerge(area: Range): (row: number, col: number) => boolean {
-    const byRow = new Map<number, Range[]>();
-    for (const m of this.merges) {
-      if (!rangesOverlap(m, area)) continue;
-      for (let r = Math.max(m.r1, area.r1); r <= Math.min(m.r2, area.r2); r++) { const at = byRow.get(r); if (at) at.push(m); else byRow.set(r, [m]); }
-    }
-    return (row, col) => !!byRow.get(row)?.some((m) => col >= m.c1 && col <= m.c2 && (m.r1 !== row || m.c1 !== col));
+    // (the sheet's own finder, as it is now, where there are many blocks: this is asked for each of the blocks selected)
+    this.mergeAt(area.r1, area.c1);
+    const at = this.merges.length > FEW_BLOCKS ? this.mergeFind!.at : mergeFinder(this.merges.filter((m) => rangesOverlap(m, area)));
+    return (row, col) => { const m = at(row, col); return !!m && (m.r1 !== row || m.c1 !== col); };
   }
 
   /**
@@ -6309,20 +6304,110 @@ export function countOn(text: string, steps: number): string {
   return text;
 }
 
+/** The number of parts the columns of a sheet are halved into, down to one column each. */
+const COLUMN_LEAVES = 2 ** Math.ceil(Math.log2(MAX_COLS));
+
+/**
+ * Which of a sheet's merged blocks (none over another) a cell is in, found without going through their rows or columns: a
+ * block can be a million rows, and a file can have thousands of them. Each block is kept under the few runs of columns it
+ * fills (the columns halved again and again), where those of one run lie one below the other.
+ */
+export function mergeFinder(merges: readonly Range[]): (row: number, col: number) => Range | null {
+  const runs = new Map<number, Range[]>();
+  for (const m of [...merges].sort((a, b) => a.r1 - b.r1)) {
+    // bounded: two runs at most in each halving
+    for (let a = m.c1 + COLUMN_LEAVES, b = Math.min(m.c2, MAX_COLS - 1) + COLUMN_LEAVES + 1; a < b; a >>= 1, b >>= 1) {
+      for (const run of [a & 1 ? a++ : 0, b & 1 ? --b : 0]) if (run) { const list = runs.get(run); if (list) list.push(m); else runs.set(run, [m]); }
+    }
+  }
+  return (row, col) => {
+    // (off the sheet, where a file can put an object, is no block: past the last column would never end, or be column A)
+    if (!runs.size || !Number.isInteger(col) || col < 0 || col >= MAX_COLS) return null;
+    // bounded: one run for each halving
+    for (let run = col + COLUMN_LEAVES; run; run >>= 1) {
+      const list = runs.get(run);
+      if (!list) continue;
+      // the last of the run that starts at or above the row
+      let from = 0, to = list.length;
+      while (from < to) { const mid = (from + to) >> 1; if (list[mid].r1 <= row) from = mid + 1; else to = mid; } // bounded: halves each time
+      if (from && list[from - 1].r2 >= row) return list[from - 1];
+    }
+    return null;
+  };
+}
+
+/** What the notes on a file say of the blocks mergesApart left out. */
+export const MERGES_OVER = 'Merged cells over other merged cells were left out: Excel allows none.';
+
+/**
+ * Merged blocks read from a file, without those over one before them (counted from the top of the sheet): Excel lets no two
+ * overlap, and calls a file with some damaged.
+ */
+export function mergesApart(merges: readonly Range[]): Range[] {
+  const order = merges.map((_, i) => i).sort((a, b) => merges[a].r1 - merges[b].r1 || a - b), kept = new Set<number>();
+  // the blocks that may reach the row come to, by their columns, none over another
+  const open: Range[] = [];
+  for (const i of order) {
+    const m = merges[i];
+    let from = 0, to = open.length;
+    while (from < to) { const mid = (from + to) >> 1; if (open[mid].c2 < m.c1) from = mid + 1; else to = mid; } // bounded: halves each time
+    let end = from;
+    while (end < open.length && open[end].c1 <= m.c2 && open[end].r2 < m.r1) end++; // bounded: each is taken out below
+    const isOver = end < open.length && open[end].c1 <= m.c2;
+    if (isOver) open.splice(from, end - from);
+    else { open.splice(from, end - from, m); kept.add(i); }
+  }
+  return kept.size === merges.length ? [...merges] : merges.filter((_, i) => kept.has(i));
+}
+
 /** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */
 export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): Range[] {
   return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
+/** The merged blocks of a sheet by each of their four sides, in the order a growing selection meets them. */
+const mergeSides = new WeakMap<Range[], { count: number; order: Int32Array[]; apart: boolean }>();
+
+/** The cells round a selection that are looked at one by one for a merged block across its edge; one with more is grown by the blocks' sides. */
+const EDGE_CELLS = 1000;
+
 /** The selection grown to take in whole merged blocks it touches. */
 export function growToMerges(sheet: Sheet, r: Range): Range {
-  let out = normRange(r);
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const m of sheet.merges) {
-      if (rangesOverlap(m, out) && !(m.r1 >= out.r1 && m.r2 <= out.r2 && m.c1 >= out.c1 && m.c2 <= out.c2)) {
-        out = { r1: Math.min(out.r1, m.r1), c1: Math.min(out.c1, m.c1), r2: Math.max(out.r2, m.r2), c2: Math.max(out.c2, m.c2) };
-        changed = true;
+  const list = sheet.merges, out = normRange(r);
+  if (!list.length) return out;
+  let sides = mergeSides.get(list);
+  if (sides?.count !== list.length) {
+    const by = (key: (m: Range) => number) => new Int32Array(list.length).map((_, i) => i).sort((a, b) => key(list[a]) - key(list[b]));
+    mergeSides.set(list, (sides = { count: list.length, order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)], apart: mergesApart(list).length === list.length }));
+  }
+  // (a small one, as each of the thousands Find All can select: only a block with a cell on its edge and one past it makes it larger)
+  if (sides.apart && list.length > FEW_BLOCKS) for (let grown = true; grown && 2 * (out.r2 - out.r1 + out.c2 - out.c1 + 2) <= EDGE_CELLS; ) { // bounded: it is larger each time, up to EDGE_CELLS
+    grown = false;
+    const { r1, c1, r2, c2 } = out;
+    const meet = (row: number, col: number): boolean => {
+      const m = sheet.mergeAt(row, col);
+      if (!m || (m.r1 >= out.r1 && m.c1 >= out.c1 && m.r2 <= out.r2 && m.c2 <= out.c2)) return false;
+      out.r1 = Math.min(out.r1, m.r1); out.c1 = Math.min(out.c1, m.c1); out.r2 = Math.max(out.r2, m.r2); out.c2 = Math.max(out.c2, m.c2);
+      return (grown = true);
+    };
+    for (let c = c1; c <= c2; c++) { meet(r1, c); meet(r2, c); }
+    for (let r = r1; r <= r2; r++) { meet(r, c1); meet(r, c2); }
+    // (a block and nothing else: none lies over it)
+    const all = grown ? sheet.mergeAt(r1, c1) : null;
+    if (!grown || (all && all.r1 === out.r1 && all.c1 === out.c1 && all.r2 === out.r2 && all.c2 === out.c2)) return out;
+  }
+  // a block is touched once the selection has passed all four of its sides; it only ever grows, so each side is passed once
+  const meets = [(m: Range) => m.r1 <= out.r2, (m: Range) => m.r2 >= out.r1, (m: Range) => m.c1 <= out.c2, (m: Range) => m.c2 >= out.c1];
+  const next = [0, 0, 0, 0], passed = new Uint8Array(list.length);
+  // bounded: a turn with no side passed is the last
+  for (let more = true; more; ) {
+    more = false;
+    for (let k = 0; k < 4; k++) {
+      for (const at = sides.order[k]; next[k] < at.length && meets[k](list[at[next[k]]]); next[k]++) {
+        more = true;
+        if (++passed[at[next[k]]] < 4) continue;
+        const m = list[at[next[k]]];
+        out.r1 = Math.min(out.r1, m.r1); out.c1 = Math.min(out.c1, m.c1); out.r2 = Math.max(out.r2, m.r2); out.c2 = Math.max(out.c2, m.c2);
       }
     }
   }

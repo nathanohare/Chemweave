@@ -24,7 +24,7 @@ import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergeFinder, mergesApart, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, isDynamicWith, namesOfBlocks, readFileFormula } from '../sheet/array-formulas';
@@ -3441,7 +3441,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const R = parseRange(m.getAttribute('ref') ?? '');
         if (R && (R.r2 > R.r1 || R.c2 > R.c1)) merges.push(R);
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      if (apart.length) s.setMerges(apart);
       const pane = kid(ws, 'sheetViews', 'sheetView', 'pane');
       if (pane && /frozen/i.test(pane.getAttribute('state') ?? '')) {
         // frozen: xSplit and ySplit are the numbers of columns and rows frozen, counted from the
@@ -3508,11 +3509,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (and the prints of the ChemDraw objects, by the cell each is over: only read here where structures share a SMILES)
       const objects = new Map<number, string>();
       if (savedCdx.size && [...savedStructures.values()].includes(null)) {
+        // (a block left out above may be kept below, once those in tables are gone: found here too)
+        const kept = new Set(apart), under = mergeFinder(mergesApart(merges.filter((m) => !kept.has(m))));
         const vmlAt = [...pkg.rels(path!).values()].find((r) => r.type === NOTES_REL.vml)?.target, vml = vmlAt && mayRead(vmlAt, si) ? vmlAt : null;
         for (const o of readSheetOle(pkg, path!, ws, vml, dr, undefined, shapeRoom(si))) {
           const bin = o.parts.find((p) => p.rel.endsWith('/oleObject') || p.rel.endsWith('/package')), cdx = o.at && bin ? cdxOf(bin.bytes) : null;
           if (!cdx) continue;
-          const m = s.mergeAt(o.at![1], o.at![0]);
+          const m = s.mergeAt(o.at![1], o.at![0]) ?? under(o.at![1], o.at![0]);
           objects.set(keyOf(m?.r1 ?? o.at![1], m?.c1 ?? o.at![0]), cdx.print);
         }
       }
@@ -3663,12 +3666,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // (over the rows Excel's has now: some may have been added at its end, or taken off)
         if (pick) filters.push({ s, f: ours && tf ? overRows(tf, ours.range, ms!, mover) : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
+      let blocks = merges, clear = apart;
       if (tables.length) {
         s.setTables(tables);
         // merged cells in a table, as files saved here before could have: the table is kept, its cells unmerged
-        const free = mergesOffTables(s.merges, tables);
-        if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
+        const free = mergesOffTables(merges, tables);
+        // (a block left out only for lying over one that goes now is kept)
+        if (free.length < merges.length) { blocks = free; s.setMerges(clear = mergesApart(free)); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
+      if (clear.length < blocks.length) notKept.add('merged cells over other merged cells (Excel allows none)');
       // data tables and PivotTables: our own copy where it says the same as Excel's
       for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
       if (dataTables.length) {
