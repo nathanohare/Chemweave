@@ -155,7 +155,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       return { read: () => p.readFrontText(which), write: (t, was) => p.writeFrontText(which, t, knowing(was)) };
     }
     if (s.field === 'settings' && s.path === 'title') {
-      return { read: async () => partText(p.settings.title as Json[string]), write: async (t, was) => { checkSame(partText(p.settings.title as Json[string]), t, was); p.settings.title = t; await p.saveSettings(); } };
+      return { read: async () => partText(p.settings.title as Json[string]), write: async (t, was) => { checkSame(partText(p.settings.title as Json[string]), t, was); await p.changeSettings(['title'], () => { p.settings.title = t; }); } };
     }
     return null;
   }

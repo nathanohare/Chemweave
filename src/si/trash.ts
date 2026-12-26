@@ -16,7 +16,7 @@ import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
 import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
-import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
+import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
@@ -169,6 +169,14 @@ async function readTrashedJson(p: SiProject, path: string): Promise<Json> {
   }
 }
 
+/** Files moved out of the Trash (`moves`: from where, to where) go back there when `save`, which lists them again, fails: the item stays one that can be restored. */
+async function orBack<T>(p: SiProject, moves: readonly (readonly [string, string])[], save: () => Promise<T>): Promise<T> {
+  try { return await save(); } catch (e) {
+    for (const [from, to] of [...moves].reverse()) await p.folder.move(to, from).catch(() => {});
+    throw e;
+  }
+}
+
 const RESTORE: Record<string, Restore> = {
   async section(p, e, folder, item) {
     const all = [item, ...names(e.info, 'companions')];
@@ -177,7 +185,8 @@ const RESTORE: Record<string, Restore> = {
     if (!present.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     for (const n of present) if (await p.folder.exists(join(SECTIONS_DIR, n))) throw new SiProjectError(`Can't restore: ${n} is already in the project.`);
     for (const n of present) await readTrashedJson(p, join(folder, n, SECTION_FILE));
-    for (const n of present) await p.folder.move(join(folder, n), join(SECTIONS_DIR, n));
+    const moves: [string, string][] = [];
+    await orBack(p, moves, async () => { for (const n of present) { const move: [string, string] = [join(folder, n), join(SECTIONS_DIR, n)]; await p.folder.move(...move); moves.push(move); } });
     const sid = str(e.info.section_id) || item.split('_')[0];
     const tree = isObj(e.info.tree) ? e.info.tree : { id: sid };
     const anchored = str(e.info.anchored_to);
@@ -192,7 +201,7 @@ const RESTORE: Record<string, Restore> = {
       data.anchored = false;
       await p.folder.writeText(path, dumpPyJson(data));
     }
-    const note = await p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info));
+    const note = await orBack(p, moves, () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
     const subs = present.length - 1;
     return `Restored section “${e.name}”${subs ? ` with ${subs} sub-section${subs > 1 ? 's' : ''}` : ''}.${note}`;
   },
@@ -212,16 +221,20 @@ const RESTORE: Record<string, Restore> = {
     if (k && k.kind === 'scheme') {
       const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x): x is string => typeof x === 'string' && x !== cid) : [];
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      await p.saveOrder(k, order);
+      await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(k, order));
     } else {
       const order = s.items.map((x) => x.id).filter((x) => x !== cid);
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      await p.saveOrder(s, order);
+      await orBack(p, [[join(folder, item), dest]], () => p.saveOrder(s, order));
     }
     await p.reload();
     if (k && k.kind === 'scheme') {
       const now = p.schemes.find((x) => x.id === k.id);
-      if (now && editorData(now).steps.length) { syncChildren(now); await p.saveScheme(now); }
+      if (now && editorData(now).steps.length) {
+        syncChildren(now);
+        // (the compound is back already: it is not reported as still in the Trash over this)
+        await p.saveScheme(now).catch(() => {});
+      }
     }
     return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
   },
@@ -230,16 +243,24 @@ const RESTORE: Record<string, Restore> = {
     const s = p.dataSections.find((x) => x.id === str(e.info.section_id));
     if (!s) throw new SiProjectError(`The Data section “${str(e.info.section_name) || '?'}” this scheme belonged to no longer exists. Restore that section first.`);
     const base = join(s.folder, COMPOUNDS_DIR);
-    const moving = [item];
+    // (the page itself may be back already, when only some of its compounds stayed in the Trash)
+    const page = s.items.find((x): x is SiScheme => x.kind === 'scheme' && x.folder === join(base, item));
+    const back = !!page && !(await p.folder.exists(join(folder, item)));
+    const moving = back ? [] : [item];
     for (const n of names(e.info, 'children')) if (await p.folder.exists(join(folder, n))) moving.push(n);
     for (const n of moving) if (await p.folder.exists(join(base, n))) throw new SiProjectError(`Can't restore: ${n} is already there.`);
-    const data = await readTrashedJson(p, join(folder, item, SCHEME_FILE));
+    const data = await readTrashedJson(p, join(back ? base : folder, item, SCHEME_FILE));
     const kid = str(data.id) || str(e.info.scheme_id) || item.split('_')[0];
-    for (const n of moving) await p.folder.move(join(folder, n), join(base, n));
-    const order = s.items.map((x) => x.id).filter((x) => x !== kid);
+    const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
-    order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
-    await p.saveOrder(s, order);
+    if (!back) order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
+    const moves: [string, string][] = [];
+    await orBack(p, moves, async () => {
+      for (const n of moving) { const move: [string, string] = [join(folder, n), join(base, n)]; await p.folder.move(...move); moves.push(move); }
+      if (!back) { await p.saveOrder(s, order); return; }
+      const had = Array.isArray(page.data.children) ? (page.data.children as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+      await p.saveOrder(page, [...new Set([...had, ...moving.map((n) => n.split('_')[0])])]);
+    });
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
   },
@@ -251,12 +272,14 @@ const RESTORE: Record<string, Restore> = {
     const gp: Json = isObj(e.info.gp) ? { ...e.info.gp } : {};
     if (!str(gp.id) || p.generalProcedure(str(gp.id))) gp.id = newId('gp');
     if (!str(gp.name)) gp.name = e.name;
-    await p.folder.move(join(folder, item), join(s.folder, GP_DIR, `${safeFilename(str(gp.id))}.txt`));
-    if (!Array.isArray(s.data.general_procedures)) s.data.general_procedures = [];
-    const list = s.data.general_procedures as Json[];
-    const at = indexOf(e.info, 'index');
-    list.splice(at === null ? list.length : Math.max(0, Math.min(at, list.length)), 0, gp);
-    await p.saveSection(s);
+    const text = join(s.folder, GP_DIR, `${safeFilename(str(gp.id))}.txt`);
+    await p.folder.move(join(folder, item), text);
+    await orBack(p, [[join(folder, item), text]], () => p.changeSection(s, ['general_procedures'], () => {
+      if (!Array.isArray(s.data.general_procedures)) s.data.general_procedures = [];
+      const list = s.data.general_procedures as Json[];
+      const at = indexOf(e.info, 'index');
+      list.splice(at === null ? list.length : Math.max(0, Math.min(at, list.length)), 0, gp);
+    }));
     return `Restored “${str(gp.name)}” to “${s.name}”.`;
   },
 
@@ -291,37 +314,33 @@ const RESTORE: Record<string, Restore> = {
       // an HRMS report file (§13n.3): back into hrms/ and onto the HRMS field's list (Found is filled again when the page opens)
       const pick = await freeName(p, join(c.folder, 'hrms'), item);
       await p.folder.move(join(folder, item), join(c.folder, 'hrms', pick));
-      const value = p.hrmsValue(c);
-      const list = Array.isArray(value.reports) ? (value.reports as Json[]) : (value.reports = []) as Json[];
       const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
-      list.push({ kind: 'file', ...kept, file: pick });
       // (an HRMS field off the page comes back with its report, which would be hidden otherwise)
       const back = !fieldKeys(c).includes('hrms');
-      if (back) await p.addField(c, { key: 'hrms' }); else await p.saveCompound(c);
+      await orBack(p, [[join(folder, item), join(c.folder, 'hrms', pick)]], () => p.changeCompound(c, ['hrms'], () => {
+        const value = p.hrmsValue(c);
+        const list = Array.isArray(value.reports) ? (value.reports as Json[]) : (value.reports = []) as Json[];
+        list.push({ kind: 'file', ...kept, file: pick });
+      }, { key: 'hrms' }));
       return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', and restored its HRMS field to the page' : ''}.`;
     }
     if (key === 'private_files') {
       // a stored file or folder: back into private/ and onto the field's list, with its note
       const pick = await freeName(p, join(c.folder, PRIVATE_DIR), item);
       await p.folder.move(join(folder, item), join(c.folder, PRIVATE_DIR, pick));
-      const values = valuesOf(c);
       const back = !fieldKeys(c).includes('private_files');
-      if (back) await p.addField(c, { key: 'private_files' });
-      const list = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
       const kept = isObj(e.info.item_values) ? { ...e.info.item_values } : {};
-      list.push({ kind: 'file', note: '', ...kept, file: pick });
-      await p.saveCompound(c);
+      await orBack(p, [[join(folder, item), join(c.folder, PRIVATE_DIR, pick)]], () => p.changeCompound(c, ['private_files'], () => listed(c, 'private_files', { kind: 'file', note: '', ...kept, file: pick }), { key: 'private_files' }));
       return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? ', and restored its Stored Files field to the page' : ''}.`;
     }
     // (a field taken off the page on purpose comes back with its file, a custom one with its name and kind)
     const entry = fieldsOf(c).find((x) => x.key === key) ?? removedFieldsOf(c).find((x) => x.key === key);
     const def = fieldDef(entry ?? { key });
     if (!def || !def.subdir) throw new SiProjectError(`Files for this field cannot be restored here. The file remains in the Trash folder (${folder}) and can be moved back manually.`);
-    const values = valuesOf(c);
-    const list = Array.isArray(values[key]) ? (values[key] as Json[]) : (values[key] = []) as Json[];
     const companions = names(e.info, 'companions');
     const pick = await freeName(p, join(c.folder, def.subdir), item, companions.map(extOf));
     await p.folder.move(join(folder, item), join(c.folder, def.subdir, pick));
+    const moves: [string, string][] = [[join(folder, item), join(c.folder, def.subdir, pick)]];
     const newStem = pick.slice(0, pick.length - extOf(item).length);
     // the companions (the original a spectrum was converted from) beside it, each under a name no
     // file there has; the entry's "original" follows its new name
@@ -334,6 +353,7 @@ const RESTORE: Record<string, Restore> = {
       const put = async (name: string): Promise<string> => {
         const to = await freeName(p, join(c.folder, def.subdir!), name);
         await p.folder.move(join(folder, other), join(c.folder, def.subdir!, to));
+        moves.push([join(folder, other), join(c.folder, def.subdir!, to)]);
         return to;
       };
       try {
@@ -349,9 +369,8 @@ const RESTORE: Record<string, Restore> = {
       if (renamed.has(was)) kept.original = renamed.get(was)!;
       else if (companions.includes(was)) delete kept.original;   // (not put back beside it)
     }
-    list.push({ ...kept, file: pick });
     const back = !fieldKeys(c).includes(def.key);
-    if (back) await p.addField(c, entry ?? { key }); else await p.saveCompound(c);
+    await orBack(p, moves, () => p.changeCompound(c, [key], () => listed(c, key, { ...kept, file: pick }), entry ?? { key }));
     const left = stuck.length ? ` ${stuck.join(', ')} could not be restored alongside it; ${stuck.length === 1 ? 'it remains' : 'they remain'} in Trash (${folder}) and can be moved back manually.` : '';
     return `Restored ${pick} to “${str(e.info.compound_name) || 'the compound'}”${back ? `, and restored its ${def.label} field to the page` : ''}.${left}`;
   },
@@ -369,18 +388,19 @@ const RESTORE: Record<string, Restore> = {
     const box: Json = isObj(e.info.box) ? structuredClone(e.info.box) : {};
     box.id = newId('b');
     delete box.picture; delete box.structure;
-    const files = isObj(e.info.files) ? e.info.files : {};
+    const files = isObj(e.info.files) ? e.info.files : {}, moves: [string, string][] = [];
+    const move = async (from: string, to: string): Promise<void> => { await p.folder.move(from, to); moves.push([from, to]); };
     for (const key of ['picture', 'structure'] as const) {
       const name = files[key];
       if (!safeName(name) || !(await p.folder.exists(join(folder, name)))) continue;
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
       let pick = `${box.id}${ext}`;
       for (let n = 2; await p.folder.exists(join(k.folder, 'editor', pick)); n++) pick = `${box.id} (${n})${ext}`;
-      await p.folder.move(join(folder, name), join(k.folder, 'editor', pick));
+      await move(join(folder, name), join(k.folder, 'editor', pick));
       box[key] = `editor/${pick}`;
       if (key === 'picture') {
         const stem = name.slice(0, name.lastIndexOf('.'));
-        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await p.folder.move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
+        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
       }
     }
     const ed = editorData(k);
@@ -395,19 +415,38 @@ const RESTORE: Record<string, Restore> = {
       }
     }
     // (not saved: not in the scheme shown either, to go in with its next change)
-    await savedOr(p, k, () => {
+    await orBack(p, moves, () => savedOr(p, k, () => {
       for (const l of [ed.starting, ...ed.steps.map((st) => st.products)]) if (l.includes(box)) l.splice(l.indexOf(box), 1);
       if (ed.steps.length > steps.length && !steps.length && !ed.steps[0].products.length) ed.steps.pop();
-    });
+    }));
     return `Restored a structure of the scheme “${str(k.data.name)}”.`;
   },
 };
+
+/** A file's entry put at the end of a compound's list of them. */
+function listed(c: SiCompound, key: string, entry: Json): void {
+  const values = valuesOf(c), list = values[key];
+  if (Array.isArray(list)) list.push(entry); else values[key] = [entry];
+}
 
 /** A figure or table goes back at the end of its section's text (under its own ID when that is free). */
 async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: string, kind: 'figure' | 'table'): Promise<string> {
   const s = p.sections.find((x) => x.id === str(e.info.owner));
   if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
-  if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
+  const kept = kind === 'figure' && isObj(s.data.figures) && Object.hasOwn(s.data.figures, str(e.info.object_id)) ? s.data.figures[str(e.info.object_id)] : null;
+  const shown = isObj(kept) ? str(kept.file) : '', there = !!shown && (await p.folder.exists(join(s.folder, shown)));
+  const here = await p.folder.exists(join(folder, item)), images = shown.slice(0, shown.lastIndexOf('/') + 1);
+  // (the figure came back when it could not be deleted, and only its picture, its drawing or its original stayed here: put back under its own name)
+  const own = here && !there && shown === images + item && parseMarkup(await p.readSectionText(s)).some((q) => q.figure === e.info.object_id);
+  if (!here || own) {
+    const beside = new Set([...(own ? [item] : []), ...names(e.info, 'companions'), ...names(e.info, 'edited_files')]), moves: [string, string][] = [];
+    if (there || own) for (const n of beside) if (await p.folder.exists(join(folder, n))) moves.push([join(folder, n), join(s.folder, images, n)]);
+    if (!moves.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
+    for (const [, to] of moves) if (await p.folder.exists(to)) throw new SiProjectError(`Can't restore: ${to} is already there.`);
+    const done: [string, string][] = [];
+    await orBack(p, done, async () => { for (const move of moves) { await p.folder.move(...move); done.push(move); } });
+    return `Restored the files of the figure in “${s.name}”.`;
+  }
   const used = new Set<string>();
   for (const x of p.sections) {
     if (isObj(x.data.figures)) for (const k of Object.keys(x.data.figures)) used.add(k);
@@ -418,45 +457,56 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
-  const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
+  const hasFile = kind === 'figure' ? there : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
-  if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
-  const restored = [item];
-  if (kind === 'figure') {
-    const ext = item.slice(item.lastIndexOf('.'));
-    const stem = item.slice(0, item.length - ext.length);
-    const others: Record<string, Uint8Array> = {};
-    // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
-    const edited = new Set(names(e.info, 'edited_files'));
-    for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-    const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
-    let editRec: Record<string, unknown> | null = null;
-    const orig = str(e.info.edited_original);
-    if (orig && edited.has(orig) && isObj(e.info.edited)) {
-      const bytes = await p.folder.readBytes(join(folder, orig));
-      if (bytes) {
-        restored.push(orig);
-        const ost = orig.replace(/\.[^.]+$/, '');
-        const oothers: Record<string, Uint8Array> = {};
-        for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) { oothers[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-        const opath = await p.addSectionPicture(s, orig, bytes, oothers);
-        editRec = { ...e.info.edited, original: opath, copy: path };
-      }
-    } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
-    await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) });
-  } else {
-    const table = withOwnIds(await readTrashedJson(p, join(folder, item)));
-    table.id = id;
-    // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
-    if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
-    await p.writeTable(s, table);
+  // (nor one whose table's file is there, though no text shows it: it would be written over)
+  if (!refill && (!id || used.has(id) || hasFile)) id = newId(kind === 'figure' ? 'f' : 't');
+  const restored = [item], made: string[] = [];
+  const align = str(e.info.align);
+  const body = trimEndNewlines(text);
+  const withIt = `${body ? body + '\n' : ''}${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
+  let entry: Json | null = null;
+  // (nothing of it stays in the section when it can't all be saved: the next try would add it again. The Trash keeps its files until then)
+  try {
+    if (kind === 'figure') {
+      const ext = item.slice(item.lastIndexOf('.'));
+      const stem = item.slice(0, item.length - ext.length);
+      const others: Record<string, Uint8Array> = {};
+      // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
+      const edited = new Set(names(e.info, 'edited_files'));
+      for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
+      const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others, made);
+      let editRec: Record<string, unknown> | null = null;
+      const orig = str(e.info.edited_original);
+      if (orig && edited.has(orig) && isObj(e.info.edited)) {
+        const bytes = await p.folder.readBytes(join(folder, orig));
+        if (bytes) {
+          restored.push(orig);
+          const ost = orig.replace(/\.[^.]+$/, '');
+          const oothers: Record<string, Uint8Array> = {};
+          for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) { oothers[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
+          const opath = await p.addSectionPicture(s, orig, bytes, oothers, made);
+          editRec = { ...e.info.edited, original: opath, copy: path };
+        }
+      } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
+      entry = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) };
+    } else {
+      const table = withOwnIds(await readTrashedJson(p, join(folder, item)));
+      table.id = id;
+      // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
+      if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
+      await p.writeTable(s, table);
+      made.push(await tableFile(p.folder, s.folder, id));
+    }
+    if (!refill) await p.writeSectionText(s, withIt);
+    if (entry) await p.setFigureEntry(s, id, entry);
+  } catch (err) {
+    if (!refill && (await p.readSectionText(s).catch(() => null)) === withIt) await p.writeSectionText(s, text).catch(() => {});
+    await p.removeMade(made);
+    throw err;
   }
   await dropRestoredTrash(p, folder, restored);
   if (refill) return `Restored the ${kind} in “${s.name}”.`;
-  const align = str(e.info.align);
-  const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
-  const body = trimEndNewlines(text);
-  await p.writeSectionText(s, (body ? body + '\n' : '') + line);
   return `Restored the ${kind} at the end of “${s.name}”.`;
 }
 

@@ -105,7 +105,6 @@ export const KNOWN: Record<string, number> = {
   'src/ui/ribbon-live.ts': 1,
   'src/ui/sheet-mode.ts': 5,
   'src/ui/sheet-page-ui.ts': 1,
-  'src/ui/si-front.ts': 2,
   'src/ui/si-import-dialog.ts': 1,
   'src/ui/si-mode.ts': 3,
   'src/ui/si-preview.ts': 2,
