@@ -197,9 +197,11 @@ const RESTORE: Record<string, Restore> = {
     if (anchored) {
       // its compound is gone: it goes in the tree
       const path = join(SECTIONS_DIR, item, SECTION_FILE);
-      const data = await readTrashedJson(p, path);
-      data.anchored = false;
-      await p.folder.writeText(path, dumpPyJson(data));
+      await orBack(p, moves, async () => {
+        const data = await readTrashedJson(p, path);
+        data.anchored = false;
+        await p.folder.writeText(path, dumpPyJson(data));
+      });
     }
     const note = await orBack(p, moves, () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
     const subs = present.length - 1;
@@ -390,7 +392,8 @@ const RESTORE: Record<string, Restore> = {
     delete box.picture; delete box.structure;
     const files = isObj(e.info.files) ? e.info.files : {}, moves: [string, string][] = [];
     const move = async (from: string, to: string): Promise<void> => { await p.folder.move(from, to); moves.push([from, to]); };
-    for (const key of ['picture', 'structure'] as const) {
+    // (one that can't be moved: those before it go back)
+    await orBack(p, moves, async () => { for (const key of ['picture', 'structure'] as const) {
       const name = files[key];
       if (!safeName(name) || !(await p.folder.exists(join(folder, name)))) continue;
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
@@ -402,7 +405,7 @@ const RESTORE: Record<string, Restore> = {
         const stem = name.slice(0, name.lastIndexOf('.'));
         for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
       }
-    }
+    } });
     const ed = editorData(k);
     const where = str(e.info.where) || START, steps = [...ed.steps];
     if (where === START) ed.starting.push(box);

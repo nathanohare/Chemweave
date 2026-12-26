@@ -142,6 +142,33 @@ describe('formulas formatted in a text box', () => {
   });
 });
 
+it('a structure whose second file cannot be moved out of the Trash stays there whole', async () => {
+  const { p, f } = await openProject(), scheme = p.schemes[0], id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+  await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+  const box = (scheme.data.editor as Json as { starting: Json[] }).starting.at(-1)!;
+  await p.folder.writeText(`${scheme.folder}/editor/${id}.svg`, '<svg/>');
+  box.picture = `editor/${id}.svg`;
+  await p.saveScheme(scheme);
+  await schemeEdit.removeBox(p, scheme, id);
+  const trashed = (await listTrash(p)).find((e) => e.kind === 'scheme_box')!.id, files = (): string[] => [...f.files.keys()].sort(), had = files();
+  const folder = p.folder as unknown as Record<string, Fn>, real = folder.move;
+  vi.spyOn(folder, 'move').mockImplementation(async (...a: unknown[]) => { if (String(a[0]).startsWith('trash/') && String(a[0]).endsWith('.mol')) throw new Error('The file is in use.'); return real.apply(folder, a); });
+  await expect(restoreFromTrash(p, trashed)).rejects.toThrow('The file is in use.');
+  expect(files()).toEqual(had);
+  // (an X-ray section whose compound is gone, that cannot be written as one of its own)
+  vi.restoreAllMocks();
+  const x = await p.addSection('xray', 'Crystal');
+  Object.assign(x.data, { anchored: true, compound: p.compounds[0].id });
+  await p.saveSection(x);
+  await p.deleteSection(x.id);
+  const entry = (await listTrash(p)).find((e) => e.kind === 'section')!, info = [...f.files.keys()].find((k) => k.startsWith(`trash/${entry.id}/`) && k.endsWith('entry.json'))!;
+  await p.folder.writeText(info, JSON.stringify({ ...(JSON.parse(decode(f, info)) as Json), anchored_to: 'c-00000000' }));
+  const before = files(), works = failing(p, 'section.json');
+  await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('The disk is full.');
+  works();
+  expect(files()).toEqual(before);
+});
+
 describe('a TIFF', () => {
   // (a TIFF's first bytes, little-endian: TIFF 6.0, section 2)
   const TIFF = new Uint8Array([0x49, 0x49, 42, 0, 8, 0, 0, 0]);
