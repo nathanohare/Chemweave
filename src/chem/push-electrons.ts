@@ -29,6 +29,7 @@ import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelCharge } from '../label-charge';
+import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { undrawnCount } from './undrawn-hydrogens';
@@ -107,14 +108,14 @@ const POLYHALIDE = /^(?:(?:Cl|Br|I)\d?){1,3}$/;
 /** An ion typed with a space before its charge, "O2 2-", "Hg2 2+": [1] the ion, [2] the charge's number, [3] its signs. */
 const SPACED_ION = /^(\S{1,40})\s{1,3}(\d?)([+⁺]{1,3}|[-−–⁻]{1,3})$/;
 /** An oxoanion whose charge is its oxygens', with no pair on the atom its label is read from: CO3 2−, HSO4−, NO3−, ClO4−. */
-const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$/;
+const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$|^(?:O2C|O3S|[OS]2[SC])$/;
 
 /**
  * The charge typed in an atom's label and the label without it (`bare`): O2 of O2−− and "O2 2-", NMe3 of NMe3+. `own`: it is the
  * charge of the atom the label is read from, the one an arrow is at, so it goes from the label once the arrow has changed it.
  */
 function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boolean; spaced: boolean } | null {
-  const a = doc.atoms.get(id)!, t = a.label?.trim() ?? '', spaced = SPACED_ION.exec(t);
+  const a = doc.atoms.get(id)!, t = chargeAsUsual(a.label?.trim() ?? ''), spaced = SPACED_ION.exec(t);
   const typed = !t || a.group ? 0 : spaced ? (/[+⁺]/.test(spaced[3]) ? 1 : -1) * (Number(spaced[2]) || spaced[3].length) : labelCharge(t);
   if (!typed) return null;
   // (the 2 of N2+ and the 3 of N3− count atoms: only the sign comes off)

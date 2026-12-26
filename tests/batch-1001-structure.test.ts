@@ -57,12 +57,17 @@ describe('charged and deuterated chain labels (from #999)', () => {
     // pentadeuteriophenyl C6D5 and benzene-d6 C6D6 are rings (IUPAC 2013 Recommendations, P-82);
     // as a chain of six carbons they would have 13 and 14 places, not 5 and 6: the label is still
     // marked, as it was, not read quietly as a hexyl with hydrogens missing
-    for (const l of ['C6D6', 'C3D5', 'C6D11']) expect(labelOverValent(l, 1), l).not.toEqual([]);
+    for (const l of ['C6D6', 'C3D5']) expect(labelOverValent(l, 1), l).not.toEqual([]);
     // (C6D5 is that ring since: six carbons with a bond more than a chain has, and a D on each but the first)
     expect(labelOverValent('C6D5', 1)).toEqual([]);
     expect(dOn('C6D5', 1)).toEqual([0, 1, 1, 1, 1, 1]);
     const ring = labelGraph('C6D5', 1)!, c = new Set(ring.atoms.flatMap((a, i) => (a.z === 6 ? [i] : [])));
     expect([c.size, ring.bonds.filter((b) => c.has(b.a) && c.has(b.b)).length]).toEqual([6, 6]);
+    // (nor is C6D11 a hexyl: it is the cyclohexyl C6H11 is, a ring of six carbons with a D on the first and two on each of the rest)
+    expect(labelOverValent('C6D11', 1)).toEqual([]);
+    expect(dOn('C6D11', 1)).toEqual([1, 2, 2, 2, 2, 2]);
+    const cy = labelGraph('C6D11', 1)!, k = new Set(cy.atoms.flatMap((a, i) => (a.z === 6 ? [i] : [])));
+    expect([k.size, cy.bonds.filter((b) => k.has(b.a) && k.has(b.b)).length]).toEqual([6, 6]);
   });
   it('reads a label written with its deuteriums first (D5C2) as C2D5 is read, or not at all, never with deuteriums bonded to nothing', () => {
     // bonded, D5C2 and D7C3 are CD2CD3 and CD2CD2CD3 (sources above); on its own D5C2+ is the ethyl

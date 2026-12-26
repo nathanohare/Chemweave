@@ -31,7 +31,8 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { severalAtoms } from '../chem/typed-charge';
+import { chargeBeside } from '../label-charge';
+import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
 import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
@@ -1469,7 +1470,7 @@ class CdxmlWriter {
         }
       }
       const body = label;
-      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
+      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
     const sym = a.isotope === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z] ?? '?';
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
@@ -1566,15 +1567,15 @@ class CdxmlWriter {
 
   /** What a text label means chemically, in ChemDraw's terms. */
   private labelChemistry(n: Element, a: Atom): void {
-    const label = a.label!;
+    const label = chargeAsUsual(a.label!);
     // one ChemDraw couldn't interpret, as the file had it, while it is unchanged
-    if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
+    if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === a.label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
     const toks = tokenize(label);
     // (a contracted label is written as its own group, whatever its name means elsewhere)
     if (!a.group && (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic'))) {
       n.setAttribute('NodeType', 'GenericNickname');
-      n.setAttribute('GenericNickname', label);
+      n.setAttribute('GenericNickname', a.label!);
       return;
     }
     const donations = headDonations(this.doc, a);

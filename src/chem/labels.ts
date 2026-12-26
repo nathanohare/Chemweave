@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt, numberFirst, oneAtomsCharge, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
+import { chargeAsUsual, chargeDigitAt, numberFirst, oneAtomsCharge, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
@@ -33,7 +33,7 @@ const BOND_SIGNS: Record<string, number> = { '=': 2, '#': 3, '≡': 3 };
 export const NICKNAMES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   Me: 'C', Et: 'CC', Pr: 'CCC', 'n-Pr': 'CCC', nPr: 'CCC', 'i-Pr': 'C(C)C', iPr: 'C(C)C', Bu: 'CCCC', 'n-Bu': 'CCCC', nBu: 'CCCC',
   'i-Bu': 'CC(C)C', iBu: 'CC(C)C', 's-Bu': 'C(C)CC', sBu: 'C(C)CC', 't-Bu': 'C(C)(C)C', tBu: 'C(C)(C)C',
-  Ph: 'c1ccccc1', C6H5: 'c1ccccc1', C6F5: 'c1c(F)c(F)c(F)c(F)c1F', C6D5: 'c1c([2H])c([2H])c([2H])c([2H])c1[2H]', C6H11: 'C1CCCCC1', Bn: 'Cc1ccccc1', Bz: 'C(=O)c1ccccc1', Ac: 'C(C)=O', Piv: 'C(=O)C(C)(C)C', Pv: 'C(=O)C(C)(C)C',
+  Ph: 'c1ccccc1', C6H5: 'c1ccccc1', C6F5: 'c1c(F)c(F)c(F)c(F)c1F', C6D5: 'c1c([2H])c([2H])c([2H])c([2H])c1[2H]', C6H11: 'C1CCCCC1', C6D11: 'C1([2H])C([2H])([2H])C([2H])([2H])C([2H])([2H])C([2H])([2H])C1([2H])[2H]', Bn: 'Cc1ccccc1', Bz: 'C(=O)c1ccccc1', Ac: 'C(C)=O', Piv: 'C(=O)C(C)(C)C', Pv: 'C(=O)C(C)(C)C',
   Boc: 'C(=O)OC(C)(C)C', Cbz: 'C(=O)OCc1ccccc1', Fmoc: 'C(=O)OCC1c2ccccc2-c2ccccc21', Troc: 'C(=O)OCC(Cl)(Cl)Cl',
   Alloc: 'C(=O)OCC=C', Allyl: 'CC=C', Ts: 'S(=O)(=O)c1ccc(C)cc1', Tos: 'S(=O)(=O)c1ccc(C)cc1', Ms: 'S(=O)(=O)C',
   Tf: 'S(=O)(=O)C(F)(F)F', MTPA: 'C(=O)C(OC)(C(F)(F)F)c1ccccc1', Ns: 'S(=O)(=O)c1ccc(cc1)[N+](=O)[O-]', TMS: '[Si](C)(C)C', TES: '[Si](CC)(CC)CC',
@@ -4607,6 +4607,14 @@ const isOxoItem = (it: Item | undefined): boolean => !!it && !isBond(it) && ('to
   ? it.tok.kind === 'el' && it.tok.text === 'O' && it.tok.count <= 2 && !it.tok.charge
   : it.count <= 2 && !it.charge && ((it.group.length === 1 && bareChalcogen(it.group[0])) || (it.order === 2 && it.count === 1)));
 
+/** O2C−, O3S−, O2S− and S2C− from their carbon or sulfur, the charge typed at the end on an oxygen or sulfur, as in CO2−; null for any other label. */
+function anionFromCentre(items: Item[]): Item[] | null {
+  const [o, centre] = items;
+  if (items.length !== 2 || !('tok' in o) || !('tok' in centre) || o.tok.charge || centre.tok.count > 1 || !/^[-−]$/.test(centre.tok.charge) || !OXO_ANIONS.test(`${o.tok.text}${o.tok.count}${centre.tok.text}`)) return null;
+  const { chargeAt, ...bare } = centre.tok;
+  return [{ tok: { ...bare, charge: '' } }, { tok: { ...o.tok, charge: centre.tok.charge, ...(chargeAt === undefined ? {} : { chargeAt }) } }];
+}
+
 /** reversedItems for a label with no bond written in it and no hydrogens first to swap (hydrogensFirst). */
 function readBackwards(items: Item[], ext: number): Item[] | null {
   // (a group in what is read backwards is joined by the end written next to the atom)
@@ -4715,6 +4723,7 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       const nitro = 'NO2';
       return [...flip([...units.slice(2)].reverse().flat()), { tok: { kind: 'nick', text: nitro, count: 1, charge: '' } }];
     }
+    if (units.length === 2 && mid.length === 1) { const anion = anionFromCentre([first, centre]); if (anion) return anion; }
     return flip([...units].reverse().flat());
   }
   // NC and N3 written first, then the atom that joins (NCCH2, N3CH2): a nitrile or an azide read
@@ -5134,7 +5143,7 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * longer label) whose atoms read one by one would be wrong: unsaturated or charged (CN, N3, NO2,
  * NCO) or a ring (C6H5). Inside a longer label (CH2CN, OC6H5, CH2NO2) they are read as the group.
  */
-const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C6D5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
+const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C6D5', 'C6D11', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
 /** Those that can stand before the ring they are on, 4-NO2C6H4 and CNC6H4. */
 const ON_RING: ReadonlySet<string> = new Set(['NO2', 'CN', 'N3']);
 /** Whether the next token starts a label or its brackets, after a ring position at most (4-). */
@@ -5456,6 +5465,7 @@ export function labelAsRead(label: string, boxed = true): string {
 }
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
+  if (!NICKNAMES[label]) label = chargeAsUsual(label);
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
   if (r) return r;
@@ -5748,6 +5758,45 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
+/** The rings of six aromatic carbons in a graph that have four of them free, with a hydrogen: phenylenes. `joined`: the first atom has a bond to the rest. */
+function phenylenes(g: MiniGraph, joined: boolean): number[][] {
+  const near: number[][] = g.atoms.map(() => []), degree: number[] = g.atoms.map((_, i) => (i === 0 && joined ? 1 : 0)), seen = new Set<number>(), out: number[][] = [];
+  for (const b of g.bonds) {
+    degree[b.a]++; degree[b.b]++;
+    if (b.order === 1.5) { near[b.a].push(b.b); near[b.b].push(b.a); }
+  }
+  for (let i = 0; i < g.atoms.length; i++) {
+    if (seen.has(i) || !near[i].length) continue;
+    const ring = [i];
+    seen.add(i);
+    for (const at of ring) for (const to of near[at]) if (!seen.has(to)) { seen.add(to); ring.push(to); }
+    const free = ring.filter((k) => degree[k] === 2 && g.atoms[k].hCount !== 0);
+    // (a group typed alone has the carbon that would join it free as well)
+    const open = free.length === 5 && !joined ? free.filter((k) => k !== 0) : free;
+    if (ring.length === 6 && open.length === 4 && ring.every((k) => g.atoms[k].z === 6)) out.push(open);
+  }
+  return out;
+}
+
+/**
+ * A label with phenylenes whose hydrogens are deuterium, C6D4Me, OC6D4NO2 or P(C6D4Me)3: read as the C6H4 one is, with deuterium
+ * on the carbons of those rings that have a hydrogen. Not read with another phenylene in it, C6D4C6H4Me or C6D4OTs, as which
+ * is which can't be told.
+ */
+function deuterated(label: string, ext: number, charge: number, mass: number, link: boolean): LabelRead {
+  const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
+  if (!g) return own;
+  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(parseSmiles(NICKNAMES[t.text]), true).length > 0)));
+  const rings = other ? [] : phenylenes(g, ext > 0);
+  if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
+  const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
+  for (const i of rings.flat()) {
+    bonds.push({ a: i, b: atoms.length, order: 1 });
+    atoms.push({ z: 1, charge: 0, aromatic: false, dummy: false, iso: 2 });
+  }
+  return { ...own, g: { atoms, bonds } };
+}
+
 /** The groups written one after another right after a ring's C6, as names with counts, and the text they take up: the H3Me2 of C6H3Me2, the (Me)5 of C6(Me)5. */
 function runAfterRing(rest: string): { groups: { name: string; count: number }[]; text: string } {
   const groups: { name: string; count: number }[] = [];
@@ -5842,8 +5891,8 @@ const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
-  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with only the sign raised, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
-  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])⁺$/.exec(numberFirst(label.trim())) : null;
+  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
+  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴2-4])[⁺+]$/.exec(numberFirst(label.trim())) : null;
   if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
     r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴234'.indexOf(cation[2]) % 3 + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;
@@ -5852,6 +5901,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
   if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
+  // (a phenylene with deuterium, C6D4Me, as C6H4Me is read, its four hydrogens deuterium)
+  if (/C6D4(?!\d)/.test(label) && !NICKNAMES[label]) return deuterated(label, ext, charge, mass, link);
   if (!NICKNAMES[label] && ringWithoutPlaces(label)) return r;
   if (!NICKNAMES[label] && sideOnLigand(label)) return r;
   // (a nitrate with no brackets after other ligands, Cu(PPh3)3NO3, Co(en)2Cl2NO3 or PdNO3, on the metal by its oxygen as (NO3) is)
@@ -6323,6 +6374,8 @@ export function oxoMetalate(label: string, charge: number): MiniGraph | null | u
 const PAIR_IONS: Record<string, { charge: number; atoms: [number, number][]; order: number }> = {
   C2: { charge: -2, atoms: [[6, -1], [6, -1]], order: 3 }, Hg2: { charge: 2, atoms: [[80, 1], [80, 1]], order: 1 }, NO: { charge: 1, atoms: [[7, 0], [8, 1]], order: 3 },
 };
+/** The groups of the anions CO2−, SO3−, SO2− and CS2−, written from either end. */
+const OXO_ANIONS = /^(?:CO2|O2C|SO3|O3S|SO2|O2S|CS2|S2C)$/;
 const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 
 /**
@@ -6369,6 +6422,12 @@ function typedCharge(text: string): { body: string; charge: number; digit: boole
   if (at !== undefined) return { body: text.slice(0, at), charge: sign * Number(text[at]), digit: true };
   const body = trimEndChars(text, plus ? '+' : '-−');
   return body === text ? null : { body, charge: sign * (text.length - body.length), digit: false };
+}
+
+/** typedCharge for a charge typed raised, CrO4²⁻ or UO2²⁺. */
+function typedRaised(text: string): { body: string; charge: number; digit: boolean } | null {
+  const raised = raisedCharge(text), size = raised ? Number(/^\d+/.exec(raised.charge)?.[0] ?? raised.charge.length) : 0;
+  return raised && { body: text.slice(0, raised.at), charge: raised.charge.endsWith('+') ? size : -size, digit: /^\d/.test(raised.charge) };
 }
 
 /** The ion chargedDiatomic reads a label of one element with its charge typed on the line as (Se22−, Hg22+), or undefined. */
@@ -6418,6 +6477,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // builds from is what says whether it can be read. The charge itself is left as it is typed: a sign raised on
   // its own, Al13⁻, sets it apart from the digits before it)
   if (!read) {
+    if (!NICKNAMES[label]) label = chargeAsUsual(label);
     const t = label.trim();
     const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
     const body = geo ? t.slice(geo[0].length) : t;
@@ -6435,6 +6495,10 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
   const many = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
+  // (O2C−, O3S−, O2S− and S2C− with nothing at their carbon or sulfur: a group with a bond missing, not a chain of oxygens or sulfurs)
+  if (ext === 0 && !charge && /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim())) return true;
+  // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
+  if (/^B(?:[5-9]|[1-9]\d)H\d{1,2}[²³⁴]?[⁻−-]$/.test(raw.trim())) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
@@ -6457,7 +6521,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (Cl²⁻ and H²⁺, charges no halide or hydrogen has: a Cl₂⁻ with its 2 raised, as likely)
   if (ext === 0 && /^(?:(?:F|Cl|Br|I)[²³⁴-⁹]⁻|[HDT][²³⁴-⁹]⁺)$/.test(label.trim())) return true;
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
-  const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
+  const text = label.trim(), typed = charge ? null : typedCharge(text) ?? (ext ? typedRaised(text) : null), body = typed?.body ?? text, q = typed?.charge ?? charge;
   if (ext !== 0) {
     if (typed?.digit && overOxidized(body, ext, q)) return true;
     // (chromate, permanganate or tungstate, and a plutonyl with its digits typed, are whole ions, with no bond to give)
@@ -6815,7 +6879,11 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (N2 given its + by the charge tool, on one bond, is the diazonium N2+ is: N≡N, whose first N the + goes on)
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
-  if (a.charge === -1 && ext === 1 && /^S(?:O2|\(O\)2|\(O2\))$/.test(a.label?.trim() ?? '')) return SULFINIC;
+  if (a.charge === -1 && ext === 1 && /^(?:S(?:O2|\(O\)2|\(O2\))|O2S)$/.test(a.label?.trim() ?? '')) return SULFINIC;
+  // (Ac, Pr or Np alone with a charge of 2 or more beside it, as a file has Ac3+, is the metal: no acetyl or propyl has two)
+  if (ext === 0 && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0)) {
+    return { atoms: [{ z: elementNumber(a.label!.trim())!, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+  }
   // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)
   const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
   if (ion) return ion;
