@@ -152,7 +152,7 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
     for (const [label, same] of [['O2C−', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−']]) expect((await alone(label)).smiles, label).toBe((await alone(same)).smiles);
     expect((await atLeft('O2C–')).smiles).toBe('CC(=O)[O-]');
     expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
-    // (a group past the carbon has its ester's oxygen first, as before)
+    // (a group past the carbon has its ester's oxygen first, as before; no source needed: MeO2C on a methyl is methyl acetate, drawn as the label writes it)
     expect((await atLeft('O2CMe')).smiles).toBe('COC(C)=O');
   });
 });
