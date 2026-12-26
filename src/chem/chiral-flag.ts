@@ -10,7 +10,7 @@
 // file says the same thing. Only a flag that is stuck to nothing (moved far away by hand, or
 // detached) falls back to the nearest structure, one flag to a structure.
 
-import { CHIRAL_FLAGS, isWedge, type Doc, type Pin, type Shape } from '../model';
+import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
 import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
@@ -64,20 +64,23 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 }
 
 /**
- * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part with wedges of a structure that had
- * a chiral flag has that flag: it said what the wedges of all of them mean, and is stuck to one atom only.
+ * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part of a structure that had a chiral flag
+ * has that flag: it said what the stereocenters of all of them mean, and is stuck to one atom only. An atom on its own gets none.
  */
 export function flagEachPart(doc: Doc, cut: Doc): void {
-  const flags = new Map([...flagOwners(doc)].filter(([, s]) => cut.shapes.has(s.id)));
-  if (!flags.size) return;
-  const parts = new Map<Shape, Set<number>[]>(), seen = new Set<number>();
-  for (const b of cut.bonds.values()) {
-    if (seen.has(b.a1) || !isWedge(b.display)) continue;
-    const part = cut.fragmentOf(b.a1), flag = flags.get(minOf(doc.fragmentOf(b.a1)));
-    for (const id of part) seen.add(id);
-    if (flag) { const of = parts.get(flag) ?? []; of.push(part); parts.set(flag, of); }
+  for (const [first, flag] of flagOwners(doc)) {
+    if (!cut.shapes.has(flag.id)) continue;
+    const seen = new Set<number>(), parts: Set<number>[] = [];
+    for (const id of doc.fragmentOf(first)) {
+      if (seen.has(id) || !cut.atoms.has(id)) continue;
+      const part = cut.fragmentOf(id);
+      for (const x of part) seen.add(x);
+      if (part.size > 1) parts.push(part);
+    }
+    // (in one piece still: as it was)
+    if (parts[0]?.size === doc.fragmentOf(first).size) continue;
+    parts.forEach((part, i) => { stickFlag(cut, i ? cut.addShape({ ...structuredClone(flag), id: undefined }) : cut.shapes.get(flag.id)!, part); });
   }
-  for (const [flag, of] of parts) of.forEach((part, i) => { stickFlag(cut, i ? cut.addShape({ ...structuredClone(flag), id: undefined }) : cut.shapes.get(flag.id)!, part); });
 }
 
 // (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand

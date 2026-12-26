@@ -182,8 +182,8 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
   });
   it('and a part keeps its structure’s chiral flag, wherever the flag was stuck', async () => {
     const { doc, ids, ed, click } = chloride();
-    // (C2 a stereocenter, drawn with a wedge to C1; the Rac flag stuck to the chlorine)
-    doc.edit('Flag', () => { doc.updateBond(doc.bondBetween(ids[0], ids[1])!.id, { display: 'wedge' }); stickFlag(doc, doc.shapes.get(addChiralFlag(doc, ids.slice(0, 3), 'Racemic')!)!, [ids[2]]); });
+    // (whatever C2, the stereocenter, is drawn with; the Rac flag stuck to the chlorine)
+    doc.edit('Flag', () => { stickFlag(doc, doc.shapes.get(addChiralFlag(doc, ids.slice(0, 3), 'Racemic')!)!, [ids[2]]); });
     expect(structureFlag(doc, ids.slice(0, 1))!.pin!.ref).toEqual([ids[2]]);
     click(0, 1); click(1, 2); click(1, 2);
     const from = extract.withoutLeftOut(doc, ed.copySelection());
@@ -196,6 +196,9 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     click(0, 1); click(1, 2); click(1, 2);
     const js = ts.transpileModule(['const loneAtomStructure = ', 'const chemistryFrom = ', 'const chemistryLeft = ', 'const chosenLeft = '].map((x) => part(x, ';\n')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const deps = { doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, chosenStructures: () => [new Set(ids.slice(0, 3))] };
+    // (one bond of another molecule clicked out: a lone bond still stands for its structure)
+    const other = doc.bondBetween(ids[3], ids[4])!.id, sel = { ...selection({ atoms: ids.slice(0, 2), bonds: [doc.bondBetween(ids[0], ids[1])!.id] }), leftOut: new Set([other]) };
+    expect(loneStructure(doc, sel)?.size).toBe(3);
     // (one bond is left selected: it no longer stands for the whole structure)
     expect((new Function(...Object.keys(deps), `${js}; return chosenLeft();`)(...Object.values(deps)) as Set<number>[]).map((x) => [...x])).toEqual([ids.slice(0, 2)]);
     expect([part('async function applyAssistantAction(', '\n}\n').match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([3, true]);
