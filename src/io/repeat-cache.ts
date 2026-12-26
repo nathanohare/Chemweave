@@ -53,3 +53,31 @@ export class RepeatCache<T> {
     return mine;
   }
 }
+
+/** The most characters a TextAnswers holds, its texts and what they gave together. */
+const MOST_CHARS = 1_000_000;
+
+/**
+ * What was worked out from a text (whether a file's markup can be written back), kept for the next time the same text
+ * comes. It holds MOST_CHARS characters in all, over every file saved: past that it starts again, and a text longer than
+ * that by itself is worked out each time.
+ */
+export class TextAnswers<T> {
+  private made = new Map<string, T>();
+  private chars = 0;
+
+  /** `sizeOf`: the characters an answer holds itself (0 for a yes or no). */
+  constructor(private sizeOf: (answer: T) => number = () => 0) {}
+
+  get(text: string, make: () => T): T {
+    if (this.made.has(text)) return this.made.get(text)!;
+    const answer = make();
+    // (a hundred for the entry itself, so many short ones have an end too)
+    const size = text.length + this.sizeOf(answer) + 100;
+    if (size > MOST_CHARS) return answer;
+    if (this.chars + size > MOST_CHARS) { this.made.clear(); this.chars = 0; }
+    this.made.set(text, answer);
+    this.chars += size;
+    return answer;
+  }
+}

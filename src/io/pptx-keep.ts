@@ -12,6 +12,7 @@
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf, MAX_COORD } from './ooxml';
+import { TextAnswers } from './repeat-cache';
 import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
@@ -290,10 +291,19 @@ export function finishRunKept(r: TextRun): TextRun {
   return { ...r, pfx: JSON.stringify(k) };
 }
 
+/** What runs kept, by the text it was kept as: many runs have the same, and a long or damaged effect takes long to look through. */
+const keptRuns = new TextAnswers<RunKept | null>((k) => (k ? JSON.stringify(k).length : 0));
+
 export function runKept(r: TextRun): RunKept | null {
-  if (!r.pfx) return null;
+  const pfx = r.pfx;
+  if (!pfx) return null;
+  const k = keptRuns.get(pfx, () => readKept(pfx));
+  return k && { ...k };
+}
+
+function readKept(pfx: string): RunKept | null {
   try {
-    const k = JSON.parse(r.pfx) as RunKept | null;
+    const k = JSON.parse(pfx) as RunKept | null;
     if (!k || typeof k !== 'object') return null;
     if (typeof k.c !== 'string') k.c = null;
     const out = onlyFitting(k, RUN_XML);

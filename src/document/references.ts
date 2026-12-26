@@ -532,7 +532,17 @@ function looseAnchors(text: string): Set<number> {
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
  */
-export function plainTitle(text: string): string {
+export const plainTitle = (text: string): string => shownBrackets(markedTitle(typedBrackets(text)));
+
+/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
+const OPEN = '\uFDD0', CLOSE = '\uFDD1';
+/** Text with &lt; and &gt; round something with tags of its own in it (the mean radius &lt;<i>r</i>&gt;): brackets someone typed, which stay when the tags in them have gone and <r> looks like one. */
+const typedBrackets = (text: string): string => text.replace(/[\uFDD0\uFDD1]/g, '')
+  .replace(/&(?:lt|#0*60|#x0*3c);([^<>&]*(?:<[^<>]*>[^<>&]*)+)&(?:gt|#0*62|#x0*3e);/gi, (all, inside: string) => (inside.includes('</') ? `${OPEN}${inside}${CLOSE}` : all));
+const shownBrackets = (text: string): string => text.replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
+
+/** plainTitle with the brackets of typedBrackets still marked. */
+function markedTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
   // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
@@ -573,7 +583,7 @@ const tagName = (t: string): string => /^<\/?([a-z][\w:.-]*)/i.exec(t)?.[1].toLo
 
 function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>) => boolean): string {
   // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the app up
-  let bare = plainTitle(text);
+  let bare = markedTitle(typedBrackets(text));
   for (let was = '', n = 0; was !== bare && n < 20; n++) {
     was = bare;
     const starts = new Set<string>(), ends = new Set<string>();
@@ -582,7 +592,7 @@ function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>
     for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
     bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
   }
-  return bare.replace(/\s+/g, ' ').trim();
+  return shownBrackets(bare.replace(/\s+/g, ' ').trim());
 }
 
 /**
