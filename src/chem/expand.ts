@@ -22,7 +22,7 @@ import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
 import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
-import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -150,8 +150,14 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true)
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
+  // (and the charge of a hydroxide complex written on its metal, Sn(OH)6 2−, which no engine reads without it)
+  const more = a.charge < -1 && isMetal(g.atoms[0].z) ? withLabelCharge(g, a.label, a.charge, ext) : null;
+  if (more && more.atoms[0].charge === a.charge && more.bonds.length > 4) return miniSmiles(more);
   if (a.charge !== -1) return miniSmiles(typedAnion(g, a.label, ext));
   const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
+  // (an acid's OH that joins the drawing, written first in HOCH2CO2H −, has the bond in place of its hydrogen)
+  const first = charged.atoms[0];
+  if (ext === 1 && at > 0 && (first.z === 8 || first.z === 16) && first.hCount === 1 && g.bonds.some((b) => !b.a || !b.b)) charged.atoms = charged.atoms.map((x, i) => (i ? x : { ...x, hCount: 0 }));
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }
 
@@ -174,7 +180,10 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
-  if (alone) return miniSmiles(alone);
+  if (alone) {
+    // (from the atom its hydrogen or ionic bond meets, the N of DBUH: expandWithMolblock joins it to the first)
+    return miniSmiles(fromAtom(alone, contactOf(doc, a, alone)));
+  }
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
   if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
@@ -233,10 +242,26 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   // NH3 of CH3Pt(NH3)2 joined at its Pt keep three hydrogens each)
   const given = givenPairs(text, a.label, { ext: first, later });
   const lg = given ? drawnComplex(text, a.label, first, later) ?? given : text;
-  // (the label's graph with atom k first, so its SMILES starts there)
-  const swap = (i: number) => (i === 0 ? at0 : i === at0 ? 0 : i);
-  const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
-  return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
+  return miniSmiles(fromAtom(lg, at0));
+}
+
+/** The atom of a lone cation's graph that its one hydrogen or ionic bond meets, DBUH's N with the +; 0 for any other. */
+function contactOf(doc: Doc, a: Atom, alone: MiniGraph): number {
+  return doc.degree(a.id) === 1 ? contactAtom(a.label ?? '', alone) : 0;
+}
+
+/** Where a graph's own first atom is in the SMILES written from its atom `k`. */
+function firstOf(g: MiniGraph, k: number): number {
+  const turned = fromAtom(g, k), order: number[] = [], seen = new Set<number>();
+  const visit = (i: number): void => { seen.add(i); order.push(i); for (const b of turned.bonds) { const to = b.a === i ? b.b : b.b === i ? b.a : i; if (!seen.has(to)) visit(to); } };
+  turned.atoms.forEach((_, i) => { if (!seen.has(i)) visit(i); });
+  return order.indexOf(k);
+}
+
+/** A graph with its atom `k` first, so its SMILES starts there. */
+function fromAtom(g: MiniGraph, k: number): MiniGraph {
+  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  return { atoms: g.atoms.map((_, i) => ({ ...g.atoms[swap(i)] })), bonds: g.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) };
 }
 
 /**
@@ -616,9 +641,9 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
   return { at, dropH: at !== head && hOn[at] >= 0 && !(implicitH(zs[at].z, used[at])) ? hOn[at] : -1 };
 }
 
-/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
+/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-] or a stannate's [Sn-2], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
 const writtenIn = (a: Atom, raw: RawMol, one = false): boolean => !a.group && !!a.label && !labelCharge(a.label)
-  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge === -1 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
+  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge < 0 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 
@@ -798,7 +823,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     void _id;
     // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
     // in-place expansion below keeps them on the atom it keeps)
-    passNumbers(doc, from, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
+    // (its own first atom's still, where the bond meets a later one)
+    const contact = alone ? contactOf(doc, a, alone) : 0, own = contact && dummy < 0 ? firstOf(alone!, contact) : f;
+    passNumbers(doc, from, ids[own] >= 0 ? ids[own] : ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)

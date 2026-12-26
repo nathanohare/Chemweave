@@ -79,6 +79,7 @@ import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
+import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -183,6 +184,8 @@ export interface SiModeHost {
   newSiProject?: (() => Promise<SiProject | null>) | null;
   /** Project ▸ Reload Project for a project file: open it again from the file. */
   reloadFile?: ((p: SiProject) => Promise<void>) | null;
+  /** Project ▸ Save a Copy Without History… for a project that is shared: what was changed, replaced or deleted before is not in the copy. */
+  saveWithoutHistory?: ((p: SiProject) => Promise<void>) | null;
   /** Why snapshots can't be saved for this project (the web version: they go beside the file), or null. */
   noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
@@ -886,6 +889,9 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="snapshot" title="Save Snapshot: a zipped copy of the whole project, kept in a “Snapshots” folder beside the project file, for milestones such as the submitted version">Save Snapshot…</button>
         <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project file name) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
+        <button data-si="save-no-history" title="Save a Copy Without History: the project as it is now in another project file, for sending to a journal or someone else. Earlier versions, who changed what, and what was permanently deleted are left out; the project itself keeps them">Save a Copy Without History…</button>
+      </div>
+      <div class="rb-col">
         <button data-si="reload" data-ic="refresh-all" title="Reload the project file as last saved (for example, after cloud sync brought external changes); asks before discarding unsaved changes">Reload Project</button>
       </div>
     </div><div class="rb-label">Manage</div></div>
@@ -2262,10 +2268,25 @@ export class SiMode {
     popupMenu(r.left, r.bottom + 2, wordPasteChoices('si').map((c) => (c ? [c.label, run[c.cmd], c.enabled] : null)));
   }
 
+  /** Whether a plain box takes no changes (said). */
+  private isLocked(field: HTMLInputElement | HTMLTextAreaElement): boolean {
+    if (field.readOnly || field.disabled) this.host.flash('This box can’t be changed.');
+    return field.readOnly || field.disabled;
+  }
+
+  /** The same of the text box typed in (a read-only project's). */
+  private boxLocked(): boolean {
+    // (a box of a page left since is not the one typed in)
+    const locked = !!this.typing?.isConnected && this.typing.contentEditable === 'false';
+    if (locked) this.host.flash('This box can’t be changed.');
+    return locked;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const field = this.plainTyped(), pv = this.previewTyped;
+    if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
@@ -2341,7 +2362,7 @@ export class SiMode {
     const copy = document.createElement('div');
     let inner: HTMLElement = copy;
     const round: HTMLElement[] = [];
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n))) round.unshift(n);
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n) || n.style.fontStyle)) round.unshift(n);
     for (const x of round) { const c = x.cloneNode(false) as HTMLElement; inner.append(c); inner = c; }
     inner.append(r.cloneContents());
     return inner;
@@ -2352,6 +2373,8 @@ export class SiMode {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
     const r = sel.getRangeAt(0);
+    // (from one box into another: neither is changed)
+    if (r.commonAncestorContainer instanceof Element && !r.commonAncestorContainer.closest('.si-rich') && r.commonAncestorContainer.querySelector('.si-rich')) { this.host.flash(`Select text in one box only: ${name} changes one box at a time.`); return null; }
     if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions, citations and the tags of figures and tables as they are.`); return null; }
     // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
     // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
@@ -2373,15 +2396,14 @@ export class SiMode {
    * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
    */
   private putBack(r: Range, copy: HTMLElement): boolean {
-    const sel = getSelection()!, round: string[] = [];
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) round.push(n.nodeName.toLowerCase());
+    const sel = getSelection()!, look = lookAround(r.commonAncestorContainer, (n) => n instanceof HTMLElement && n.classList.contains('si-rich'));
     if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text && !leaveFirst(r, copy)) return false;
     sel.removeAllRanges();
     sel.addRange(r);
     // (a space that ends a paragraph is kept as the browser keeps one typed there)
     for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
     // (in the bold, italic and underline round it, which the browser leaves out)
-    const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
+    const html = ([['u', look.underline], ['i', look.italic], ['b', look.bold]] as const).reduce((x, [tag, on]) => (on ? `<${tag}>${x}</${tag}>` : x), copy.innerHTML);
     const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
     const done = box ? changeSelected(box, () => putHtml(box, html)) : document.execCommand('insertHTML', false, html);
     // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
@@ -2394,7 +2416,7 @@ export class SiMode {
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula style.', 'Formula style');
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula Style.', 'Formula Style');
     if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
     const copy = this.copyInPlace(r);
@@ -7961,7 +7983,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
-  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
+  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
@@ -8070,7 +8092,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
+  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -8404,6 +8426,7 @@ export class SiMode {
           if (read) this.host.flash('Read the project folder again.');
         }
         return;
+      case 'save-no-history': await this.host.saveWithoutHistory?.(p); return;
       case 'project-settings':
         this.projectSettings();
         return;
@@ -8477,7 +8500,8 @@ export class SiMode {
     const field = this.plainTyped();
     if (field) {
       if (cmd === 'select-all') { field.select(); return; }
-      if (cmd === 'cut' && (field.readOnly || field.disabled)) { this.host.flash('This box can’t be changed.'); return; }
+      // (before the clipboard is read, which some browsers ask about)
+      if (cmd !== 'copy' && this.isLocked(field)) return;
       if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
       const text = await this.clipboardText();
       if (text !== null && this.plain === field && this.plainTyped()) this.typeInPlain(field, text);
@@ -8503,6 +8527,7 @@ export class SiMode {
     // (a cut from a button reaches the box with no beforeinput to refuse it)
     if (cmd === 'cut' && this.typing && selectionHasTag(this.typing)) { this.host.flash(KEEP_TAGS); return; }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
+    if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
     if (!got || !this.restoreTyping()) return;

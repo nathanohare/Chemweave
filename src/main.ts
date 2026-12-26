@@ -61,7 +61,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { withoutLeftOut } from './io/extract-drawing';
+import { structuresLeft, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -4734,25 +4734,27 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false, /** The drawing the structures are written from. */ from: Doc = doc): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const v3Of: [StepSpecies, () => string][] = [];
-  for (const w of stepMembers(doc, step.roles, items, m)) {
+  for (const member of stepMembers(doc, step.roles, items, m)) {
+    // (without what a bond Shift+clicked out of the selection cuts off it)
+    const w = from === doc ? member : { ...member, atoms: chemistryLeft(from, [new Set(member.atoms)]).flatMap((x) => [...x]) };
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
     // CXSMILES; the molfile kept for RXN, `file`, is the one Save As MOL writes, V2000 unless it
     // can't be, made only when read below)
-    const sm = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    const sm = speciesMolfiles(from, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     const engine = sm.engine;
     // (a numbered repeat group too large to draw out: one unit's SMILES or formula would be another
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
+    const polymer = polymers ? polymerForm(from, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -4762,7 +4764,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
-    v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
+    v3Of.push([rows[rows.length - 1], () => savedMolfile(from, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
   // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
@@ -4822,10 +4824,11 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
   // drawn out; one that can't be sent is left out: structuresSmiles)
-  const smilesOf = (frags: Set<number>[]) => structuresSmiles(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure());
+  const smilesOf = (frags: Set<number>[], from = doc) => structuresSmiles(from, frags, (mb) => chem.molToSmiles(mb), editor.measure());
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
-    const got = await smilesOf(picked);
+    // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
+    const from = chemistryFrom(), got = await smilesOf(chemistryLeft(from, picked), from);
     if (gone()) return null;
     if (got.count) items.push({ id: 'selection', label: got.count === 1 ? 'the selected structure as SMILES' : `the ${got.count} selected structures as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
@@ -4910,17 +4913,17 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
   // (the selection and the structures it belongs to as the person accepted the proposal: changed while the engine reads the SMILES, they are not what is replaced)
-  const picked = replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : []);
+  const picked = replaceTargetKey(editor.sel.atoms, chosenLeft());
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
-  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : [])) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
+  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, chosenLeft())) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
     return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
   }
   // in place of what is selected now; with nothing selected it is drawn as a new structure (not in
   // place of the one last edited, which chosenStructures() falls back to)
-  const old = a.replace && editor.sel.atoms.size ? chosenStructures() : [];
+  const old = a.replace ? chosenLeft() : [];
   let ids: number[] = [];
   // (query bonds and the like, which a drawing can't hold, counted as the structure is drawn)
   const query: QueryCounts = {};
@@ -5017,8 +5020,9 @@ const liveHost: LiveHost = {
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
     // (with the ions typed as text and grouped with each: structuresSmiles, which takes all it needs from the drawing before it waits)
-    const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
-    const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
+    // (and without a bond Shift+clicked out of the selection, as Copy as SMILES)
+    const from = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? chemistryFrom() : null, shown = from && withoutHidden(from);
+    const frags = shown ? chemistryLeft(from!, chosenStructures()).map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
     const got = shown ? await structuresSmiles(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure()) : null;
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected: got?.smiles ?? [], ...(got?.note ? { selectedNote: got.note } : {}) };
   },
@@ -5036,7 +5040,7 @@ const liveHost: LiveHost = {
       if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
-    const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
+    const frags = replace ? chosenLeft() : [];
     const old = frags.flatMap((f) => [...f]);
     // (with the ions typed as text that are read with them, so a salt put in place of a salt has its counterion once)
     const ions = assistantIonsEach(doc, frags, editor.measure()).flat();
@@ -5201,7 +5205,8 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true);
+  // (without a bond Shift+clicked out of the selection, as Copy leaves it)
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true, chemistryFrom());
   // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
   if (as === 'smiles') for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
@@ -5864,7 +5869,7 @@ function selectedSpecies(): Caption[] {
  * read as chemistry (selected ones, and ions grouped with the atoms as their salt).
  */
 /** A lone picked atom or bond stands for its whole structure when copying chemistry (src/editor/lone-pick.ts). */
-const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.sel);
+const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.copySelection());
 
 /** Whether the selection holds a structure: an atom or a bond (a lone one stands for its structure), or a text box read as chemistry. */
 const selectionHoldsStructure = (): boolean => editor.sel.atoms.size > 0 || selectedSpecies().length > 0 || !!loneAtomStructure();
@@ -5885,6 +5890,12 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 
 /** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
 const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
+
+/** Structures of the drawing as chemistryFrom has them (`from`): without the parts a bond Shift+clicked out of the selection cuts off. */
+const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
+
+/** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -9748,8 +9759,9 @@ async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   }
   const frags = chosenStructures();
   if (!frags.length) return WHY.library;
-  const atoms = new Set(frags.flatMap((f) => [...f]));
-  return withSmiles(await structuresFor(doc, partsOf(doc, atoms), said), said);
+  // (without a bond Shift+clicked out of the selection, as Copy as SMILES)
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
+  return withSmiles(await structuresFor(from, partsOf(from, atoms), said), said);
 }
 
 /** The structures that have a SMILES (not one with a numbered repeat group too large to draw out); a string says why there are none. */
@@ -12520,9 +12532,10 @@ function selectionContents(): Contents | string {
   }
   const frags = chosenStructures();
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
-  const atoms = new Set(frags.flatMap((f) => [...f]));
-  const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return copiedDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  // (without a bond Shift+clicked out of the selection, as Copy)
+  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
+  const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+  return copiedDrawing(from, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -13108,6 +13121,7 @@ function loadSiMode(): Promise<SiMode> {
       newSiProject: () => openSiProject(true),
       noSnapshotWhy: (p) => (siWebStates.has(p) ? SI_WEB_NO_SNAPSHOT : null),
       reloadFile: (p) => reloadSiFile(p),
+      saveWithoutHistory: (p) => saveSiWithoutHistory(p),
       siFacts: (mols) => siFactsOf(mols),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
@@ -13182,7 +13196,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
 function siMenu(): MenuItem | null {
   // (a project open read-only can't take a structure)
   const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
-  const parts = partsOf(doc, new Set(chosenStructures().flatMap((f) => [...f])));
+  // (the structures addStructureToSi will take: selectedForLibrary)
+  const from = chemistryFrom(), parts = partsOf(from, new Set(chemistryLeft(from, chosenStructures()).flatMap((f) => [...f])));
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
   const items: MenuItem[] = [];
   for (const t of siMode ? tabs : []) {
@@ -13654,9 +13669,10 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
 }
 
 /** Save As of a shared project: with its history, to another file that then goes its own way. */
-async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string): Promise<boolean> {
+async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string): Promise<SiSavedAsT | null> {
   await siSavesDone(st);
   const { saveSharedTo } = await import('./ui/si-share');
+  let as: SiSavedAsT | null = null;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
     const changes = st.counter.changes;
@@ -13666,6 +13682,7 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
       await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}. Your changes are kept.`);
       return false;
     }
+    as = { changes, who: live.who, files: live.savedAs };
     st.stamp = await stampOf({ kind: 'path', path: file });
     st.stampUnknown = !st.stamp;
     st.counter.saved = changes;
@@ -13678,7 +13695,56 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
     return true;
   })();
   st.saving = run;
-  try { return await run; } finally { if (st.saving === run) st.saving = null; }
+  try { return (await run) ? as : null; } finally { if (st.saving === run) st.saving = null; }
+}
+/** What a project's working copy held when Save As wrote it (null: what the file has), and its counter then: what is typed while a large one is packed is newer. */
+interface SiSavedAsT { changes: number; /** The file as it was written. */ files: Map<string, Uint8Array> | null; /** Whose copy it was, in its history. */ who?: string }
+
+/** Whether two paths are one file by a link: the same length and times to the last digit (a copy that kept both counts as it too). */
+async function isLinkTo(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([a, b].map((project) => siCall<string | null>('si_share_stamp', { project }).catch(() => null)));
+  return x !== null && x === y;
+}
+
+/** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
+async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
+  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { isHistory } = await import('./si/merge/history');
+  if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
+  // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
+  if (!tab || !st || (!live && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
+  const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+  if (!target || target.ref.kind !== 'path') return;
+  const file = await siTarget(target.ref.path, tab);
+  if (!file) return;
+  if (p.file && (samePath(file, p.file) || await isLinkTo(file, p.file))) { await showError(`${baseName(file)} is the project itself, which keeps its history: choose another name for the copy.`); return; }
+  // (what was there as it was chosen: something saved there since is not written over)
+  const stampNow = (): Promise<string | null> => siCall<string | null>('si_share_stamp', { project: file }).catch(() => null), over = await stampNow();
+  await siSavesDone(st);
+  const { saveSharedTo, savePlainTo, hasChangesBeside } = await import('./ui/si-share');
+  // (what others changed is in a folder beside a shared project: opened there again, the copy would have it, and the history, back)
+  const mayBe = async (): Promise<boolean> => {
+    let why = '';
+    try { if (await hasChangesBeside(file, siCall)) why = 'has a folder of changes beside it, from a shared project of that name, which would bring its earlier versions back'; } catch { why = 'may have a folder of changes beside it, which could not be read and might bring its earlier versions back'; }
+    if (why) await showError(`${baseName(file)} ${why}: choose another name or folder for the copy.`);
+    return !why;
+  };
+  if (!(await mayBe())) return;
+  // (a save that began meanwhile is waited for)
+  await siSavesDone(st);
+  if (st.closed || st.discarded) return;
+  const run = (async (): Promise<boolean> => {
+    await siMode?.saved(p).catch(() => {});
+    try {
+      const files = await siFiles();
+      if (!(await mayBe())) return false;
+      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip)))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+    } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
+    rememberFile(file);
+    flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
+    return true;
+  })();
+  st.saving = run;
+  try { await run; } finally { if (st.saving === run) st.saving = null; }
 }
 
 /** How often a shared project looks whether others changed anything. */
@@ -13711,12 +13777,13 @@ function lookForSiChanges(): void {
 }
 
 /** A project just saved to its own file (a new one, Save As) is shared from now on. When it can't be, it is read-only: a later save would leave its history out. */
-async function shareSiSaved(tab: Tab): Promise<void> {
+async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<void> {
   const p = tab.si, st = p ? siFileStates.get(p) : undefined;
   if (!p?.file || !st || !sharesSi() || p.readOnly) return;
   const file = p.file, { shareSaved } = await import('./ui/si-share');
+  const saved = { changes: as?.changes ?? st.counter.saved, who: as?.who, files: as?.files };
   let live: LiveProjectT | null = null, why = '';
-  await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice()); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
+  await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice(), saved); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
   st.live = live;
   p.isShared = true;
@@ -13757,7 +13824,12 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const p = await openSiWorking(w, file, { create: title });
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
-    if (tab && await saveSiFile(tab, 'saved', true)) await shareSiSaved(tab);
+    if (tab && await saveSiFile(tab, 'saved', true)) {
+      const st = siFileStates.get(p);
+      // (no AutoSave of the plain kind before it is shared)
+      if (st) st.sharing = true;
+      try { await shareSiSaved(tab); } finally { if (st) st.sharing = false; }
+    }
     return p;
   }
   const path = at ?? await pickFilePath([{ name: 'SI projects', extensions: [...packed.SI_OPEN_EXTS] }]).catch(async (e) => { await showError(String(e)); return null; });
@@ -13861,7 +13933,8 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
   // (a save, or a Save As, still running is waited for first: the file to write, and the stamp to compare it with, are then the ones it left)
-  while (st.saving) await st.saving.catch(() => false);
+  // (and one just saved as another file is first shared as that one: written here before, it would lose its history)
+  while (st.saving || (st.sharing && !to)) await (st.saving?.catch(() => false) ?? new Promise((r) => { setTimeout(r, 100); }));
   const file = to ?? p.file;
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
@@ -14028,11 +14101,14 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
     if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
+  let as: SiSavedAsT | null = null;
   if (st.live && !(was && samePath(was, file))) {
-    if (!(await saveSiSharedAs(tab, p, st, st.live, file))) return false;
+    if (!(as = await saveSiSharedAs(tab, p, st, st.live, file))) return false;
   } else if (!(await saveSiFile(tab, 'saved', true, st.live ? undefined : file))) return false;
   else if (st.live) return true;
-  if (was && !samePath(was, file)) await keeper.unlockFor(tab, was);
+  // (from here on no save of the file it had before begins)
+  st.sharing = true;
+  try { if (was && !samePath(was, file)) await keeper.unlockFor(tab, was); } finally { st.sharing = false; }
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
@@ -14046,7 +14122,7 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   tab.ref = { kind: 'path', path: file };
   tab.name = baseName(file);
   setSnapshotFolder(p, new DiskFolder(dirOfPath(file), siCall));
-  if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
+  if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab, as); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
   siChanged(oldKey);

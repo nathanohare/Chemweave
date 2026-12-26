@@ -626,12 +626,15 @@ function onlyReference(before: string, after: string): boolean {
   // (77.0, 77.16 and 77.23 are all printed for CDCl3)
   return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
 }
+/** A report without the 0.00 of what it says it was referenced to, "referenced to TMS (0.00)", not a compound's own "C–TMS (0.0)" (as many characters). */
+const withoutTmsZero = (text: string): string => text.replace(/(\b(?:[Rr]ef(?![A-Za-df-z])[a-z]{0,8}\.?|[Cc]alibrated|[Rr]elative|[Ss]tandard|vs\.?|against)[^()\d;]{0,30}[^\w\-‐-―](?:TMS|DSS|TSP|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,3}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
  * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
  * Check NMR Data and the SI Project.
  */
-export function withoutEarlyReference(text: string): string {
+export function withoutEarlyReference(report: string): string {
+  const text = withoutTmsZero(report);
   const head = reportHeader(text);
   if (!head || head.late) return text;
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));

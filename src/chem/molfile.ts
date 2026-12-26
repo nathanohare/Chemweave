@@ -12,7 +12,7 @@ import { haptoKekule, lineLigands } from './hapto-kekule';
 import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, startsWithOxide } from './labels';
 import { unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
@@ -20,7 +20,7 @@ import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
+import { abbreviatedCation, contactAtom, isLoneCompound, loneIon, loneIonAsFiled, readSpecies, type Species } from './species';
 import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, labelGivesPair, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -1020,9 +1020,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const ends = new Map<number, { k: number; gives: boolean }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
   const bridgeEnd = new Map<number, LabelBridge>();
+  // (a lone compound or ion, by its label's atom, met only by hydrogen and ionic bonds)
+  const aloneAt = new Map<number, MiniGraph>();
   const endOf = (id: number, b: Bond): number => {
     const far = bridgeEnd.get(id);
     if (far?.second === b.id) return attach.get(id)! + far.at;
+    // (a hydrogen or ionic bond to a lone cation, DBUH's: its N with the +)
+    const whole = aloneAt.get(id);
+    if (whole) return attach.get(id)! + contactAtom(doc.atoms.get(id)!.label!, whole);
     const L = labelAt.get(id);
     const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     if (e && e.k < L.n) return L.base + e.k;
@@ -1400,19 +1405,22 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // as a text box set to Chemical reads it, with no hydrogens the label doesn't show
     // (a label that keeps its own group from a file is written as that group, not as the label reads here)
     // (not a generic label, a lone Ar is the aryl group, not argon)
-    const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
+    const lone = a.label && !isGenericLabel(a.label) && !isOwnName(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
     // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)
-    if (lone && !lone.expected && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy)) {
+    if (lone && (!lone.expected || abbreviatedCation(a.label!, 'kind' in lone ? lone : null)) && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
-      pushWritten(((files || opts.coordination) && (lone.drawn ?? ligandsAsFiled(a.label!, lone.graph))) || lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
+      const whole = ((files || opts.coordination) && (lone.drawn ?? ligandsAsFiled(a.label!, lone.graph))) || lone.graph;
+      aloneAt.set(id, whole);
+      pushWritten(whole, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
       continue;
     }
     // (SO4 with a 2− beside it is sulfate, as typed with it)
     const ion = a.label && a.charge && !isGenericLabel(a.label) && !a.group && !a.isotope && !a.radical && onContactsOnly(doc, id) ? (files || opts.coordination ? loneIonAsFiled : loneIon)(a.label, a.charge) : null;
     if (ion) {
       attach.set(id, atoms.length);
+      aloneAt.set(id, ion);
       pushWritten(ion, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
       continue;
     }
@@ -1424,7 +1432,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (a.label) {
       // (nor an ate complex's bond to a later atom of this label, the O of CH2O on AlCl3: that atom's
       // lone pair given, read as for a dative bond, its + charge put on that atom below)
-      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outside(b) && !dative.has(b.id) && ateLater.get(b.id) !== id).map((b) => kekule.get(b.id) ?? b.order), ...headOf(a));
+      // (nor a phosphine oxide's or sulfoxide's, OPMe3 or OSMe2 on AlCl3, whose O keeps its double bond and takes the +)
+      const oxideOn = (b: Bond) => (charged.get(id) ?? 0) > 0 && !a.charge && !a.group && ATE.has(metalZ(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!)) && startsWithOxide(a.label!);
+      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outside(b) && !dative.has(b.id) && ateLater.get(b.id) !== id && !oxideOn(b)).map((b) => kekule.get(b.id) ?? b.order), ...headOf(a));
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;

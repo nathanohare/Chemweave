@@ -94,7 +94,7 @@ describe('editing a scheme page', () => {
     const f = folder();
     const p = await SiProject.open(f);
     const k = p.schemes.find((x) => x.id === 'k-730d7f01')!;
-    const sid = await E.addInlineStructure(p, k, molOf('CB1OC(c2ccccc2)(c2ccccc2)C2CCCN12'));
+    const sid = await E.insertInlineStructure(p, k, E.editorData(k).steps[0].id, 'top', molOf('CB1OC(c2ccccc2)(c2ccccc2)C2CCCN12'), (id) => `@struct{${id}}`);
     expect(E.editorData(k).inline[sid]).toEqual({ structure: `editor/${sid}.mol` });
     expect(E.inlineIds(`@struct{${sid}} BH_{3}`)).toEqual([sid]);
     expect(E.layoutOf(p, k).cond_structure_pct).toBe(70);

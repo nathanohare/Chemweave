@@ -23,6 +23,7 @@ import { differences, FIRST, newState, State, type Change, type Conflict, type D
 import { fileKeyOf, HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
+import { ownInSpecial } from '../folder';
 import { IDS_KEY } from '../ids';
 import { dumpPyJson } from '../pyjson';
 import { changesOf, decisionOn, drops, holdersOf, restoring, type DecisionDraft, type Draft } from './record';
@@ -318,8 +319,28 @@ export function historyFiles(h: History, blobs: Blobs, who: string | null = null
   return out;
 }
 
-/** A project's files without its history (Save a Copy Without History; and before writing a new one). */
+/** A project's files without its history (before writing a new one). */
 export const withoutHistory = (files: Files): Files => new Map([...files].filter(([p]) => p !== HISTORY_FILE && !p.startsWith(HISTORY_DIR + '/')));
+
+/** Whether this is the project's history, in capitals too (`path`: also that of a file in its folder). */
+export const isHistory = (path: string): boolean => [HISTORY_FILE, HISTORY_DIR].includes(path.split('/')[0].toLowerCase());
+/**
+ * Whether this has earlier versions of the project: its history, and the zipped snapshots of a project that was a folder.
+ * (A Snapshots/ in capitals is the person's own, but for the snapshots a disk that doesn't tell case apart put in it: folder.ts.)
+ */
+export const isEarlier = (path: string): boolean => {
+  const [top, ...rest] = path.split('/');
+  return isHistory(top) || top === 'snapshots' || (top.toLowerCase() === 'snapshots' && rest.length === 1 && ownInSpecial('snapshots', rest[0], false));
+};
+/** What the Manuscript check read from the project's manuscripts, one deleted since too (ms-check.ts): it is made again when it is missing. */
+export const READ_BEFORE = 'manuscript/check.json';
+/**
+ * Whether this is something Chemweave made from the manuscripts: what the check read, and the findings dismissed, which hold their
+ * words, who and why; in capitals, as a damaged one set aside and as a sync service's conflict copy too ("dismissed (Example Lab's conflicted copy).json").
+ */
+export const isFromManuscript = (path: string): boolean => /^manuscript\/(?:check|dismissed)(?![a-z])[^/]*\.json$/i.test(path);
+/** A project's files with nothing of its earlier versions (Save a Copy Without History). */
+export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p) && !isFromManuscript(p)));
 
 const KINDS = new Set<Kind>(['at', 'json', 'quiet', 'obj', 'order', 'lines', 'rows', 'tree', 'thread', 'text', 'blob']);
 const isText = (v: unknown): v is string => typeof v === 'string';
