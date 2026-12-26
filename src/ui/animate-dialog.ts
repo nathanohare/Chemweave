@@ -458,7 +458,8 @@ export class AnimateDialog {
       if (s.kind === 'next') {
         // the move to a reaction drawn on its own: nothing to pair
         head.append(title);
-        row.append(head, el('div', 'animate-step-facts', 'A separate reaction: the last structure fades out and this reaction\'s starting material fades in.'));
+        row.append(head, el('div', 'animate-step-facts', s.map.nmap.size ? 'The next reaction: what it doesn\'t use fades out and its new reagent fades in.'
+          : 'A separate reaction: the last structure fades out and this reaction\'s starting material fades in.'));
         this.stepsList.append(row);
         return;
       }

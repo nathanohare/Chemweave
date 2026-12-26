@@ -249,8 +249,8 @@ export class SchemeClip {
     const byProduct = (i: number) => (atoms: number[]): boolean => {
       if (atoms.some((a) => steps[i + 1].map.nmap.has(String(a)))) return false;
       if (!over[i].size) return false;
-      const left = new Map(over[i]), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
-      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
+      const left = new Map(over[i]), beside = standsBeside(steps[i].A, steps[i].map.nmap.keys()), z = (a: number) => doc.atoms.get(a)?.z ?? -1;
+      for (const k of steps[i].A.nodes.keys()) if (!steps[i].map.nmap.has(k) && !beside.has(k)) left.set(z(Number(k)), (left.get(z(Number(k))) ?? 0) + 1);
       return atoms.every((a) => { const n = left.get(z(a)) ?? 0; left.set(z(a), n - 1); return n > 0; });
     };
     this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' && steps[i + 1] ? cameIn(s, byProduct(i)) : [])]));

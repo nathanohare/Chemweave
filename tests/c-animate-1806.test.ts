@@ -77,6 +77,27 @@ describe('Animate Reaction: A → B + C, then B → D', () => {
     expect(Object.keys(plan.aside ?? {})).toEqual(['2']);
     expect(clip.changes[2].breaking.filter((b) => bondsOf(ethanol).includes(b.id))).toEqual([]);
   }));
+  it('and where B is drawn twice after the arrow that makes it', arial(() => {
+    // (ester → acid = acid + ethanol; the second drawing of the acid meets methylamine)
+    const s = sheet();
+    const { ethanol, second, amine } = s.doc.edit('scheme', () => {
+      s.chain(0, 0, [6, 6, 8, 6, 6], true);
+      s.arrow(5, 0.25, 8, 0.25);
+      const ethanol = s.chain(9, 0, [6, 6, 8]);
+      s.plus(11.4, 0.25);
+      s.chain(12.4, 0, [6, 6, 8], true); s.equals(15.4, 0.25);
+      const second = s.chain(16.6, 0, [6, 6, 8], true);
+      const amine = s.chain(17.2, -2.5, [7, 6]);
+      s.arrow(17.6, 2.5, 17.6, 5.5);
+      s.chain(16.6, 6.5, [6, 6, 7, 6], true);
+      return { ethanol, second, amine };
+    });
+    const { plan, steps, clip } = s.play();
+    expect(plan.kinds).toEqual(['morph', 'turn', 'next', 'morph']);
+    expect(sorted(plan.groups[3])).toEqual(sorted([...second, ...amine]));
+    expect([...steps[2].map.nmap.keys()].map(Number).filter((k) => ethanol.includes(k))).toEqual([]);
+    expect(clip.changes[2]).toEqual({ breaking: [], forming: [] });
+  }));
   it('takes C in again where a pair chosen by hand names an atom of it', arial(() => {
     const { doc, ethanol, last, down, bondsOf, play } = hydrolysis();
     doc.edit('Animation Pairing', () => doc.updateArrow(down, { morph: { pairs: [[ethanol[2], last[2]]] } }));

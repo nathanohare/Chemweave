@@ -354,10 +354,12 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
           if (made.size && extra.length) brought[kinds.length] = extra;
         }
         if (at < 0 && !shown) add(s.r[0], fresh || spare ? 'next' : 'morph', pending);
+        if (shown) {
+          const from = new Set(atomsOf(s.r[0])), beside = atomsOf(last).filter((a) => !from.has(a));
+          if (beside.length) aside[kinds.length] = beside;
+        }
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
-      const from = new Set(atomsOf(s.r[s.r.length - 1])), beside = atomsOf(groups[groups.length - 1]).filter((a) => !from.has(a));
-      if (beside.length) aside[kinds.length] = beside;
       pending = null;
       fresh = false;
       spare = false;
@@ -367,7 +369,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       for (let k = 0; k < steps.length; k++) if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) { nxt = k; break; }
       // (the products wait for the next step's starting materials only when those hold all of them: the
       // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)
-      spare = nxt !== null && s.p.length === 1 && !within(prod, steps[nxt].r.flatMap(atomsOf));
+      spare = nxt !== null && !within(atomsOf(s.p[s.p.length - 1]), steps[nxt].r.flatMap(atomsOf));
       if (nxt === null || s.p.length > 1 || spare) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
       else pending = s.arrow;
       if (nxt === null) {
