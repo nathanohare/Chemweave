@@ -20,7 +20,7 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { CARBOXYLATE, CHAIN_END, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, peroxideAfter } from './elements';
+import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, peroxideAfter } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -352,8 +352,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   }
   // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
   label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
+  // (hydrogen cyanide written from its N)
+  label = label.replace(/\(NCH\)/g, '(HCN)');
   // (a CH2CH2 between two donors, TiO(C2H4)OMe or PdCl2PPh2(C2H4)PPh2, is part of one ligand, not an ethylene: not counted)
-  const chain = /(?:[ONS]|[NP](?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2)\(C2H4\)([ONPS][^()]{1,12})(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
+  const chain = /(?:[ONS]|[NP](?:H|(?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2))\(C(?:2H4|3H6|4H8|5H10|6H12)\)([ONPS][^()]{1,12})(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
   if (chain && CHAIN_END.test(chain[1]) && before.split('(').length === before.split(')').length) return null;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
@@ -471,7 +473,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
       // (an N whose O has a group of its own, PdNOMe, PdNOiPr or PdNOAc, is no nitrosyl, nor is PdNOH; RuNOH(PPh3)3 and Fe(CO)3NOH have one and a hydride)
       if (!ligands.length && /^NOH$/.test(rest)) return null;
-      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|Si(?:Me|Et|Ph|iPr|\((?:CH3|Me|Et|Ph|i-?Pr|OMe|OEt)\))3|SiMe2(?:Ph|t-?Bu|\(t-?Bu\))|CH3|CD3|CH2Cl|CF3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest)) return null;
+      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|CH3|CD3|CH2(?:F|Cl|Br|I)|CH(?:F|Cl|Br|I)2|C(?:F|Cl|Br)3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest) || (rest.startsWith('NO') && silylEnd(rest, 2))) return null;
       const known = knownGroupAt(rest);
       const chain = chainGroupAt(rest);
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {
