@@ -446,7 +446,7 @@ export class SiSpectraPage {
 
   setScope(file: boolean): void {
     // (what is being typed is saved for the scope it was typed in: the keyboard changes this without leaving the box)
-    this.commit();
+    this.commit(true);
     this.wholeFile = file;
     this.render();
   }
@@ -495,7 +495,7 @@ export class SiSpectraPage {
       b.classList.toggle('on', i === this.index);
       b.setAttribute('aria-pressed', String(i === this.index));
       // (what is being typed is saved for the spectrum it was typed for: on a Mac a button takes no focus, so the box isn't left before)
-      b.addEventListener('click', () => { this.commit(); this.index = i; this.chosen = true; this.remember(); this.render(); });
+      b.addEventListener('click', () => { this.commit(true); this.index = i; this.chosen = true; this.remember(); this.render(); });
       this.list.append(b);
       this.listed.set(b, e);
       if (e === focused) b.focus({ preventScroll: true });
@@ -710,13 +710,13 @@ export class SiSpectraPage {
   }
 
   /** Saves of the settings' boxes typed in and not left yet (commit). */
-  private flushers: (() => void)[] = [];
+  private flushers: ((left: boolean) => void)[] = [];
   /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
   private drawn = 0;
   private drawnFor = '';
 
-  /** Save what is being typed in the settings (Save, Undo, closing, another page chosen): the saves join the project's queue. */
-  commit(): void { for (const f of [...this.flushers]) f(); }
+  /** Save what is being typed in the settings (Save, Undo, closing): the saves join the project's queue. `left`: its boxes go too (another page chosen), so a number cleared is set back. */
+  commit(left = false): void { for (const f of [...this.flushers]) f(left); }
 
   /** A box saved when it is left, and by commit(). */
   private typed(box: HTMLInputElement, save: () => void): void {
@@ -737,7 +737,7 @@ export class SiSpectraPage {
     // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
     // another window chosen leaves the box the keys' own, so it isn't left yet)
     box.addEventListener('blur', () => { if (document.activeElement !== box) flush(true); });
-    this.flushers.push(() => flush());
+    this.flushers.push(flush);
   }
 
   /** The settings, drawn again; the keys stay in the control they were in, with what was typed in it and not saved yet. */

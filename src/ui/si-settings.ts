@@ -505,7 +505,8 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
       for (const [k, v] of Object.entries(got) as [keyof StyleLook, StyleLook[keyof StyleLook]][]) {
         if (!own.has(k) && v === filled[k]) continue;
         const was = k === 'color' ? defColor : def[k];
-        if (v !== was) (out as Record<string, unknown>)[k] = v;
+        // (one kept as its own before Normal, or the box, came to the same value stays its own)
+        if (v !== was || (id !== 'Normal' && own.has(k) && touched.has(k) && v === filled[k])) (out as Record<string, unknown>)[k] = v;
       }
       return out;
     };
