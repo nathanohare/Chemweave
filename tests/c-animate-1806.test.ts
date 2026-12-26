@@ -199,10 +199,10 @@ describe('Animate Reaction: one end atom of a group replaced', () => {
     // (a carbon at (x, y) with these on it: an element or a label, its direction, its bond order, its isotope)
     type On = [string | number, number, number?, number?];
     const s = sheet(), L = s.doc.style.bondLength;
-    const draw = (x: number, y: number, on: On[], turn: number): number[] => {
+    const draw = (x: number, y: number, on: On[], turn: number, flip = 1): number[] => {
       const c = s.doc.addAtom(x * L, y * L, 6).id, ids = [c];
       for (const [what, dir, order = 1, isotope = 0] of on) {
-        const a = (dir + turn) * Math.PI / 180, z = typeof what === 'number' ? what : ({ OMe: 8, Boc: 6, Bn: 6, Et: 6, '13CD3': 6, CD3: 6 } as Record<string, number>)[what];
+        const a = (dir * flip + turn) * Math.PI / 180, z = typeof what === 'number' ? what : ({ OMe: 8, OEt: 8, Boc: 6, Bn: 6, Et: 6, '13CD3': 6, CD3: 6 } as Record<string, number>)[what];
         const at = s.doc.addAtom((x + Math.cos(a)) * L, (y + Math.sin(a)) * L, z).id;
         s.doc.updateAtom(at, { ...(typeof what === 'string' ? { label: what } : {}), ...(isotope ? { isotope } : {}) });
         s.doc.addBond(c, at, order);
@@ -210,17 +210,21 @@ describe('Animate Reaction: one end atom of a group replaced', () => {
       }
       return ids;
     };
-    const pair = (from: On[], to: On[], turn: number, y: number) => {
-      const { a, b } = s.doc.edit('scheme', () => ({ a: draw(0, y, from, 0), b: draw(9, y, to, turn) }));
+    const pair = (from: On[], to: On[], turn: number, y: number, flip = 1) => {
+      const { a, b } = s.doc.edit('scheme', () => ({ a: draw(0, y, from, 0), b: draw(9, y, to, turn, flip) }));
       const ren = new Renderer(none, none), { nmap } = resolve({}, sceneOf(s.doc, s.doc.fragmentOf(a[0]), ren), sceneOf(s.doc, s.doc.fragmentOf(b[0]), ren));
       return a.map((k) => b.indexOf(Number(nmap.get(String(k)) ?? -1)));
     };
     let y = 0;
     for (const turn of [0, 60, 120, 180, -60, -120]) {
       // CH3CO2H → CH3CO2Me with an OMe label: the C=O stays one, and the OH becomes the OMe or goes
-      const ester = pair([[6, 150], [8, -90, 2], [8, 30]], [[6, 150], [8, -90, 2], ['OMe', 30]], turn, y += 6);
-      expect(ester.slice(0, 3), `OMe ${turn}`).toEqual([0, 1, 2]);
-      expect([3, -1], `OMe ${turn}`).toContain(ester[3]);
+      for (const flip of [1, -1]) {
+        const ester = pair([[6, 150], [8, -90, 2], [8, 30]], [[6, 150], [8, -90, 2], ['OMe', 30]], turn, y += 6, flip);
+        expect(ester.slice(0, 3), `OMe ${turn} ${flip}`).toEqual([0, 1, 2]);
+        expect([3, -1], `OMe ${turn} ${flip}`).toContain(ester[3]);
+        // (and an OMe an OEt, not the =O one of them)
+        expect(pair([[6, 150], [8, -90, 2], ['OMe', 30]], [[6, 150], [8, -90, 2], ['OEt', 30]], turn, y += 6, flip)[2], `OEt ${turn} ${flip}`).toBe(2);
+      }
       // ¹³CD3 never becomes CH3
       expect(pair([['13CD3', 150], [8, -90, 2], [8, 30]], [[6, 150], [8, -90, 2], [17, 30]], turn, y += 6)[1], `13CD3 ${turn}`).toBe(-1);
       // nor does an ethyl group on a label become a bare CH3

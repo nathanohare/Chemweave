@@ -91,12 +91,20 @@ function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>
 function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
   const byHand = new Set(forced.values());
   // (the atoms that stay what they are, the bonds between them, and those of them that stay single or double)
+  // (a =O is not the O of an OEt label, whose bond is single)
+  const twice = (sc: MScene, k: string) => sc.nbr.get(k)!.some((n) => sc.bonds.get(sc.bondBetween(k, n) ?? '')?.order === 2);
+  const staysAs = (a: string, b: string) => {
+    const x = A.nodes.get(a)!, y = B.nodes.get(b)!, group = x.el.startsWith('group:');
+    return sameAtom(x, y) && (group === y.el.startsWith('group:') || !(group ? twice(B, b) : twice(A, a)));
+  };
   const kept = (map: NodeMap): number[] => {
-    const same = new Map([...map].filter(([a, b]) => sameAtom(A.nodes.get(a)!, B.nodes.get(b)!))), bonds = matchBonds(A, B, same);
+    const same = new Map([...map].filter(([a, b]) => staysAs(a, b))), bonds = matchBonds(A, B, same);
     return [same.size, bonds.size, [...bonds].filter(([p, q]) => A.bonds.get(p)!.order === B.bonds.get(q)!.order).length];
   };
   let inv = new Map([...m].map(([a, b]) => [b, a])), had: number[] | null = null;
-  if (m.size === A.nodes.size && m.size === B.nodes.size && A.bonds.size === B.bonds.size) {
+  // (the same labels too, but for their charges: the =O of an acid is not the OMe of its ester, nor the O⁻ of its anion its OH)
+  const alike = ([a, b]: [string, string]) => { const x = A.nodes.get(a)!, y = B.nodes.get(b)!; return x.el === y.el && x.label?.canon === y.label?.canon; };
+  if (m.size === A.nodes.size && m.size === B.nodes.size && A.bonds.size === B.bonds.size && [...m].every(alike)) {
     had = kept(m);
     if (had[0] === m.size && had[1] === A.bonds.size) return m;
   }
