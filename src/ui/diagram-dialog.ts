@@ -9,7 +9,7 @@ import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
   diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
-  type DiagramCategory, type DiagramColours, type DiagramData,
+  type DiagramCategory, type DiagramColours, type DiagramData, LANE_LETTERS, laneName,
 } from '../design/diagrams';
 import {
   findIcons, ICON_PREFIX, iconName, iconsLoaded, iconSvg, LAB_GROUP, loadIcons, whenIconsLoaded,
@@ -17,7 +17,7 @@ import {
 import { colourButton } from './colour-picker';
 import type { Contents, Doc } from '../model';
 import {
-  LANE_LETTERS, fromRows, joinRows, laneName, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
+  fromRows, joinRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
   keptStructures, losesStructure, setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
   type DiagramRow, type FlowNodeKind, type RowParts,
 } from '../design/diagram-rows';
@@ -710,19 +710,22 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           box.className = `dg-chip ${cls}`;
           box.value = p0[key];
           box.setAttribute('aria-label', label);
-          box.addEventListener('input', (e) => {
-            // (a lane's name can't have a colon, which ends it in the drawing, and is short: said when what is typed or pasted is cut)
-            const kept = key === 'lane' && !(e as InputEvent).isComposing ? laneName(box.value) : box.value, cut = kept.trim() !== box.value.trim();
+          const typed = (e: Event): void => {
+            // (a lane's name can't have a colon, which ends it in the drawing, and is short: said when what is typed or pasted is cut;
+            // words an input method is still composing are left alone until they are done)
+            const cut = key === 'lane' && !(e as InputEvent).isComposing && (box.value.includes(':') || box.value.trim().length > LANE_LETTERS);
             if (cut) {
-              const at = laneName((box.value.slice(0, box.selectionStart ?? box.value.length))).length;
-              box.value = kept;
+              const at = laneName(box.value.slice(0, box.selectionStart ?? box.value.length)).length;
+              box.value = laneName(box.value);
               box.setSelectionRange(at, at);
             }
             rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
             if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
             edited();
             if (cut) setStructError(LANE_CUT);
-          });
+          };
+          box.addEventListener('input', typed);
+          box.addEventListener('compositionend', typed);
           // (Enter goes to the item's words; it doesn't insert the diagram)
           box.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' || e.isComposing) return;
@@ -884,7 +887,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     // (a note on a change refused, that it would lose a structure, goes once something else is changed)
     const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
-    const LANE_CUT = `A lane’s name can’t have a colon and has ${LANE_LETTERS} letters at most, so the rest was left out.`;
+    const LANE_CUT = `A lane’s name can’t have a colon and has ${LANE_LETTERS} characters at most, so the rest was left out.`;
     const edited = (): void => {
       sample = false;
       if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN || structNote.textContent === LANE_CUT) setStructError(null);

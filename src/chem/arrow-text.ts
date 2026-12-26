@@ -7,7 +7,7 @@
 
 import { elementNumber, isMetal } from './elements';
 import { digitsCountAtoms } from './labels';
-import { chargeDigitAt, oneAtomsCharge } from './typed-charge';
+import { chargeDigitAt } from './typed-charge';
 import { notAfter } from '../regex-behind';
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
@@ -223,7 +223,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     // (a place on a ring in a list, S2- and S4-linked, is no charge)
     if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
     if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
-    else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || !!oneAtomsCharge(`${el}${digit}⁺`) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
+    else if (plus ? (isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el)) || /^(?:Si4|Ge4|Sb[35])$/.test(el + digit) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
   for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|\]|[-−–][a-z]|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {

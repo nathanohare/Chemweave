@@ -174,7 +174,7 @@ function quotedCells(line: string): string[] | null {
   return split.flatMap((c) => (c.includes(OPEN) && c.includes(',') ? joinNames(c.split(',').map((x) => x.trim())).cells : [c])).map(back);
 }
 
-/** A cell without the double quotes a spreadsheet copies round one with a quote or a line break in it, a doubled quote inside standing for one; any other as it is. */
+/** A cell without the double quotes a spreadsheet copies round one with a quote in it, a doubled quote inside standing for one; any other as it is. */
 function unquoted(cell: string): string {
   if (cell.length < 2 || cell[0] !== '"' || !cell.endsWith('"')) return cell;
   const inside = cell.slice(1, -1), single = inside.replaceAll('""', '');

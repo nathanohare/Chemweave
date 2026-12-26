@@ -103,9 +103,11 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
       const a = doc.atoms.get(from), o = doc.atoms.get(to);
       // (a structure pasted or read is as it came: its atoms are new too)
       if (a?.grp === undefined || !o || o.grp !== undefined || before.get('a' + from) === null) continue;
-      const { grp, grpName, grpPath } = a, next = [to], seen = new Set([from, to]);
+      const next = [to], seen = new Set([from, to]);
       while (next.length) {
         const id = next.pop()!;
+        // (its group as it is now: another one met on the way may have taken it in)
+        const { grp, grpName, grpPath } = doc.atoms.get(from)!;
         doc.updateAtom(id, { grp, grpName, grpPath });
         for (const n of doc.neighbors(id)) {
           if (seen.has(n.id)) continue;

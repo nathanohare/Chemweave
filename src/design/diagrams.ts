@@ -963,8 +963,10 @@ function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[
   return { names, lines, steps };
 }
 
+/** The most characters a lane's name has (laneSplit). */
+export const LANE_LETTERS = 40;
 /** Typed words as a lane's name: on one line, with no colon (which ends the name) and no longer than laneSplit reads. */
-const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).replace(/[\ud800-\udbff]$/, '').trim();
+export const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LANE_LETTERS).replace(/[\ud800-\udbff]$/, '').trim();
 
 /**
  * The lines of a Gantt chart or a dated timeline whose shapes leave their dates out: those with a

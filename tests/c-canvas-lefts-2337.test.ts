@@ -46,12 +46,14 @@ describe('labels with a mass number', () => {
     expect(smilesOf(onMethyl('¹⁸OMe').doc)).toBe(canonical('C[18O]C'));
     expect(smilesOf(onMethyl('¹⁵NO₂').doc)).toBe(canonical('C[15N+](=O)[O-]'));
     expect(smilesOf(onMethyl('H₃¹³C').doc)).toBe(canonical('C[13CH3]'));
+    expect(smilesOf(onMethyl('¹³CH₂CH₃').doc)).toBe(canonical('C[13CH2]C'));
     // (a number before a group's name is no mass number, and H2 on an O with a mass number is a whole water)
-    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
+    // (nor is it read where the label joins by another atom, or where it would stand for several)
+    for (const text of ['¹⁰Et', '¹³Ph', 'H₂¹⁸O', '¹³CH₃CO', '¹³CH₃CH₂', '¹³CF₃C(O)', '¹³C₆H₅', '¹³C₂H₅', '²OMe', '¹⁴¹Pr³⁺']) { const { doc, id } = onMethyl(text); expect(doc.atoms.get(id)).toMatchObject({ isotope: 0, label: text }); }
   });
 
   it('is read on an ion whose raised charge would mean something else on the line', () => {
-    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['¹⁴¹Pr³⁺', 59, 141, 3]] as const) {
+    for (const [text, z, mass, charge] of [['¹⁵N³⁻', 7, 15, -3], ['⁵⁷Fe³⁺', 26, 57, 3]] as const) {
       const doc = new Doc(), ed = editorOf(doc);
       let id = 0;
       doc.edit('Label', () => { id = doc.addAtom(0, 0, 6).id; ed.applyLabel(id, text); });
@@ -63,10 +65,15 @@ describe('labels with a mass number', () => {
 
   it('is read by the Text tool at the end of a bond', () => {
     const { doc, ed, id } = onMethyl('');
-    let c = 0;
-    doc.edit('Caption', () => { c = doc.addCaption({ x: 14.4, y: 0, runs: [{ text: '¹³CH₃' }], justify: 'left' }).id; });
-    const made = (ed as unknown as { labelFromText(c: number, t: string, at: { x: number; y: number }): boolean }).labelFromText(c, '¹³CH₃', { x: 14.4, y: 0 });
-    expect(made).toBe(true);
+    const made = (text: string): boolean => {
+      let c = 0;
+      doc.edit('Caption', () => { c = doc.addCaption({ x: 14.4, y: 0, runs: [{ text }], justify: 'left' }).id; });
+      const done = (ed as unknown as { labelFromText(c: number, t: string, at: { x: number; y: number }): boolean }).labelFromText(c, text, { x: 14.4, y: 0 });
+      if (!done) doc.undo();
+      return done;
+    };
+    for (const text of ['²OMe', '¹H', '¹O₂']) expect(made(text), text).toBe(false);
+    expect(made('¹³CH₃')).toBe(true);
     expect(doc.captions.size).toBe(0);
     expect(doc.atoms.get(id)!.isotope).toBe(13);
   });
@@ -88,6 +95,8 @@ describe('charges over an arrow', () => {
     // (their usual oxidation states: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 9 and 13)
     expect(over('Si4+')).toBe('Si^{4+}');
     expect(over('Sb5+')).toBe('Sb^{5+}');
+    // (compound numbers before the next reagent, and a metal with a charge of one)
+    for (const text of ['S4+ NaH', 'B3+ MeI', 'Li2+']) expect(over(text)).toBe(text);
   });
 });
 
@@ -104,6 +113,12 @@ describe('Expand Label between two bonds', () => {
       expect(doc.atoms.get(id)!.label, text).toBeNull();
       expect(smilesOf(doc), text).toBe(canonical(want));
     }
+    // (nor where its mass number would be lost, or a group on it can't be read)
+    for (const [text, more] of [['CHOH', { z: 8, isotope: 18 }], ['CHOMeCH2', {}]] as const) {
+      const { doc, id } = onMethyl('');
+      doc.edit('Draw', () => { doc.updateAtom(id, { label: text, z: 6, ...more }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
+      expect(inPlaceSmiles(doc, doc.atoms.get(id)!), text).toBeNull();
+    }
     // (a CH2 has no room for the second bond)
     const { doc, id } = onMethyl('');
     doc.edit('Draw', () => { doc.updateAtom(id, { label: 'CH2OMe', z: 6 }); doc.addBond(id, doc.addAtom(28.8, 0, 6).id, 1); });
@@ -119,6 +134,9 @@ describe('two groups', () => {
     doc.edit('Draw', () => {
       from = doc.addAtom(0, 0, 6, { grp: 1 }).id;
       middle = doc.addAtom(28, 0, 6).id;
+      const branch = doc.addAtom(28, 14, 6).id;
+      doc.addBond(middle, branch, 1);
+      doc.addBond(branch, doc.addAtom(28, 28, 6).id, 1);
       doc.addBond(middle, doc.addAtom(42, 0, 6, { grp: 2, grpName: 'Product' }).id, 1);
       doc.addCaption({ x: 60, y: 0, runs: [{ text: 'a' }], justify: 'left', grp: 2, grpName: 'Product' });
       doc.addCaption({ x: 0, y: 30, runs: [{ text: 'b' }], justify: 'left', grp: 1 });
