@@ -17,7 +17,9 @@ describe('A shared SI project', () => {
     await a.set(C, '71');
     let isOver = false; const list = a.pc.changeFiles.bind(a.pc);
     a.pc.changeFiles = async () => { isOver = true; return list(); };
-    expect([await a.live.session.keep(() => isOver), mine()]).toEqual([null, []]);
+    // (what came in from the other is still given, to be told)
+    const got = await a.live.session.keep(() => isOver);
+    expect([got?.isOff, got?.brought.length, mine()]).toEqual([true, 1, []]);
     a.pc.changeFiles = list; isOver = false;
     expect(await a.live.session.keep(() => isOver)).not.toBeNull();
     expect(mine()).toHaveLength(1);
@@ -30,6 +32,17 @@ describe('A shared SI project', () => {
     expect(a.disk.files.has('.theirs')).toBe(false);
     expect(await a.live.saveTo(other)).toBe(true);
     expect((await other.project())!.files.has('.theirs')).toBe(true);
+    // (one of a compound that is not here any more is left out; so is one that was deleted here, also after a crash)
+    const dir = [...a.disk.files.keys()].find((p) => p.includes('/') && !p.startsWith('.'))!.split('/')[0], s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: ConstructorParameters<typeof Session>[1]; me: ConstructorParameters<typeof Session>[2] };
+    s.rest.set('3a (gone)/.raw', enc('x')); s.rest.set(`${dir}/.raw`, enc('x'));
+    for (const isPlain of [true, false]) {
+      expect(await a.live.saveTo(other, isPlain)).toBe(true);
+      const { files } = (await other.project())!;
+      expect(['.theirs', `${dir}/.raw`, '3a (gone)/.raw'].map((p) => files.has(p))).toEqual([true, true, false]);
+    }
+    const back = (await Session.resume(a.pc, s.copy, s.me, { who: a.live.who, history: a.live.session.historyFiles() })).session;
+    expect(await back.saveTo(other, true)).toBe(true);
+    expect((await other.project())!.files.has('.theirs')).toBe(false);
   });
   it('is not copied over a file that came to its place after it was chosen', async () => {
     const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
@@ -55,6 +68,6 @@ describe('A shared SI project', () => {
     setTimeout(() => { order.push('shared'); st.sharing = false; }, 150);
     await settled(st); order.push('closed');
     expect(order).toEqual(['shared', 'closed']);
-    for (const name of ['closeSiProject', 'saveSiWithoutHistory']) { const from = main.indexOf(`async function ${name}(`); expect(main.slice(from, main.indexOf('\n}\n', from)), name).toContain('await siSettled(st)'); }
+    for (const name of ['closeSiProject', 'saveSiWithoutHistory', 'reloadSiFile', 'saveSiFileAs']) { const from = main.indexOf(`async function ${name}(`); expect(main.slice(from, main.indexOf('\n}\n', from)), name).toContain('await siSettled(st)'); }
   });
 });

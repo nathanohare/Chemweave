@@ -78,7 +78,11 @@ export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, 
   if (isOnlyRead && made.length) await new DiskFolder(w.root, call).writeBytes(READ_BEFORE, new TextEncoder().encode('{}'));
   const own = await folder.readBytes('project.json'), held: Files = new Map(own ? [['project.json', own]] : []);
   // (as it is: nothing in it has to be left out or written another way)
-  if (isOnlyRead && lowered(held) === held && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
+  if (isOnlyRead && lowered(held) === held && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) {
+    if (was !== undefined && await new DiskStore(path, call).stamp() !== was) return false;
+    await pack(w.root, path, skip);
+    return true;
+  }
   const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = was === undefined ? await to.stamp() : was;
   try {
     await pack(w.root, from.path, skip);
