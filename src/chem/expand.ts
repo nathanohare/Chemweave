@@ -120,8 +120,8 @@ function oniumGraph(label: string, g: MiniGraph | null): MiniGraph | null {
   return plus?.atoms[0].charge === 1 ? plus : null;
 }
 
-/** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph). */
-export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null {
+/** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph); `single`: whether its one bond is a single one that both atoms share. */
+export function labelSmiles(a: Atom, ext: number, bonds?: number, single = true): string | null {
   if (!a.label) return null;
   if (a.group) return a.group;
   // (a nickname first, a group someone defined under a name that looks generic, Ar1 or PG, included;
@@ -129,7 +129,7 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   const nick = NICKNAMES[a.label];
   if (nick !== '*') {
     // (a + beside an N or O with one bond more than it has room for without it, NMe3 or OEt2 on one bond, written in: no engine reads N(C)(C)C there)
-    const onium = a.charge === 1 && ext === 1 ? oniumGraph(a.label, atomLabelGraph(a, ext, bonds)) : null;
+    const onium = a.charge === 1 && ext === 1 && single ? oniumGraph(a.label, atomLabelGraph(a, ext, bonds)) : null;
     if (onium) return miniSmiles(onium);
     if (nick) return nick;
   }
@@ -182,7 +182,9 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
-  let smi = labelSmiles(a, double ? 2 : deg, deg);
+  // (an ammonium or oxonium has no bond left for the second line of a double bond: left as it is)
+  if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
+  let smi = labelSmiles(a, double ? 2 : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
@@ -190,7 +192,7 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group && !isChargedN2(a, deg) && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
   // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
   if (!a.group && a.isotope && !NICKNAMES[a.label]) {
-    const g = labelGraph(a.label, deg);
+    const plain = labelGraph(a.label, deg), g = (a.charge === 1 && joinValence(b) === 1 && oniumGraph(a.label, plain)) || plain;
     const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z), a.isotope) : -1;
     if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
   }
@@ -613,7 +615,7 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
 
 /** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-] or a borate's [B-], or, on `one` bond, an ammonium's [N+] (labelSmiles). */
 const writtenIn = (a: Atom, raw: RawMol, one = false): boolean => !a.group && !!a.label && !labelCharge(a.label)
-  && (a.charge === -1 ? raw.atoms.reduce((t, p) => t + p.chg, 0) === -1 : a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1)));
+  && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge && (a.charge === -1 || (a.charge === 1 && one && !!oniumGraph(a.label, atomLabelGraph(a, 1))));
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 

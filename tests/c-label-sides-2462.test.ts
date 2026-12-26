@@ -85,5 +85,19 @@ describe('Expand Label at an ammonium or oxonium', () => {
       doc.undo();
       expect(doc.atoms.get(id)!.label).toBe(label);
     }
+    // (on a double bond there is no room for it: left as it is; a diazonium's + is not lost there, nor one on a bond the two don't share)
+    const on = (label: string, order: number, display: 'solid' | 'dative' | 'ionic') => {
+      const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label, charge: 1 }).id; doc.addBond(a, doc.addAtom(-17, 10).id, order, display); return a; });
+      const smiles = oneBondSmiles(doc, doc.atoms.get(id)!);
+      if (smiles === null) return null;
+      const m = RDKit.get_mol(expandSmiles(doc, id, smiles));
+      m.set_new_coords(); const text = m.get_molblock(); m.delete();
+      doc.edit('Expand Label', () => { expandWithMolblock(doc, id, text); });
+      return [...doc.atoms.values()].reduce((t, a) => t + a.charge, 0);
+    };
+    for (const label of ['NMe3', 'NH3', 'OEt2']) expect(on(label, 2, 'solid'), label).toBeNull();
+    expect(on('NMe2', 2, 'solid')).toBe(1);
+    expect(on('N2', 2, 'solid')).toBe(1);
+    for (const label of ['NMe3', 'NH3']) for (const display of ['dative', 'ionic'] as const) expect(on(label, 1, display) ?? 1, `${label} ${display}`).toBe(1);
   });
 });
