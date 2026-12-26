@@ -27,7 +27,7 @@ import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
-import { callsName, fileFormula, legacyFormula, needsDynamic, isDynamicWith, readFileFormula } from '../sheet/array-formulas';
+import { callsName, fileFormula, legacyFormula, needsDynamic, isDynamicWith, namesOfBlocks, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
@@ -66,7 +66,7 @@ import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, sourcePrint, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
-import { nameBlock, nameTarget } from '../sheet/names';
+import { nameTarget } from '../sheet/names';
 import { sheetName, sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
@@ -1264,7 +1264,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // calls to defined names (LAMBDA ones) are dynamic array formulas in Excel
   const lambdaNames = new Set(book.names.map((n) => n.name.toUpperCase()));
   // (and a name that stands for more than one cell, used as a value or for its rows' numbers, is an array)
-  const blockNames = new Set(book.names.filter((n) => { const R = nameBlock(n.formula)?.range; return R && (R.r2 > R.r1 || R.c2 > R.c1); }).map((n) => n.name.toUpperCase()));
+  const blockNames = namesOfBlocks(book.names);
   /** Whether a cell's formula goes to Excel as a dynamic array formula. */
   const spillsIn = (s: Sheet, k: number, input: string): boolean => !!s.spills.get(k) || s.spillWanted.has(k) || isDynamicWith(input, blockNames) || callsName(input, lambdaNames) || !!s.cells.get(k)?.dynamic;
   const nameCase = book.nameCase();

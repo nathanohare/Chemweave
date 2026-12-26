@@ -14,7 +14,7 @@ import { acceptUnkept, goneWith, hasChanges, movedBetween, paraHeads, parasAfter
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
-import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, hfFieldsLeftOut, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
@@ -3191,9 +3191,6 @@ export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a te
 class RtfWriter {
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
-  /** The same for the fields there that the view shown leaves out, which count everything. */
-  private leftOutCache: typeof this.fieldCache = {};
-  private hfLeftOut: Set<number> | undefined;
   private fonts: string[] = [];
   private colors: string[] = [];
   private fields: Map<number, string>;
@@ -3693,10 +3690,7 @@ class RtfWriter {
     if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
-    if (o.kind === 'field') {
-      const out = (this.hfLeftOut ??= hfFieldsLeftOut(this.t, this.deps.gone)).has(r.obj!);
-      return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, out ? this.leftOutCache : this.fieldCache, 0, this.fields, out ? undefined : this.deps.gone) });
-    }
+    if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields, this.deps.gone) });
     // a bibliography: each entry on a line of its own (a plain newline is nothing in RTF), its number or label before it, its text as the style prints it
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };

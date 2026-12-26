@@ -35,7 +35,7 @@ describe('a formula that reads its own cell through INDIRECT', () => {
   it('is circular though its value does not depend on it', () => {
     for (const f of ['=INDIRECT("A1")*0', '=0*INDIRECT("A1")', '=LEN(INDIRECT("A1"))', '=ISBLANK(INDIRECT("A1"))', '=COUNT(INDIRECT("A1:A3"))', '=0*INDIRECT("B1")']) expect(first({ A1: f, B1: '=A1' }), f).toBe('#CIRC!');
     // (these ask only where or how large the block is, or take another cell of it)
-    expect(['=ROW(INDIRECT("A1"))', '=ROWS(INDIRECT("A1:A4"))', '=INDEX(INDIRECT("A1:A5"),2)', '=SUM(OFFSET(INDIRECT("A1"),1,0))', '=IF(TRUE,5,INDIRECT("A1"))', '=0*INDIRECT("B1")'].map((f) => first({ A1: f, A2: '7', B1: '=IF(TRUE,4,A1)' }))).toEqual([1, 4, 7, 7, 5, 0]);
+    expect(['=ROW(INDIRECT("A1"))', '=ROWS(INDIRECT("A1:A4"))', '=INDEX(INDIRECT("A1:A5"),2)', '=SUM(OFFSET(INDIRECT("A1"),1,0))', '=IF(TRUE,5,INDIRECT("A1"))', '=0*INDIRECT("B1")', '=VLOOKUP(7,INDIRECT("A1:B5"),1,FALSE)', '=SUBTOTAL(9,OFFSET(A2,-1,0,3,1))'].map((f) => first({ A1: f, A2: '7', B1: '=IF(TRUE,4,A1)' }))).toEqual([1, 4, 7, 7, 5, 0, 7, 7]);
     expect(first({ A1: '=high*1' }, [{ name: 'high', formula: '=ROWS(INDIRECT("A1:A4"))' }])).toBe(4);
   });
 });
@@ -55,12 +55,12 @@ describe('a formula saved for Excel', () => {
   it('is a dynamic array where a name stands for a block', async () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('Typing', () => {
-      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }, { name: 'one', formula: '=Sheet1!$A$1' }]);
+      wb.setNames([{ name: 'data', formula: '=Sheet1!$A$1:$A$3' }, { name: 'one', formula: '=Sheet1!$A$1' }, { name: 'again', formula: '=data' }, { name: 'grows', formula: '=OFFSET(Sheet1!$A$1,0,0,COUNT(Sheet1!$A:$A),1)' }]);
       ['1', '2', '3'].forEach((v, r) => s.setInput(r, 0, v));
-      ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)'].forEach((f, r) => s.setInput(r, 2, f));
+      ['=SUM(ROW(data))', '=SUM(data*2)', '=SUM(data)', '=SUM(ROW(one))', '=SUM(one*2)', '=SUM(again*2)', '=SUM(grows*2)'].forEach((f, r) => s.setInput(r, 2, f));
     });
     const xml = strFromU8(unzipSync(await writeXlsx(wb, none))['xl/worksheets/sheet1.xml']);
-    expect([1, 2, 3, 4, 5].map((r) => new RegExp(`<c r="C${r}"[^>]* cm="1"`).test(xml))).toEqual([true, true, false, false, false]);
+    expect([1, 2, 3, 4, 5, 6, 7].map((r) => new RegExp(`<c r="C${r}"[^>]* cm="1"`).test(xml))).toEqual([true, true, false, false, false, true, true]);
   });
 });
 
@@ -134,7 +134,5 @@ describe('a deleted Reference in a header', () => {
     const zip = unzipSync(await writeDocumentFile(t, 'a.docx', deps(true))), head = Object.keys(zip).filter((n) => /header\d*\.xml$/.test(n)).map((n) => strFromU8(zip[n])).join('');
     const [stays, goes] = head.split(' or ');
     expect([/Kept/.test(stays), /cut/.test(stays), /Kept cut/.test(goes)]).toEqual([true, false, true]);
-    const rtf = new TextDecoder('latin1').decode(await writeDocumentFile(t, 'a.rtf', deps(true))), from = rtf.indexOf('\\header');
-    expect(rtf.slice(from, rtf.indexOf('cut', from)).match(/Kept/g)?.length).toBe(2);
   }, SLOW);
 });

@@ -3651,8 +3651,8 @@ const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2
 const MADE_LINKS = 4_000_000;
 /** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
 const OWN_RING = 100;
-/** Functions given a block whose cells they need not all read, though they are here. */
-const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA)\s*\(/i;
+/** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
+const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE)\s*\(/i;
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -4995,7 +4995,7 @@ export class Workbook {
   private ringReaders(g: Graph, ring: number[]): Set<number> {
     const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY);
     for (const i of ring) {
-      // (ROWS asks only how large a block is, INDEX takes one cell of it and LET may not use it: what they read is for the value to say)
+      // (ROWS asks only how large a block is, INDEX and a lookup take one cell of it, SUBTOTAL leaves its own kind out and LET may not use it: whether these are circular is for the value to say)
       if (PLACE_ONLY.test(g.nodes[i].text) || usesName(g.nodes[i].text, names)) continue;
       this.cellsRead = new Map();
       this.madeRefs = [];

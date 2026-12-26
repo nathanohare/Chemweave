@@ -120,6 +120,20 @@ export function isDynamicWith(text: string, names: ReadonlySet<string> | undefin
   return marks.length > 0;
 }
 
+/** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width, INDIRECT("A1:A3"), or another such name. */
+export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {
+  const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
+  for (const { name, formula } of names) {
+    const n = tree(formula), low = name.toUpperCase();
+    if (n?.t === 'ref' && (n.v.kind !== 'cell' || n.v.spill)) todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'OFFSET' && n.args.length > 3) todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'INDIRECT' && n.args[0]?.t === 'str' && n.args[0].v.includes(':')) todo.push(low);
+    else if (n?.t === 'name') { const of = nameParts(n.v).name.toUpperCase(), list = users.get(of); if (list) list.push(low); else users.set(of, [low]); }
+  }
+  for (let k = 0; k < todo.length; k++) if (!out.has(todo[k])) { out.add(todo[k]); for (const user of users.get(todo[k]) ?? []) if (!out.has(user)) todo.push(user); } // bounded: each name is added once by the name it stands for
+  return out;
+}
+
 /** Does a formula call a defined name like a function (a LAMBDA one)? Excel saves those as dynamic array formulas. `names` in capitals. */
 export function callsName(text: string, names: ReadonlySet<string>): boolean {
   return !!names.size && !!tokens(text)?.all.some((t) => t.t === 'fn' && names.has(nameParts(t.v).name.toUpperCase()));
