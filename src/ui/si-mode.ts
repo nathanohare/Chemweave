@@ -992,7 +992,12 @@ function leaveFirst(r: Range, copy: HTMLElement): boolean {
 /** The line breaks in `root` after `from` (its start when null) and before `to`. */
 function breaksBetween(from: Node | null, to: Node, root: Node): HTMLElement[] {
   const is = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-  return root instanceof HTMLElement ? [...root.querySelectorAll('br')].filter((x) => (!from || is(from, x)) && is(x, to)) : [];
+  if (!(root instanceof HTMLElement)) return [];
+  // (from there on only: a long selection asks this for each of its paragraphs)
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), out: HTMLElement[] = [];
+  if (from && root.contains(from)) walk.currentNode = from;
+  for (let n = walk.nextNode(); n && n !== to && is(n, to); n = walk.nextNode()) if (n instanceof HTMLElement && n.tagName === 'BR') out.push(n); // bounded: each turn goes on in the text
+  return out;
 }
 
 /** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
@@ -6826,8 +6831,10 @@ export class SiMode {
       const then = JSON.parse(was.now) as Json;
       const isIt = (x: Json): boolean => JSON.stringify(x) === was.now;
       const bare = (x: Json): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || partText(then.label))).sort().map((k) => [k, x[k]]));
-      const isNamed = (x: Json): boolean => !partText(then.id) && !!partText(x.id) && bare(x) === bare(then);
-      const i = [isIt, isNamed].reduce((got, is) => (got >= 0 ? got : list[at] && is(list[at]) ? at : list.findIndex(is)), -1);
+      // (not one that another line shows, and of several only the one in its place)
+      const others = new Set(lines.flatMap((x) => (x === was ? [] : [partText((JSON.parse(x.now) as Json).id)])));
+      const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && bare(x) === bare(then) ? [k] : []));
+      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : named.length === 1 || named.includes(at) ? (named.includes(at) ? at : named[0]) : -1;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
@@ -9030,6 +9037,9 @@ export function guessSpectrum(name: string): string {
   return '1H';
 }
 
+/** The text box the caret is in now: the page may have been drawn again since. */
+const boxOfCaret = (): HTMLElement | null => { const n = getSelection()?.anchorNode; return (n instanceof HTMLElement ? n : n?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null; };
+
 /** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
 function typedAgain(e: InputEvent): (() => void) | null {
   const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
@@ -9040,7 +9050,7 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
-  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { const now = boxOfCaret(); if (now) putHtml(now, html); else run('insertHTML', html)(); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**

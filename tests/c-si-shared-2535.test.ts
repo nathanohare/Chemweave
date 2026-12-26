@@ -119,7 +119,9 @@ describe('Save As of a shared project', () => {
 
   it('leaves out of the new file, not of the project, what was deleted for good', async () => {
     const { a } = await two(), rest = (): string[] => [...(a.live.session as unknown as { rest: Files }).rest.keys()];
-    (a.live.session as unknown as { rest: Files }).rest.set('.trash/x.txt', enc('x'));
+    // (in the project file it was opened with, and not in the working copy any more)
+    const s = a.live.session as unknown as { rest: Files; opened: Set<string> };
+    s.rest.set('.trash/x.txt', enc('x')); s.opened.add('.trash/x.txt');
     const other = new Computer(new Cloud(), 'LAPTOP');
     expect(await a.live.saveTo(other)).toBe(true);
     expect([(await other.project())!.files.has('.trash/x.txt'), rest().includes('.trash/x.txt')]).toEqual([false, true]);
@@ -276,7 +278,7 @@ describe('Save a Copy Without History', () => {
     const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {
       siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
-      baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siCall: async () => null,
+      baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
       load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,

@@ -402,8 +402,8 @@ export class Reviewer {
     // (decided for the resolved one, it can still be open: then it is only said to be kept)
     if (opens && (v === null || !isDecided || this.view.val(flag) === null)) {
       const at = `${r.item}@resolved`, by = this.entry(opens);
-      // (as the other side wrote it, who had not seen it opened)
-      const is = last(this.s.versions(at), (x) => x.value !== null && !x.undo && !!x.entry && !!by && !hasSeen(by, x.entry))?.value ?? this.stood(at, undefined, (x) => x !== null);
+      // (as the other side wrote it, who had not seen it opened: nor what was written to it after that)
+      const is = last(this.s.versions(at), (x) => { const e = x.entry; return x.value !== null && !x.undo && !!e && !!by && !hasSeen(by, e) && !hasSeen(e, by); })?.value ?? this.stood(at, undefined, (x) => x !== null);
       return v === null ? this.say(at, null) : this.say(at, is, undefined, [is, is]);
     }
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
@@ -531,6 +531,8 @@ if (threads.has(thread)) continue;
       const now = r.item.startsWith(THREADS) && this.view.val(r.item) === null ? null : on;
       // (one that is part of another now: what became of it is said there)
       if (this.view.shown(key)?.value?.startsWith('=') && [...this.s.aliases.values()].some((all) => all.includes(key))) continue;
+      // (nor one changed or taken out together with the one it is part of, where that is listed)
+      if ([...this.s.aliases].some(([lead, all]) => key !== lead && all.includes(key) && keys.some(([k, x]) => { if (k !== lead || !this.isTheirs(k, x)) return false; const b = this.before(k, x); return b.old !== b.now; }))) continue;
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)

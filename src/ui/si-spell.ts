@@ -304,8 +304,8 @@ function putCaret(box: HTMLElement, { block, from, to }: Place): void {
   if (a && z) sel.setBaseAndExtent(...a, ...z);
 }
 
-/** One change made here: the box before and after it, where the caret was, and the places of the ordinary spaces beside it. */
-interface Change { was: string; now: string; caret: Place | null; /** Where the caret was put after it. */ after?: Place | null; spaces: number[] }
+/** One change made here: the box before and after it, where the caret was, and the text after it, with its ordinary and non-breaking spaces. */
+interface Change { was: string; now: string; caret: Place | null; /** Where the caret was put after it. */ after?: Place | null; text: string }
 interface Kept {
   changes: Change[];
   /** The box as it was at its last input or change made here. */
@@ -338,10 +338,13 @@ function keptOf(box: HTMLElement): Kept {
       const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(k.now) && plain(x.now) === plain(was));
       if (c?.caret) putCaret(box, c.caret);
     }
-    // (and Redo makes the browser's non-breaking spaces again, and leaves the caret in the subscript it made)
+    // (and Redo makes the browser's non-breaking and ordinary spaces again, and leaves the caret in the subscript it made)
     if (how === 'historyRedo') {
-      const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now));
-      if (c) ordinary(box, c.spaces);
+      const redone = [...k.changes].reverse().filter((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now)), c = redone.find((x) => x.was === was) ?? redone[0];
+      if (c) {
+        const { text, at } = whole(box);
+        for (let i = 0; i < at.length; i++) { const t = at[i]?.[0]; if (t && text[i] !== c.text[i] && /^[ \u00a0]{2}$/.test(text[i] + c.text[i])) putChar(t, at[i][1], c.text[i]); }
+      }
       const block = c?.after && blocksOf(box)[c.after.block];
       if (block) caretAt(block, c.after!.to);
       if (c) { settleSpaces(box, k, how); k.now = box.innerHTML; }
@@ -402,7 +405,7 @@ export function changeSelected(box: HTMLElement, change: () => boolean, caret: P
   if (end !== null && before.text[end] === ' ') spaces.push(whole(box).text.length - (before.text.length - end));
   ordinary(box, spaces);
   k.now = box.innerHTML;
-  k.changes.push({ was, now: k.now, caret, spaces });
+  k.changes.push({ was, now: k.now, caret, text: whole(box).text });
   if (k.changes.length > 20) k.changes.shift();
   return true;
 }

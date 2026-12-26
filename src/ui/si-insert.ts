@@ -17,7 +17,8 @@ export function putChar(t: Text, i: number, c: string): void {
 
 /**
  * `html` put over the selection in `box`. The browser makes a space beside it, or at its edges, a non-breaking
- * one, which would be saved as if it had been typed (400&nbsp;MHz): one that was plain is made plain again.
+ * one, which would be saved as if it had been typed (400&nbsp;MHz): one that was plain is made plain again. And one typed
+ * right before the selection, which the browser makes plain, is non-breaking again.
  */
 export function putHtml(box: HTMLElement, html: string): boolean {
   const sel = getSelection();
@@ -26,13 +27,15 @@ export function putHtml(box: HTMLElement, html: string): boolean {
   upTo.selectNodeContents(box);
   upTo.setEnd(r.startContainer, r.startOffset);
   put.innerHTML = html;
-  const text = placesIn(box).nodes.map(([n]) => n.data).join(''), from = upTo.toString().length, added = put.content.textContent ?? '', after = text.slice(from + r.toString().length);
+  const hadText = !r.collapsed, text = placesIn(box).nodes.map(([n]) => n.data).join(''), from = upTo.toString().length, added = put.content.textContent ?? '', after = text.slice(from + r.toString().length);
   const isDone = document.execCommand('insertHTML', false, html);
   const { nodes, length } = placesIn(box), end = length - after.length;
   // (each place beside or at an edge of what was put in, with the character there should be)
   for (const [at, was] of [[from - 1, text[from - 1]], [from, added[0]], [end - 1, added[added.length - 1]], [end, after[0]]] as const) {
-    const n = was === ' ' ? nodes.find(([x, i]) => at >= i && at < i + x.length) : undefined;
-    if (n && n[0].data[at - n[1]] === '\u00a0') putChar(n[0], at - n[1], ' ');
+    // (before a caret, one can be the browser's own, made for a space typed at the end of a line)
+    const other = was === ' ' ? '\u00a0' : was === '\u00a0' && at === from - 1 && hadText ? ' ' : '';
+    const n = other ? nodes.find(([x, i]) => at >= i && at < i + x.length) : undefined;
+    if (n && n[0].data[at - n[1]] === other) putChar(n[0], at - n[1], was);
   }
   return isDone;
 }
