@@ -2770,6 +2770,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // (a sheet given another name in Excel is not in the file under the one our copy has)
     return tables.get(on)?.has(low) ?? [...tables.values()].some((x) => x.has(low));
   };
+  /** The same when the workbook was saved here: by the tables our own copy has on that sheet. */
+  const wasTable = (own: { sheet: string; name: string }): boolean => {
+    const on = model?.sheets.find((x) => x.name.toLowerCase() === own.sheet.toLowerCase());
+    return on ? !!on.tables?.some((t) => String(t.name).toLowerCase() === own.name.toLowerCase()) : isTableOfFile(own);
+  };
   const listPath = listEl ? inFile(listEl) : undefined;
   for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
     for (const c of kids(row, 'c')) {
@@ -3684,7 +3689,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), isTableOfFile)) {
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), isTableOfFile, wasTable)) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
           // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
           // not those it had when saved here, which can hold what was typed in Excel since). Only the
@@ -4145,6 +4150,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // (a table written with its sheet is that table, whose name is the workbook's own)
     const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
     if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
+    // (and one on another sheet since, which the file names with no sheet)
+    else if (file && own && file.source.trim().replace(/^=/, '').toLowerCase() === own.name.toLowerCase()) pt.source = file.source = `${pt.source.trim().startsWith('=') ? '=' : ''}${own.name}`;
     if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints, excelValues ??= fileValues(book)));
   }
 
