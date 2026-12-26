@@ -806,9 +806,9 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
 /**
  * Whether a metal has only a typed charge, and one that may be a charge of more than one or a count and a
  * charge of one ((PPh3)2Pd2+, Hg22+, Fe(CO)12−): a label not read for its ligands that ends in a digit and
- * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket or a caret, [Fe(CN)5NO]2− or [Mo2Cl8]^4−, is clear.
+ * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket, [Fe(CN)5NO]2− or [Mo2Cl8]^4−, is clear.
  */
-const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]^])\d[+\-−⁺⁻]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]^]|(?:^|[^\]])\^)\d[+\-−⁺⁻]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3, SnCl3), make one group. */
 // duplicate-ok: atoms that hold hydrogens beside a metal; the one in chem/nmr/features.ts is the carbon-13 model's fixed list, in its order

@@ -200,7 +200,8 @@ function isGroupCation(label: string): boolean {
 /** Whether a label is a phosphine, arsine or stibine with its three groups, P(C6H4Me)3, which is a molecule on its own. */
 function isPnictine(label: string): boolean {
   const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && !NICKNAMES[label] ? labelGraph(label, 0) : null, head = g?.atoms[0];
-  return !!g && !!head && !head.charge && [15, 33, 51].includes(head.z) && g.bonds.filter((b) => !b.a || !b.b).reduce((t, b) => t + b.order, head.hCount ?? 0) === 3;
+  const own = g?.bonds.filter((b) => !b.a || !b.b) ?? [];
+  return !!g && !!head && [15, 33, 51].includes(head.z) && !g.atoms.some((m) => m.charge) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
 }
 
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */

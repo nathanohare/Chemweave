@@ -41,6 +41,10 @@ describe('a label whose last atom has its charge, with the same charge beside it
   it('is still written with the charge where that is on its first atom', async () => {
     expect(writeCdxml(typed('NH3+', 1, 6).doc)).toMatch(/Charge="1"/);
     expect(await again('NH3+', 1, 6)).toBe('C[NH3+]');
+    // no source needed: nitrite, a listed ion on its own
+    expect(await again('NO2-', -1)).toBe('O=N[O-]');
+    // (permanganate on a bond has no structure, and keeps its charge)
+    expect([...readCdxml(writeCdxml(typed('MnO4-', -1, 6).doc)).doc.atoms.values()].find((a) => a.label)!.charge).toBe(-1);
   });
 });
 
@@ -118,6 +122,8 @@ describe('Electron Count and a charge after ^ or with a dash after its raised nu
       expect(count(label).length, label).toBe(1);
       expect(count(label), label).toEqual(count(same));
     }
+    // (after a cluster's count the digit is still unclear)
+    expect(countElectrons(typed('Sn9^2-').doc, typed('Sn9^2-').id)[0].notes.join()).toContain('or its charge');
     // no source needed: platinum(II) in tetrachloroplatinate(2−), and the charges typed
     expect(count('PtCl₄²–')[0][0]).toBe(2);
     expect([labelCharge('SO₄²–'), labelCharge('PO₄³–'), labelCharge('(CO)4Fe²-')]).toEqual([-2, -3, -2]);
