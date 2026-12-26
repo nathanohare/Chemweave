@@ -132,7 +132,10 @@ export function replaces(a: Ver, b: Ver): boolean {
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */
-const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield'];
+// duplicate-ok: the results a new structure puts in doubt, not the fields of an imported page in their printing order (FIELD_ORDER)
+const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield', 'rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
+/** Those a history written before 2026-12-26 says nothing of: which structure each went with was not noted. */
+const TOLD_LATER = ['rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
 const REFS = ':references.json#';
 const structureOf = (id: string): string => `${id}:structure.*@file`;
 
@@ -1242,6 +1245,8 @@ export function toldBy(s: State, id: string): string[] {
 /** Whether data was entered with this structure there, or the structure drawn with that data there. */
 function matches(s: State, m: Ver, d: Ver): boolean {
   if (m.entry === d.entry) return true;
+  // (but not one entered apart from the structure, by an older version of Chemweave that doesn't note it)
+  if (!d.on && TOLD_LATER.includes(pathOf(d.key)[1]) && !apart(m.entry, d.entry)) return true;
   const same = (id: string, key: string, v: Ver): boolean => { const x = s.version(key, id); return x === v || (!!x && x.value === v.value); };
   if (d.on ? d.on.some((id) => same(id, m.key, m)) : !d.entry && !m.entry) return true;
   return (m.on ?? []).some((x) => { const i = x.lastIndexOf(' '); return x.slice(0, i) === d.key && same(x.slice(i + 1), d.key, d); });
