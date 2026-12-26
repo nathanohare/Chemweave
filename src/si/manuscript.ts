@@ -694,6 +694,11 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   return out;
 }
 
+/** What right after a yield says that it is one of the reaction mixture: " NMR yield", " 1H NMR yield", " (NMR)" or " yield by GC". */
+const BY_NMR = /^\s?(?:\(|by\s|yield\s?\(|yield\sby\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HFP][\s-]?)?q?(?:NMR|GC|HPLC)(?:\s?yield)?\)?/i;
+/** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%". */
+const ISOLATED_AFTER = /^[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%)/i;
+
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
  * one yield of a sentence about one compound ("… gave 2a. The yield was 94%" is not caught). A
@@ -717,11 +722,12 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
     // (of "in 95% NMR yield (85% isolated)" the second is)
     if (!near) return;
-    // (the words after it to the next compound, "obtained in 95% NMR yield and in 85% isolated yield after a column")
-    const words = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 120)), own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(words);
-    if (/^[^,;.()\d]{0,20}(?:NMR|GC|HPLC)/i.test(words.slice(near[0].length)) && own) out.push({ m, value: own[1] });
-    else if (!nmrYield(text.slice(a.start, a.end) + words)) out.push({ m, value: near[1] ?? near[2] });
-    else if (own) out.push({ m, value: own[1] });
+    // (the one that is said to be isolated right after it: "95% ¹H NMR yield and, after a column, 85% isolated yield")
+    const rest = text.slice(a.end + near[0].length, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + near[0].length + 120));
+    const byNmr = BY_NMR.exec(rest), own = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    if (own) out.push({ m, value: own[1] ?? own[2] });
+    else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    else { const later = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (later) out.push({ m, value: later[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);

@@ -23,7 +23,7 @@ export function twoD(name: string): boolean {
     // never the end of a number, "11d_NOESY")
     const start = m.index + m[1].length, end = start + m[2].length;
     // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
-    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:(?:1h|\d{1,3}[A-Z][a-z]?)[\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
+    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:(?:1h|[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[A-Z][a-z]?)[\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
     if (!oneD) return true;
   }
   return false;

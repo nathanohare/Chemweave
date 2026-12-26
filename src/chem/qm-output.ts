@@ -901,7 +901,7 @@ export function gaussianTheory(route: string): string {
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
     // (a name with a comma of its own, n,n-DiMethylFormamide or 1,4-Dioxane)
-    const s = /solvent\s*=\s*((?:n,n|\d(?:,\d){1,5})-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
+    const s = /solvent\s*=\s*((?:n,n|(?:(?:cis|trans|[ez])-)?\d(?:,\d){1,5})-[^,)\s]+|[a-z]{1,40}-s,s-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
     // scrf=check (checkpoint, chk) takes the solvent from the checkpoint file and scrf=read from the
     // input after the molecule, so neither is water unless it says so: the model alone (PCM when
     // none is named), so the job doesn't read as gas phase

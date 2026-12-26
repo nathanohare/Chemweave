@@ -348,7 +348,7 @@ export function estimatePka(json: string): PkaSite[] {
         if (heavy(c).find((b) => z[b] === 8 && hs[b] && deg(b) === 1) !== a) continue;
         const esters = heavy(c).filter((b) => z[b] === 8 && deg(b) === 2).length;
         const carbons = heavy(c).filter((b) => z[b] === 6).length;
-        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
+        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons && carbons + hs[c] >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
         continue;
       }
       if (z[c] === 5) {

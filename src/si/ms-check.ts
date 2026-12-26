@@ -505,11 +505,16 @@ export function sameYield(a: string, b: string): boolean {
 /** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
 const pct = (value: string): string => percentText(String(value));
 
-/** A value's text without its diastereomers' ratio, "10:1 dr" or "(dr = 10:1)". */
-const withoutDr = (text: string): string => text
-  .replace(/[<>≥≤~]?\s?\d{1,4}(?:\.\d{1,3})?\s?[:/]\s?\d{1,4}(?:\.\d{1,3})?\s?d\.?\s?r\.?(?![A-Za-z])/gi, ' ')
-  .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?[:=]?\s?[<>≥≤~]?\s?\d{1,4}(?:\.\d{1,3})?\s?[:/]\s?\d{1,4}(?:\.\d{1,3})?/gi, '$1 ')
-  .replace(/\(\s{0,3}\)/g, ' ').trim();
+const DR = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i;
+/** A value's text without its diastereomers' ratio: the brackets that name it, "(dr ca. 10:1)", the part between commas that does, "10:1:1 dr", or only the ratio. */
+const withoutDr = (text: string): string => {
+  const t = text.replace(/[([][^()[\]]{0,80}(?:\([^()]{0,40}\)[^()[\]]{0,80})?[)\]]/g, (part) => (DR.test(part) ? ' ' : part));
+  if (!DR.test(t)) return t.trim();
+  const parts = t.split(/[,;](?!\d)/), kept = parts.filter((part) => !DR.test(part));
+  return (kept.length ? kept.join(', ') : t
+    .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?d\.?\s?r\.?(?![A-Za-z])/gi, ' ')
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?[^\d]{0,24}\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')).trim();
+};
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
@@ -518,9 +523,10 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
-  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
+  const named = DR.test(text), beside = named ? P.parseValues(text) : {};
   // (with neither named, "94 (dr 10:1)", the value is what is there without the dr)
-  const bare = beside.dr && !beside.er && !beside.ee ? withoutDr(text) : text;
+  const bare = named && !beside.er && !beside.ee ? withoutDr(text) : text;
+  if (bare !== text && P.isRacemic(bare)) return ['', 0, false];
   const r = ratioOf(str(beside.er ?? (beside.ee ? '' : bare)));
   if (r) {
     const [sign, a, b] = r;

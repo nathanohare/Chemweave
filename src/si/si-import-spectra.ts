@@ -417,8 +417,9 @@ const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|r
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
-// (a nucleus that is measured, so that the "3C" of 13C NMR after an ID 1, or the "00M" of 500 MHz after an ID 5, is none)
-const ID_THEN_NUCLEUS = /^(?:[123]H|[67]Li|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|51V|59Co|77Se|103Rh|10[79]Ag|113Cd|11[79]Sn|125Te|129Xe|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
+const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
+// (after an ID that is a number only a nucleus that is measured, so that the "3C" of 13C NMR after a 1, or the "00M" of 500 MHz after a 5, is none)
+const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|3[57]Cl|51V|55Mn|57Fe|59Co|63Cu|77Se|79Br|81Br|89Y|9[35](?:Nb|Mo)|103Rh|10[79]Ag|11[13]Cd|11[79]Sn|125Te|127I|129Xe|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
@@ -431,10 +432,10 @@ const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR
  * nucleus run on ("9a13C NMR").
  */
 function idPlaces(text: string, cid: string): number[] {
-  const out: number[] = [];
+  const out: number[] = [], number = /^\d+$/.test(cid);
   for (let at = text.indexOf(cid); at >= 0; at = text.indexOf(cid, at + 1)) {
     const end = at + cid.length;
-    const after = end >= text.length || !WORDLIKE.test(text[end]) || ID_THEN_NUCLEUS.test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
+    const after = end >= text.length || !WORDLIKE.test(text[end]) || (number ? NUMBER_THEN_NUCLEUS : ID_THEN_NUCLEUS).test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
     const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
     if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }

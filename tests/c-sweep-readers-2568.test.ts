@@ -56,11 +56,16 @@ describe('The pKa estimate of a hydrazide', () => {
 describe('A DEPT list', () => {
   const lists = (t: string) => parsePeakLists(t).map((l) => [l.nuc, l.peaks.length]);
   it('is not read as a 13C list, nor added to the one before it', () => {
-    for (const d of ['13C DEPT-135 NMR', '13C{1H} DEPT-135 NMR', 'DEPT-90 NMR']) {
+    for (const d of ['13C DEPT-135 NMR', '13C{1H} DEPT-135 NMR', 'DEPT-90 NMR', 'DEPT-135', 'DEPT-135 13C NMR', '13C NMR DEPT-135']) {
       expect(lists(`${d} (101 MHz, CDCl3) δ 128.4, 126.1, 21.0`), d).toEqual([]);
       expect(lists(`13C NMR (101 MHz, CDCl3) δ 170.5, 128.4, 21.0. ${d} (101 MHz, CDCl3) δC 128.4, 21.0`), d).toEqual([['13C', 3]]);
     }
-    expect(lists('13C NMR (101 MHz, CDCl3, DEPT) δ 170.5, 21.0')).toEqual([['13C', 2]]);
+    // (a DEPT that a heading or a sentence only names ends no list, and starts none)
+    for (const t of ['13C NMR (101 MHz, CDCl3, DEPT) δ 170.5, 21.0', '13C NMR and DEPT NMR (101 MHz, CDCl3) δ 170.5, 21.0', '13C NMR (101 MHz, CDCl3), multiplicities from DEPT NMR, δ 170.5, 21.0'])
+      expect(lists(t), t).toEqual([['13C', 2]]);
+    for (const t of ['δC 170.5, 21.0 (assigned by DEPT-135 NMR); δH 7.26 (s, 1H), 2.10 (s, 3H)', 'Assignments by COSY and DEPT-135 NMR. δC 170.5, 21.0; δH 7.26 (s, 1H), 2.10 (s, 3H)'])
+      expect(lists(t), t).toEqual([['13C', 2], ['1H', 2]]);
+    expect(lists('DEPT-135 NMR (101 MHz, CDCl3) δ 21.0. δH (400 MHz, CDCl3) 7.26 (s, 1H), 2.10 (s, 3H)')).toEqual([['1H', 2]]);
   });
 });
 
@@ -74,7 +79,7 @@ describe('A 13C list typed with no heading', () => {
 describe('The title of a spectrum', () => {
   it('names the compound, not the digits of a nucleus or a frequency', () => {
     const ids = ['1', '2', '5', '2a', '9a', '11'];
-    for (const [title, id] of [['13C NMR of 2a', '2a'], ['(500MHz) 1H NMR of 2a', '2a'], ['119Sn NMR of 2a', '2a'], ['9a13C NMR', '9a'], ['213C NMR', '2'], ['1 — 13C NMR', '1']]) expect(findId(title, ids), title).toBe(id);
+    for (const [title, id] of [['13C NMR of 2a', '2a'], ['(500MHz) 1H NMR of 2a', '2a'], ['119Sn NMR of 2a', '2a'], ['9a13C NMR', '9a'], ['2a35Cl NMR', '2a'], ['2a400MHz', '2a'], ['213C NMR', '2'], ['1 — 13C NMR', '1']]) expect(findId(title, ids), title).toBe(id);
   });
   it('says its type in small letters too', () => {
     expect(['cosy of 2a', 'ir spectrum of 2a', '2d COSY', '2d NMR'].map(typeFromText)).toEqual(['2D NMR', 'IR', '2D NMR', '']);
@@ -98,6 +103,8 @@ describe('A page of a PDF that does not start at 0', () => {
 describe('An ee beside a dr', () => {
   it('is not worked out from the dr', () => {
     expect(['94 (dr 10:1)', '94, 10:1 dr', '95 (d.r. = 10:1)', '97:3 (dr 10:1)', '10:1 dr'].map(eeValue)).toEqual([['', 94, false], ['', 94, false], ['', 95, false], ['', 94, true], null]);
+    for (const t of ['94 (dr ca. 10:1)', '94 (dr of 10:1)', '94 (dr (anti/syn) 10:1)', '10:1:1 dr, 94', '94 (dr = 10:1, crude 8:1)']) expect(eeValue(t), t).toEqual(['', 94, false]);
+    expect(eeValue('rac (dr 1:1)')).toEqual(['', 0, false]);
   });
 });
 
@@ -108,7 +115,7 @@ describe('The yields of a sentence', () => {
     return checkAgainstSi(b.finish({}), view).filter((f) => f.what === 'yield').map((f) => f.manuscript);
   };
   it('are the isolated one where an NMR yield is given first', () => {
-    for (const t of [' in 95% NMR yield, 85% isolated yield.', ' in 95% NMR yield and, after a column on silica gel, in 85% isolated yield.']) expect([noted(t, '85'), noted(t, '80')], t).toEqual([[], ['85%']]);
+    for (const t of [' in 95% NMR yield, 85% isolated yield.', ' in 95% NMR yield and, after a column on silica gel, in 85% isolated yield.', ' in 95% ¹H NMR yield and was isolated in 85% yield.', ' in 95% 1H NMR yield; isolated yield 85%.', ' in 85% yield after HPLC, with 10% isolated starting material.', ' in 85% yield and HPLC showed 99% purity; the 70% isolated figure is for the gram scale.']) expect([noted(t, '85'), noted(t, '80')], t).toEqual([[], ['85%']]);
     expect([noted(' in 95% NMR yield.', '85'), noted(' in 95% yield.', '85')]).toEqual([[], ['95%']]);
   });
 });
