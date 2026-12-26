@@ -8,7 +8,7 @@ import { acetal, acylTransfer, eachToItsOwn } from './condense';
 import { rootedKey } from './kind';
 import { massOf, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
-import type { MScene } from './scene';
+import type { MNode, MScene } from './scene';
 
 /** One step's settings, in atom keys of the drawing (start atom, then product atom). */
 export interface StepConfig {
@@ -68,6 +68,9 @@ function branchOf(sc: MScene, centre: string, from: string): Set<string> {
   return out;
 }
 
+/** Whether what lost its place may become what is there: one element, and no carbon group for a bare carbon (Et for CH3). */
+const alikeGroup = (x: MNode, y: MNode): boolean => sameAtom(x, y) && (x.el.startsWith('group:') === y.el.startsWith('group:') || massOf(x).split(/[\^+]/)[0] !== '6');
+
 /** What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and double bond. */
 function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>): string {
   const at = [from, ...[...branch].filter((k) => k !== from)], place = new Map(at.map((k, i) => [k, i]));
@@ -82,7 +85,8 @@ function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>
  * the Cl and the OH to the CH3 (two other elements cost the fit less than an oxygen on a chlorine), or, turned or flipped,
  * the OH to the C=O. Around each paired atom, a group that the product has unchanged (the same atoms and bonds) goes to
  * that one. The one group that lost its place to it goes to the one left of its element, or nowhere. Any other pairing
- * stays as it was found, and so does one that would keep fewer atoms, bonds or double bonds.
+ * stays as it was found, and so does one that would keep fewer atoms, bonds or double bonds, or one where every atom and
+ * bond stays already (the forms of acetate: only its electrons move).
  */
 function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
   const byHand = new Set(forced.values());
@@ -92,16 +96,24 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     return [same.size, bonds.size, [...bonds].filter(([p, q]) => A.bonds.get(p)!.order === B.bonds.get(q)!.order).length];
   };
   let inv = new Map([...m].map(([a, b]) => [b, a])), had: number[] | null = null;
+  if (m.size === A.nodes.size && m.size === B.nodes.size && A.bonds.size === B.bonds.size) {
+    had = kept(m);
+    if (had[0] === m.size && had[1] === A.bonds.size) return m;
+  }
   // (each atom's groups are read once, and only where one of them is not paired with a group of its own kind)
   const settled = (c: string, d: string) => {
     const xs = A.nbr.get(c)!, ys = B.nbr.get(d)!, order = (sc: MScene, u: string, v: string) => sc.bonds.get(sc.bondBetween(u, v) ?? '')?.order;
     return xs.every((x) => { const y = m.get(x); return y !== undefined && ys.includes(y) && A.nodes.get(x)!.el === B.nodes.get(y)!.el && order(A, c, x) === order(B, d, y); });
   };
+  // (the atoms of the groups read so far: past this many, the rest of a big structure stays as it was found)
+  let read = 0;
   for (const [c, d] of [...m]) {
+    if (read > 20000) break;
     if (m.get(c) !== d || !sameAtom(A.nodes.get(c)!, B.nodes.get(d)!) || A.nbr.get(c)!.length > 6 || B.nbr.get(d)!.length > 6 || settled(c, d)) continue;
     // (a group in a ring with another one, or with an atom paired by hand in it, stays as it is)
     const groups = (sc: MScene, at: string, held: (k: string) => boolean) => {
       const around = sc.nbr.get(at)!, branch = new Map(around.map((k) => [k, branchOf(sc, at, k)]));
+      for (const set of branch.values()) read += set.size;
       return new Map([...branch].filter(([k, set]) => !around.some((n) => n !== k && set.has(n)) && ![...set].some(held)));
     };
     const all = groups(A, c, (k) => forced.has(k)), into = groups(B, d, (k) => byHand.has(k));
@@ -121,7 +133,7 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     for (const x of lost) {
       const el = massOf(A.nodes.get(x)!), alike = lost.filter((k) => massOf(A.nodes.get(k)!) === el);
       const there = ys.filter((y) => { const from = inv.get(y); return !used.has(y) && massOf(B.nodes.get(y)!) === el && (from === undefined || moved.includes(from)); });
-      if (there.length === 1 && alike.length === 1 && sameAtom(A.nodes.get(x)!, B.nodes.get(there[0])!)) { take(x, there[0]); moved.push(x); }
+      if (there.length === 1 && alike.length === 1 && alikeGroup(A.nodes.get(x)!, B.nodes.get(there[0])!)) { take(x, there[0]); moved.push(x); }
     }
     const freed = new Set([...moved, ...lost].flatMap((x) => [...all.get(x)!])), taken = new Set(moved.flatMap((x) => [...into.get(chosen.get(x)!)!]));
     const next: NodeMap = new Map([...m].filter(([a, b]) => !freed.has(a) && !taken.has(b)));
@@ -222,7 +234,9 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = keepWhole(P, B, bestPairing(P, B, cands), forced);
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
-    nmap = notCrossed(P, B, known ?? eachToItsOwn(P, B, nmap, forced), forced);
+    const found = known ?? eachToItsOwn(P, B, nmap, forced);
+    // (a slide or shift set by hand was set on the pairing as found, so it stays)
+    nmap = cfg.slides?.length || cfg.shifts?.length ? found : notCrossed(P, B, found, forced);
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known

@@ -202,7 +202,7 @@ describe('Animate Reaction: one end atom of a group replaced', () => {
     const draw = (x: number, y: number, on: On[], turn: number): number[] => {
       const c = s.doc.addAtom(x * L, y * L, 6).id, ids = [c];
       for (const [what, dir, order = 1, isotope = 0] of on) {
-        const a = (dir + turn) * Math.PI / 180, z = typeof what === 'number' ? what : ({ OMe: 8, Boc: 6, Bn: 6, '13CD3': 6 } as Record<string, number>)[what];
+        const a = (dir + turn) * Math.PI / 180, z = typeof what === 'number' ? what : ({ OMe: 8, Boc: 6, Bn: 6, Et: 6, '13CD3': 6, CD3: 6 } as Record<string, number>)[what];
         const at = s.doc.addAtom((x + Math.cos(a)) * L, (y + Math.sin(a)) * L, z).id;
         s.doc.updateAtom(at, { ...(typeof what === 'string' ? { label: what } : {}), ...(isotope ? { isotope } : {}) });
         s.doc.addBond(c, at, order);
@@ -223,6 +223,26 @@ describe('Animate Reaction: one end atom of a group replaced', () => {
       expect([3, -1], `OMe ${turn}`).toContain(ester[3]);
       // ¹³CD3 never becomes CH3
       expect(pair([['13CD3', 150], [8, -90, 2], [8, 30]], [[6, 150], [8, -90, 2], [17, 30]], turn, y += 6)[1], `13CD3 ${turn}`).toBe(-1);
+      // nor does an ethyl group on a label become a bare CH3
+      const ketone = pair([['Et', 150], [8, -90, 2], [8, 30]], [[6, 150], [8, -90, 2], ['Et', 30]], turn, y += 6);
+      expect(ketone[1], `Et ${turn}`).not.toBe(1);
+    }
+  }));
+  it('leaves the oxygens of acetate drawn in place, and a slide set by hand', arial(() => {
+    // (the two forms of acetate: the C=O and the C–O⁻ change places, the atoms do not)
+    const s = sheet();
+    const { a, b } = s.doc.edit('scheme', () => {
+      const a = s.chain(0, 0, [6, 6, 8], true), b = s.chain(9, 0, [6, 6, 8], true);
+      s.doc.updateAtom(a[2], { charge: -1 });
+      s.doc.updateAtom(b[3], { charge: -1 });
+      s.doc.updateBond(s.doc.bondBetween(b[1], b[2])!.id, { order: 2 });
+      s.doc.updateBond(s.doc.bondBetween(b[1], b[3])!.id, { order: 1 });
+      return { a, b };
+    });
+    const ren = new Renderer(none, none), A = sceneOf(s.doc, a, ren), B = sceneOf(s.doc, b, ren), k = (i: number) => String(a[i]);
+    for (const cfg of [{}, { slides: [[[k(1), k(3)], [k(1), k(2)]]] as [[string, string], [string, string]][] }]) {
+      const { nmap } = resolve(cfg, A, B);
+      expect(a.map((id) => nmap.get(String(id)))).toEqual(b.map(String));
     }
   }));
   it('keeps a C=O where a carbon is put in beside it', arial(() => {
