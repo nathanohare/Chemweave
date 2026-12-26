@@ -18,16 +18,18 @@ export function plainSigns(text: string): string {
  * brackets, NH3(+) or SO4(2-), after a caret, Fe^2+ or NH4^+, or with an en dash for the minus, CO2–. Any other label as it is.
  */
 export function chargeAsUsual(text: string): string {
-  const m = /[A-Za-z0-9)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
+  const m = /[A-Za-z0-9₀-₉)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
   if (!m) return text;
-  // (D(+), L(+), R(+) and S(+) are how sugars, amino acids and sulfoxides are described, and the digit of Fe2(+) could be either)
-  if (m[2] && !m[1] && /^(?:[DLRS]|[A-Z][a-z]?\d)$/.test(text.slice(0, m.index + 1).trim()) && m[2] === '+') return text;
+  const before = text.slice(0, m.index + 1), one = /^([A-Z][a-z]?)[\d₀-₉]$/.exec(before.trim());
+  // (D(+), L(−), R(+) and S(+) are how sugars, amino acids and sulfoxides are described, and the digit of Fe2(+) could be either;
+  // S(−) is a thiolate's, and O2(−) superoxide)
+  if (m[2] && !m[1] && (/^[DLR]$/.test(before.trim()) || (m[2] === '+' ? before.trim() === 'S' || one : one && isMetal(elementNumber(one[1]) ?? 0)))) return text;
   // (a dash alone is a minus on the line, whose digit before it is told as usual: CO2–, SO42–, or a lone O–. After a group, Me– or
   // MeO–, it is a bond's line or a hyphen the writing turned into a dash: chargeOnTheLine)
-  if (m[5]) return !/\d$/.test(text.slice(0, m.index + 1)) && !/^\s{0,3}(?:O|S|F|Cl|Br|I|O2C|O3S|O2S|S2C)$/.test(text.slice(0, m.index + 1)) ? text : `${text.slice(0, m.index + 1)}−`;
+  if (m[5]) return !/[\d₀-₉]$/.test(before) && !/^\s{0,3}(?:O|S|F|Cl|Br|I|O2C|O3S|O2S|S2C)$/.test(before) ? text : `${before}−`;
   // (one with no number is on the line, NH3+, but after one element's count, O2(-), whose digit would be the charge's there)
-  if (!m[1] && !m[3] && !/^[A-Z][a-z]?\d$/.test(text.slice(0, m.index + 1).trim())) return `${text.slice(0, m.index + 1)}${(m[2] ?? m[4]) === '+' ? '+' : '−'}`;
-  return `${text.slice(0, m.index + 1)}${'⁰¹²³⁴⁵⁶⁷⁸'[Number(m[1] || m[3] || 1)].replace('¹', '')}${(m[2] ?? m[4]) === '+' ? '⁺' : '⁻'}`;
+  if (!m[1] && !m[3] && !one) return `${before}${(m[2] ?? m[4]) === '+' ? '+' : '−'}`;
+  return `${before}${'⁰¹²³⁴⁵⁶⁷⁸'[Number(m[1] || m[3] || 1)].replace('¹', '')}${(m[2] ?? m[4]) === '+' ? '⁺' : '⁻'}`;
 }
 
 /** A label or formula whose raised charge has its sign first, Fe⁺² or SO₄⁻², with its number first, as the others are written: Fe²⁺, SO₄²⁻. */

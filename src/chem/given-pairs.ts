@@ -31,7 +31,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
   const a = oneCharge(drawn);
   if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
-  if (a.charge === -1 && !a.group && diatomicOrder(a.label)) return false;
+  if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
@@ -39,7 +39,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
-  return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined, a.charge);
+  return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
 }
 
 /** Phosphorus, sulfur, arsenic, selenium and tellurium, which have a higher valence the engine would fill with hydrogens. */

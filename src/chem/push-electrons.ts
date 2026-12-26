@@ -108,7 +108,7 @@ const POLYHALIDE = /^(?:(?:Cl|Br|I)\d?){1,3}$/;
 /** An ion typed with a space before its charge, "O2 2-", "Hg2 2+": [1] the ion, [2] the charge's number, [3] its signs. */
 const SPACED_ION = /^(\S{1,40})\s{1,3}(\d?)([+⁺]{1,3}|[-−–⁻]{1,3})$/;
 /** An oxoanion whose charge is its oxygens', with no pair on the atom its label is read from: CO3 2−, HSO4−, NO3−, ClO4−. */
-const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$/;
+const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$|^(?:O2C|O3S|[OS]2[SC])$/;
 
 /**
  * The charge typed in an atom's label and the label without it (`bare`): O2 of O2−− and "O2 2-", NMe3 of NMe3+. `own`: it is the
@@ -225,7 +225,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', `“${doc.atoms.get(from.id)!.label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`, { arrows: [r.id], atoms: src });
       continue;
     }
-    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(doc.atoms.get(from.id)!.label?.trim() ?? '') : null;
+    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(chargeAsUsual(doc.atoms.get(from.id)!.label?.trim() ?? '')) : null;
     if (radicalIon) {
       say('error', `“${radicalIon[0]}” is read as ${/[2₂]/.test(radicalIon[0]) ? 'superoxide' : 'ozonide'}, and its label can't show the unpaired electron it keeps. Use Expand Label on it, then start the arrow at its O⁻.`, { arrows: [r.id], atoms: src });
       continue;

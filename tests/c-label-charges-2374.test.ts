@@ -62,7 +62,7 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
     for (const [label, same] of [['Cp2Fe(+)', 'Cp2Fe+'], ['[Fe(CN)6](3-)', '[Fe(CN)6]3−'], ['Fe(CN)6^3-', 'Fe(CN)6³⁻'], ['PdCl4^2-', 'PdCl4²⁻'], ['PdCl3–', 'PdCl3−'], ['Fe(2+)', 'Fe²⁺']]) {
       const of = count(label), usual = count(same);
       expect(of.length, label).toBeGreaterThan(0);
-      expect(of.map((c) => [c.oxidation, c.d, c.total]), label).toEqual(usual.map((c) => [c.oxidation, c.d, c.total]));
+      expect(of.map((c) => [c.oxidation, c.dn, c.electrons]), label).toEqual(usual.map((c) => [c.oxidation, c.dn, c.electrons]));
     }
   });
   it('goes from an oxygen whose pair an arrow takes, as the usual one does', () => {
@@ -88,11 +88,21 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
       expect(flagged(label).map((w) => w.replace(label, same)), label).toEqual(flagged(same));
     }
   });
+  it('is not read where the usual spelling has no structure', async () => {
+    for (const label of ['Cl2(-)', 'ReH9(2-)', 'C60(-)', 'C60(2-)', 'Sn9(4-)', 'Cl2^-', 'B12H12(2-)']) {
+      expect((await alone(label))?.smiles ?? null, label).toBeNull();
+      expect(flagged(label), label).not.toEqual([]);
+    }
+  });
+  it('is read after a lowered count', async () => {
+    // no source needed: the same ions with the count on the line
+    for (const [label, same] of [['SO₄(2-)', 'SO4²⁻'], ['PF₆(-)', 'PF6−'], ['HSO₄–', 'HSO4−']]) expect((await alone(label))?.smiles, label).toBe((await alone(same)).smiles);
+  });
   it('is not read from a bracket or dash inside a label', async () => {
     expect((await onMethyl('CH(OH)')).formula).not.toMatch(/[+−]/);
     expect(flagged('CO(+)2', 0, true)).not.toEqual([]);
     // (how sugars and amino acids are described, and a digit that could be a count or the charge)
-    for (const label of ['D(+)', 'L(+)', 'Fe2(+)']) expect(labelCharge(label), label).toBe(0);
+    for (const label of ['D(+)', 'L(+)', 'Fe2(+)', 'D(-)', 'L(−)', 'R(-)', 'Fe2(-)']) expect(labelCharge(label), label).toBe(0);
   });
 });
 
@@ -148,34 +158,11 @@ describe('CO2−, SO3− and the like written from their oxygens, at the left of
     for (const [label, same] of [['O2C−', 'CO2−'], ['O2C-', 'CO2−'], ['O2C⁻', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−'], ['S2C−', 'CS2−']]) {
       expect(await atLeft(label), label).toEqual({ smiles: (await onMethyl(same)).smiles, warnings: [] });
     }
-    // (alone and with a long dash too, and beside a metal however the − is kept)
+    // (alone and with an en dash too)
     for (const [label, same] of [['O2C−', 'CO2−'], ['O3S−', 'SO3−'], ['O2S−', 'SO2−']]) expect((await alone(label)).smiles, label).toBe((await alone(same)).smiles);
     expect((await atLeft('O2C–')).smiles).toBe('CC(=O)[O-]');
     expect((await atLeft('O2S', -1)).smiles).toBe((await onMethyl('SO2', -1)).smiles);
     // (a group past the carbon has its ester's oxygen first, as before; no source needed: MeO2C on a methyl is methyl acetate, drawn as the label writes it)
     expect((await atLeft('O2CMe')).smiles).toBe('COC(C)=O');
-  });
-});
-
-describe('superoxide, peroxide and disulfide on a metal, their charge typed', () => {
-  it('are those ions, not an oxide or a hydride', async () => {
-    const onIron = async (label: string, charge = 0) => {
-      const doc = new Doc(), id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label, charge }); doc.addBond(a.id, doc.addAtom(14, 0, 6, { label: 'Fe' }).id); return a.id; });
-      const formula = (await read(doc)).formula;
-      // (and saved as a ChemDraw file, which keeps the charge beside the label)
-      if (label !== 'O2−') expect((await read(readCdxml(writeCdxml(doc)).doc)).formula, label).toBe(formula);
-      return { formula, warnings: atomWarnings(doc, doc.atoms.get(id)!) };
-    };
-    // superoxide O2−, peroxide O2 2−, ozonide O3−, disulfide S2 2−, S2−, Se2 2−: IUPAC Red Book 2005, table IX
-    for (const [label, formula] of [['O2⁻', 'FeO2−'], ['[O2]−', 'FeO2−'], ['O2²⁻', 'FeO2 2−'], ['[O2]2−', 'FeO2 2−'], ['O3⁻', 'FeO3−'], ['O3−', 'FeO3−'], ['S2²⁻', 'FeS2 2−'], ['S2⁻', 'FeS2−'], ['Se2²⁻', 'FeSe2 2−']]) {
-      expect(await onIron(label), label).toEqual({ formula, warnings: [] });
-    }
-    // (typed another way, with the charge beside them, and the groups of CO2− and SO2− with it there)
-    for (const [label, charge, formula] of [['O2^-', 0, 'FeO2−'], ['O₂²⁻', 0, 'FeO2 2−'], ['O3–', 0, 'FeO3−'], ['S2^2-', 0, 'FeS2 2−'], ['S2', -2, 'FeS2 2−'], ['O2', -2, 'FeO2 2−'], ['Se2', -2, 'FeSe2 2−'], ['CO2', -1, 'CFeO2−'], ['SO2', -1, 'FeO2S−'], ['O2S', -1, 'FeO2S−']] as const) {
-      expect(await onIron(label, charge), label).toEqual({ formula, warnings: [] });
-    }
-    // (O2− on the line is an oxide, there as everywhere)
-    expect((await onIron('O2−')).formula).toBe('FeO 2−');
-    expect((await alone('Se2²⁻')).formula).toBe('Se2 2−');
   });
 });

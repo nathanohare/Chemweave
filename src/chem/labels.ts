@@ -101,15 +101,10 @@ export const L_LIGAND_NAMES = L_LIGANDS;
  * the bond, counting `others`, the label's bonds to atoms that aren't metals (dppf's PPh2 on its
  * Cp ring: yes; SO2Me and P(O)Ph2, short of S(VI) and P(V): no).
  */
-export function labelDonates(label: string, others = 0, graph?: MiniGraph | null, /** The charge beside the label. */ beside = 0): boolean {
+export function labelDonates(label: string, others = 0, graph?: MiniGraph | null): boolean {
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
   // (not a CO with a bond to another atom: an acyl, M–C(=O)–R, its C sharing an electron with the
   // metal; outside review of PR #1232)
-  // (superoxide, peroxide, disulfide and the like, with their charge typed or beside them: the ion gives its pair)
-  const ion = graph || others ? null : raisedPairIon(label) ?? (beside < 0 ? raisedPairIon(`${label.trim()}${beside < -1 ? '⁰¹²³⁴⁵⁶⁷⁸⁹'[-beside] ?? '⁹' : ''}⁻`) : null);
-  if (ion && ion.charge < 0 && chargedDiatomic(ion.body, 0, ion.charge)) return true;
-  // (CO2, SO3 and the like with a − beside them, as a file has CO2−: a carboxylate's or a sulfonate's group, not the whole molecule)
-  if (!graph && beside === -1 && OXO_ANIONS.test(label.trim())) return false;
   if (!graph && L_LIGANDS.has(label) && !(others && isCarbonylLabel(label))) return true;
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
@@ -5720,7 +5715,7 @@ function deuterated(label: string, ext: number, charge: number, mass: number, li
   if (!g) return own;
   const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(parseSmiles(NICKNAMES[t.text]), true).length > 0)));
   const rings = other ? [] : phenylenes(g, ext > 0);
-  if (!rings.length) return { g: null, over: [] };
+  if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
   for (const i of rings.flat()) {
     bonds.push({ a: i, b: atoms.length, order: 1 });
@@ -6295,8 +6290,6 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
-  const ion = ext === 0 && !charge ? raisedPairIon(name) : null;
-  if (ion) return chargedDiatomic(ion.body, ext, ion.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
@@ -6318,22 +6311,6 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   // (the atom that gives the metal its pair is the first: the + is on the other)
   const atoms = charge === 1 ? [at(z, 0), at(z, 1, 2)] : charge === -1 ? [at(z, -1), at(z, 0, 2)] : [at(z, -1), at(z, -1)];
   return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
-}
-
-/**
- * An ion of two or more of one element (CHAIN_IONS, N2, O2, C2 or Hg2) with its charge typed raised, O2⁻, S2²⁻ or O2⁻⁻, or after brackets, [O2]−
- * or [S2]2−: its text and that charge; null for any other label. Its digit counts atoms, where the 3 of Fe3⁺ is the charge's.
- */
-function raisedPairIon(label: string): { body: string; charge: number } | null {
-  // (O2^2-, O2(-) and O3–, and a count lowered, O₂⁻)
-  label = chargeAsUsual(label.trim()).replace(/[₂-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
-  const m = /^(?:([A-Z][a-z]?\d{1,2})|\[([A-Z][a-z]?\d{1,2})\])([²³⁴-⁹]?)([⁺⁻]{1,3})$/.exec(label) ?? /^()\[([A-Z][a-z]?\d{1,2})\]([2-9]?)([+\-−–])$/.exec(label)
-    // (O3− on the line is ozonide on a metal as it is alone; O2− is an oxide)
-    ?? /^(O3)()()([-−])$/.exec(label);
-  const body = m ? m[1] || m[2] : '';
-  if (!m || NICKNAMES[label] || NICKNAMES[body] || !(CHAIN_IONS.test(body) || diatomicOrder(body) || body === 'C2' || body === 'Hg2')) return null;
-  const digit = m[3] ? ('²³⁴⁵⁶⁷⁸⁹'.includes(m[3]) ? '²³⁴⁵⁶⁷⁸⁹'.indexOf(m[3]) + 2 : Number(m[3])) : m[4].length;
-  return { body, charge: (/[⁺+]/.test(m[4]) ? 1 : -1) * digit };
 }
 
 /** A label's text and the charge typed at its end: the digit and sign after a count (SO42−; `digit`), or the signs alone, of one kind; null for none. */
@@ -6391,6 +6368,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // builds from is what says whether it can be read. The charge itself is left as it is typed: a sign raised on
   // its own, Al13⁻, sets it apart from the digits before it)
   if (!read) {
+    if (!NICKNAMES[label]) label = chargeAsUsual(label);
     const t = label.trim();
     const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
     const body = geo ? t.slice(geo[0].length) : t;
@@ -6408,6 +6386,8 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
   const many = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
+  // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
+  if (/^B(?:[5-9]|1\d)H\d{1,2}[²³⁴]?[⁻−-]$/.test(raw.trim())) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
