@@ -4,14 +4,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
-import { Doc, type BondOrder } from '../src/model';
+import { Doc } from '../src/model';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 
 /** O–C–label–C–N, a wedge from the label to the first C; `last`: the element the label is bonded to second. */
-function chain(label: string, more: object = {}, order: BondOrder = 1, last = 6): { doc: Doc; id: number } {
+function chain(label: string, more: object = {}, order: 1 | 2 = 1, last = 6): { doc: Doc; id: number } {
   const doc = new Doc();
   const id = doc.edit('Draw', () => {
     const a = doc.addAtom(0, 0, 6, { label, ...more }).id, l = doc.addAtom(-17, 10).id, r = doc.addAtom(17, 10, last).id;
