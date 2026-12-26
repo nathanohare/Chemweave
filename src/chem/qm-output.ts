@@ -900,7 +900,8 @@ export function gaussianTheory(route: string): string {
   let solv = '';
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
-    const s = /solvent\s*=\s*([^,)\s]+)/i.exec(scrf)?.[1];
+    // (a name with a comma of its own, n,n-DiMethylFormamide or 1,4-Dioxane)
+    const s = /solvent\s*=\s*((?:n,n|\d(?:,\d){1,5})-[^,)\s]+|[^,)\s]+)/i.exec(scrf)?.[1];
     // scrf=check (checkpoint, chk) takes the solvent from the checkpoint file and scrf=read from the
     // input after the molecule, so neither is water unless it says so: the model alone (PCM when
     // none is named), so the job doesn't read as gas phase
@@ -1232,7 +1233,7 @@ function orcaLevel(input: string[]): OrcaLevel {
   const basisBlock = input.map(orcaComments).join('\n').split(/%basis\b/i)[1] ?? '';
   const inBlock = /\bbasis[\s=]+"([\w+().,* -]{1,60})"/i.exec(blockItself(basisBlock))?.[1];
   if (inBlock) basis = basisName(inBlock);
-  const block = input.join('\n');
+  const block = input.map(orcaComments).join('\n');
   const smd = /smd\s+true/i.test(block) ? /smdsolvent\s+"([^"]+)"/i.exec(block)?.[1] : undefined;
   if (smd) solv = `SMD(${solventName(smd)})`;
   return { method, disp, basis, solv };

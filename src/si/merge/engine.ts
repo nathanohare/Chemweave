@@ -522,7 +522,9 @@ export class State {
       // (or by taking back that it was taken out)
       const text = v.undo ? (v.undo.value === null ? v.undo.over.find((o) => o.value?.startsWith('{'))?.value : null) : v.over.every((o) => isOut(o, v)) ? v.value : null;
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
-      if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
+      // (one with only "doi:" or a space has none)
+      const own = typeof doi === 'string' ? normaliseDoi(doi).toLowerCase() : '';
+      if (own) add(byDoi, own, v);
     }
     // (one whose DOI was put right before its people knew of the other is another paper, unless someone made them one)
     const idIn = (v: Ver): string => dec(v.key.slice(REFS.length + 1)), points = (v: Ver, to: Ver): boolean => this.versions(v.key).some((u) => u.value === `=${idIn(to)}`);

@@ -505,6 +505,12 @@ export function sameYield(a: string, b: string): boolean {
 /** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
 const pct = (value: string): string => percentText(String(value));
 
+/** A value's text without its diastereomers' ratio, "10:1 dr" or "(dr = 10:1)". */
+const withoutDr = (text: string): string => text
+  .replace(/[<>≥≤~]?\s?\d{1,4}(?:\.\d{1,3})?\s?[:/]\s?\d{1,4}(?:\.\d{1,3})?\s?d\.?\s?r\.?(?![A-Za-z])/gi, ' ')
+  .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?[:=]?\s?[<>≥≤~]?\s?\d{1,4}(?:\.\d{1,3})?\s?[:/]\s?\d{1,4}(?:\.\d{1,3})?/gi, '$1 ')
+  .replace(/\(\s{0,3}\)/g, ' ').trim();
+
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -513,14 +519,16 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   if (P.isRacemic(text)) return ['', 0, false];
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
   const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
-  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : text)));
+  // (with neither named, "94 (dr 10:1)", the value is what is there without the dr)
+  const bare = beside.dr && !beside.er && !beside.ee ? withoutDr(text) : text;
+  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : bare)));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
   // (the number that is the ee's, with its sign: "ee = −94%")
-  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? text), n = numberOf(ee);
+  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? bare), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
   return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }
@@ -1113,7 +1121,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     if (!missing.length) add('conditions', `${label}: footnote ${marker} (“${text}”) agrees with its SI procedure.`, OK, text, 'found', where, key);
     else {
       const listed = [...new Set(missing.map((q) => q.text))].join(', ');
-      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${missing.length === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
+      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${new Set(missing.map((q) => q.text)).size === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
     }
   }
   const gp = p.compoundGp(c);

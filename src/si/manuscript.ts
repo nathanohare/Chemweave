@@ -717,8 +717,11 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
     // (of "in 95% NMR yield (85% isolated)" the second is)
     if (!near) return;
-    if (!nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
-    else { const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (own) out.push({ m, value: own[1] }); }
+    // (the words after it to the next compound, "obtained in 95% NMR yield and in 85% isolated yield after a column")
+    const words = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 120)), own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(words);
+    if (/^[^,;.()\d]{0,20}(?:NMR|GC|HPLC)/i.test(words.slice(near[0].length)) && own) out.push({ m, value: own[1] });
+    else if (!nmrYield(text.slice(a.start, a.end) + words)) out.push({ m, value: near[1] ?? near[2] });
+    else if (own) out.push({ m, value: own[1] });
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);

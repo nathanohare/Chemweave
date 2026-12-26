@@ -348,7 +348,7 @@ export function estimatePka(json: string): PkaSite[] {
         if (heavy(c).find((b) => z[b] === 8 && hs[b] && deg(b) === 1) !== a) continue;
         const esters = heavy(c).filter((b) => z[b] === 8 && deg(b) === 2).length;
         const carbons = heavy(c).filter((b) => z[b] === 6).length;
-        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons ? 'phosphonic acid' : 'phosphoric acid');
+        add(a, 'acid', carbons >= 2 ? 3.1 : carbons === 1 ? 2.4 : esters ? 1.5 : 2.1, carbons >= 2 ? 'phosphinic acid' : carbons ? 'phosphonic acid' : 'phosphoric acid');
         continue;
       }
       if (z[c] === 5) {
@@ -502,9 +502,9 @@ export function estimatePka(json: string): PkaSite[] {
       // carries (an N-hydroxy one, CN(O)N=O, is no hydroxylamine either)
       if (deg(a) + hs[a] === 3 && nb[a].every(([, bo]) => bo === 1) && !heavy(a).some((b) => isCarbonyl(b) || isSulfonyl(b) || arom.has(b) || nitroOrNitroso(b))) {
         if (heavy(a).some((b) => z[b] === 8)) add(a, 'base', 5.9, 'hydroxylamine N');
-        // nor is the NH2 on such an N (CN(N)N=O), any more than an acyl hydrazide's (the N=O draws
+        // nor is the NH2 on such an N (CN(N)N=O), any more than an acyl or sulfonyl hydrazide's (the N=O draws
         // on the other N as a C=O does); an N-alkoxy one (R-O-N-NH2) still is a hydrazine N
-        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some((d) => isCarbonyl(d) || nitroOrNitroso(d)) && !nitroOrNitroso(b))) add(a, 'base', 8.1, 'hydrazine N');
+        else if (heavy(a).some((b) => z[b] === 7 && !arom.has(b) && !heavy(b).some((d) => isCarbonyl(d) || isSulfonyl(d) || nitroOrNitroso(d)) && !nitroOrNitroso(b))) add(a, 'base', 8.1, 'hydrazine N');
       }
     }
     // aromatic N with a lone pair in the ring's plane (pyridine-type)

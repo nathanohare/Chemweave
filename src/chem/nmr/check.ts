@@ -156,6 +156,9 @@ export { plainDigits };
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(text).lists;
 
+/** The heading of a DEPT list: "13C DEPT-135 NMR", "13C{1H} DEPT NMR" or "DEPT-90 NMR". */
+const DEPT_LIST = /\b(?:13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3})?(DEPT)(?:[\s\-‐-―]{0,3}(?:45|90|135))?[\s\-‐-―]{0,3}NMR\b/g;
+
 /** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
 export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
@@ -189,9 +192,12 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   const inside = pairedInside(t);
   const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
+  // (a DEPT leaves some carbons out, so its list is no 13C list, and the δC in it starts none)
+  const depts = [...t.matchAll(DEPT_LIST)];
+  for (const d of depts) { const k = marks.findIndex((m) => m.at > d.index!); if (k >= 0 && marks[k].head) marks.splice(k, 1); }
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
-  const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
+  const ends = [...[...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')), ...depts].sort((a, b) => a.index! - b.index!);
   // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
   const stops = ends.map((m) => m.index!).filter((x) => !inside(x) || (t[x] === '(' && (!x || !inside(x - 1) || /[)\]}]/.test(t[x - 1]))));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)

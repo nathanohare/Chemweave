@@ -36,9 +36,10 @@ const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
 // (a nucleus does not start inside a word or a brace)
 const NUCLEUS = notAfter(new RegExp(NUCLEUS_SRC), /[\w{]/);
-const TWO_D = new RegExp(TWO_D_SRC);
+// (a lowercase "cosy" or "ir spectrum" too, as HEADER finds them; "2d NMR" is compound 2d's)
+const TWO_D = guarded(new RegExp(TWO_D_SRC, 'i'), (m) => !m[0].startsWith('2d'));
 const HPLC = new RegExp(HPLC_SRC, 'i');
-const IR = new RegExp(IR_SRC);
+const IR = new RegExp(IR_SRC, 'i');
 /** A spectrum's header line (any of the above). */
 export const HEADER = guarded(new RegExp(`${TWO_D_SRC}|${NUCLEUS_SRC}|${HPLC_SRC}|${IR_SRC}`, 'i'),
   (m, s) => m.groups!.mass === undefined || m.index === 0 || !/[\w{]/.test(s[m.index - 1]));
@@ -307,7 +308,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       if (matches.size === 1) [cid, how] = [[...matches][0], 'by the structure drawn next to it'];
       else {
         const owners = new Set(members.filter((o) => owner.has(o)).map((o) => owner.get(o)!));
-        if (owners.size === 1) [cid, how] = [[...owners][0], 'it is in the compound’s text'];
+        if (owners.size === 1) [cid, how] = [[...owners][0], 'because it is in the compound’s text'];
       }
     }
     for (const o of spectra) {
@@ -416,7 +417,8 @@ const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|r
 const WORDLIKE = /[\w-]/;
 // What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
 const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
-const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
+// (a nucleus that is measured, so that the "3C" of 13C NMR after an ID 1, or the "00M" of 500 MHz after an ID 5, is none)
+const ID_THEN_NUCLEUS = /^(?:[123]H|[67]Li|1[01]B|13C|1[45]N|17O|19F|23Na|27Al|29Si|31P|33S|51V|59Co|77Se|103Rh|10[79]Ag|113Cd|11[79]Sn|125Te|129Xe|183W|195Pt|199Hg|20[357](?:Tl|Pb))(?![a-z])/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
@@ -550,7 +552,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     if (progress?.(k, pages.length) === false) return out;      // (stopped)
     let spans, size;
     try { spans = await pdf.spans(n); size = await pdf.size(n); } catch { continue; }
-    const [width, height] = size;
+    const [width, height, pageLeft = 0] = size;
     const lines = toLines(spans);
     const headers = lines.filter((L) => { const t = linePlain(L); return HEADER.test(t) && t.length < 160; });
     // (the pages before and after it in the SI tell its page number and its running foot)
@@ -564,8 +566,8 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
     const [only] = pageIds;
     if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
-    const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : 36;
-    const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : 576;
+    const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : pageLeft + 36;
+    const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : pageLeft + 576;
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
     const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
     const bottomText = lines.filter((L) => L.base > 0.9 * height);
@@ -581,7 +583,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
       const end = next ? next.base - next.size - 2 : pageBottom - 2;
       if (end - top < 60) continue;
       let cut = null;
-      try { cut = await pdf.cut(n, [Math.max(0, left - 6), top, Math.min(width, right + 6), end]); } catch { cut = null; }
+      try { cut = await pdf.cut(n, [Math.max(pageLeft, left - 6), top, Math.min(pageLeft + width, right + 6), end]); } catch { cut = null; }
       if (!cut) continue;
       let cid = title ? findId(title, ids) : '';
       let how = cid ? 'by the ID in its header' : '';
