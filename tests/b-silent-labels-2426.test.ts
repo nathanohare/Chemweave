@@ -219,7 +219,7 @@ describe('a label that may be read wrongly, however it was taken apart', () => {
     for (const text of ['tBuOOH', 'OOH', 'H2O2', 'O2', 'O3', 'Bz2O2', 'Pt(O2)(PPh3)2', 'tBuO2H', 'AcO2H', 'tBuO2tBu', 'O2H', 'HO2', 'Ti(O2tBu)', 'O=O', 'KO2', 'KHSO5', 'MeO2C', 'HO2C', 'O2CPh', 'O2SPh', 'HO3S', 'O2N']) expect(warned(label(text)), text).not.toMatch(/oxygens are joined/);
   });
   it('is flagged on a metal it would join by a carbon with no bond or pair to give', () => {
-    for (const text of ['HO2CCH2CO2Me', 'Me4Si', 'CH2Cl2', 'MeCH=CH2', 'MeC≡CMe', 'PhC≡CPh', 'PhCH=CH2', 'PhN3', 'PhNO2', 'TsN3', 'PhSO2Me', 'Me3SiCH=N2']) expect(warned(label(text, 46)), text).not.toBe('');
+    for (const text of ['Me4Si', 'CH2Cl2', 'MeCH=CH2', 'MeC≡CMe', 'PhC≡CPh', 'PhCH=CH2', 'PhN3', 'PhNO2', 'TsN3', 'PhSO2Me', 'Me3SiCH=N2']) expect(warned(label(text, 46)), text).not.toBe('');
     // (one more bond than its last carbon has)
     for (const text of ['MeO2CCH=CH', 'MeCH=CH']) expect(warned(label(text, 46, 2)), text).not.toBe('');
   });
@@ -240,6 +240,7 @@ describe('a label that may be read wrongly, however it was taken apart', () => {
   });
   it('and ordinary groups and ligands are not', () => {
     for (const text of ['Me', 'OMe', 'CO2Me', 'MeO2C', 'NHBoc', 'BocHN', 'NMe2', 'SO2Ph', 'CH2OH', 'HOCH2', 'CHMe2', 'C6H4OMe', 'OOtBu', 'PO(OEt)2', 'B(OH)2', 'SiMe3', 'CH2CH=CH2', 'CF3', 'N3', 'NO2', 'O2N', 'MgBr', 'ZnCl', 'Pd(PPh3)2Cl', 'Mn(CO)5', 'SnBu3']) expect(warned(label(text, 6)), text).toBe('');
-    for (const text of ['CO', 'PPh3', 'THF', 'MeCN', 'C2H4', 'CH2=CH2', 'COD', 'C6H6', 'PhMe', 'OAc', 'O2CMe', 'Me2C=O', 'MeCO2H', 'Cp', 'IMes', 'CH2Ph']) expect(warned(label(text, 46)), text).toBe('');
+    // (a malonic half ester on a metal is joined by the O of a C=O)
+    for (const text of ['HO2CCH2CO2Me', 'CO', 'PPh3', 'THF', 'MeCN', 'C2H4', 'CH2=CH2', 'COD', 'C6H6', 'PhMe', 'OAc', 'O2CMe', 'Me2C=O', 'MeCO2H', 'Cp', 'IMes', 'CH2Ph']) expect(warned(label(text, 46)), text).toBe('');
   });
 });
