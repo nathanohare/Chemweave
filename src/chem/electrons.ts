@@ -272,7 +272,7 @@ function organicAnions(label: string, ext: number): string {
     if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
   }
   // (an alkoxide of a dioxovanadium(V), niobium(V) or tantalum(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
-  const three = !ext ? /^(V|Nb|Ta)O3/.exec(label) : null, group = three ? Math.max(organic(three[0].length), organic(three[0].length, ON_OXYGEN)) : -1;
+  const three = !ext ? /^(V|Nb|Ta)O3/.exec(label) : null, group = three ? Math.max(organic(three[0].length), organic(three[0].length, ON_OXYGEN), silylEnd(label, three[0].length)) : -1;
   if (three && ends(group)) return `${three[1]}O2(O${label.slice(three[0].length, group)})${label.slice(group)}`;
   let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
@@ -315,10 +315,11 @@ const acidWritten = (rest: string): boolean => {
  * Null where another ligand's name begins or ends so, ZnTTPP or ZnTPPS4, which no list has.
  */
 function bareGroups(label: string): string | null {
-  // (a phosphine in square brackets as in round ones: FeTPPO2[PPh3])
-  const moved = peroxideAfter(/^[A-Za-z\d]*TPPO2\[/.test(label) ? label.replace(/\[(PPh3|P\(Ph\)3)\]/, '(PPh3)') : label);
+  const moved = peroxideAfter(label);
   // (not in brackets of its own already, nor the end of a longer name, TTPP)
   if (!/TPP|OEP/.test(moved) || !/^[[({]*(?:[A-Z][a-z]?|\d)/.test(moved)) return moved;
+  // (each name is weighed with all that is before it: no complex's label is this long)
+  if (moved.length > 400) return null;
   // (after its ligands, (PPh3)2ClFeTTPP, or beside a cation only the names no list has are looked for; and one halide, hydride or group before it is the metal's, ClFeTPP)
   const ahead = /^(?:Cl|Br|I|F|H|Me|Et|Ph)(?=[A-Z][a-z]?(?:TPP|OEP)(?!O))/.test(moved) || leadingMetal(moved.replace(/^[[(]+/, '')) !== null;
   let other = false;
@@ -362,12 +363,12 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (hydrogen cyanide written from its N)
   label = label.replace(/\(NCH\)/g, '(HCN)');
   // (a diphosphine written out, PPh2(C2H4)PPh2, is one ligand)
-  label = label.replace(/\(PPh2\(C([234])H([468])\)PPh2\)|PPh2\(C([234])H([468])\)PPh2(?![a-z\d])/g, (all, a: string | undefined, b: string, c: string, d: string) => (Number(b ?? d) === 2 * Number(a ?? c) ? `(dpp${'epb'[Number(a ?? c) - 2]})` : all));
+  label = label.replace(/\(PPh2\(C([234])H([468])\)PPh2\)|PPh2\(C([234])H([468])\)PPh2(?=$|[()[\]+\-−\s])/g, (all, a: string | undefined, b: string, c: string, d: string, at: number, text: string) => (!(c && /[CNOPS]/.test(text[at - 1] ?? '')) && Number(b ?? d) === 2 * Number(a ?? c) ? `(dpp${'epb'[Number(a ?? c) - 2]})` : all));
   // (and an alkoxide with a CH2CH2 in it, TiO(C2H4)OMe)
   if (/O\(C2H4\)/.test(label)) label = metalFormula(label);
   // (a CH2CH2 between two other donors, PdCl2NH(C2H4)NH2 or VO(C2H4)OMe, is part of one ligand, not an ethylene: not counted)
-  const chain = /(?:[ONS]|[NP](?:H|(?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2))\(C(?:2H4|3H6|4H8|5H10|6H12)\)([ONPS][^()]{1,12})(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
-  if (chain && CHAIN_END.test(chain[1]) && before.split('(').length === before.split(')').length) return null;
+  const chain = /(?:[ONS]|[NP](?:H|(?:Me|Et|Ph|Bn|Cy|[inst]?-?(?:Pr|Bu))2))\(C(?:2H4|3H6|4H8|5H10|6H12)\)([ONPS][^()]{1,12}|O\((?:Me|Et|Ph|Bn|[inst]?-?(?:Pr|Bu))\))(?![^()])/.exec(label), before = chain ? label.slice(0, chain.index) : '';
+  if (chain && CHAIN_END.test(chain[1].replace(/[()]/g, '')) && before.split('(').length === before.split(')').length) return null;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);
@@ -449,7 +450,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   if (first) label = first[1] + first[0].replace(/\(?([A-Z][a-z]*)\)?/g, '($1)');
   // (methoxide or ethoxide written from its far end, Ti(CH3CH2O)4)
   // (before the metal, (C2H5O)4Ti, too)
-  const alkoxides = /^(\((?:CH3|CH3CH2|C2H5|Me|Et|Ph|i-?Pr|t-?Bu)O\)\d?)([A-Z][a-z]?)$/.exec(label);
+  const alkoxides = /^(\((?:CH3|CH3CH2|C2H5|Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu)O\)\d?)([A-Z][a-z]?)$/.exec(label);
   if (alkoxides && isMetal(elementNumber(alkoxides[2]) ?? 0)) label = metalFormula(alkoxides[2] + alkoxides[1]);
   label = label.replace(/\((CH3|CH3CH2|C2H5)O\)/g, (_, r: string) => (r === 'CH3' ? '(OMe)' : '(OEt)'));
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
@@ -458,6 +459,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const bare = label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, '');
   // (a metal of one letter before a ligand in small letters, or its oxo before one, Vacac3 and VOacac2: no Va, no Oacac; but Ybpy3 is ytterbium's)
   const small = /^(V|W|Y(?!bpy)|U)(O2?)?(?=(?:acac|bpy|bipy|phen|salen|salophen|en\d)(?![a-z]))(.+)$/.exec(bare) ?? /^([A-Z][a-z])(O2?)(?=(?:acac|bpy|bipy|phen|salen|salophen)(?![a-z]))(.+)$/.exec(bare);
+  // (not before the anion of an acid written out, as below: Vacac2MeSO3)
+  if (small && acidWritten(small[3].replace(/^[a-z]+\d*/, ''))) return null;
   const m = small ? [bare, small[1], `${small[2] ? `(O)${small[2].slice(1)}` : ''}${small[3].replace(/^[a-z]+/, '($&)')}`] : /^([A-Z][a-z]?)(.*)$/.exec(bare);
   if (!m) return null;
   const z = elementNumber(m[1]);
@@ -492,7 +495,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
       // (an N whose O has a group of its own, PdNOMe, PdNOiPr or PdNOAc, is no nitrosyl, nor is PdNOH; RuNOH(PPh3)3 and Fe(CO)3NOH have one and a hydride)
       if (!ligands.length && /^NOH$/.test(rest)) return null;
-      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|CH3|CD3|CH2(?:F|Cl|Br|I)|CH(?:F|Cl|Br|I)2|C(?:F|Cl|Br)3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest) || (rest.startsWith('NO') && silylEnd(rest, 2))) return null;
+      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|CH3|CD3|CH2(?:F|Cl|Br|I)|CH(?:F|Cl|Br|I)2|C(?:F|Cl|Br|I)3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest) || (rest.startsWith('NO') && silylEnd(rest, 2))) return null;
       const known = knownGroupAt(rest);
       const chain = chainGroupAt(rest);
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {

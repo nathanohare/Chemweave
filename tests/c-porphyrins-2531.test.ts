@@ -46,6 +46,8 @@ describe('Electron Count: a metal of one letter before acac, bpy or en', () => {
   it('has them as its ligands', () => {
     // no source needed: the same compounds as with brackets
     for (const [label, same] of [['Vacac3', 'V(acac)3'], ['Yacac3', 'Y(acac)3'], ['Wacac3', 'W(acac)3'], ['VbpyCl3', 'V(bpy)Cl3'], ['Ven3', 'V(en)3'], ['VOacac2', 'VO(acac)2']]) expect(counted(label), label).toBe(counted(same));
+    // (not before an acid's anion written out, whose atoms would be counted one by one)
+    for (const label of ['Vacac2MeSO3', 'VbpyMeSO3', 'VOacacOCOPh', 'VacacSO3Me', 'MoO2bpySO3Me']) expect(ligands(label), label).toBe('');
     // (Yb and pyridine, as it is drawn, not yttrium and bipyridine)
     expect(ligands('Ybpy3')).not.toContain('bpy');
     // vanadyl acetylacetonate is vanadium(IV), V(acac)3 vanadium(III): Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, section 22.3

@@ -265,16 +265,16 @@ const LIGANDS_FIRST = /^((?:\((?:PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC
  * What a carboxylate written from its O2 holds after its C, the Me of O2CMe or the H of a formate, where the group ends: at the
  * label's end or before a ligand in brackets, a halide, another carboxylate or an anion joined by its O, PdO2CMeOAc.
  */
-export const CARBOXYLATE = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)[1-9]\d?CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[inst]?-?(?:Pr|Bu)|\((?:[inst]?-?(?:Pr|Bu)|Me|Et|Ph|CF3|CH3|C2H5|C3H7|C6H5)\)|\((?:CH2)?CH3\)|C\(CH3\)3|Me|Et|Ph|CF3)(?=$|[(]|O2C|O(?:Ac|Piv|Bz|Tf|Ts|Ms|H|Me|Et|Ph|Bn|Cy|TMS|TES|TBS|TIPS|Si|CH3|C2H5|C6H5|\(|[in]?-?Pr|[inst]?-?Bu)(?![a-z])|NO3|N3|NH3|SCN|NCS|S(?:Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu)(?![a-z])|P(?:Me|Et|Ph|Cy|[in]?-?Pr|[int]?-?Bu)[23]|P\(O|AsPh3|CO(?=$|[(])|(?:F|Cl|Br|I)\d?(?![a-z]))/;
+export const CARBOXYLATE = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)[1-9]\d?CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[inst]?-?(?:Pr|Bu)|\((?:[inst]?-?(?:Pr|Bu)|Me|Et|Ph|CF3|CH3|C2H5|C3H7|C6H5)\)|\((?:CH2)?CH3\)|C\(CH3\)3|Me|Et|Ph|CF3)(?=$|[(]|O2C|O(?:Ac|Piv|Bz|Tf|Ts|Ms|H|Me|Et|Ph|Bn|Cy|TMS|TES|TBS|TIPS|Si|CH3|C2H5|C6H5|\(C2H4\)|[in]?-?Pr|[inst]?-?Bu)(?![a-z])|NO3|N3|NH3|SCN|NCS|S(?:Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu)(?![a-z])|P(?:Me|Et|Ph|Cy|[in]?-?Pr|[int]?-?Bu)[23](?!(?:F|Cl|Br|I)(?![a-z]))|P\(O|AsPh3|CO(?=$|[(]|(?:F|Cl|Br|I)(?![a-z]))|(?:F|Cl|Br|I)\d?(?![a-z]))/;
 
 /** What holds the far end of a CH2CH2 written (C2H4), a donor with as many groups as it takes: the OMe of TiO(C2H4)OMe, the PPh2 of dppe. */
-export const CHAIN_END = /^(?:[OS](?:H|Me|Et|Ph|Bn|CH3|C2H5|CH2CH3|C6H5|[inst]?-?(?:Pr|Bu))|O(?:Si(?:Me|Et|Ph)3|TMS|TES|TBS|TIPS)|[NP](?:H2|(?:Me|Et|Ph|Bn|Cy|CH3|C6H5|[inst]?-?(?:Pr|Bu))2))$/;
+export const CHAIN_END = /^(?:[OS](?:H|Me|Et|Ph|Bn|CH3|C2H5|CH2CH3|C6H5|[inst]?-?(?:Pr|Bu))|O(?:Si(?:Me|Et|Ph)3|TMS|TES|TBS|TIPS)|[NP](?:H2|H(?:Me|Et|Ph|Bn|Cy)|(?:Me|Et|Ph|Bn|Cy|CH3|C6H5|[inst]?-?(?:Pr|Bu))2))$/;
 
 /** The alkoxide of a glycol's ether or an amino alcohol that is all of a label's end, O(C2H4)OMe, OCH2CH2NMe2 or O(C2H4)O(C2H4)OMe; '' for anything else. */
 const glycolate = (text: string): string => { const m = text.length < 60 ? /^(?:O(?:CH2CH2|\(C2H4\))){1,6}/.exec(text) : null; const end = m ? text.slice(m[0].length) : ''; return CHAIN_END.test(end) || /^(?:OAc|O2CMe|O\((?:Me|Et|Ph|Bn|[inst]?-?(?:Pr|Bu))\))$/.test(end) ? text : ''; };
 
 /** One, two or three groups of a silyl with their count, Me2, (t-Bu) or (OEt)3. */
-const ON_SILICON = /(?:(?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|C6H5|[inst]?-?(?:Pr|Bu))|\((?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|CH2CH3|C6H5|[inst]?-?(?:Pr|Bu)|O(?:Me|Et|Ph|CH3|SiMe3|-?[inst]?-?(?:Pr|Bu)))\))([23]?)(?!\d)/y;
+const ON_SILICON = /(?:(?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|C6H5|[inst]?-?(?:Pr|Bu))|\((?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|CH2CH3|C6H5|[inst]?-?(?:Pr|Bu)|O(?:Me|Et|Ph|CH3|C2H5|CH2CH3|C6H5|SiMe3|-?[inst]?-?(?:Pr|Bu)))\))([23]?)(?!\d)/y;
 /** Where a silyl of three groups that starts at `from` of `text` ends, SiMe2Ph, Si(t-Bu)(Me)2 or Si(C2H5)3, or 0 where there is none. */
 export function silylEnd(text: string, from: number): number {
   if (!text.startsWith('Si', from)) return 0;
@@ -634,7 +634,7 @@ function pseudohalidesBracketed(label: string): string {
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
 const ENDS_IN_ANION = /(?:(ClO4|PF6|BF4|SbF6|AsF6|BPh4|BArF(?:4|20|24)?)|(NO3|OTf|NTf2|I3|\(I3\)))$/;
 /** A neutral ligand in brackets or a cyclopentadienyl, with its count, or a halide or hydride, as they follow or precede the metal of a cation. */
-const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind)(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|C6H6|p-cymene|NCH|HCN|DMSO|DMF|P\((?:OMe|OEt|OPh)\)3|I(?:Pr|Mes))\)(\d?)|(Cl|Br|I|F|H)(\d?)(?![a-z])/y;
+const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind|\((?:Cp\*?|C5H5|C5Me5|Ind)\))(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|C6H6|p-cymene|NCH|HCN|DMSO|DMF|P\((?:OMe|OEt|OPh)\)3|I(?:Pr|Mes))\)(\d?)|(Cl|Br|I|F|H)(\d?)(?![a-z])/y;
 /** Those of them that take two places on the metal, or three. */
 const CHELATES = /^\((?:cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf)\)/, ARENES = /^\((?:C6H6|p-cymene)\)/;
 
@@ -679,6 +679,8 @@ const oxoDonors = (t: string): string => t.replace(/\(O(?:([CS])(\((?:CH3|C2H5|C
  * not before a phosphine or an amine, (O2)PtBu3. And the one after a porphyrin, CoTPPO2, in brackets as the porphyrin is: Co(TPP)(O2).
  */
 export function peroxideAfter(label: string): string {
+  // (a phosphine in square brackets after it as in round ones: FeTPPO2[PPh3])
+  if (/(?:TPP|OEP)O2\[/.test(label)) label = label.replace(/((?:TPP|OEP)O2)\[(?:PPh3|P\(Ph\)3)\]/, '$1(PPh3)');
   const p = /(?:TPP|OEP)O2/.exec(label), start = p ? label.slice(0, p.index) : '', after = p ? label.slice(p.index + 5) : '';
   // (and its carboxylate or hydroperoxide, FeTPPO2CMe and FeTPPO2H, which is no two phosphine oxides on any metal)
   const acid = p ? /^(?:C(?:H|Me|Et|Ph|C[HF]3|C6H5|[HF]3|[nit]?-?(?:Pr|Bu))|H)(?=$|[\]+\-−⁺⁻\s])/.exec(after) : null;
@@ -715,7 +717,8 @@ function spellMetal(label: string): string {
   const oxoEthylene = /^(V|Nb|Ta|Cr|Mo|W|Re|Ru|Os)O(\(C2H4\)(?:O2C|OAc|P(?:Me|Et|Ph|Cy|[in]?-?Pr|[int]?-?Bu)3))/.exec(t);
   if (oxoEthylene) return spellMetal(`${oxoEthylene[1]}(O)${t.slice(oxoEthylene[1].length + 1)}`);
   // (a silyloxide or CH3O with no brackets straight after titanium, zirconium or a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
-  const oxideAt = /^(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3}[A-Z][a-z]?(?![a-z])(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3}(?:O2C(?:Me|Et|Ph|H|CH3|CF3))?(?=O(?:Si|CH3|C2H5|CH2CH[23]|\(C2H4\)))/.exec(t)?.[0] ?? '', silyl = oxideAt ? silylEnd(t, oxideAt.length + 1) : 0;
+  const beforeOxide = /^(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3}[A-Z][a-z]?(?![a-z])(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3}/.exec(t)?.[0] ?? '', acid = beforeOxide && t.startsWith('O2C', beforeOxide.length) ? CARBOXYLATE.exec(t.slice(beforeOxide.length + 3))?.[0] : undefined;
+  const oxideFrom = beforeOxide.length + (acid === undefined ? 0 : 3 + acid.length), oxideAt = beforeOxide && /^O(?:Si|CH3|C2H5|CH2CH[23]|\(C2H4\))/.test(t.slice(oxideFrom, oxideFrom + 8)) ? t.slice(0, oxideFrom) : '', silyl = oxideAt ? silylEnd(t, oxideAt.length + 1) : 0;
   const oxide = !oxideAt ? '' : silyl ? t.slice(oxideAt.length, silyl) : /^O(?:CH3|C2H5|CH2CH3)/.exec(t.slice(oxideAt.length))?.[0] ?? glycolate(t.slice(oxideAt.length));
   const bareOxide = oxide && /^(?:$|[A-Z(])/.test(t.slice(oxideAt.length + oxide.length)) ? [oxideAt + oxide, oxideAt, oxide] : null, onto = bareOxide ? /^(?:(?:Cl|Br|F|I)\d?(?![a-z]))*([A-Z][a-z]?)(?=[A-Z]|$)/.exec(bareOxide[1])?.[1] ?? '' : '', ontoZ = elementNumber(onto) ?? 0;
   // (an oxide with a silyl on the metal is no usual compound: a silyloxide on any of them)
@@ -750,7 +753,7 @@ function spellMetal(label: string): string {
   const between = ion ? null : RING_THEN.exec(t), betweenColumn = between && !GROUP_LIKE.has(between[4]) ? groupNumber(elementNumber(between[4]) ?? 0) ?? 0 : 0;
   // (a nitrate or triflate that is no salt's, Cp(CO)2FeNO3, is on the metal)
   const more = between?.[5].replace(/^(?:NO3|OTf)$/, '($&)') ?? '';
-  if (between && betweenColumn >= 3 && betweenColumn <= 12 && (more === 'I3' || !NOT_TURNED.test(more)) && !COUNTED_BARE.test(more.replace(/\([^()]*\)/g, '()')) && !namesMetal(more)) {
+  if (between && betweenColumn >= 3 && betweenColumn <= 12 && ((more === 'I3' && !bracketedSalt(t)) || !NOT_TURNED.test(more)) && !COUNTED_BARE.test(more.replace(/\([^()]*\)/g, '()')) && !namesMetal(more)) {
     return metalFormula(`${between[4]}(${between[1]})${between[2]}${between[3]}${more}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)

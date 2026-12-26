@@ -5138,7 +5138,9 @@ export function formulaGroups(written: Token[]): Token[] {
     if (turns < 1 || toks[i]?.text !== ')' || toks[i].count > 1 || !holdsEnd(i - 4)) return false;
     const shut = toks.findIndex((t, k) => k > i && t.kind === 'other');
     // (one after another, O(C2H4)O(C2H4)OMe, and an alkoxide in brackets of its own, O(i-Pr))
-    if (shut === i + 2 && toks[shut].text === '(') return /^C2H4$/.test(toks.slice(shut + 1, shut + 3).map((t) => t.text + t.count).join('')) ? goesOn(shut + 3, turns - 1) : /^[OS]$/.test(toks[i + 1].text) && toks[shut + 1]?.kind === 'nick' && toks[shut + 2]?.text === ')' && toks[shut + 2].count <= 1;
+    // (not on a metal that takes an oxo there, VO(C2H4)O(i-Pr))
+    if (shut === i + 2 && toks[shut].text === '(' && toks.some((t) => /^(?:V|Nb|Ta|Cr|Mo|W|Re|Os|U)$/.test(t.text) && t.kind === 'el')) return false;
+    if (shut === i + 2 && toks[shut].text === '(') return /^C2H4$/.test(toks.slice(shut + 1, shut + 3).map((t) => t.text + t.count).join('')) ? goesOn(shut + 3, turns - 1) : /^[OS]$/.test(toks[i + 1].text) && /^(?:Me|Et|Ph|Bn|[inst]?-?(?:Pr|Bu))$/.test(toks[shut + 1]?.text ?? '') && toks[shut + 2]?.text === ')' && toks[shut + 2].count <= 1;
     return CHAIN_END.test(toks.slice(i + 1, shut < 0 || shut > i + 8 ? i + 9 : shut).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   };
   // (after a metal with other ligands before it, Me2Pt(C2H4)PPh3 or PhPd(PPh3)(C2H4)Br, but not where the chain goes on to another metal)
@@ -5150,7 +5152,7 @@ export function formulaGroups(written: Token[]): Token[] {
   const between = (a: Token | undefined, b: Token | undefined, c0 = false): boolean => !!a && !!b && a.kind !== 'other' && b.kind !== 'other' && !a.charge && (a.text !== 'C' || c0)
     && ![[a, b], [b, a]].some(([m, x]) => column(m) >= 3 && column(m) <= 11 && oneBond(elementNumber(x.text) ?? 0));
   // (nor is the C of a nitrile written first bare: NC(C2H4)CN)
-  const nitrileFirst = (done: Token[]) => /^NC$/.test(done.slice(-4).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
+  const nitrileFirst = (done: Token[]) => /(?:^|\()NC$/.test(done.slice(-4).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   // (the last atom of a ring as often, HN(C2H4)2NH, piperazine: not an open chain)
   const ringEnds = (i: number) => toks.length - i < 3 && /^(?:[NOS]|NH)$/.test(toks.slice(i).map((t) => t.text + (t.count > 1 ? t.count : '')).join(''));
   let depth = 0;
@@ -5767,7 +5769,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (!NICKNAMES[label] && ringWithoutPlaces(label)) return r;
   if (!NICKNAMES[label] && sideOnLigand(label)) return r;
   // (a nitrate with no brackets after other ligands, Cu(PPh3)3NO3, Co(en)2Cl2NO3 or PdNO3, on the metal by its oxygen as (NO3) is)
-  if (/(?:\)|^[A-Z][a-z]?(?:O2?)?|(?:^[A-Z]|[a-z\d)])(?:Cl|Br|F|I)|(?:OAc|Me|Et|Ph|Bn|Cp\*?|O2C(?:H|CH3|C2H5|C6H5|CF3)))\d?NO3$/.test(label) && label !== 'AgNO3' && !NICKNAMES[label] && leadingMetal(label) !== null) label = `${label.slice(0, -3)}(NO3)`;
+  if (/(?:\)|^[A-Z][a-z]?O?|(?:^[A-Z]|[a-z\d)])(?:Cl|Br|F|I)|(?:OAc|Me|Et|Ph|Bn|Cp\*?|O2C(?:H|CH3|C2H5|C6H5|CF3)))\d?NO3$/.test(label) && label !== 'AgNO3' && !NICKNAMES[label] && leadingMetal(label) !== null) label = `${label.slice(0, -3)}(NO3)`;
   // (the water of H2OPtCH2, joined at its CH2, in brackets, not an oxide and two hydrides)
   const aqua = !NICKNAMES[label] ? /^(?:H2O([A-Z][a-z]?)((?:CH2){1,8})|((?:CH2){1,8})([A-Z][a-z]?)(?:OH2|\(OH2\)))$/.exec(label) : null, aquaGroup = aqua ? groupNumber(elementNumber(aqua[1] ?? aqua[4]) ?? 0) ?? 0 : 0;
   if (aqua && aquaGroup >= 3 && aquaGroup <= 12) label = ext > 0 ? `${aqua[2] ?? aqua[3]}${aqua[1] ?? aqua[4]}(OH2)` : `H2O${aqua[1] ?? aqua[4]}${aqua[2] ?? aqua[3]}`;

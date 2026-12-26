@@ -28,7 +28,7 @@ describe('a carboxylate written from its O2 before another ligand', () => {
 describe('a silyloxide with different groups on its silicon, or on a metal after its halide', () => {
   it('is on the metal by its oxygen', async () => {
     // no source needed: the same compounds as with brackets
-    await same([['PdOSiMe2Ph', 'Pd(OSiMe2Ph)'], ['PdOSiMePh2', 'Pd(OSiMePh2)'], ['PdOSi(Me)(Et)2', 'Pd(OSiMeEt2)'], ['PdOSi(C2H5)3', 'Pd(OSiEt3)'], ['ClPdOSiMe3', 'PdCl(OSiMe3)'], ['Cl3TiOSiMe3', 'TiCl3(OSiMe3)']]);
+    await same([['PdOSiMe2Ph', 'Pd(OSiMe2Ph)'], ['PdOSiMePh2', 'Pd(OSiMePh2)'], ['PdOSi(Me)(Et)2', 'Pd(OSiMeEt2)'], ['PdOSi(C2H5)3', 'Pd(OSiEt3)'], ['PdOSi(OC2H5)3', 'Pd(OSi(OEt)3)'], ['PdO2CC2H5OSiMe3', 'Pd(O2CC2H5)(OSiMe3)'], ['ClPdOSiMe3', 'PdCl(OSiMe3)'], ['Cl3TiOSiMe3', 'TiCl3(OSiMe3)']]);
     expect(await read('PdOSiMe2Ph')).toMatch(/\[Si\].*\[O\]|\[O\].*\[Si\]/);
     // (a silyl hypochlorite has no metal)
     expect(await read('ClOSiMe3')).toBe('C[Si](C)(C)OCl');
@@ -52,7 +52,7 @@ describe('a nitrate, triflate or perchlorate at the end of a complex with its gr
 describe('the counterion of a half-sandwich cation with a halide, DMSO or a phosphite', () => {
   it('is beside the complex', async () => {
     // no source needed: each is the salt its label with square brackets is
-    await same([['Cp*Rh(bpy)ClOTf', '[Cp*Rh(bpy)Cl]OTf'], ['Cp(CO)2Fe(DMSO)PF6', '[Cp(CO)2Fe(DMSO)]PF6'], ['CpFe(CO)2(P(OMe)3)PF6', '[CpFe(CO)2(P(OMe)3)]PF6'], ['Cp2Fe(I3)', '[Cp2Fe]I3'], ['Cp(CO)2Fe(NCH)PF6', '[Cp(CO)2Fe(HCN)]PF6']]);
+    await same([['Cp*Rh(bpy)ClOTf', '[Cp*Rh(bpy)Cl]OTf'], ['Cp(CO)2Fe(DMSO)PF6', '[Cp(CO)2Fe(DMSO)]PF6'], ['CpFe(CO)2(P(OMe)3)PF6', '[CpFe(CO)2(P(OMe)3)]PF6'], ['Cp2Fe(I3)', '[Cp2Fe]I3'], ['(Cp)2FeI3', '[Cp2Fe]I3'], ['Cp2(CO)FeI3', '[Cp2Fe(CO)]I3'], ['Cp(CO)2Fe(NCH)PF6', '[Cp(CO)2Fe(HCN)]PF6']]);
     expect(await read('Cp*Rh(bpy)ClOTf')).toContain('[Rh+]');
     // (a triflate stays on a metal with two halides or two phosphines and one)
     for (const label of ['Cp*Ir(PPh3)Cl2OTf', 'CpRu(PPh3)2ClOTf']) expect(await read(label), label).not.toMatch(/\+\]|\[O-\]/);
@@ -83,6 +83,9 @@ describe('(C2H4) between an oxygen or an N–H and another donor', () => {
     await same([['PdO(C2H4)OCH2CH3', 'Pd(OCH2CH2OCH2CH3)'], ['PdO(C2H4)OSiMe3', 'Pd(OCH2CH2OSiMe3)'], ['PdO(C2H4)O(C2H4)OMe', 'Pd(OCH2CH2OCH2CH2OMe)'], ['TiO(C2H4)OMe', 'Ti(OCH2CH2OMe)'], ['TiO(C2H4)O(i-Pr)', 'Ti(OCH2CH2OiPr)'], ['PdO(C2H4)O2CMe', 'Pd(OCH2CH2OAc)'], ['PdCl2NH(C2H4)NH2', 'PdCl2(NHCH2CH2NH2)'],
       ['HO(C2H4)2OH', 'HO(CH2)4OH'], ['NC(C2H4)CN', 'NCCH2CH2CN']]);
     expect(counted('PdO(C2H4)OSiMe3')).toBe('1X OCH2CH2OSiMe3');
+    // (a neutral ligand on the second oxygen ends no chain, and none starts on a vanadyl; the count is none where the drawing is one ligand)
+    expect(await read('VO(C2H4)O(i-Pr)')).toMatch(/^C=C\./);
+    for (const label of ['PdCl2(PPh3)O(C2H4)O(i-Pr)', 'PdCl2OPPh2(C2H4)PPh2']) expect(counted(label), label).toBe('');
     // (an ethylene beside an oxo)
     await same([['RuO(C2H4)PPh3', 'Ru(O)(C2H4)(PPh3)'], ['RuO(C2H4)O2CMe', 'Ru(O)(C2H4)(OAc)']]);
     expect(await read('RuO(C2H4)PPh3')).toContain('C=C.');
