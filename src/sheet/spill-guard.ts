@@ -1,7 +1,7 @@
 // A structure put into a cell that an array formula has spilled into would block the whole array
 // (#SPILL!). Every command that puts structures into cells asks here first, and says why it doesn't.
 
-import { cellName, colOf, inRange, rowOf, type Range } from './refs';
+import { cellName, colOf, inRange, keyOf, rowOf, type Range } from './refs';
 import type { CellBlock, Sheet } from './workbook';
 
 type Has = (row: number, col: number) => boolean;
@@ -53,16 +53,29 @@ export function fillOnSpill(s: Sheet, src: Range, dst: Range): SpillHit | null {
  */
 export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range }[], down: boolean): (SpillHit | null)[] {
   if (!s.spills.size) return [];
-  const filled = (i: number, r: number, c: number): boolean => inRange(fills[i].dst, r, c) && !inRange(fills[i].src, r, c);
-  /** Does a cell hold a structure once the fills before the `i`th are done? */
-  const holds = (i: number, r: number, c: number): boolean => {
+  // (a row a filter hides is passed over, as Sheet.fill does)
+  const hidden = s.filteredOut();
+  const filled = (i: number, r: number, c: number): boolean => inRange(fills[i].dst, r, c) && !inRange(fills[i].src, r, c) && !hidden(r);
+  /** What a cell holds once the fills before the `i`th are done: a cell as it was, copied there by the last of them that reached it from what that one found. */
+  const held = (i: number, r: number, c: number) => {
     for (let j = i - 1; j >= 0; j--) { // bounded: once for each fill before it
       if (!filled(j, r, c)) continue;
-      // (what the last of them that reached the cell copied there, as that one found it)
       const { src } = fills[j], high = src.r2 - src.r1 + 1, wide = src.c2 - src.c1 + 1;
       if (down) r = src.r1 + (((r - src.r1) % high) + high) % high; else c = src.c1 + (((c - src.c1) % wide) + wide) % wide;
     }
-    return !!s.cell(r, c)?.structure;
+    return s.cell(r, c);
+  };
+  /** By an array's formula's cell, the first fill that puts something else there than a formula, whose array could take the same cells (none: past the last). */
+  const goneFrom = new Map<number, number>();
+  const goneBy = (r: number, c: number): number => {
+    const key = keyOf(r, c);
+    let at = goneFrom.get(key);
+    if (at === undefined) {
+      const by = fills.flatMap((_, j) => (filled(j, r, c) ? [j] : []));
+      at = by.some((j) => held(j + 1, r, c)?.input?.startsWith('=')) ? fills.length : by[0] ?? fills.length;
+      goneFrom.set(key, at);
+    }
+    return at;
   };
   return fills.map(({ src, dst }, i) => {
     const has = new Map<number, boolean>();
@@ -70,11 +83,11 @@ export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range 
       let got = has.get(n);
       if (got === undefined) {
         got = false;
-        for (let k = down ? src.r1 : src.c1; !got && k <= (down ? src.r2 : src.c2); k++) got = down ? holds(i, k, n) : holds(i, n, k);
+        for (let k = down ? src.r1 : src.c1; !got && k <= (down ? src.r2 : src.c2); k++) got = !!(down ? held(i, k, n) : held(i, n, k))?.structure;
         has.set(n, got);
       }
       return got;
     };
-    return structureOnSpill(s, dst, (r, c) => filled(i, r, c) && lineHas(down ? c : r), (r, c) => fills.some((_, j) => j <= i && filled(j, r, c)));
+    return structureOnSpill(s, dst, (r, c) => filled(i, r, c) && lineHas(down ? c : r), (r, c) => filled(i, r, c) || goneBy(r, c) < i);
   });
 }

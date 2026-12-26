@@ -17,7 +17,6 @@ import { nameFormulaAt } from '../sheet/formula';
 import {
   type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
-import { sheetName } from '../sheet/pivot-sheet';
 
 export interface FormulasUiHost {
   readonly view: SheetView;
@@ -387,14 +386,12 @@ export class SheetFormulas {
     return isRelativeName(n) ? nameFormulaAt(n.formula, r, c) : n.formula;
   }
 
-  /** The name box: go to a name's cells. False when the text isn't a name of cells. */
-  goToName(text: string): boolean {
+  /** The name box: go to a name's cells, as the sheet `on` has it (the one shown). False when the text isn't a name of cells. */
+  goToName(text: string, on?: Sheet): boolean {
     const v = this.view;
     const wb = v.wb;
     if (!wb || !v.sheet) return false;
-    // (Data!Results: the name or the table Results of the sheet Data)
-    const own = sheetName(text), on = own ? wb.sheetNamed(own.sheet) : undefined, home = on ?? v.sheet;
-    if (on) text = own!.name;
+    const home = on ?? v.sheet;
     const n = resolveName(wb.liveNames(), text, home);
     if (!n) {
       // a table's name selects its rows of data, as in Excel (its whole range when it has none);

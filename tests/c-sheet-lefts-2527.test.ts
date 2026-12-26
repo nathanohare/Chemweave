@@ -29,6 +29,12 @@ describe('Fill Down with several blocks selected, beside an array', () => {
     const array = (s: Sheet) => { s.setInput(0, 0, 'x'); s.setCell(0, 1, structure); s.setInput(2, 0, '=SEQUENCE(1,2)'); };
     expect(refused(sheet(array), [{ src: R(0, 0), dst: R(0, 0, 2, 0) }, { src: R(0, 1), dst: R(0, 1, 2, 1) }])).toBe(false);
     expect(refused(sheet(array), [{ src: R(0, 1), dst: R(0, 1, 2, 1) }])).toBe(true);
+    // (not where the fill puts another array there, nor where a filter hides its row, which a fill passes over)
+    const both = [{ src: R(0, 0), dst: R(0, 0, 2, 0) }, { src: R(0, 1), dst: R(0, 1, 2, 1) }];
+    expect(refused(sheet((s) => { array(s); s.setInput(0, 0, '=SEQUENCE(1,1)'); }), both)).toBe(true);
+    const s = sheet((x) => { array(x); x.setInput(1, 0, '=SEQUENCE(2,2)'); x.setInput(2, 0, ''); });
+    vi.spyOn(s, 'filteredOut').mockReturnValue((r) => r === 1);
+    expect(refused(s, both)).toBe(true);
   });
 });
 
@@ -55,6 +61,11 @@ describe('a name with its sheet before it, typed in the Name Box', () => {
     expect(go('Data!Runs')).toEqual([0, R(1, 1, 3, 1)]);
     expect(go('Other!Runs')).toEqual([1, R(0, 0)]);
     expect(go('\'Data\'!All')).toEqual([0, R(2, 2)]);
+    // (a sheet's name that needs quotes, typed without them; and a name spelled like a sheet is the name)
+    wb.edit('t', () => { data.rename('My data'); wb.setNames([...wb.names, { name: 'Other', formula: "='My data'!$D$5" }]); });
+    expect(go('My data!Runs')).toEqual([0, R(1, 1, 3, 1)]);
+    expect(go('Other')).toEqual([0, R(4, 3)]);
+    wb.edit('t', () => data.rename('Data'));
     expect(go('Data!B7')).toEqual([0, R(6, 1)]);
   });
 });
