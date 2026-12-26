@@ -24,7 +24,7 @@ import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesApart, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
@@ -3425,7 +3425,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const R = parseRange(m.getAttribute('ref') ?? '');
         if (R && (R.r2 > R.r1 || R.c2 > R.c1)) merges.push(R);
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      if (apart.length < merges.length) notKept.add('merged cells over other merged cells (Excel allows none)');
+      if (apart.length) s.setMerges(apart);
       const pane = kid(ws, 'sheetViews', 'sheetView', 'pane');
       if (pane && /frozen/i.test(pane.getAttribute('state') ?? '')) {
         // frozen: xSplit and ySplit are the numbers of columns and rows frozen, counted from the

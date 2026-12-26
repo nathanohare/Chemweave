@@ -6,7 +6,7 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
 import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
@@ -876,7 +876,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
         r += rn;
       }
-      if (merges.length) s.setMerges(merges);
+      if (merges.length) s.setMerges(mergesApart(merges));
       // a long run's width, up to the column after the last in use (not on the thousands of empty columns
       // past it, which would each be kept and saved), and not when it is the width every column has;
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"

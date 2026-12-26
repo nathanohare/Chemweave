@@ -2703,12 +2703,8 @@ export class Sheet {
 
   /** Is a cell of a block one of those hidden under a merged cell (all but its top left one)? */
   underMerge(area: Range): (row: number, col: number) => boolean {
-    const byRow = new Map<number, Range[]>();
-    for (const m of this.merges) {
-      if (!rangesOverlap(m, area)) continue;
-      for (let r = Math.max(m.r1, area.r1); r <= Math.min(m.r2, area.r2); r++) { const at = byRow.get(r); if (at) at.push(m); else byRow.set(r, [m]); }
-    }
-    return (row, col) => !!byRow.get(row)?.some((m) => col >= m.c1 && col <= m.c2 && (m.r1 !== row || m.c1 !== col));
+    const at = mergeFinder(this.merges.filter((m) => rangesOverlap(m, area)));
+    return (row, col) => { const m = at(row, col); return !!m && (m.r1 !== row || m.c1 !== col); };
   }
 
   /**
@@ -6213,6 +6209,58 @@ export function countOn(text: string, steps: number): string {
     return letter[1] + String.fromCharCode(base + i);
   }
   return text;
+}
+
+/** The number of parts the columns of a sheet are halved into, down to one column each. */
+const COLUMN_LEAVES = 2 ** Math.ceil(Math.log2(MAX_COLS));
+
+/**
+ * Which of a sheet's merged blocks (none over another) a cell is in, found without going through their rows or columns: a
+ * block can be a million rows, and a file can have thousands of them. Each block is kept under the few runs of columns it
+ * fills (the columns halved again and again), where those of one run lie one below the other.
+ */
+export function mergeFinder(merges: readonly Range[]): (row: number, col: number) => Range | null {
+  const runs = new Map<number, Range[]>();
+  for (const m of [...merges].sort((a, b) => a.r1 - b.r1)) {
+    // bounded: two runs at most in each halving
+    for (let a = m.c1 + COLUMN_LEAVES, b = Math.min(m.c2, MAX_COLS - 1) + COLUMN_LEAVES + 1; a < b; a >>= 1, b >>= 1) {
+      for (const run of [a & 1 ? a++ : 0, b & 1 ? --b : 0]) if (run) { const list = runs.get(run); if (list) list.push(m); else runs.set(run, [m]); }
+    }
+  }
+  return (row, col) => {
+    if (!runs.size) return null;
+    // bounded: one run for each halving
+    for (let run = col + COLUMN_LEAVES; run; run >>= 1) {
+      const list = runs.get(run);
+      if (!list) continue;
+      // the last of the run that starts at or above the row
+      let from = 0, to = list.length;
+      while (from < to) { const mid = (from + to) >> 1; if (list[mid].r1 <= row) from = mid + 1; else to = mid; } // bounded: halves each time
+      if (from && list[from - 1].r2 >= row) return list[from - 1];
+    }
+    return null;
+  };
+}
+
+/**
+ * Merged blocks read from a file, without those over one before them (counted from the top of the sheet): Excel lets no two
+ * overlap, and calls a file with some damaged.
+ */
+export function mergesApart(merges: readonly Range[]): Range[] {
+  const order = merges.map((_, i) => i).sort((a, b) => merges[a].r1 - merges[b].r1 || a - b), kept = new Set<number>();
+  // the blocks that may reach the row come to, by their columns, none over another
+  const open: Range[] = [];
+  for (const i of order) {
+    const m = merges[i];
+    let from = 0, to = open.length;
+    while (from < to) { const mid = (from + to) >> 1; if (open[mid].c2 < m.c1) from = mid + 1; else to = mid; } // bounded: halves each time
+    let end = from;
+    while (end < open.length && open[end].c1 <= m.c2 && open[end].r2 < m.r1) end++; // bounded: each is taken out below
+    const isOver = end < open.length && open[end].c1 <= m.c2;
+    open.splice(from, end - from, ...(isOver ? [] : [m]));
+    if (!isOver) kept.add(i);
+  }
+  return kept.size === merges.length ? [...merges] : merges.filter((_, i) => kept.has(i));
 }
 
 /** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */

@@ -5,7 +5,7 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, CellStyle, type Sheet } from '../sheet/workbook';
 import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
@@ -916,7 +916,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
-      if (merges.length) s.setMerges(merges);
+      if (merges.length) s.setMerges(mergesApart(merges));
       // (once every cell is in: a cell put in again would lose its link)
       let sheetLinks = Math.min(250_000, linksLeft);
       for (const { R: b, link } of links.values()) {
