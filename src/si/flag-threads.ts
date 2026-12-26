@@ -127,8 +127,9 @@ export function mentionRanges(text: string, people: readonly string[]): [number,
   for (let i = text.indexOf('@'); i >= 0; i = text.indexOf('@', i + 1)) {
     // (not an e-mail address, nor inside a mention already found)
     if (i < last || (i > 0 && /[\p{L}\p{N}_.]/u.test(text[i - 1]))) continue;
-    const rest = text.slice(i + 1).toLowerCase();
-    const who = names.find((n) => rest.startsWith(n.toLowerCase()) && !/[\p{L}\p{N}]/u.test(rest[n.length] ?? ''));
+    // (compared piece by piece: small letters can be longer than the capital, İ)
+    const rest = text.slice(i + 1);
+    const who = names.find((n) => rest.slice(0, n.length).toLowerCase() === n.toLowerCase() && !/[\p{L}\p{N}]/u.test(rest[n.length] ?? ''));
     if (who) { out.push([i, i + 1 + who.length]); last = i + 1 + who.length; }
   }
   return out;

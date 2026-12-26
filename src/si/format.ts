@@ -70,16 +70,23 @@ const HZ = after(/([Hh][Zz]|(?!mHz)[Mm][Hh][Zz])\b/g, /\d/);
 export interface Leave { words: ReadonlySet<string> }
 const NO_WORDS: Leave = { words: new Set() };
 
+/** Whether a deuterated solvent, DMSO-d6 or d6-DMSO, is one of the words the person leaves as typed. */
+const leftAsTyped = (t: string, m: Found, leave: Leave): boolean => {
+  // (a "d6-" alone is found of d6-DMSO: the word is it and the name after it, d4-acetic acid's two words too)
+  const word = m.groups[0] + (/[‐‑–-]$/.test(m.groups[0]) ? /^(?:acetic acid|[A-Za-z0-9]{0,30})/i.exec(t.slice(m.end, m.end + 31))![0] : '');
+  return leave.words.has(word.toLowerCase().replace(/[‐‑–]/g, '-'));
+};
+
 function formulaPieces(m: Found): Run[] {
   return (m.groups[0].match(/\d+|[^\d]+/g) ?? []).map((part) => R(part, { valign: /^\d+$/.test(part) ? 'sub' : 'normal' }));
 }
 
 /** Subscripts in formulas (CDCl3 → CDCl₃, Na2SO4, Et3N) and deuterated solvents (DMSO-d6 → DMSO-d₆). */
 export function formatChemistry(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] {
-  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑–]/g, '-'))),
+  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leftAsTyped(t, m, leave)),
     // (the hyphen as written: a non-breaking one stays non-breaking)
     (m) => [R(`${m.groups[1]}${m.groups[0].charAt(m.groups[1].length)}`), R('d', { italic: true }), R(m.groups[2], { valign: 'sub' })]);
-  out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
+  out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t).filter((m) => !leftAsTyped(t, m, leave)), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
   return split(out, (t) => formulaMatches(t, leave.words), formulaPieces);
 }
 
@@ -93,7 +100,7 @@ export function plainWhereFormatted(t: string, leave: Leave = NO_WORDS): string 
   // (one UTF-16 unit for each subscript digit, so the places of `plain` are the text's)
   const plain = t.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
   const out = t.split('');
-  const found = [...allMatches(DEUTERATED, plain).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑–]/g, '-'))), ...allMatches(DEUTERATED_PREFIX, plain)];
+  const found = [...allMatches(DEUTERATED, plain), ...allMatches(DEUTERATED_PREFIX, plain)].filter((m) => !leftAsTyped(plain, m, leave));
   for (const m of found) for (let i = m.start; i < m.end; i++) out[i] = plain[i];
   return out.join('');
 }

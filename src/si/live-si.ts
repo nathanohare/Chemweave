@@ -519,7 +519,9 @@ export function molfileProblems(text: string): string[] {
   if (!v30 && (!c || c.bonds === null)) return ['Structure: the molfile\'s counts line (line 4) has a bond count that isn\'t a whole number.'];
   const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));
   if (!n) return ['Structure: the molfile has no atoms.'];
-  if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return [SAME_SPOT];
+  if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => [l.slice(0, 10), l.slice(10, 20)]
+    // (-0.0000 is 0.0000)
+    .map((x) => (x.trim() && Number.isFinite(Number(x)) ? Number(x) + 0 : x)).join())).size < n) return [SAME_SPOT];
   // an atom list ([C,N], NOT [C,N]) is a query, not a compound: the reader would take its first element
   // (V2000 writes one as an M  ALS line, or in the old atom list block its counts line counts: lll, the
   // third field, BIOVIA CTfile Formats 2020, the V2000 counts line)
@@ -829,8 +831,16 @@ function planNmrList(ctx: LiveSiContext, c: SiCompound, list: unknown[], replace
   const what = fieldOf(ctx, c, { label: 'NMR peak reports' });
   const typedOnes = now.filter((r) => partText(r.text).trim() || partText(r.label).trim());
   const used = new Set<Json>();
+  // (of reports with the same text, each takes the one its id names, then the one with its label, before any takes the first that is left)
+  const own = new Map<NmrItem, Json>();
+  const alike = (it: NmrItem): Json[] => now.filter((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text);
+  const take = (which: (it: NmrItem, r: Json) => boolean) => {
+    for (const it of items) if (!own.has(it)) { const r = alike(it).find((x) => which(it, x)); if (r) { own.set(it, r); used.add(r); } }
+  };
+  take((it, r) => !!it.id && partText(r.id).trim() === it.id);
+  take((it, r) => it.label !== undefined && partText(r.label).trim() === it.label);
   const next = items.map((it) => {
-    const same = now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text)
+    const same = own.get(it) ?? alike(it)[0]
       ?? now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && !partText(r.text).trim());
     if (same) used.add(same);
     // (a label not given is kept; one given as "" empties it)

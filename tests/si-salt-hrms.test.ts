@@ -204,6 +204,12 @@ describe('in a project', () => {
     expect(monoisotopic(r!).formula).toBe('C12H12N');
   });
 
+  it('names the charge of the typed ion, not the one the adduct leaves', async () => {
+    // (no source needed: methyl viologen, two N-methylpyridinium rings, C12H14N2 with two charges, counted by hand; the found mass is not read)
+    const { p, c, f } = await salt('[Br-].[Br-].C[n+]1ccc(cc1)-c1cc[n+](C)cc1', { adduct: '[M−Br]+', found: '265.0335', formula: 'C12H14N2 2+' });
+    expect(compoundHrms(p, c, f)[1]).toContain('or choose [M]²⁺.');
+  });
+
   it('warns of charges that don’t add up and of a counter-ion named but not drawn', async () => {
     const { p, c, f } = await salt('Brc1ccc(C[n+]2ccccc2)cc1', { adduct: '[M−Br]+' });
     const keys = allWarnings(p, c, p.idReport(), f).map((x) => x.key);
