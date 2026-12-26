@@ -555,7 +555,7 @@ export function wordTable(rows: string[][]): P.Table | null {
         let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
         const last = own.filter((k) => !EARLIER.test(titles[k]));
         // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
-        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])\)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
+        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])(?:\)|\s?[,;]\s)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
         // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
         const narrowed = last.length > 0 && last.length < own.length;
         if (narrowed) own = last;

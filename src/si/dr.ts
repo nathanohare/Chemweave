@@ -167,7 +167,7 @@ const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?
 /** A label and the ratio in brackets, with what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
 const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
 /** A label with how the ratio was measured before it in its brackets: "er (HPLC: 97:3)"; not an eluent's or another material's, "er (hexanes: 90:10)", "er (racemate: 50:50)". */
-const HOW_INSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?[([]\s?((?:(?:by|via|chiral)\s){0,2}(?:\d{0,2}[¹H]{0,2}\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]]/gi;
+const HOW_INSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?[([]\s?((?:(?:by|via|chiral)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]]/gi;
 /** The ratio in brackets before its label: "(97:3) er". */
 const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]](?=\s?(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z])(?!\())/gi;
 /** What says that a ratio is one of another time or material. */

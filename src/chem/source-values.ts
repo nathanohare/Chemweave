@@ -405,7 +405,8 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   const own = near.slice(0, Math.min(gasAside(near), nextValue(near)));
   // (a liquefied gas is a liquid)
   if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
-  return gasFollows(own) || GAS_TAGGED.test(own);
+  // ("1.5, 20 °C (NO2 = 1)", "(1.5, NO2 = 1)")
+  return gasFollows(own) || GAS_TAGGED.test(own) || AGAINST_GAS.test(` ${/^[\s,(]{0,6}([^\s();,]{1,10}(?: (?:(?:di|mon)?oxide))?\s?=\s?1(?:\.0+)?\)?)/.exec(besideValue(near))?.[1] ?? ''}`);
 }
 
 /** Whether the number after `before` is the power of a power of ten, or its 10: the "10-3" of "1.2X10-3 g/cu cm", which is no range from 10 to 3; or the 3 of "1.2e-3". */
