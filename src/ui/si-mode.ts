@@ -4883,11 +4883,18 @@ export class SiMode {
     // (on a page with nothing to preview the strip opens it anyway, to say so)
     strip.addEventListener('click', () => this.setLive(true));
     const grip = el('div', 'si-live-grip');
-    const liveWidth = (px: number): number => Math.round(Math.max(240, Math.min(900, px)));
+    // (the width it was dragged to, before the edge says how wide it is)
+    try { const w = localStorage.getItem('si.livePreviewWidth'); if (w) this.pane.style.setProperty('--si-live-w', w); } catch { /* (default) */ }
+    // (what app.css leaves the preview: the SI page keeps 380px beside the list, however wide this was dragged)
+    const liveWidth = (px: number): number => {
+      const pane = this.pane.clientWidth, tree = this.pane.querySelector('.si-tree')?.getBoundingClientRect().width ?? 0;
+      const room = pane ? Math.max(240, pane - tree - 380) : 900;
+      return Math.round(Math.max(240, Math.min(Math.min(900, room), px)));
+    };
     paneEdge({
-      grip, pane: this.pane, name: 'Live Preview',
+      // (the preview itself: the pane has the Reviewing Pane's width beside it while that is open)
+      grip, pane: wrap, name: 'Live Preview',
       width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-live-w')); return Number.isFinite(w) && w > 0 ? w : null; },
-      // (the preview itself, not the whole pane the tree and the page are in as well)
       shown: () => wrap.getBoundingClientRect().width || 400,
       held: liveWidth,
       set: (px, how) => {
@@ -4899,7 +4906,6 @@ export class SiMode {
       // (the SI page hidden: the preview has all the width, nothing to drag)
       isFixed: () => this.pageCollapsed,
     });
-    try { const w = localStorage.getItem('si.livePreviewWidth'); if (w) this.pane.style.setProperty('--si-live-w', w); } catch { /* (default) */ }
     const head = el('div', 'si-live-head');
     const title = el('span', 'si-live-title', 'Live Preview');
     const state = el('span', 'si-live-state muted');
@@ -4954,7 +4960,11 @@ export class SiMode {
     if (this.ribbon) this.viewState();
     // (nothing to move with the page hidden: the edge says why, and takes no key press, paneEdge)
     const grip = this.live.el.querySelector<HTMLElement>('.si-live-grip');
-    if (grip) grip.title = on ? 'The Live Preview has the whole width while the SI page is hidden' : grip.dataset.tip ?? '';
+    if (grip) {
+      grip.title = on ? 'The Live Preview has the whole width while the SI page is hidden' : grip.dataset.tip ?? '';
+      // (a screen reader is told as the edge is fixed, not only when it is pressed)
+      if (on) grip.setAttribute('aria-disabled', 'true'); else grip.removeAttribute('aria-disabled');
+    }
     const b = this.live.el.querySelector<HTMLButtonElement>('.si-page-fold');
     if (b) {
       const tip = on ? 'Show the SI page' : 'Hide the SI page so the Live Preview fills the width';

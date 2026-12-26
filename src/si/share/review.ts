@@ -519,10 +519,12 @@ export class Reviewer {
     // (someone else's decision about a conflict: what was on this person's page before it came is the version
     // the decision replaced that was made here, not what both versions were made from; a conflict is named by
     // the whole thing, so a paragraph or a cell of it is found by the register's own item)
+    // (the last of them that decided it, not the first: the one that replaced the version made here)
     const item = regOf(key)?.item;
-    const decided = l.find((e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
+    const decided = last(l, (e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
     const v = this.s.version(key, (decided ?? l[0]).id);
-    const here = decided ? v?.over.find((x) => !!x.entry && this.names.isMine(x.entry) && !x.undo && x.value !== null) : undefined;
+    // (a version of one's own that was deleted is one too: `undo` alone says which are of taking something back)
+    const here = decided ? v?.over.find((x) => !!x.entry && this.names.isMine(x.entry) && !x.undo) : undefined;
     const was: Ver | undefined = here ?? v?.undo ?? v?.over[0];
     // (a reference that is one with another still says what this one of them says)
     const on = this.view.shown(key)?.value ?? null, isOne = !!on?.startsWith('{') && [...this.s.aliases.values()].some((all) => all.includes(key));

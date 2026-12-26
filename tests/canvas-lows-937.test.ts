@@ -975,6 +975,10 @@ describe('The Live Preview grip', () => {
     const self = { pane, live: { view: null }, pageCollapsed: false, syncScroll: false, setLive: () => {}, setPageCollapsed: () => {}, setSyncScroll: () => {} };
     const made = (SiMode.prototype as unknown as { livePane: (this: unknown) => { el: HTMLElement } }).livePane.call(self);
     pane.append(made.el);
+    // (the preview itself is the right-hand 400 px of the pane: a drag measures from its right edge, not the pane's,
+    // which the Reviewing Pane's width stands in front of while that pane is open)
+    const wrap = made.el;
+    wrap.getBoundingClientRect = () => ({ left: 600, top: 0, right: 1000, bottom: 700, width: 400, height: 700, x: 600, y: 0, toJSON: () => ({}) }) as DOMRect;
     const grip = made.el.querySelector<HTMLElement>('.si-live-grip')!;
     grip.setPointerCapture = () => {};
     return { pane, grip };
@@ -989,8 +993,6 @@ describe('The Live Preview grip', () => {
 
   it('The Live Preview grip ▸ moves by the arrow keys from the width the preview has, not the whole pane’s', async () => {
     const { pane, grip } = await gripOf();
-    const wrap = pane.querySelector<HTMLElement>('.si-live')!;
-    wrap.getBoundingClientRect = () => ({ left: 600, top: 0, right: 1000, bottom: 700, width: 400, height: 700, x: 600, y: 0, toJSON: () => ({}) });
     grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
     expect([pane.style.getPropertyValue('--si-live-w'), localStorage.getItem('si.livePreviewWidth')]).toEqual(['416px', '416px']);
     grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
@@ -1006,6 +1008,27 @@ describe('The Live Preview grip', () => {
     grip.dispatchEvent(pointer('pointercancel', 500));
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
     expect(localStorage.getItem('si.livePreviewWidth')).toBeNull();
+  });
+
+  it('The Live Preview grip ▸ is dragged from the preview’s own edge while the Reviewing Pane is open', async () => {
+    const { pane, grip } = await gripOf();
+    // (the Reviewing Pane stands between the preview and the right of the pane: 200 px of it)
+    pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 700, width: 1200, height: 700, x: 0, y: 0, toJSON: () => ({}) });
+    grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointermove', 700, { buttons: 1 }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('300px');
+  });
+
+  it('The Live Preview grip ▸ goes no wider than the page leaves it, with End and for a screen reader', async () => {
+    const { pane, grip } = await gripOf();
+    // (a 1280 px window with a 260 px list: app.css leaves the preview 640 px, the page keeping 380)
+    Object.defineProperty(pane, 'clientWidth', { value: 1280, configurable: true });
+    const tree = document.createElement('div');
+    tree.className = 'si-tree';
+    tree.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 700, width: 260, height: 700, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    pane.prepend(tree);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), grip.getAttribute('aria-valuemax')]).toEqual(['640px', '640']);
   });
 
   it('The Live Preview grip ▸ keeps the width it was dragged to', async () => {

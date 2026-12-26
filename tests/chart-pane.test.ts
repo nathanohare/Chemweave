@@ -592,6 +592,14 @@ describe('the chart pane', () => {
       expect(pane().style.getPropertyValue('--cpane-w')).toBe('352px');
       press('Home');
       expect([pane().style.getPropertyValue('--cpane-w'), localStorage.getItem('chart.paneWidth')]).toEqual(['', '']);
+      // (a key that moves nothing, such as Tab onto the edge, keeps nothing: it would write the width
+      // this window holds the pane to over the wider one this computer remembers)
+      localStorage.setItem('chart.paneWidth', '520px');
+      g.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+      expect(localStorage.getItem('chart.paneWidth')).toBe('520px');
+      press('ArrowLeft');
+      g.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+      expect(localStorage.getItem('chart.paneWidth')).toBe('416px');
       // (what the keys told the toolboxes is let out before the next test counts)
       run();
     });

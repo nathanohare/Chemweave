@@ -8,6 +8,8 @@ import { dragPress } from './drag-press';
 /** How far an arrow key moves the edge, and how far Page Up and Page Down do: a line and a card of text. */
 export const EDGE_STEP = 16;
 export const EDGE_PAGE = 64;
+/** The keys that move the edge: the only ones whose keyup keeps a width. */
+const EDGE_KEYS: readonly string[] = ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'];
 
 export interface PaneEdge {
   /** The edge itself: a narrow strip along the pane's side. */
@@ -54,7 +56,9 @@ export function paneEdge(it: PaneEdge): void {
   };
   const fixedNow = (): boolean => { if (!isFixed()) { grip.removeAttribute('aria-disabled'); return false; } grip.setAttribute('aria-disabled', 'true'); return true; };
   grip.addEventListener('dblclick', () => { if (!fixedNow()) told(null, 'ended'); });
-  grip.addEventListener('keyup', () => { if (!isFixed()) told(it.width(), 'ended'); });
+  // (only the keys that move it: Tab onto the edge, or any other key, keeps nothing and so can't write
+  // the width this window holds the pane to over the wider one this computer remembers)
+  grip.addEventListener('keyup', (e) => { if (EDGE_KEYS.includes(e.key) && !isFixed()) told(it.width(), 'ended'); });
   grip.addEventListener('keydown', (e) => {
     if (fixedNow() || e.altKey || e.ctrlKey || e.metaKey) return;
     const by = e.key === 'ArrowLeft' ? -EDGE_STEP : e.key === 'ArrowRight' ? EDGE_STEP : e.key === 'PageUp' ? -EDGE_PAGE : e.key === 'PageDown' ? EDGE_PAGE : 0;
@@ -72,14 +76,16 @@ export function paneEdge(it: PaneEdge): void {
     grip.setPointerCapture(e.pointerId);
     const right = pane.getBoundingClientRect().right, was = it.width();
     const move = (ev: PointerEvent): void => told(it.held(right - ev.clientX), 'moving');
-    const up = (ev: PointerEvent): void => {
-      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-      // (a drag the browser called off leaves the width as it was)
-      if (ev.type === 'pointercancel') told(was, 'cancelled'); else told(it.width(), 'ended');
+    const up = (ev: Event): void => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); grip.removeEventListener('lostpointercapture', up);
+      // (a drag the browser called off, or one whose edge was drawn again under the pointer, leaves the width as it was)
+      if (ev.type === 'pointerup') told(it.width(), 'ended'); else told(was, 'cancelled');
     };
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
     grip.addEventListener('pointercancel', up);
+    // (the pane drew itself again mid-drag, so the edge is another element now and the drag is over)
+    grip.addEventListener('lostpointercapture', up);
   });
   told(it.width(), 'moving');
 }
