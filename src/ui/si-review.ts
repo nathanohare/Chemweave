@@ -332,8 +332,10 @@ export class SiReview {
         if (!got?.isIn) throw new ActGone('What was decided was changed again since, so it can’t be undone. Undo again takes back the change before it.');
         made = got.made;
       }
+      // (what this window held, before the other windows' marks are taken in: theirs are not this Undo's to put back)
+      const held = structuredClone(s.seen);
       s.refresh();
-      const was = JSON.stringify(s.seen), held = structuredClone(s.seen);
+      const was = JSON.stringify(s.seen);
       s.seen = readSeen(seen) ?? s.seen;
       s.keep(held);
       return this.takeBack(s, undoSteps(made), was);
@@ -444,7 +446,7 @@ export class SiReview {
       b.addEventListener('click', () => void this.reopen(s, c));
       row.append(b);
       // (a comment on what was decided: it changes nothing, and everyone sees it on the card)
-      if (c.about?.length) {
+      {
         const say = el('button', 'si-btn', asks ? 'Comment' : 'Add Comment');
         say.type = 'button'; say.disabled = isFixed || (asks && !s.asked?.text.trim()); say.dataset.key = `comment ${c.id}`;
         say.title = asks ? 'Put this comment on the card, for everyone to see' : 'Say something about this, for everyone to see';
@@ -469,8 +471,9 @@ export class SiReview {
   /** A comment alone on a card that was decided: nothing of the project changes, so there is nothing to take back. */
   private async remark(s: Shared, c: DoneCard): Promise<void> {
     const text = s.asked?.text.trim() ?? '';
-    if (this.busy || s.p.readOnly || !text || !c.about?.length) return;
-    const got = await this.run(s, () => s.live.review([{ note: { text, about: c.about! } }]));
+    if (this.busy || s.p.readOnly || !text) return;
+    // (`on`: the card it was written on, so that it is shown there and on no other card of the same field)
+    const got = await this.run(s, () => s.live.review([{ note: { text, about: c.about ?? [], on: c.id } }]));
     if (!got) return;
     s.asked = null;
     this.painted = [];
