@@ -3323,8 +3323,16 @@ class LabelBuilder {
       }
       made();
       // (a charge after deuteriums is the atom's they are on, as after hydrogens: OD⁻, ND₄⁺, BD₄⁻)
-      this.setCharge(z === 1 && b >= 0 && this.g.atoms[b].z > 1 ? b : last, t.charge);
+      // (and one after the halogens of a carbon with three bonds is the carbon's, a carbocation or a carbanion: CF₃⁺, CHCl₂⁺, COCl⁺, CCl₃⁻)
+      this.setCharge(b >= 0 && ((z === 1 && this.g.atoms[b].z > 1) || (t.charge && k === items.length - 1 && this.threeBondCarbon(b, last))) ? b : last, t.charge);
     });
+  }
+
+  /** Whether atom `c` is a carbon with three bonds in all, its hydrogens and those drawn to the label among them, one of them to the halogen `x`. */
+  private threeBondCarbon(c: number, x: number): boolean {
+    if (this.g.atoms[c].z !== 6 || ![9, 17, 35, 53].includes(this.g.atoms[x].z)) return false;
+    const on = this.g.bonds.filter((e) => e.a === c || e.b === c);
+    return on.some((e) => e.a === x || e.b === x) && on.reduce((n, e) => n + e.order, (this.g.atoms[c].hCount ?? 0) + (c === 0 ? this.ext : 0)) === 3;
   }
 
   /**
