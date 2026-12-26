@@ -776,7 +776,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       // (a ¹³C peak matches whatever its multiplicity: impurityMatch)
       const mult = iso === '1H' ? nmr.multiplicity(p) : '', singlet = mult === 's' || mult === 'br s';
       const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
-      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ` (${mult})` : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
+      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${mult ? ` (${mult})` : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }
   });
 

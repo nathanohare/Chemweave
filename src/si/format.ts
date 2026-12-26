@@ -72,8 +72,8 @@ const NO_WORDS: Leave = { words: new Set() };
 
 /** Whether a deuterated solvent, DMSO-d6 or d6-DMSO, is one of the words the person leaves as typed. */
 const leftAsTyped = (t: string, m: Found, leave: Leave): boolean => {
-  // (a "d6-" alone is found of d6-DMSO: the word is it and the letters after it)
-  const word = m.groups[0] + (/[‐‑–-]$/.test(m.groups[0]) ? /^[A-Za-z0-9]{0,30}/.exec(t.slice(m.end, m.end + 31))![0] : '');
+  // (a "d6-" alone is found of d6-DMSO: the word is it and the name after it, d4-acetic acid's two words too)
+  const word = m.groups[0] + (/[‐‑–-]$/.test(m.groups[0]) ? /^(?:acetic acid|[A-Za-z0-9]{0,30})/i.exec(t.slice(m.end, m.end + 31))![0] : '');
   return leave.words.has(word.toLowerCase().replace(/[‐‑–]/g, '-'));
 };
 

@@ -29,11 +29,12 @@ const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA
 
 describe('SI text', () => {
   const leave = { words: new Set(['d6-dmso', 'dmso-d6']) };
-  it('leaves d6-DMSO as typed where it is a word to leave alone, as DMSO-d6', () => {
+  it('leaves d6-DMSO as typed where it is a word to leave alone, as it does DMSO-d6', () => {
     for (const t of ['DMSO-d6', 'd6-DMSO']) {
       expect(formatChemistry([{ text: t }], leave), t).toEqual([{ text: t }]);
       expect(formatChemistry([{ text: t }]).length, t).toBeGreaterThan(1);
     }
+    expect(formatChemistry([{ text: 'd4-acetic acid' }], { words: new Set(['d4-acetic acid']) })).toEqual([{ text: 'd4-acetic acid' }]);
     expect(plainWhereFormatted('d₆-DMSO', leave)).toBe('d₆-DMSO');
   });
   it('keeps an empty @{} or @struct{} what it is', () => {
@@ -91,7 +92,8 @@ describe('Files of an SI project', () => {
   it('keep a manuscript whose name starts with a dot in the list', async () => {
     const p = await project();
     expect(await addManuscriptFile(p, '.draft.docx', strToU8('x'))).toBe('draft.docx');
-    expect(await manuscriptFiles(p)).toEqual(['draft.docx']);
+    expect(await addManuscriptFile(p, '.docx', strToU8('x'))).toBe('file.docx');
+    expect((await manuscriptFiles(p)).sort()).toEqual(['draft.docx', 'file.docx']);
   });
   it('read an empty label gap or fade of a crystal picture as not set, not as 0', () => {
     const block = readCif(readFileSync(join(__dirname, 'crystal', 'test-acid.cif'), 'utf8'))[0];
