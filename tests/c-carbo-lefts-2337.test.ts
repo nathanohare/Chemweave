@@ -41,6 +41,7 @@ describe('a contracted label with its charge on a halogen', () => {
     const { doc } = labeled('CFBr+', [2], { group: '[C+](F)Br' });
     expect(smilesOf(doc)).toBe(canonical('C[C+](F)Br'));
     // (the charged carbon a later one of the label, and a halide ion, which has no bond to give)
+    // (no source needed: CF2Cl- is the label's text, and the two are compared with each other)
     expect(smilesOf(labeled('CH2CFBr+', [5], { group: 'C[C+](F)Br' }).doc)).toBe(canonical('CC[C+](F)Br'));
     expect(smilesOf(labeled('CF2Cl-', [3], { group: 'C(F)(F)[Cl-]' }).doc)).toBe(smilesOf(labeled('CF2Cl-', [0], { group: 'C(F)(F)[Cl-]' }).doc));
   });
