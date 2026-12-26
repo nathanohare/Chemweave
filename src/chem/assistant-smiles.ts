@@ -30,7 +30,7 @@ export function assistantIonsEach(doc: Doc, frags: readonly Iterable<number>[], 
     for (const id of f) {
       const a = doc.atoms.get(id);
       if (!a) continue;
-      q += ionCharge(a);
+      q += ionCharge(a, doc);
       if (a.grp !== undefined) groups.add(a.grp);
     }
     charge.push(q);

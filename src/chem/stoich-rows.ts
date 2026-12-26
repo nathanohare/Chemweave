@@ -77,7 +77,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     }
     // (a fragment with a net charge, its atoms' or a label's own, NMe3+, is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
-    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
+    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a, doc) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
     if (frags.length > 1 && !charged) {
       // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);

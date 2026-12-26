@@ -128,7 +128,8 @@ describe('(C2H4) and longer between two groups', () => {
     for (const [label, same] of [['HO(C2H4)OH', 'HOCH2CH2OH'], ['H2N(C2H4)NH2', 'H2NCH2CH2NH2'], ['Ph2P(C2H4)PPh2', 'Ph2PCH2CH2PPh2'], ['HO(C3H6)OH', 'HO(CH2)3OH'], ['TiO(C2H4)OH', 'TiOCH2CH2OH'], ['Ph(C2H4)PdBr', 'PhCH2CH2PdBr']]) expect((await read(label)).smiles, label).toBe((await read(same)).smiles);
     // (after a metal too, where each end is held by a donor: a diether, dppe, an amine)
     for (const [label, same] of [['TiO(C2H4)OMe', 'TiOCH2CH2OMe'], ['PdCl2O(C2H4)OMe', 'PdCl2(OCH2CH2OMe)'], ['PdCl2(PPh2(C2H4)PPh2)', 'PdCl2(dppe)'], ['PdCl2PPh2(C2H4)PPh2', 'PdCl2(dppe)'], ['PdCl2N(C2H4)NMe2', 'PdCl2(NHCH2CH2NMe2)']]) expect((await all(typed(label).doc)).map((x) => x.smiles).join('.'), label).toBe((await all(typed(same).doc)).map((x) => x.smiles).join('.'));
-    for (const label of ['TiO(C2H4)OMe', 'PdCl2PPh2(C2H4)PPh2']) expect(types(label), label).toBe('');
+    for (const [label, same] of [['TiO(C2H4)OMe', 'TiOCH2CH2OMe'], ['PdCl2PPh2(C2H4)PPh2', 'PdCl2(dppe)']]) expect(types(label), label).toBe(types(same));
+    expect(types('PdCl2PPh2(C2H4)PPh2').split(' ').sort()).toEqual(['1L2', '2X']);
     // (an ethylene on its metal, beside a halide, or after its other ligands)
     for (const label of ['Cl(C2H4)PtCl2', 'Pt(C2H4)Cl2', 'Me2Pt(C2H4)Cl(PPh3)', 'PhPd(PPh3)(C2H4)Br', 'Me3Pt(PMe3)(C2H4)I', 'HRh(CO)(C2H4)(PPh3)', 'RuO(C2H4)(CO)2', 'Pt(C2H4)PPh3', 'PdCl2(C2H4)NH3', 'PtCl2(C2H4)OH2', 'Me2Pt(C2H4)PPh3', 'PdCl2(C2H4)O2CMe', 'Ti(C2H4)OH']) expect((await all(typed(label).doc)).map((x) => x.smiles).join('.'), label).toContain('C=C');
   });

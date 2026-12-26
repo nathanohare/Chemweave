@@ -36,7 +36,7 @@ const COARSE = 3000;
 const NOTE = 'share.json', SLOTS = ['history-a.json', 'history-b.json'] as const;
 const enc = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v) + '\n');
 /** What of the folder is the project's content: not the Word snapshot, which is made again from it, nor the mark Office keeps beside a file it has open, which a project file never holds (unpack-memory.ts). */
-const isOurs = (p: string): boolean => isContent(p) && !isSnapshotDocx(p) && !p.split('/').some((x) => x.startsWith('~$'));
+export const isOurs = (p: string): boolean => isContent(p) && !isSnapshotDocx(p) && !p.split('/').some((x) => x.startsWith('~$'));
 
 function readNote(b: Uint8Array): Note | null {
   let v: unknown;
@@ -118,18 +118,21 @@ export class WorkingCopy implements Copy {
     return { files, all };
   }
 
+  hasFile(path: string): Promise<boolean> { return this.folder.exists(path); }
+
   /** Gives the name of the backup that has them (made now, or the newest one, when nothing changed since it). */
   async backUp(files: Files): Promise<string | null> { return ((await backUp(this.own, files, this.now())) ?? (await backups(this.own))[0])?.name ?? null; }
 
   async apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }> {
-    if (this.o.isBusy?.() || this.o.changes() !== this.readAt) return false;
     const touched: Touched[] = [];
     for (const p of new Set([...before.keys(), ...files.keys()])) {
       if (!isOurs(p)) continue;
       const a = before.get(p), b = files.get(p), x = a ? hashOf(a) : null, y = b ? hashOf(b) : null;
       if (x !== y) touched.push([p, x, y]);
     }
+    // (nothing to put in: what is being typed is in no one's way)
     if (!touched.length) return true;
+    if (this.o.isBusy?.() || this.o.changes() !== this.readAt) return false;
     // (as they were read, each of them: another program may have changed one since)
     for (const [p, from] of touched) {
       const b = from === null ? (this.all.has(p) ? await this.folder.readBytes(p) : null) : await this.folder.readBytes(p);
