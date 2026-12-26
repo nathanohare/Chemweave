@@ -202,9 +202,14 @@ export class Session {
   /** The history, for keeping with the working copy. */
   historyFiles(): Files { return historyFiles(this.history, this.blobs, this.who); }
 
-  /** Open the shared project: `files` are what the working copy starts with. Null when there is no project file. */
-  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date }): Promise<{ session: Session; files: Files; /** The project file's own, before what others changed. */ base: Files; got: Got } | null> {
-    const at = await store.project();
+  /**
+   * Open the shared project: `files` are what the working copy starts with. Null when there is no project file.
+   * `isTyped`: the working copy is there already, as this file was saved from it, with something changed in it since:
+   * that is noted first, beside what the person saw, and only then is what others changed taken in. `saved`: the
+   * file as it was saved (Save As), which someone else may have saved again by now: it is gone on from that one.
+   */
+  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date; isTyped?: boolean; saved?: Files | null }): Promise<{ session: Session; files: Files; /** With `isTyped`: the working copy's files as they were read. */ typed: Files | null; got: Got } | null> {
+    const at: { files: Files; stamp: string | null; accept?(): void } | null = o.isTyped && o.saved ? { files: o.saved, stamp: null } : await store.project();
     if (!at) return null;
     const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
     const s = new Session(store, copy, me, o.who, history, blobs, its, o.now ?? (() => new Date()));
@@ -212,9 +217,10 @@ export class Session {
     s.keepRest(at.files); s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
-    const got = await s.takeIn(false);
+    if (o.isTyped) await s.record();
+    const typed = o.isTyped ? s.files : null, got = await s.takeIn(false);
     if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(its); }
-    return { session: s, files: s.files, base: its, got };
+    return { session: s, files: s.files, typed, got };
   }
 
   /** Go on with a working copy that was left by a crash: `history` is what it had kept (`remember`), and `who` it was. What was changed in it since then is this person's. */
@@ -354,16 +360,16 @@ export class Session {
   }
 
   /** What the project file is to hold: everyone's changes and the history. `there`: what it holds now. */
-  private whole(history: History, there: Files | null): Files {
-    const { files } = filesOf(this.state.items, this.blobs, withoutHistory(there ? lowered(there) : new Map([...this.rest, ...this.files])));
+  private whole(history: History, there: Files | null, rest = this.rest): Files {
+    const { files } = filesOf(this.state.items, this.blobs, withoutHistory(there ? lowered(there) : new Map([...rest, ...this.files])));
     for (const [p, b] of historyFiles(history, this.blobs)) files.set(p, b);
     return raised(files, (there !== null && formatOf(there) >= SHARED_FORMAT) || this.isOfSeveral);
   }
   /** Whether more than one person changed it (by their names and their computers': two people can both be "user"). */
   private get isOfSeveral(): boolean { return new Set(this.state.entries.filter((e) => !isOutside(e)).map((e) => `${e.by} ${computerOf(e.who)}`)).size > 1; }
 
-  /** The working copy's files as they were last read for a save or a look, with others' changes put in since. */
-  get filesThen(): Files { return withoutHistory(this.files); }
+  /** What the last Save As wrote, for going on in that file. */
+  savedAs: Files | null = null;
 
   /** Save As: the project and its history in another project file, which then goes its own way. `isPlain`: without its history, as it is shown here. False when something else was written there meanwhile. */
   saveTo(store: Store, isPlain = false): Promise<boolean> {
@@ -372,13 +378,16 @@ export class Session {
       const plain = isPlain ? await this.copy.read() : null;
       if (!plain) await this.record();
       // (a hidden file taken out of the project since it was opened is not put back)
-      const { copy } = this;
-      if (copy.hasFile) await Promise.all([...this.rest.keys()].map(async (p) => { if (!(await copy.hasFile!(p))) this.rest.delete(p); }));
+      // (only of this file: undoing Empty Trash brings it back into the project)
+      const { copy } = this, rest = new Map(this.rest);
+      if (copy.hasFile) await Promise.all([...rest.keys()].map(async (p) => { if (!(await copy.hasFile!(p))) rest.delete(p); }));
       const over = await store.stamp();
-      if (plain) return (await store.writeProject(plainFiles(new Map([...this.rest, ...plain])), over)) !== null;
+      if (plain) return (await store.writeProject(plainFiles(new Map([...rest, ...plain])), over)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
       const id = copyId(this.history.id);
-      return (await store.writeProject(this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null), over)) !== null;
+      const whole = this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null, rest), isSaved = (await store.writeProject(whole, over)) !== null;
+      this.savedAs = isSaved ? whole : null;
+      return isSaved;
     });
   }
 

@@ -13668,7 +13668,7 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
       await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}. Your changes are kept.`);
       return false;
     }
-    as = { files: live.filesThen, changes, who: live.who };
+    as = { changes, who: live.who, files: live.savedAs };
     st.stamp = await stampOf({ kind: 'path', path: file });
     st.stampUnknown = !st.stamp;
     st.counter.saved = changes;
@@ -13684,7 +13684,7 @@ async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: Li
   try { return (await run) ? as : null; } finally { if (st.saving === run) st.saving = null; }
 }
 /** What a project's working copy held when Save As wrote it (null: what the file has), and its counter then: what is typed while a large one is packed is newer. */
-interface SiSavedAsT { files: ReadonlyMap<string, Uint8Array> | null; changes: number; /** Whose copy it was, in its history. */ who?: string }
+interface SiSavedAsT { changes: number; /** The file as it was written. */ files: Map<string, Uint8Array> | null; /** Whose copy it was, in its history. */ who?: string }
 
 /** Whether two paths are one file by a link: the same length and times to the last digit (a copy that kept both counts as it too). */
 async function isLinkTo(a: string, b: string): Promise<boolean> {
@@ -13765,7 +13765,7 @@ async function shareSiSaved(tab: Tab, as: SiSavedAsT | null = null): Promise<voi
   const p = tab.si, st = p ? siFileStates.get(p) : undefined;
   if (!p?.file || !st || !sharesSi() || p.readOnly) return;
   const file = p.file, { shareSaved } = await import('./ui/si-share');
-  const saved = { files: as && new Map(as.files), changes: as?.changes ?? st.counter.saved, who: as?.who };
+  const saved = { changes: as?.changes ?? st.counter.saved, who: as?.who, files: as?.files };
   let live: LiveProjectT | null = null, why = '';
   await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice(), saved); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
@@ -13917,7 +13917,8 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { if (how === 'saved') flash(siNoSaveWhy(), 6000); return false; }
   // (a save, or a Save As, still running is waited for first: the file to write, and the stamp to compare it with, are then the ones it left)
-  while (st.saving) await st.saving.catch(() => false);
+  // (and one just saved as another file is first shared as that one: written here before, it would lose its history)
+  while (st.saving || (st.sharing && !to)) await (st.saving?.catch(() => false) ?? new Promise((r) => { setTimeout(r, 100); }));
   const file = to ?? p.file;
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }

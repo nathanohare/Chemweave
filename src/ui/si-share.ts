@@ -46,7 +46,7 @@ export async function recoverShared(path: string, w: SiWorking, call: Call, devi
   return live ? { live, counter, renamed: [], renamedRoot: '' } : 'alone';
 }
 /** Share a project that was just saved to `path` from this working copy. */
-export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The copy's files as they were saved (null: as the file has them) and the counter then: what was changed since stays. */ saved: { files: Files | null; changes: number; who?: string }): Promise<LiveProject | null> {
+export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The counter when the copy was saved: what was changed since stays. */ saved: { changes: number; files?: Files | null; who?: string }): Promise<LiveProject | null> {
   return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true, saved });
 }
 /** Save As: the project and its history to another file (`isPlain`: without the history). False when something else was written there meanwhile. */

@@ -29,7 +29,7 @@ describe('Save As of a shared project', () => {
     await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();
     await a.set(C, '71');
     expect(await a.live.saveTo(other)).toBe(true);
-    const saved = { files: a.live.filesThen, changes: 0, who: a.live.session.who };
+    const saved = { files: a.live.session.savedAs, changes: 0, who: a.live.session.who };
     await a.set(C, '72');
     const next = await goOn(a, other, saved);
     expect([a.get(C), a.get(C2)]).toEqual(['72', '83']);
@@ -53,7 +53,7 @@ describe('Save As of a shared project', () => {
     await x.set(C, '71'); await y.set(C, '72');
     await y.live.save(); settle(again.cloud); await x.live.save();
     expect(await x.live.saveTo(there)).toBe(true);
-    const saved = { files: x.live.filesThen, changes: 0, who: x.live.session.who }, c = x.project.compound(C);
+    const saved = { files: x.live.session.savedAs, changes: 0, who: x.live.session.who }, c = x.project.compound(C);
     c.data.name = 'Example'; await x.project.saveCompound(c);
     const next = await goOn(x, there, saved);
     expect([x.get(C), x.project.compound(C).data.name]).toEqual(['71', 'Example']);
@@ -69,7 +69,7 @@ describe('Save As of a shared project', () => {
     await b.live.save(); settle(cloud); await a.live.save();
     const shown = text(a.disk.files.get(p));
     expect(await a.live.saveTo(other)).toBe(true);
-    const saved = { files: a.live.filesThen, changes: 0, who: a.live.session.who };
+    const saved = { files: a.live.session.savedAs, changes: 0, who: a.live.session.who };
     const c = a.project.compound(C); (c.data.values as Record<string, unknown>).rotation = { value: '+23.5' }; await a.project.saveCompound(c);
     const next = await goOn(a, other, saved);
     // (the page shows what it showed)
@@ -81,12 +81,39 @@ describe('Save As of a shared project', () => {
     expect([typed.who, change.on]).toEqual([a.live.session.who, [mine.id]]);
   });
 
+  it('takes in what someone else saved in the new file meanwhile as another version, not over it nor under it', async () => {
+    for (const isWhole of [true, false]) {
+      const { a } = await two(), cloud = new Cloud(), other = new Computer(cloud, 'LAPTOP'), third = new Computer(cloud, 'DESKTOP-3');
+      expect(await a.live.saveTo(other)).toBe(true);
+      const saved = { files: a.live.session.savedAs, changes: 0, who: a.live.session.who };
+      settle(cloud);
+      const c = await new Program(third, 'C').open(), at = `${c.project.compound(C2).folder}/structure`;
+      await c.set(C, '75');
+      for (const p of [...c.disk.files.keys()].filter((x) => x.startsWith(at))) await c.folder.writeBytes(p, enc(text(c.disk.files.get(p)) + '\n'));
+      await (isWhole ? c.live.save() : c.live.sync()); settle(cloud);
+      await a.set(C, '72');
+      const x = a.project.compound(C2); (x.data.values as Record<string, unknown>).rotation = { value: '+23.5' }; await a.project.saveCompound(x);
+      const next = await goOn(a, other, saved), kinds = next.session.state.conflicts.filter((k) => k.state === 'open').map((k) => k.kind);
+      // (both yields are there to choose from, and the rotation is to be compared with the structure it was typed for)
+      expect([a.get(C), kinds.length, kinds.filter((k) => k === 'check').length]).toEqual(['72', 2, 1]);
+      expect((await next.save()).saved).toBe(true);
+    }
+  });
+
+  it('leaves out of the new file, not of the project, what was deleted for good', async () => {
+    const { a } = await two(), rest = (): string[] => [...(a.live.session as unknown as { rest: Files }).rest.keys()];
+    (a.live.session as unknown as { rest: Files }).rest.set('.trash/x.txt', enc('x'));
+    const other = new Computer(new Cloud(), 'LAPTOP');
+    expect(await a.live.saveTo(other)).toBe(true);
+    expect([(await other.project())!.files.has('.trash/x.txt'), rest().includes('.trash/x.txt')]).toEqual([false, true]);
+  });
+
   it('of a project never shared before reads its new file once', async () => {
     const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), project = other.project.bind(other);
     other.put('P.chemsi', new Map([...a.disk.files].filter(([p]) => !p.startsWith('build/'))));
     let n = 0; other.project = async () => { n++; return project(); };
     await a.set(C, '72');
-    await goOn(a, other, { files: null, changes: 0 });
+    await goOn(a, other, { changes: 0 });
     expect([n, a.get(C)]).toEqual([1, '72']);
   });
 
@@ -94,7 +121,7 @@ describe('Save As of a shared project', () => {
     const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
     other.put('P.chemsi', new Map([...a.disk.files].filter(([p]) => !p.startsWith('build/'))));
     await a.set(C, '72');
-    const next = await goOn(a, other, { files: null, changes: 0 });
+    const next = await goOn(a, other, { changes: 0 });
     expect([a.get(C), next.isOwnWhole]).toEqual(['72', false]);
   });
 });
