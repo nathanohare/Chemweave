@@ -1240,6 +1240,7 @@ export function charStylesOf(t: Pick<DocText, 'charStyles'>): Record<string, Cha
   return { ...defaultCharStyles(), ...(t.charStyles ?? {}) };
 }
 
+// duplicate-ok: what a character style can set, not every look a run has
 const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike', 'dstrike'] as const;
 
 /** The text formatting a character style gives (only what it sets; off-switches included, so Strong on bold text stays bold). */
