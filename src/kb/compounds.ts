@@ -95,7 +95,7 @@ const PRESSURE_AFTER = /^\s*(?:mm|cm ?hg|in\.? ?hg|(?:[uµμ]m|micromet\w+(?: of
  * here would show a vacuum boiling point as a normal one. A gauge pressure (psig) is not read: it
  * isn't the pressure the liquid boiled at (outside review of #1078).
  */
-const PRESSURE = /^\s*[)\]]?\s*(?:at|@|under|\/|\((?:\s*(?:at|under)\b)?)\s*(\d*\.?\d+)(?:\s*-\s*(\d*\.?\d+))?\s*\[?\s*(mm\s*(?:of\s*)?(?:hg|mercury)\b|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)\b|mmhg|mm(?![a-z]|\s+(?!pressure)[a-z]|\s?,\s?(?:capillar|tub(?:e|ing)|cuvette|bore|diam|i\.? ?d\b|o\.? ?d\b))|torr|mbar|hpa|kpa|pa\b|atm|bar|psia?(?![a-z])(?!\s*\(?\s*(?:g\b|gauge|gage)))\]?/i;
+const PRESSURE = /^\s*[)\]]?\s*(?:at|@|under|\/|\((?:\s*(?:at|under)\b)?)\s*(\d*\.?\d+)(?:\s*-\s*(\d*\.?\d+))?\s*\[?\s*(mm\s*(?:of\s*)?(?:hg|mercury)\b|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)\b|mmhg|mm(?![a-z]|\s?[x×]\s?\d|\s+(?!pressure)[a-z]|\s?,\s?(?:capillar|tub(?:e|ing)|cuvette|bore|diam|i\.? ?d\b|o\.? ?d\b))|torr|mbar|hpa|kpa|pa\b|atm|bar|psia?(?![a-z])(?!\s*\(?\s*(?:g\b|gauge|gage)))\]?/i;
 /**
  * A pressure the reading above can't take ("1X10-3 mm Hg", "l.0 mm Hg", "under 0.1 mbar", "in
  * vacuo"): the boiling point beside it is then not given as a value, only behind the "i", since it
@@ -240,7 +240,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (a pressure given but not read: before any vapor pressure the same text gives, and before the
     // next reading, whose pressure is its own; or a vacuum said before this reading, since the last
     // one or the last ";"; outside review of #1078)
-    const own = boiling ? ownPart(seg.split(/\bvapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
+    const own = boiling ? ownPart(seg.split(/(?:^|[^A-Za-z])vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(withoutLengths(own)) || VACUUM_BEFORE.test(since));
     hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
   }

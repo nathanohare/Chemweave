@@ -22,7 +22,8 @@ describe('boiling points (coordinators issue 2534)', () => {
     expect(bp('100 °C (falling-film evaporator, 10 mm)')).toBeNull();
     expect(readBoilingPoint(['100 °C (10 mm tube)'])?.c).toBe(100);
     // (the size of a film is no pressure to reckon the normal boiling point from)
-    for (const t of ['100 °C (thin film: 2 mm × 5 mm)', '100 °C (thin film: 2 × 5 mm)', '100 °C (thin film: 2 mm)']) expect([t, readBoilingPoint([t])]).toEqual([t, null]);
+    expect(readBoilingPoint(['100 °C (thin film: 2 mm)'])).toBeNull();
+    for (const t of ['100 °C (thin film: 2 mm × 5 mm)', '100 °C (thin film: 2 × 5 mm)']) expect([t, readBoilingPoint([t])]).toEqual([t, { c: 100, estimate: false }]);
   });
   it('"no dec., sublimation or explosion" denies all three', () => {
     // (no source needed: what the sentence says)
