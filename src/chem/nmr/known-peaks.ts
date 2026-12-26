@@ -162,19 +162,6 @@ const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,
 const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
 /** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
 const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
-/** A lock written before its solvent, "lock: C6D6", "locked on C6D6", "lock solvent = C6D6", "locked to the CDCl3 signal", "lock: C6D6 in a
- *  capillary"; [2] the word after it, a solvent or not ("lock: 25 °C"). */
-const LOCK_FIRST = /(^|[^A-Za-z\d])lock(?:ed)?(?:\s{1,3}(?:solvent|signal))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3}(?:on|to|with)\s{1,3}(?:the\s{1,3})?)([^\s,;()[\]]{1,20})(?:\s{1,3}(?:signal|resonance))?(?:\s{1,3}(?:in\s{1,3})?(?:an?\s{1,3})?(?:external|coaxial|capillary|insert|tube)){0,2}(?![^\s,;()[\].])/gi;
-/** What a reader of a report's solvent gives with each lock written before its solvent left out; where nothing else is named, with it
- *  as one written after it, "C6D6 lock", which the readers know; not one in a capillary, which is never the sample's. */
-export function readWithoutLockFirst<T>(text: string, read: (text: string) => T | null, nameOf: (got: T) => string): T | null {
-  const locks: string[] = [];
-  const bare = text.replace(LOCK_FIRST, (all, before: string, solvent: string) => (isSolvent(solvent) ? `${before} ` : all));
-  if (bare === text) return read(text);
-  const got = read(bare) ?? read(text.replace(LOCK_FIRST, (all, before: string, solvent: string) => { if (!isSolvent(solvent)) return all; if (/(?:external|coaxial|capillary|insert|tube)$/i.test(all)) return `${before} `; locks.push(preferredSolvent(solvent)?.name ?? solvent); return `${before}${solvent} lock`; }));
-  // (a sample in a solvent with no deuterium, "CH2Cl2, lock: C6D6", has none of those the readers give)
-  return got && locks.includes(nameOf(got)) && namesProtiated(bare.slice(0, preambleEnd(bare))) ? null : got;
-}
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
 const LOCK_PART = /^\s{0,3}[^\s,;()[\]]{1,20}(?:\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?(?:lock(?:ed)?|\(lock(?:ed)?\))\s{0,3}$/i;
 /** Whether text names a solvent, deuterated or not. */
@@ -288,8 +275,7 @@ function onlySolvents(part: string, protiated = false): boolean {
  *  preamble (after the last "NMR" label, before the first δ, shift or colon) that is a solvent's name on its own
  *  ("1H NMR, 400 MHz, acetone, δ …", "1H NMR (methanol-d) (400 MHz) δ …"); else a header after the shifts. null
  *  when it names none. */
-export const reportSolvent = (text: string): HeaderSolvent | null => readWithoutLockFirst(text, reportSolventRead, (got) => got.solvent);
-function reportSolventRead(text: string): HeaderSolvent | null {
+export function reportSolvent(text: string): HeaderSolvent | null {
   // (the D2O a sample was shaken with, "(400 MHz, DMSO, D2O exchange)", is the solvent only where nothing else is named)
   const own = withoutExchange(text);
   return (own === text ? null : solventRead(own)) ?? solventRead(text);
@@ -640,33 +626,15 @@ function onlyReference(before: string, after: string): boolean {
   // (77.0, 77.16 and 77.23 are all printed for CDCl3)
   return !!named && (residualPeaks(named.name, '13C').some((x) => Math.abs(x - v) <= 0.3) || (v < 15 && residualPeaks(named.name, '1H').some((x) => Math.abs(x - v) <= 0.03)));
 }
-/** A reference's own shift after its δ, "ref. δ 77.16", "reference: CDCl3 δ 77.16"; [1] what stands before it, [2] the words, [3] the shift, [4] its number. Not "TMS as reference: δ 170.5", which starts the list. */
-const REFERENCE_DELTA = /(^|[^A-Za-z\d-])((?:[Rr]ef(?:erence[d]?)?)\.?(?:\s{0,3}(?:to|at|is|[:=,])){0,2}\s{0,3}(?:[A-Z][A-Za-z\d]{1,9}(?:-d\d)?\s{0,3}(?:at\s|[,:=])?\s{0,3})?)(δ\s{0,3}[CH]?\s{0,3}[=:]?\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?:\s{0,3}ppm)?)(?!\d|\.\d|\s{0,3}\()/g;
-/** What a reference that is named before its word is: "TMS as internal reference", "H3PO4 reference", "CDCl3 δ 77.16 as reference". */
-const NAMED_BEFORE = /(?:\bas\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:in|ex)ternal\s{1,3})?|(?:TMS|DSS|TSP|H3PO4|CFCl3|CCl3F|standard|silane)\s{0,3},?\s{0,3}(?:(?:in|ex)ternal\s{1,3})?)$/i;
-/**
- * A report without the shift of what it was referenced to, "ref. δ 77.16; δ 170.5, 21.0" or "referenced to TMS (0.00)" (as many
- * characters). Only a shift the solvent named there or in the header has, or 0.00: "ref. TMS, δ 170.5; 21.0" starts the list.
- */
-function withoutReferenceShift(text: string): string {
-  return text
-    .replace(REFERENCE_DELTA, (m, before: string, words: string, shift: string, value: string, at: number) => {
-      if (NAMED_BEFORE.test(text.slice(Math.max(0, at - 40), at + before.length))) return m;
-      const v = Number(value), solvent = /TMS|DSS|TSP|H3PO4|CFCl3/.test(words) ? null : preferredSolvent(words) ?? preferredSolvent(text.slice(Math.max(0, at - 120), at));
-      // (of the spectrum's own nucleus, where it is said: 7.26 in a 13C list is a peak of the compound's)
-      const nucleus = [...text.slice(Math.max(0, at - 200), at).matchAll(/(?:13|¹³)C(?![A-Za-z\d])|(?:1|¹)H(?![A-Za-z\d])/g)].pop()?.[0].slice(-1);
-      const its = Math.abs(v) <= 0.05 || (!!solvent && ((nucleus !== 'H' && residualPeaks(solvent.name, '13C').some((x) => Math.abs(x - v) <= 0.3)) || (nucleus !== 'C' && residualPeaks(solvent.name, '1H').some((x) => Math.abs(x - v) <= 0.03))));
-      return its ? before + words + ' '.repeat(shift.length) : m;
-    })
-    .replace(/((?:TMS|DSS|TSP|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,3}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
-}
+/** A report without the 0.00 of what it was referenced to, "referenced to TMS (0.00)" (as many characters). */
+const withoutTmsZero = (text: string): string => text.replace(/((?:TMS|DSS|TSP|[Tt]etramethylsilane)\s{0,3})(\(\s{0,3}(?:δ\s{0,3}[CH]?\s{0,3}=?\s{0,3})?0\.0{1,3}(?:\s{0,3}ppm)?\s{0,3}\))/g, (_m, words: string, shift: string) => words + ' '.repeat(shift.length));
 /**
  * A report without a reference's or literature's shift in a bracket before its header's, "13C NMR (CDCl3, δ 77.16) (101 MHz)",
- * without one after a δ of its own, "ref. δ 77.16; δ 170.5", and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
+ * and without the literature value beside a measured one there, "(δ 25.6, lit. 25.4)" (as many characters). One reader for
  * Check NMR Data and the SI Project.
  */
 export function withoutEarlyReference(report: string): string {
-  const text = withoutReferenceShift(report);
+  const text = withoutTmsZero(report);
   const head = reportHeader(text);
   if (!head || head.late) return text;
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));

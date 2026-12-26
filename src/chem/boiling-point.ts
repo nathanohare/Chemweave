@@ -4,7 +4,7 @@
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
 import { trimEndWhere } from '../text/space-runs';
-import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, unitsJoined, type Change } from './source-values';
+import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -74,7 +74,7 @@ const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|
 /** A still named after its pressure, "10 mm, short path": no length's word. */
 const STILL = /^[\s,;()]{0,4}(?:short[- ]path|(?:thin|falling|wiped)[- ]film)/i;
 /** And before it, "short path, 10 mm". */
-const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)[\s,;:()]{0,4}$/i;
+const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)(?: (?:still|distillation|evaporator))?[\s,;:()]{0,4}$/i;
 /** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
 const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index).replace(STILL_BEFORE, '')) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20).replace(STILL, '')));
 /** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
@@ -146,9 +146,7 @@ function tidy(text: string): string {
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
 
 /** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const VAPOR_AFTER = /, ?\(?\d{1,6}(?:\.\d{1,4})?(?:e-?\d{1,3})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|cm ?Hg|in\.? ?Hg|torr|mbar|[hkM]?Pa|atm|bar|psi) ?\)? ?,? ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
-/** The text without such pressures (as many characters). */
-export const withoutVaporAfter = (text: string): string => text.replace(VAPOR_AFTER, (m) => '; '.padEnd(m.length));
+const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
 /** A pressure after a comma that a colon gives to the next temperature: the ", 10 mm Hg: " of "100 °C, 10 mm Hg: 120 °C". */
 const AHEAD_OF_NEXT = /^ ?\)? ?, ?\(?(?:\d{1,6}(?:\.\d{1,8})?(?:e-?\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?[a-z µμ.]{2,12}\)? ?: ?$/i;
 /** The boiling points one text gives, each with the pressure written with it. */
@@ -156,7 +154,7 @@ function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
-  for (const clause of withoutVaporAfter(unitsJoined(tidy(text))).split(/;|\bvapou?r\b/i)) {
+  for (const clause of tidy(text).replace(VAPOR_AFTER, '; ').split(/;|\bvapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
