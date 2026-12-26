@@ -13,6 +13,7 @@ import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
+import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 
@@ -30,7 +31,9 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   // (nor one of a molecule nothing is selected of any more: ethane's only bond clicked out of a reaction)
   const leftOut = new Set([...(ids?.leftOut ?? [])].filter((id) => { const b = doc.bonds.get(id); return !!b && (ids!.atoms.has(b.a1) || ids!.atoms.has(b.a2)); }));
   if (!leftOut.size) return doc;
-  return extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
+  const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
+  out.bulk(() => flagEachPart(doc, out));
+  return out;
 }
 
 /**

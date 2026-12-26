@@ -10,7 +10,7 @@
 // file says the same thing. Only a flag that is stuck to nothing (moved far away by hand, or
 // detached) falls back to the nearest structure, one flag to a structure.
 
-import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
+import { CHIRAL_FLAGS, isWedge, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
 import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
@@ -61,6 +61,23 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   const id = nearestOf(doc, s, atomIds);
   const pin = id === undefined ? undefined : flagPin(doc, s, id);
   if (pin) doc.updateShape(s.id, { pin });
+}
+
+/**
+ * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part with wedges of a structure that had
+ * a chiral flag has that flag: it said what the wedges of all of them mean, and is stuck to one atom only.
+ */
+export function flagEachPart(doc: Doc, cut: Doc): void {
+  const flags = new Map([...flagOwners(doc)].filter(([, s]) => cut.shapes.has(s.id)));
+  if (!flags.size) return;
+  const parts = new Map<Shape, Set<number>[]>(), seen = new Set<number>();
+  for (const b of cut.bonds.values()) {
+    if (seen.has(b.a1) || !isWedge(b.display)) continue;
+    const part = cut.fragmentOf(b.a1), flag = flags.get(minOf(doc.fragmentOf(b.a1)));
+    for (const id of part) seen.add(id);
+    if (flag) { const of = parts.get(flag) ?? []; of.push(part); parts.set(flag, of); }
+  }
+  for (const [flag, of] of parts) of.forEach((part, i) => { stickFlag(cut, i ? cut.addShape({ ...structuredClone(flag), id: undefined }) : cut.shapes.get(flag.id)!, part); });
 }
 
 // (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand

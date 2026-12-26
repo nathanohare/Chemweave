@@ -20,6 +20,7 @@ import { repeatGroups } from '../src/chem/polymer';
 import * as extract from '../src/io/extract-drawing';
 import { molfileToSave, readCmlFile, sceneToDoc } from '../src/io/chem-formats';
 import { smilesMolfile } from '../src/chem/molfile';
+import { addChiralFlag, stickFlag, structureFlag } from '../src/chem/chiral-flag';
 import { loneStructure } from '../src/editor/lone-pick';
 import { cellFavoriteLook, favoriteCellLook } from '../src/favorites';
 
@@ -179,6 +180,26 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     // (a bond in the middle: a part on each side with something selected of it)
     expect(extract.structuresLeft(doc, from, [whole], new Set(ids)).map((x) => [...x])).toEqual([ids.slice(0, 2), [ids[2]]]);
   });
+  it('and a part keeps its structure’s chiral flag, wherever the flag was stuck', async () => {
+    const { doc, ids, ed, click } = chloride();
+    // (C2 a stereocenter, drawn with a wedge to C1; the Rac flag stuck to the chlorine)
+    doc.edit('Flag', () => { doc.updateBond(doc.bondBetween(ids[0], ids[1])!.id, { display: 'wedge' }); stickFlag(doc, doc.shapes.get(addChiralFlag(doc, ids.slice(0, 3), 'Racemic')!)!, [ids[2]]); });
+    expect(structureFlag(doc, ids.slice(0, 1))!.pin!.ref).toEqual([ids[2]]);
+    click(0, 1); click(1, 2); click(1, 2);
+    const from = extract.withoutLeftOut(doc, ed.copySelection());
+    expect([structureFlag(from, [ids[0]])?.symbol, structureFlag(from, [ids[2]])]).toEqual(['Racemic', undefined]);
+    // (what the drawing itself has stays)
+    expect([doc.shapes.size, structureFlag(doc, [ids[0]])!.pin!.ref]).toEqual([1, [ids[2]]]);
+  });
+  it('and what is put in its place by the Assistant or a linked AI app takes only what was sent', () => {
+    const { doc, ids, ed, click } = chloride();
+    click(0, 1); click(1, 2); click(1, 2);
+    const js = ts.transpileModule(['const loneAtomStructure = ', 'const chemistryFrom = ', 'const chemistryLeft = ', 'const chosenLeft = '].map((x) => part(x, ';\n')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const deps = { doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, chosenStructures: () => [new Set(ids.slice(0, 3))] };
+    // (one bond is left selected: it no longer stands for the whole structure)
+    expect((new Function(...Object.keys(deps), `${js}; return chosenLeft();`)(...Object.values(deps)) as Set<number>[]).map((x) => [...x])).toEqual([ids.slice(0, 2)]);
+    expect([part('async function applyAssistantAction(', '\n}\n').match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([3, true]);
+  });
   it('and a molecule nothing is selected of any more is whole', () => {
     const { doc, ids, ed, click } = chloride();
     click(0, 1); click(3, 4); click(3, 4);
@@ -288,6 +309,8 @@ describe('CML: repeat units written as Marvin writes them', () => {
     const at = (n: string) => groups.find((g) => g.text === n)!.inner.map((id) => doc.atoms.get(id)!.x);
     expect(groups.map((g) => g.text).sort()).toEqual(['3', '4']);
     expect(at('4')[0]).toBeLessThan(at('3')[0]);
+    // (a group that is round neither of the two is none's)
+    expect(groupsOf(`<cml><molecule id="w">${unit('4')}${unit('3', 20)}<molecule id="sg" role="MultipleSgroup" atomRefs="a2" title="5"/></molecule></cml>`).groups.map((g) => g.text).sort()).toEqual(['3', '4']);
   });
   it('and up to the same number in a reaction without an arrow as in any other file', () => {
     const many = Array.from({ length: 210 }, (_, k) => `<reactant>${unit('4', 10 * k)}</reactant>`).join('');

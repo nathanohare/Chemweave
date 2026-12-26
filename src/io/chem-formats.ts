@@ -1989,7 +1989,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   const atomOf = (id: string, group: Element): number | undefined => {
     // bounded: 100 levels up
     if (repeated.has(id)) for (let e: Element | null = group, up = 0; e && up < 100; up++) { const k = ownIds.get(e)?.get(id); if (k !== undefined) return k; if (e === m) break; e = e.parentElement; }
-    return index.get(id);
+    // (one used twice, and by none round the group: which atom is meant isn't known)
+    return repeated.has(id) ? undefined : index.get(id);
   };
   // (a list of those still to read, as above, in the file's order)
   const grouped = kids(m, 'molecule').reverse();

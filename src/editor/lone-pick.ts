@@ -11,7 +11,8 @@ export function loneStructure(doc: Doc, s: Selection): Set<number> | null {
   if (s.captions.size || s.arrows.size || s.shapes.size) return null;
   let root: number | undefined;
   if (s.atoms.size === 1 && !s.bonds.size) root = [...s.atoms][0];
-  else if (s.bonds.size === 1) {
+  // (with other bonds Shift+clicked out of the selection, what is left of it is meant)
+  else if (s.bonds.size === 1 && !(s.atoms.size && s.leftOut?.size)) {
     const b = doc.bonds.get([...s.bonds][0]);
     if (b && [...s.atoms].every((id) => id === b.a1 || id === b.a2)) root = b.a1;
   }
