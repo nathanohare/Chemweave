@@ -2567,7 +2567,7 @@ function ligandCharge(items: Item[], i: number): number {
   if ('group' in it) {
     const [a, b] = it.group, name = it.group.map(itemText).join('');
     if (OXYANION_LIGANDS[name]) return n * OXYANION_LIGANDS[name].ends.length;
-    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') ? 2 * n : isH(a) ? n : 0;
+    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') || (it.order === 2 && (plainItem(a, 'S') || plainItem(a, 'Se'))) ? 2 * n : isH(a) ? n : 0;
     // (an ether, water, a phosphine, an amine and CO have a pair to give, and no charge)
     if (plainItem(a, 'P') || plainItem(a, 'As') || plainItem(a, 'N') || name === 'CO' || name === 'OC' || (isH(a) && !isBond(b))) return 0;
     return plainItem(a, 'O') || plainItem(a, 'S') ? (it.group.length === 2 && !isBond(b) && 'tok' in b && b.tok.count > 1 ? 0 : n) : n;

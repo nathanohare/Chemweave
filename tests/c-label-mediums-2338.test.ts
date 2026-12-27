@@ -63,6 +63,10 @@ describe('an oxide written before its metal', () => {
     expect(await smiles(onCarbon('S=V(acac)2', 2))).toContain('[V]([CH3])([CH3])(=[S])');
     // no source needed: two methoxides, as in O=V(OMe)2
     for (const label of ['O=VOMe2', 'O=V(OMe)2']) expect(await smiles(onCarbon(label)), label).toBe('C[O][V]([CH3])(=[O])[O]C');
+    // (one ether beside a sulfide as beside an oxide, where the metal has no room for two methoxides)
+    // no source needed: as above
+    for (const x of ['O', 'S', 'Se']) expect((await smiles(onCarbon(`${x}=PdOMe2`)))?.split('.').sort(), x).toEqual(['COC', `[CH3][Pd]=[${x}]`]);
+    // no source needed: as above
     expect(await smiles(onCarbon('O=PdCl'))).toBe('[CH3][Pd](=[O])[Cl]');
     expect(await smiles(onCarbon('O=PPh2'))).toBe('CP(=O)(c1ccccc1)c1ccccc1');
   });
