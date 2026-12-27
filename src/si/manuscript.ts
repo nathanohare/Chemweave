@@ -703,11 +703,15 @@ const ISOLATED = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\
 /** Words after a yield that make it another product's: " byproduct", " yield of the dimer". */
 const OF_BYPRODUCT = /^\s?(?:yields?\s?)?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|dimers?|starting\smaterial|isomers?)\b(?!-free)/i;
 
-/** Whether an isolated yield is compound `id`'s, by the words `after` it: not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "10% isolated yield of the dimer". */
-function ownAfter(after: string, id: string): boolean {
+/**
+ * Whether an isolated yield is compound `id`'s, by the words `after` it: not a byproduct's or another compound's, "10% isolated yield of
+ * the dimer" or "of alcohol 3a". `bare`: "isolated 10% of …", with no "yield", which is the compound's only of "the product".
+ */
+function ownAfter(after: string, id: string, bare = false): boolean {
   if (OF_BYPRODUCT.test(after)) return false;
-  const of = /^\s?(?:yields?\s)?of\s(?!(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))/i.exec(after);
-  return !of || (after.startsWith(id, of[0].length) && !/^[\w-]/.test(after.slice(of[0].length + id.length)));
+  if (bare) return !/^\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))/i.test(after);
+  const of = /^\s?(?:yields?\s)?of\s(?:[a-z-]{1,20}\s){0,3}([A-Za-z]{0,3}\d[\w-]{0,8})(?!\w)/.exec(after);
+  return !of || of[1] === id;
 }
 
 /**
@@ -736,7 +740,7 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     // (the one that is said to be isolated right after it: "95% ¹H NMR yield and, after a column, 85% isolated yield")
     const rest = text.slice(a.end + near[0].length, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + near[0].length + 120));
     const byNmr = BY_NMR.exec(rest), next = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
-    const own = next && ownAfter(text.slice(a.end + near[0].length + byNmr![0].length + next[0].length), a.id) ? next : null;
+    const own = next && ownAfter(text.slice(a.end + near[0].length + byNmr![0].length + next[0].length), a.id, next[2] !== undefined) ? next : null;
     if (own) out.push({ m, value: own[1] ?? own[2] });
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
     else {

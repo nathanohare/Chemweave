@@ -22,7 +22,7 @@ describe('Check Against SI: isolated yields of something else', () => {
     for (const t of [', 95% yield (NMR), isolated 10% byproduct.', '; the NMR showed 95% yield (NMR), and 10% isolated byproduct.', ' in 95% NMR yield, 10% isolated yield of the dimer.', ' in 95% NMR yield, 10% isolated yield of 3a.', ' in 95% NMR yield (10% isolated yield of alcohol 7).', ' and 12% yield of the dimer.']) expect(noted(t, '85'), t).toEqual([]);
   });
   it('and the compound\'s own is still read', () => {
-    for (const t of [' in 95% NMR yield, 80% isolated yield of 2a.', ' in 95% NMR yield, 80% isolated yield of the desired product.', ' in 95% NMR yield, 80% isolated yield.', ' in 95% NMR yield, 10% isolated yield of the dimer, 80% isolated after recrystallization.', ' as an oil and had 80% yield.', ' with a yield of 80% overall.', ' as an oil, 80% yield of the ketone, 12% yield of the dimer.']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
+    for (const t of [' in 95% NMR yield, 80% isolated yield of 2a.', ' in 95% NMR yield, 80% isolated yield of the desired product.', ' in 95% NMR yield, 80% isolated yield.', ' in 95% NMR yield, 80% isolated yield of the ketone.', ' in 95% NMR yield, 10% isolated yield of the dimer, 80% isolated after recrystallization.', ' as an oil and had 80% yield.', ' with a yield of 80% overall.', ' as an oil, 80% yield of the ketone, 12% yield of the dimer.']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
   });
 });
 
