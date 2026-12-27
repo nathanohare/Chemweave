@@ -2021,9 +2021,9 @@ function toReference(r: Json): Reference {
   };
 }
 
-/** The project's own words to print as written (dictionary.txt), lower case. */
+/** The project's own words to print as written (dictionary.txt), lower case; one with a non-breaking hyphen or an en dash with a plain hyphen too, as the text is compared. */
 export async function leaveWords(p: SiProject): Promise<Set<string>> {
-  return new Set((await dictionaryWords(p.folder)).map((w) => w.toLowerCase()));
+  return new Set((await dictionaryWords(p.folder)).flatMap((w) => [w.toLowerCase(), w.toLowerCase().replace(/[‐‑–]/g, '-')]));
 }
 
 /**

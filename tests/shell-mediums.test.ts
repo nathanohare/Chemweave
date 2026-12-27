@@ -220,7 +220,7 @@ describe('a recovery note that could not be written is tried again', () => {
     [body('async function noteSiSource('), body('function stopNoteRetry('), body('async function closeSiProject(')].join('\n'), '{ noteSiSource, closeSiProject }', {
       siFiles: async () => ({ note: async (_w: unknown, n: { unsaved: boolean }) => note(n.unsaved), discard: async () => {} }),
       siFileStates: new Map(open ? [open] : []), siWebStates: new Map(), SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
-      siSavesDone: async () => {}, journalOf: () => null, siWebKept: async () => ({}),
+      siSavesDone: async () => {}, siSettled: async () => {}, journalOf: () => null, siWebKept: async () => ({}),
     });
   const full = () => { throw new Error('The disk is full'); };
   const st = (): St => ({ notedDirty: true, counter: { dirty: true }, discarded: false, working: { root: 'work' }, stamp: null } as St);

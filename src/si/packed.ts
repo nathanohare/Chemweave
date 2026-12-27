@@ -185,6 +185,9 @@ export interface SiSource { file: string | null; title: string; opened: string; 
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
+/** Whether a pack failed because its place has another file now than the one it was to replace (src-tauri/src/si_file.rs PACK_TAKEN). */
+export const isPackTaken = (e: unknown): boolean => String(e instanceof Error ? e.message : e).startsWith('Another program saved a file there');
+
 /** The desktop app's side of project files (src-tauri/src/si_file.rs). */
 export class SiFiles {
   constructor(private invoke: Invoke) {}
@@ -193,8 +196,8 @@ export class SiFiles {
   unpack(file: string): Promise<SiWorking> { return this.invoke<SiWorking>('si_unpack', { file }); }
   /** A new, empty working folder for a project not saved as a file yet, its folder named `name`. */
   fresh(name: string): Promise<SiWorking> { return this.invoke<SiWorking>('si_new_working', { name }); }
-  /** Pack a project folder into `file` (written beside it, then put in its place). Its size in bytes. */
-  pack(root: string, file: string, skip: string[] = [], token?: string): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip, token }); }
+  /** Pack a project folder into `file` (written beside it, then put in its place). Its size in bytes. `over`: the stamp of the file it may replace (null: none was there); when another is there by then, it is left and the error is one isPackTaken knows. */
+  pack(root: string, file: string, skip: string[] = [], token?: string, over?: string | null): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip, token, over: over === null ? '' : over }); }
   /** Stop the pack made under `token` before it replaces its file (Don't Save chosen while an AutoSave packed). */
   cancelPack(token: string): Promise<void> { return this.invoke<void>('si_pack_cancel', { token }); }
   /** Delete a working copy (only ever one inside Chemweave's own working folder). */
