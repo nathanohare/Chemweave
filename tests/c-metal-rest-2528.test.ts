@@ -40,6 +40,9 @@ it('a dioxo cation after its ligands has both oxygens on the metal', () => {
   expect(read('(PPh3)2ReO2+')).toEqual(read('ReO2(PPh3)2+'));
   // (uranyl's 2+: Greenwood and Earnshaw, chapter 31)
   same('(OPPh3)2UO22+', 'O=[U+2]=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
+  // (with other ligands too, and the charge set apart or written as signs: none of it a count of the last ligand)
+  for (const t of ['(PPh3)2(OPPh3)UO22+', '(PPh3)2(OPPh3)UO2 2+', '(PPh3)2(OPPh3)UO2²⁺', '(PPh3)2(OPPh3)UO2++']) same(t, 'O=[U+2]=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.P(c1ccccc1)(c1ccccc1)c1ccccc1.P(c1ccccc1)(c1ccccc1)c1ccccc1');
+  same('(OPPh3)2ClUO22+', 'O=[U+2](Cl)=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
   same('(OPPh3)2ReO+', 'O=[Re+].O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
 });
 
@@ -58,6 +61,11 @@ describe('Electron Count', () => {
     doc.edit('s', () => doc.updateAtom(id, { ecount: { types: { 'O2|L': 'X' } } }));
     expect(countElectrons(doc, id)[0].ligands.find((l) => l.name === 'O2')!.type).toBe('X');
     expect(count('Al(O2)Cl2', 1)).toEqual(count('[Al(O2)Cl2]+'));
+  });
+  it('counts the drawn ligands too when the metal is of the main groups and has a charge', () => {
+    const { doc, id } = label('Al(O2)');
+    doc.edit('d', () => { doc.updateAtom(id, { charge: 1 }); for (const x of [-20, 20]) doc.addBond(id, doc.addAtom(x, 20, 17).id, 1); });
+    expect(countElectrons(doc, id).map((c) => [c.oxidation, c.electrons, c.ligands.map((l) => `${l.count} ${l.name} ${l.type}`).join(', ')])[0]).toEqual(count('Al(O2)Cl2', 1));
   });
   it('counts O2 with a charge set by hand as with that charge typed', () => {
     for (const [plain, typed, q] of [['Zn(O2)(NH3)4', '[Zn(O2)(NH3)4]2+', 2], ['TiO(O2)', '[TiO(O2)]2+', 2], ['Co(O2)(CN)5', '[Co(O2)(CN)5]3-', -3]] as const) expect(count(plain, q)?.slice(0, 3), plain).toEqual(count(typed));

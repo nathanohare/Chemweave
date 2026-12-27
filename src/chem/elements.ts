@@ -711,7 +711,11 @@ function spellMetal(label: string): string {
   // (any other charge that is no count, Cl2Pd(O2CCF3)2²⁻, (PPh3)2Pd⁺² or Cl2Pd(O2CMe)2 2−: the formula without it, its signs written out after it)
   const apart = /^(.*[A-Za-z\d)])(?:([¹²³⁴-⁸])([⁺⁻])|([⁺⁻])([¹²³⁴-⁸])|\s{1,3}([1-8]?)([+\-−⁺⁻])|(⁺{2,4}|⁻{2,4}))$/.exec(t);
   if (apart) {
-    const read = spellMetal(apart[1]), sign = apart[3] ?? apart[4] ?? apart[7] ?? apart[8][0], n = apart[8] ? apart[8].length : Number((apart[2] ?? apart[5] ?? (apart[6] || '1')).normalize('NFKC'));
+    const sign = apart[3] ?? apart[4] ?? apart[7] ?? apart[8][0], n = apart[8] ? apart[8].length : Number((apart[2] ?? apart[5] ?? (apart[6] || '1')).normalize('NFKC'));
+    // (a dioxo cation after its ligands, (OPPh3)2UO2 2+: as with its charge straight after it)
+    const oxo = /[A-Z][a-z]?O2$/.test(apart[1]) && /[+⁺]/.test(sign) ? `${apart[1]}${n > 1 ? n : ''}+` : '', whole = oxo && spellMetal(oxo);
+    if (whole !== oxo) return whole;
+    const read = spellMetal(apart[1]);
     if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
   }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
@@ -784,8 +788,10 @@ function spellMetal(label: string): string {
     // (and its oxygens stay on it before a halide or brackets, (OPPh3)2MoO2Cl2 as MoO2(OPPh3)2Cl2: Cl after an O of its own would be a hypochlorite's; before its charge too, (PPh3)2ReO2+ or (OPPh3)2UO22+; but the O of a glycolate, (PPh3)TiO(C2H4)OMe, is not the metal's)
     const chain = /^(?:Ti|Zr)$/.test(lead[2]) && lead[3].startsWith('O(C2H4)') ? glycolate(lead[3]) : '';
     if (chain) return `${lead[2]}(${chainOf(chain)})${ligands}${lead[3].slice(chain.length)}`;
-    const own = (OXO_METALS.has(lead[2]) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^O2(?=2?[+\-−]$)|^O(?=[+\-−]$)|^\d*/ : /^\d*/).exec(lead[3])![0];
-    return `${lead[2]}${own}${ligands}${lead[3].slice(own.length)}`;
+    const own = (OXO_METALS.has(lead[2]) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^O2(?=(?:2?[+\-−]|\+\+)$)|^O(?=[+\-−]$)|^\d*/ : /^\d*/).exec(lead[3])![0];
+    // (after them the digit before the sign is the charge, (PPh3)2(OPPh3)UO22+: its signs written out, or it would count the last ligand)
+    const charged = own && /^([2-4])([+\-−])$/.exec(lead[3].slice(own.length));
+    return `${lead[2]}${own}${ligands}${charged ? charged[2].repeat(Number(charged[1])) : lead[3].slice(own.length)}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
   // (groups before a metal, then its hydrogen and a halide, Me2SnHCl or Et2AlHCl: the metal first, as
