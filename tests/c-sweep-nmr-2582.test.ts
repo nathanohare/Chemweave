@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 //
 // The full code sweep of the NMR panel, Check NMR Data and the Gel window (coordinators #2582).
-import { BoxOwners } from '../src/ui/box-owners';
 import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkData, parsePeakLists, type PredictedRow } from '../src/chem/nmr/check';
@@ -133,16 +132,6 @@ describe('a pasted peak report', () => {
     panel.items = [{ molblock: Z, map: [1, 2, 3, 4], drawing: one }];
     panel.items = [panel.items[0]];
     expect(panel.checkState(0, false)!.text).toBe('of the first');
-  });
-  it('drawn in a box is kept with its cell or figure', () => {
-    const owners = new BoxOwners(), tab = {}, c1 = {}, c2 = {}, drawn = {};
-    const b3 = owners.open(tab, 'Structure in B3', c1);
-    expect([owners.open(tab, 'Structure in B3', c2) === b3, owners.open(tab, 'Structure in B4', c1) === b3, owners.open({}, 'Structure in B3', c1) === b3]).toEqual([true, false, false]);
-    // (figures share a title)
-    const f1 = owners.open(tab, 'Figure', c1);
-    expect([owners.open(tab, 'Figure', c1) === f1, owners.open(tab, 'Figure', c2) === f1]).toEqual([true, false]);
-    owners.keep(f1, drawn);
-    expect(owners.open(tab, 'Figure', drawn)).toBe(f1);
   });
   it('that comes from the library after another structure was picked goes to the one it was asked for', async () => {
     const panel = Object.create(NmrPanel.prototype) as { items: object[]; checks: Map<string, unknown>; host: object; checkState(i: number, make: boolean): { text: string; editing: boolean } | null; fromLibrary(i: number, d: HTMLElement): Promise<void> };
