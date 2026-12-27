@@ -61,6 +61,8 @@ const bondKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(
 /** The electrons a site brings to the π system, or null when it takes no part. */
 function electronsAt(f: Frame, i: number): number | null {
   const s = f.sites[i], nb = f.drawn.nb[i];
+  // (a double bond to an atom left out, a C=O whose O gives a metal its pair: the other end alone would be read as a cation)
+  if (s.limit < 8) return null;
   const pi = s.nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
   const shell = s.sigma + nb + 2 * pi;
   // (sulfones, phosphates and sulfoxides drawn S=O: the bond to oxygen isn't a π bond of this kind)

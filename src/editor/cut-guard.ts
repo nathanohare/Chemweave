@@ -21,7 +21,9 @@ export function cutContents(doc: Doc, took: Selection): { text: string; long: st
   const ids = copiedIds(doc, took);
   const long: string[] = [];
   const of = <T>(set: Set<number>, m: Map<number, T>) => [...set].sort((x, y) => x - y).map((id) => [id, m.get(id) ?? null]);
-  const text = JSON.stringify([of(ids.atoms, doc.atoms), of(ids.bonds, doc.bonds), of(ids.captions, doc.captions), of(ids.arrows, doc.arrows), of(ids.shapes, doc.shapes)],
+  // (and which text is tied to its structures: a caption linked meanwhile would go with them, uncopied)
+  const tied = [...doc.captions.values()].filter((c) => !ids.captions.has(c.id) && c.attach?.atoms.some((id) => ids.atoms.has(id))).map((c) => c.id);
+  const text = JSON.stringify([tied, of(ids.atoms, doc.atoms), of(ids.bonds, doc.bonds), of(ids.captions, doc.captions), of(ids.arrows, doc.arrows), of(ids.shapes, doc.shapes)],
     (_k, v: unknown) => (typeof v === 'string' && v.length > LONG ? `\u0000${long.push(v) - 1}:${v.length}` : v));
   return { text, long };
 }

@@ -8,7 +8,7 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
-import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
+import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import { doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
@@ -315,10 +315,13 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
     const e = electronsOf(doc, id, true);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
-    if (!e || !Number.isInteger(charge)) continue;
     const about = { arrows: arrowsAt([id]), atoms: [id] };
-    const nb = e.nb + dnA, bonds = e.bonds + share;
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
+    // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
+    const [five, itsH] = !e && share > 0 ? bondsOnMetalCarbon(doc, id, de) : [0, 0];
+    if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
+    if (!e || !Number.isInteger(charge)) continue;
+    const nb = e.nb + dnA, bonds = e.bonds + share;
     if (nb < 0) {
       let text: string;
       if (e.nb === 0) text = `${Who} has no lone pair to give. Arrows start at electrons: a lone pair${arrowRules.fromMinus ? ', a negative charge' : ''} or a bond.`;
@@ -344,6 +347,29 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
   const empty = new Set(issues.filter((i) => /no lone pair to give|than it has lone pairs|not a pair/.test(i.text)).flatMap((i) => i.arrows));
   issues.push(...crowded.filter((i) => !i.arrows.some((r) => empty.has(r))));
   return { steps, dn, de, after, issues };
+}
+
+/**
+ * The bonds a plain carbon on a metal has after these arrows: those to other atoms by their order, its hydrogens, and one
+ * for the metal that is left on it (a line of a η ligand is none of its bonds); and its hydrogens. Zeros where they can't
+ * be counted (a label, a partial, dative or other bond outside its valence).
+ */
+function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number>): [number, number] {
+  const a = doc.atoms.get(id)!;
+  if (a.z !== 6 || a.label || a.multi || a.attach) return [0, 0];
+  const lines = doc.haptoWritten(id)?.spokes;
+  const order = new Map<number, number>();
+  for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (outsideValence(b)) return [0, 0];
+    if (lines?.has(bid)) continue;
+    order.set(b.a1 === id ? b.a2 : b.a1, b.order);
+  }
+  for (const [kk, d] of de) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null) order.set(to, (order.get(to) ?? 0) + d / 2); }
+  let others = 0, metals = 0;
+  for (const [to, n] of order) { if (n <= 0) continue; if (isMetalAtom(doc.atoms.get(to)!)) metals++; else others += n; }
+  const h = implicitHydrogens(6, doc.valenceSum(id), a.charge);
+  return [others + h + (metals ? 1 : 0), h];
 }
 
 /** The two atoms of a bond or gap end; an atom end's one atom. */

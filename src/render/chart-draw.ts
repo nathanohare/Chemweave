@@ -406,6 +406,20 @@ function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
   });
 }
 
+/** An area's edge cut off at the plot's top and bottom: it leaves the plot where it crosses them, not at its next point. */
+function cutToPlot(pts: [number, number][], plot: Box): [number, number][] {
+  const out: [number, number][] = [];
+  pts.forEach(([x, y], j) => {
+    const [x0, y0] = j ? pts[j - 1] : [x, y];
+    if (Number.isFinite(y0) && Number.isFinite(y)) {
+      const at = [plot.y, plot.y + plot.h].filter((edge) => (y0 - edge) * (y - edge) < 0).sort((a, b) => (y > y0 ? a - b : b - a));
+      for (const edge of at) out.push([x0 + ((x - x0) * (edge - y0)) / (y - y0), edge]);
+    }
+    out.push([x, clampY(y, plot)]);
+  });
+  return out;
+}
+
 /** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
 function stepsOf(ctx: Ctx): number {
   const m = 'items' in ctx ? null : ctx.getTransform?.();
@@ -1072,10 +1086,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     });
     // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
     // the top of the plot when the axis is reversed, not always the bottom)
-    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
+    const edgeY = (v: number) => (vAxis.log && !(v > 0) ? base : valAt(v));
     for (const f of fills) {
       ctx.beginPath();
-      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      const edge = (vs: number[]) => thinnedEdge(ctx, cutToPlot(vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]), plot));
       edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
       if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
