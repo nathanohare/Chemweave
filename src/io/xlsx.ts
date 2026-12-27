@@ -77,7 +77,7 @@ import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, pan
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
-import { soundView, type CustomView } from '../sheet/views';
+import { soundRange, soundView, type CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
@@ -4402,13 +4402,12 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
   const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
   // (in order and apart, so no row is gone through twice)
   const rowRuns = (v: unknown) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1]));
-  const block = (x: unknown) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS;
   // what else of a sheet is read with no check of its own: one that isn't of its kind is left out, as in a file saved without it
   const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
     grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)) && (v.aside === undefined || list(whole)(v.aside)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
     filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
-    leftOut: rowRuns, handHidden: rowRuns, advanced: block, extracts: list(block),
+    leftOut: rowRuns, handHidden: rowRuns, advanced: soundRange, extracts: list(soundRange),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };

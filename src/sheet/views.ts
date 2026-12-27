@@ -106,6 +106,12 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
   return { sheet: wb.sheetNamed(v.activeSheet), active };
 }
 
+/** Is this a block of cells inside a sheet, its corners in order? */
+export function soundRange(v: unknown): boolean {
+  const x = v as Record<string, unknown> | null, within = (n: unknown, m: unknown, past: number) => Number.isInteger(n) && Number.isInteger(m) && (n as number) >= 0 && (n as number) <= (m as number) && (m as number) < past;
+  return !!x && typeof x === 'object' && !Array.isArray(x) && within(x.r1, x.r2, MAX_ROWS) && within(x.c1, x.c2, MAX_COLS);
+}
+
 /** Is this a custom view as this program keeps one? One read from a file is put back with no other check. */
 export function soundView(v: unknown): v is CustomView {
   type Obj = Record<string, unknown>;
@@ -115,8 +121,7 @@ export function soundView(v: unknown): v is CustomView {
   const row = whole(MAX_ROWS), col = whole(MAX_COLS);
   const list = (ok: (x: unknown) => boolean) => (x: unknown) => Array.isArray(x) && x.every(ok);
   const pair = (ok: (x: unknown) => boolean) => (x: unknown) => list(ok)(x) && (x as unknown[]).length === 2 && (x as number[])[0] <= (x as number[])[1];
-  // duplicate-ok: io/xlsx.ts asks this of an extract in a model; this one also holds each number inside the sheet, and views.ts can't import a file reader
-  const range = (x: unknown) => thing(x) && row(x.r1) && row(x.r2) && col(x.c1) && col(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number);
+  const range = soundRange;
   const words = (x: unknown) => thing(x) && Object.values(x).every((t) => t === undefined || typeof t === 'string');
   const flag = (x: unknown) => typeof x === 'boolean', off = (x: unknown) => x === undefined || x === false;
   const page: Partial<Record<keyof PageSetup, (x: unknown) => boolean>> = {
