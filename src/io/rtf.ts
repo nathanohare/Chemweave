@@ -3987,7 +3987,7 @@ class RtfWriter {
 
   /** A table; `pageBreak` when it starts a new page (its first paragraph's \\pagebb: its title's, else its first cell's, as Word has it); `of`: the paragraph it stands in; `rev`: its tracked change, on its text and each row's end, where Word keeps the mark of a row deleted or inserted. */
   private async table(tb: TableData, pageBreak = false, of?: ParaStyle, rev?: string): Promise<string> {
-    noteTableEntries(this.tableEntries, of, rev ?? this.cutTable);
+    const forget = noteTableEntries(this.tableEntries, of, rev ?? this.cutTable);
     // its lines, shading and text as its style, its cells' own and its lines (grid, ACS, none) draw them
     const res = resolveTable(tb, this.t.tableStyles);
     const rowMark = this.revWords(rev);
@@ -4039,7 +4039,7 @@ class RtfWriter {
         try {
           const groups = lineGroups(ps);
           for (let k = 0; k < groups.length; k++) out += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, true);
-        } finally { this.inCell = was; this.cutTable = cut; }
+        } finally { this.inCell = was; this.cutTable = cut; if (!r && !c) forget(); }
         out += '\\cell ';
       }
       out += rowMark ? `{${rowMark}\\row}\n` : '\\row\n';

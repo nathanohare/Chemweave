@@ -165,6 +165,14 @@ describe('index entries of a paragraph or a table put in or deleted whole', () =
     expect(xml).toContain('XE &quot;gold');
     expect(/<w:ins [^>]*[^/]>(?:(?!<\/w:ins>).)*XE &quot;gold/.test(xml)).toBe(false);
     expect(new TextDecoder('latin1').decode(await writeRtf(t))).not.toMatch(/\{\\revised[^{}]*\{\\field\{\\\*\\fldinst\{ XE "gold"/);
+    // (a table moved: the same entries in the copy taken out and the one put in, each in its own change)
+    const moved = table('del');
+    moved.objects = { ...moved.objects, 6: moved.objects[5] };
+    moved.runs = [...moved.runs, { text: '\n' }, { text: OBJECT_CHAR, obj: 6, rev: rev('ins') }, { text: '\nend' }];
+    moved.paras = [{}, moved.paras[1], {}, moved.paras[1], {}];
+    const both = strFromU8(unzipSync(await writeDocx(moved, deps))['word/document.xml']);
+    expect([...both.matchAll(/<w:(ins|del) [^>]*[^/]><w:r><w:fldChar[^>]*\/><\/w:r><w:r>(?:(?!<\/w:r>).)*XE &quot;gold/g)].map((m) => m[1])).toEqual(['del', 'ins']);
+    expect([...new TextDecoder('latin1').decode(await writeRtf(moved)).matchAll(/\{\\(revised|deleted)[^{}]*\{\\field\{\\\*\\fldinst\{ XE "gold"/g)].map((m) => m[1])).toEqual(['deleted', 'revised']);
     // (an empty paragraph after one put in can be an old one)
     expect(markedWith([], undefined, rev('ins'))).toBe(undefined);
     expect(markedWith([], rev('ins'))).toBe(rev('ins'));
