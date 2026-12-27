@@ -273,7 +273,7 @@ function organicAnions(label: string, ext: number): string {
   }
   // (diketonates after a bare oxo, VOacac2: VO(acac)2)
   const diketonates = /^([A-Z][a-z]?)O(acac|hfac|tfac|dbm)([2-4]?)(?=$|[([])/.exec(label);
-  if (diketonates && OXO_METALS.has(diketonates[1])) return `${diketonates[1]}(O)(${diketonates[2]})${diketonates[3]}${label.slice(diketonates[0].length)}`;
+  if (diketonates && (OXO_METALS.has(diketonates[1]) || diketonates[1] === 'Hf')) return `${diketonates[1]}(O)(${diketonates[2]})${diketonates[3]}${label.slice(diketonates[0].length)}`;
   // (an alkoxide of a dioxovanadium(V), niobium(V) or tantalum(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
   const three = !ext ? /^(V|Nb|Ta)O3/.exec(label) : null, group = three ? Math.max(organic(three[0].length), organic(three[0].length, ON_OXYGEN), silylEnd(label, three[0].length)) : -1;
   if (three && ends(group)) return `${three[1]}O2(O${label.slice(three[0].length, group)})${label.slice(group)}`;
@@ -525,8 +525,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }
-  // (an N and an O apart may be a nitride and oxides or parts of a group: not read; NO together is the nitrosyl)
-  if (ligands.includes('N') && ligands.includes('O')) return null;
+  // (an N and an O apart may be a nitride and oxides or parts of a group: read only with the N in brackets, Os(N)(O)Cl2; NO together is the nitrosyl)
+  if (ligands.includes('N') && ligands.includes('O') && !(m[2].includes('(N)') && ligands.filter((l) => l === 'N').length === 1 && NITRIDO_METALS.has(m[1]))) return null;
   if (boxed) return boxedParts(boxed, { z, ligands, orders });
   // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too, and so is every anion
   // of a metal whose places are taken, Co(NH3)6Cl3)
@@ -1021,6 +1021,9 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   return x + 2 * n <= highest ? 2 : 0;
 }
 
+/** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a cation; on a neutral or negative metal, and on one of the main groups, [Al(O2)Cl2]−, it is a peroxide. */
+const neutralO2 = (z: number, charge: number): boolean => { const g = groupNumber(z); return charge > 0 && g !== null && g >= 3 && g <= 12; };
+
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
 
@@ -1041,6 +1044,11 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   const g = groupNumber(z);
   if (g === null) return false;
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
+  // (a nitride beside oxides, Os(N)(O)Cl2 or [OsO3(N)]−: M≡N and M=O)
+  if (bare.length > 1 && NITRIDO_METALS.has(SYMBOLS[z]) && bare.filter((l) => l === 'N').length === 1 && bare.every((l) => l === 'N' || l === 'O')) {
+    const others = ligands.filter((l) => l !== 'N' && l !== 'O').reduce((t, l) => t + (SPELLED_ANIONS[l] ?? labelClass(l, 1, 0).x), 0);
+    return 3 + 2 * (bare.length - 1) + others + charge <= Math.min(g, HIGHEST_STATE[SYMBOLS[z]] ?? 10);
+  }
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
@@ -1395,7 +1403,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
-          : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+          : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m))) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         if (lig === 'O2') oxygens.set(m, { peroxo, z, rows: [...(oxygens.get(m)?.rows ?? []), row] });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
@@ -1898,14 +1906,16 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
-    if (!kind) continue;
-    dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    // (where neither fits, as typed with that charge: a neutral ligand on a charged metal, else a peroxide)
+    if (!kind && set.charge === undefined) continue;
+    const l = !kind && !peroxo && neutralO2(z, set.charge ?? 0) ? 1 : 0, x = kind || (l ? 0 : 2);
+    if (kind) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
-      if (r.x === kind && !r.l) continue;
-      const e = electronsOf(0, kind), type = typeCode(0, kind, 0);
+      if (r.x === x && r.l === l) continue;
+      const e = electronsOf(l, x), type = typeCode(l, x, 0);
       // (a type set by hand for it while it was counted as L or X₂ still holds)
       if (r.auto !== type) r.setBy = r.auto;
-      Object.assign(r, { l: 0, x: kind, neutral: e.neutral, ionic: e.ionic, type, auto: type });
+      Object.assign(r, { l, x, neutral: e.neutral, ionic: e.ionic, type, auto: type });
     }
   }
 

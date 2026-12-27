@@ -2433,6 +2433,34 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
 });
 
+/** Whether an item is one N in brackets, the (N) of Mn(N)(TPP); with a charge only at the label's end, where it is the complex's, [OsCl4(N)]−. */
+const isNitride = (items: Item[], i: number): boolean => {
+  const it = items[i];
+  return !isBond(it) && 'group' in it && !it.rev && !it.hang && !it.order && it.count <= 1 && it.group.length === 1 && plainItem(it.group[0], 'N', 1) && (!it.charge || i === items.length - 1);
+};
+/** Whether the nitride at `i` is between two metals, Fe(TPP)(N)Fe(TPP) or Fe(TPP)(N)(Co(TPP)): a transition metal or an f-block one after it, itself or straight in brackets. The tin of another ligand, Os(N)(SnMe3)Cl, is not on it. */
+const isBridge = (items: Item[], i: number): boolean => {
+  const block = (x: Item): boolean => {
+    if (isBond(x) || !('tok' in x) || !metalItem(x)) return false;
+    const z = elementNumber(x.tok.text) ?? 0, column = groupNumber(z) ?? 0;
+    return (column >= 3 && column <= 12) || (z >= 57 && z <= 71) || (z >= 89 && z <= 103);
+  };
+  return items.slice(i + 1).some((x) => !isBond(x) && metalItem(x)) || items.slice(i + 1).some((x) => !isBond(x) && 'group' in x && x.group.some(block));
+};
+/** A metal with a complex's charge, where it has none of its own. */
+const chargedMetal = (m: { tok: Token }, charge: string): { tok: Token } => (charge && !m.tok.charge ? { ...m, tok: { ...m.tok, charge } } : m);
+/**
+ * The items of a metal's label (`m`: where the metal is) with its nitrides straight after it, each on it by a triple bond, and the complex's charge
+ * after a nitride on the metal: Mn(N)(TPP), MeFe(N)(TPP), [OsO3(N)]− as Os(N)O3. Any other label's as they are.
+ */
+function withNitrides(items: Item[], m: number): Item[] {
+  const metal = items[m];
+  if (!metal || !metalItem(metal) || !('tok' in metal) || metal.tok.count > 1 || !NITRIDO_METALS.has(metal.tok.text)) return items;
+  const on = items.filter((_, i) => i > m && isNitride(items, i) && !isBridge(items, i)) as (Item & { group: Item[]; charge: string })[];
+  if (!on.length) return items;
+  return [...items.slice(0, m), chargedMetal(metal, on[on.length - 1].charge), ...on.map((x) => ({ ...x, order: 3 as const, charge: '' })), ...items.slice(m + 1).filter((x) => !(on as Item[]).includes(x))];
+}
+
 /**
  * A metal's label whose sulfates, sulfites and carbonates are written without brackets (FeOHSO4, VOSO4, PdClSO4,
  * PdSO4(PPh3)2), with each as it is in brackets, Fe(OH)(SO4), so its O give no hydrogens; so with a hydrogen sulfate or
@@ -2443,7 +2471,12 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
 function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   const [m] = items;
   const metal = !!m && 'tok' in m && m.tok.kind === 'el' && isMetal(elementNumber(m.tok.text) ?? 0) && !ALKALI.has(m.tok.text) ? m.tok : null;
-  if (!metal || items.length < 2) return items;
+  // (after one group or halide before the metal; an oxide there, OV(N)Cl, is read as before)
+  if (!metal || items.length < 2) return items.length > 1 && !isBond(m) && !metalItem(m) && !plainItem(m, 'O') ? withNitrides(items, 1) : items;
+  if (items.some((_, i) => i > 0 && isNitride(items, i)) && !items.some((x) => !isBond(x) && 'group' in x && x.order === 3)) {
+    const moved = withNitrides(items, 0);
+    if (moved !== items) return metalAnions(moved, ext, charge);
+  }
   if (items.length === 3 && OXYANION_BONDS[items.slice(1).map(itemText).join('')] && items.slice(1).every((x) => plainItem(x))) return ext && metal.count > 1 ? null : items;
   // (of more than one metal, Fe2(HSO4)6, only an anion in brackets)
   // (or carboxylates counted without them, Rh2OAc4)
@@ -2464,8 +2497,6 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   for (let i = 1; i < items.length; i++) {
     const it = items[i];
     if (!isBond(it) && 'group' in it && !it.rev && !it.hang) {
-      // (a nitride, Mn(N)(TPP) or Os(N)Cl3: M≡N, not an N that what follows is on; the N of Fe(TPP)(N)Fe(TPP) is between two metals)
-      if (it.group.length === 1 && plainItem(it.group[0], 'N', 1) && it.count <= 1 && !it.charge && !it.order && NITRIDO_METALS.has(metal.text) && !items.slice(i + 1).some(withMetal)) { out.push({ ...it, order: 3 }); continue; }
       const own = acidAnion(it.group) ?? sulfonateAnion(it.group);
       out.push(own ? { ...it, group: own } : it);
       continue;
@@ -2656,8 +2687,6 @@ const organyl = (items: Item[], i: number): number => {
 
 /** A metal of a label's formula, not one in a group in brackets. */
 const metalItem = (it: Item): boolean => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0);
-/** Whether an item is a metal, or a group in brackets with one in it. */
-const withMetal = (it: Item): boolean => !isBond(it) && ('group' in it ? it.group.some(withMetal) : metalItem(it));
 /** An element of a label with no charge or mass number of its own. */
 const plainItem = (it: Item | undefined, symbol?: string, count?: number): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && !it.tok.mass
   && (symbol === undefined || it.tok.text === symbol) && (count === undefined || Math.max(1, it.tok.count) === count);
@@ -3526,7 +3555,8 @@ class LabelBuilder {
     // (a bare S too, C(S)NMe2 or P(S)(OEt)2, but not on another S, nor on a metal, where S is a solvent)
     if (n === 1 && it.count === 1 && !it.charge && it.order !== 3 && (only.z === 8 || only.z === 16 || only.z === 34) && !only.charge && !only.hCount
       && !(only.z !== 8 && b >= 0 && ([16, 34].includes(this.g.atoms[b].z) || isMetal(this.g.atoms[b].z))) && b >= 0 && !this.heads.has(b) && !this.g.atoms[b].dummy && this.g.atoms[b].z !== 1) {
-      const room = (maxValence(this.g.atoms[b].z, this.g.atoms[b].charge) ?? 4) - this.used(b);
+      // (beside a nitride a metal has room for its oxide, Os(N)(O)Cl2)
+      const room = isMetal(this.g.atoms[b].z) && this.g.bonds.some((x) => x.order === 3 && (x.a === b || x.b === b)) ? 2 : (maxValence(this.g.atoms[b].z, this.g.atoms[b].charge) ?? 4) - this.used(b);
       if (room >= 2) {
         const o = this.add(only.z, only.iso ? { iso: only.iso } : {});
         this.bond(b, o, 2);
@@ -5565,9 +5595,9 @@ function oxideFirst(r: LabelRead): void { r.g!.bonds = oxideBonds(r.g!); }
 /** The bonds of a graph whose first atom is such an O, S, Se or Te (oxideFirst), its bond double; of any other as they are. */
 function oxideBonds(g: MiniGraph): MiniBond[] {
   const [x, y] = g.atoms;
-  if (!y || ![8, 16, 34, 52].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return g.bonds;
+  if (!y || ![8, 16, 34, 52].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy) || x.hCount !== undefined || (y.hCount !== undefined && (y.z !== 15 || !y.hCount))) return g.bonds;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0), on = g.bonds.filter((b) => b.a === 1 || b.b === 1);
-  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return g.bonds;
+  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length + (y.hCount ?? 0) !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return g.bonds;
   return g.bonds.map((b) => (b === own[0] ? { ...b, order: 2 } : b));
 }
 
