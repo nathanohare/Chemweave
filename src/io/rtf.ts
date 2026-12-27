@@ -785,7 +785,7 @@ class RtfReader {
       if (this.listFields.length < MAX_LISTS) this.listFields.push((f.list = { at: f.at, o, from: this.b.paraCount, to: this.b.paraCount }));
       return false;
     }
-    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
+    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft && !this.pageTaken ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
     this.marks = []; this.xe = []; this.ta = [];
     this.place(o, this.look());
     this.listPara = ps;
@@ -1304,7 +1304,7 @@ class RtfReader {
       ...(bullet ? { bullet } : {}),
       ...(border ? { border } : {}), ...(shade ? { shade } : {}), ...(space ? { wpx: space } : {}),
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
-      ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
+      ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak && !this.pageTaken ? { pageBreak: true } : {}),
     };
     if (count) this.numbered(out, lv, p.ls, count);
     else if (this.maybe && lv) this.listOf.set(out, { lv, ls: p.ls });
@@ -1377,6 +1377,7 @@ class RtfReader {
     }
     this.flushTable();
     const ps = this.listPara ?? this.paraStyle(this.body);
+    this.pageTaken = false;
     if (this.listPara) this.body.shown.step(ps);
     this.listPara = null;
     if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
@@ -1468,6 +1469,7 @@ class RtfReader {
         // (with nothing before it, as newSection's)
         if (!this.b.paraCount) this.b.endPara({});
         this.laterSect = true;
+        this.paperBefore = this.paper();
         this.sec = b.sec;
         this.sec.at = this.b.paraCount;
         this.later.push(this.sec);
@@ -1553,13 +1555,16 @@ class RtfReader {
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
   private newSection(): void {
     this.laterSect = true;
-    this.paperBefore = this.paper();
+    // (one with nothing in it is the next one's: the paper before it stays the one compared with)
+    if (this.later.at(-1)?.at !== this.b.paraCount) this.paperBefore = this.paper();
     this.sec = this.nextSect(this.b.paraCount);
     this.later.push(this.sec);
   }
 
   /** The paper of the section being read, and of the one before it. */
-  private paper(): Pick<PageSetup, 'w' | 'h'> { return { w: this.sec.page.w ?? this.page.w ?? this.b.doc.page.w, h: this.sec.page.h ?? this.page.h ?? this.b.doc.page.h }; }
+  private paper(): Pick<PageSetup, 'w' | 'h'> { return onPaper(onPaper(this.b.doc.page, this.page), this.sec.page); }
+  /** The paragraph being read has \\pagebb, and the page it starts has been started: before a column break (an empty paragraph, or the text before it). */
+  private pageTaken = false;
   private paperBefore: Pick<PageSetup, 'w' | 'h'> | undefined;
   /** A section starts at this paragraph, and on a new page: any but a Continuous one on the same paper (sectionPageStarts). */
   private sectOnNewPage(): boolean {
@@ -1877,12 +1882,14 @@ class RtfReader {
       // (not settled: the row it may be in can still follow, as the cells before a \\trowd do)
       case 'column':
         if (st.dest !== 'text') return;
-        if (this.paraHasText()) this.par();
+        const begun = this.paraHasText(), top = this.ps.pageBreak && !this.pageTaken;
+        if (begun) this.par();
         // (between a row's cells it is none: the row goes on)
         if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) {
           this.flushTable();
-          // (first on a new page, it leaves the page's first column empty: an empty paragraph there, as Word's files are read)
-          if (this.b.pendingBreak || this.ps.pageBreak || this.sectOnNewPage()) { this.par(); this.ps.pageBreak = undefined; }
+          // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
+          if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          this.pageTaken = true;
           this.b.pendingColumn = true;
         }
         return;
@@ -1916,7 +1923,7 @@ class RtfReader {
       case 'sbkodd': if (this.laterSect) this.sec.kind = 'oddPage'; return;
       case 'sbkpage': if (this.laterSect) this.sec.kind = 'nextPage'; return;
       // (in an embedded object's result in a cell, the text is the cell's still)
-      case 'pard': this.ps = { intbl: (this.objects.length && this.ps.intbl) || undefined }; this.pardBegun = !this.pardAfterRow; this.pardRowSeen = this.pardAfterRow; return;
+      case 'pard': this.pageTaken = false; this.ps = { intbl: (this.objects.length && this.ps.intbl) || undefined }; this.pardBegun = !this.pardAfterRow; this.pardRowSeen = this.pardAfterRow; return;
       case 'ql': this.ps.align = 'left'; return;
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
@@ -1938,7 +1945,7 @@ class RtfReader {
       case 'cbpat': this.ps.back = n ?? 0; return;
       case 'cfpat': this.ps.fore = n ?? 0; return;
       case 'shading': this.ps.shade = n ?? 0; return;
-      case 'pagebb': this.ps.pageBreak = true; return;
+      case 'pagebb': this.pageTaken = false; this.ps.pageBreak = true; return;
       case 'sl': this.ps.sl = n ?? 0; this.lineSpacing(); return;
       case 'slmult': this.ps.slmult = n === 1; this.lineSpacing(); return;
       case 'pnlvlblt': this.ps.list = 'bullet'; return;

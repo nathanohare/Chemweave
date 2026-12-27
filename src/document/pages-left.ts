@@ -23,7 +23,7 @@ function fromLabels(pages: readonly string[], starts: readonly number[], end: nu
  */
 export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: number | undefined, text?: PageText, kept: (r: TextRun, ch: string, at: number) => boolean = () => false): number | undefined {
   const all = pageTotalOf(pages, pageCount);
-  if (all === undefined || (!text && !pages)) return all;
+  if (all === undefined || (!text && !pages) || !t.runs.some((r) => r.rev && parseRev(r.rev)?.kind === 'del')) return all;
   const sects = sectionPageStarts(t);
   /** Whether a paragraph that is the first on its page is there for a break of its own. */
   const breaks = (q: number): boolean => {
@@ -32,13 +32,15 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   };
   // (`left`: the places with text left, or where a paragraph left empty starts; `own`: the paragraphs whose break stays. Of those joined to one these are
   // the first (`head`, also with all its text gone: paraAfterDeleted) and the one the text left starts in, where that is left from its start)
-  const starts = [0], left: number[] = [], own = new Set<number>();
+  const starts = [0], left: number[] = [], own = new Set<number>(), empty = new Set<number>();
   let at = 0, p = 0, head = 0, open = false, cut = false, whole = true;
   const stays = (end = false) => {
     if (!open) {
       own.add(head);
-      if (whole || breaks(head)) own.add(p);
-      left.push(end && !(whole && breaks(p)) ? starts[head] : at);
+      if (whole || (!end && breaks(head))) own.add(p);
+      const place = end && !(whole && breaks(p)) ? starts[head] : at;
+      if (end) empty.add(place);
+      left.push(place);
     } else left.push(at);
     open = true;
   };
@@ -60,20 +62,27 @@ export function pagesLeft(t: DocText, pages: string[] | undefined, pageCount: nu
   if (!open) stays(true);
   const on = text ?? fromLabels(pages!, starts, at + 1);
   const paraAt = new Map(starts.map((x, q) => [x, q]));
-  let k = 0, lost = false, some = false, blank = 0, gone = 0;
+  // (`held`: a break that stays started a page with nothing left on it, so the text after it still starts one)
+  const spent = new Set<number>();
+  let k = 0, lost = false, held = false, some = false, blank = 0, gone = 0, was = -1;
   for (const page of on) {
     // (a blank page, before an odd one, goes with the page after it)
     if (!page.length) { blank++; continue; }
     const first = paraAt.get(page[0][0]);
-    if (first !== undefined && breaks(first)) lost = !own.has(first);
-    const has = page.some(([from, to]) => {
+    if (first !== undefined && first !== was && breaks(first)) { if (own.has(first)) { held = true; lost = false; } else lost = !held; }
+    if (first !== undefined) was = first;
+    let has = false;
+    for (const [from, to] of page) {
       while (k > 0 && left[k - 1] >= from) k--; // bounded: back to the page's first place
       while (k < left.length && left[k] < from) k++; // bounded: on through the places
-      return k < left.length && left[k] < to;
-    });
-    if (has && !(lost && some)) some = true; else gone += 1 + blank;
-    if (has) lost = false;
-    blank = 0;
+      // (a paragraph left empty is on one page, however many what was in it took)
+      for (; k < left.length && left[k] < to; k++) {
+        if (!empty.has(left[k])) has = true;
+        else if (!spent.has(left[k])) { spent.add(left[k]); has = true; }
+      }
+    }
+    if (has && !(lost && some)) { some = true; blank = 0; } else { gone++; if (!held) { gone += blank; blank = 0; } }
+    if (has) lost = held = false;
   }
   return Math.max(1, all - gone);
 }

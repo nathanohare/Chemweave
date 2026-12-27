@@ -39,8 +39,9 @@ describe('the count of pages without the deleted text', () => {
   const layouter = () => new DocLayouter({ measure: (s) => s.length * 6 });
   const LONG = 'word '.repeat(2500); // more than two pages
   /** How many pages an OpenDocument file saved from `runs` says it has, by the pages it is laid out on, and how many the text left really takes. */
-  const counts = async (runs: TextRun[], paras: DocText['paras']) => {
-    const t: DocText = { ...newDocument(), runs, paras, objects: { 9: { kind: 'field', code: 'numpages' } as never } };
+  const pageOwn = { pageBreak: true };
+  const counts = async (runs: TextRun[], paras: DocText['paras'], objects: object = {}) => {
+    const t: DocText = { ...newDocument(), runs, paras, objects: { ...objects, 9: { kind: 'field', code: 'numpages' } as never } };
     t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
     const l = layouter(), lay = l.layout(t);
     const laid = { pages: lay.paraTops.map((x) => lay.pages[x.page].number), pageCount: lay.pages.length, innerPages: l.innerPagesOf(t, lay) };
@@ -60,6 +61,18 @@ describe('the count of pages without the deleted text', () => {
     expect(head).toEqual({ odt: 2, real: 2 });
     const empty = await counts([{ text: 'one\n' }, { text: LONG, rev: cut }, { text: '\ntwo' }], [{}, {}, { pageBreak: true }]);
     expect(empty).toEqual({ odt: 2, real: 2 });
+    // two paragraphs with page breaks deleted one after the other leave one of the breaks; the second left empty has the first's
+    const pb = { pageBreak: true };
+    expect(await counts([{ text: 'one\n' }, { text: 'two\nthree\n', rev: cut }, { text: 'four' }], [{}, pb, pb, {}])).toEqual({ odt: 2, real: 2 });
+    expect(await counts([{ text: 'one\n' }, { text: 'two\nthree', rev: cut }, { text: '\nfour' }], [{}, pb, pb, {}])).toEqual({ odt: 2, real: 2 });
+  });
+  it('has the pages a contents goes on on, and not those of a table deleted with its paragraph left', async () => {
+    const heads = Array.from({ length: 150 }, (_, i) => `Heading ${i + 1}`), rows = Array.from({ length: 150 }, () => [{ runs: [{ text: 'cell' }] }]);
+    const toc = await counts([{ text: OBJECT_CHAR, obj: 1 }, { text: `\n${heads.join('\n')}\nend` }, { text: ' more', rev: cut }], [{}, ...heads.map(() => ({ style: 'Heading1' })), {}], { 1: { kind: 'toc', levels: 3 } });
+    expect(toc.real).toBeGreaterThan(5);
+    expect(toc.odt).toBe(toc.real);
+    const table = await counts([{ text: 'one\n' }, { text: OBJECT_CHAR, obj: 1, rev: cut }, { text: '\ntwo' }], [{}, {}, pageOwn], { 1: { kind: 'table', table: { cols: [100], rows } } });
+    expect(table).toEqual({ odt: 2, real: 2 });
   });
 });
 
@@ -117,5 +130,13 @@ describe('a column break first in a Continuous section on another paper size', (
     expect(text(sect(12240, 15840)).slice(0, 2)).toEqual(['one', 'two']);
     expect(text('\\pard one\\par\\pard\\page{\\column}two\\par').slice(0, 3)).toEqual(['one', '', 'two']);
     expect(text('\\pard one\\par\\pard{\\column}two\\par').slice(0, 2)).toEqual(['one', 'two']);
+  });
+  it('gives the empty paragraph nothing of the text\'s own, and starts one page', () => {
+    const paras = (rtf: string) => { const t = readRtf(u8(`{\\rtf1\\paperw12240\\paperh15840 ${rtf}}`)).doc; return lines(t).map((x, i) => [x, !!t.paras[i]?.pageBreak, !!t.paras[i]?.colBreak, t.paras[i]?.style ?? '', (t.paras[i]?.marks ?? []).join()]).filter((x, i, all) => i < all.length - 1 || x[0]); };
+    const head = '\\pard\\outlinelevel0 ', mark = '{\\*\\bkmkstart here}{\\*\\bkmkend here}', styled = paras(`${head}one\\par`)[0][3];
+    expect(paras(`\\pard one\\par\\page ${head}${mark}{\\column}two\\par`)).toEqual([['one', false, false, '', ''], ['', true, false, '', ''], ['two', false, true, styled, 'here']]);
+    // (\\column in a group of its own, or in the middle of a paragraph with \\pagebb)
+    expect(paras('\\pard one\\par\\pard\\pagebb{\\column}two\\par')).toEqual([['one', false, false, '', ''], ['', true, false, '', ''], ['two', false, true, '', '']]);
+    expect(paras('\\pard one\\par\\pard\\pagebb two{\\column}three\\par')).toEqual([['one', false, false, '', ''], ['two', true, false, '', ''], ['three', false, true, '', '']]);
   });
 });

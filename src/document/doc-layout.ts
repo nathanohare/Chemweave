@@ -489,6 +489,8 @@ function pageTextOf(t: DocText, lay: DocLayout): PageText {
   let next = lay.text.length + 1;
   const out: [number, number][][] = lay.pages.map(() => []);
   for (let i = starts.length - 1; i >= 0; i--) if (starts[i] >= 0) { out[i].push([starts[i], next]); next = starts[i]; }
+  // (a contents, index or bibliography goes on on the next pages, its lines after the first past its character)
+  lay.pages.forEach((pg, i) => { const l = pg.end > pg.first ? lines[pg.first] : undefined; if (l?.block !== undefined && !l.pieces.some((g) => g.obj === l.block)) out[i].push([l.start - 1, l.start]); });
   let at = 0;
   for (const r of t.runs) {
     const tb = r.obj === undefined ? undefined : lay.tables.get(r.obj);

@@ -501,11 +501,13 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
     const off = x.tog?.filter((k) => out[k] && !(k === 'strike' && out.dstrike));
     Object.assign(out, x);
     delete out.tog;
+    // (a double one turned off stays so under a single one)
+    if (had === false && out.dstrike === undefined) out.dstrike = false;
     // (a single strikethrough turned off under a style's double one)
     const keeps = had && x.strike === false && !('dstrike' in x);
     if (keeps) { out.strike = out.dstrike = true; out.under = false; }
     for (const k of off ?? []) out[k] = false;
-    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = false; }
     if (!out.dstrike) delete out.under; else if (single && x.under === undefined && !keeps) out.under = true;
   }
   return out;
