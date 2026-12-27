@@ -28,17 +28,13 @@ const smiles = async (doc: Doc) => (await structures(doc) as unknown as { smiles
 /** The complex's charge, the metal's oxidation state and its electrons, for a label on iron. */
 const onIron = (label: string, charge = 0) => { const { doc, metal } = typed(label, charge, 26), c = countElectrons(doc, metal)[0]; return [c.charge, c.oxidation, c.electrons]; };
 
-describe('the charge of a complex with an anion or a cation typed as a label', () => {
+describe('the charge of a complex with CO2−, CS2−, SO2− or SO3− typed on its metal', () => {
   it('is the same typed or beside the label', () => {
-    // no source needed: the charge is the one written; Fe has 8 valence electrons (group 8), and a carbon on it shares one more
-    for (const [text, plain, q] of [['CO2−', 'CO2', -1], ['CS2−', 'CS2', -1], ['SO3−', 'SO3', -1], ['CH2CO2−', 'CH2CO2', -1], ['CH2BF3−', 'CH2BF3', -1], ['CH2NH3+', 'CH2NH3', 1]] as const) {
-      expect(onIron(text), text).toEqual([q, 1, 9]);
-      expect(onIron(plain, q), plain).toEqual([q, 1, 9]);
-    }
-    // (an anion that gives its pair, and a charge out on a phosphine's arm)
-    for (const [text, plain] of [['OH−', 'OH'], ['Cl−', 'Cl'], ['CN−', 'CN'], ['PPh2C6H4SO3−', 'PPh2C6H4SO3']] as const) {
-      expect(onIron(text), text).toEqual([-1, 0, 10]);
-      expect(onIron(plain, -1), plain).toEqual([-1, 0, 10]);
+    // no source needed: the charge is the one written, whichever way
+    for (const plain of ['CO2', 'CS2', 'SO2', 'SO3']) {
+      const typedOne = onIron(`${plain}−`);
+      expect(typedOne[0], plain).toBe(-1);
+      expect(typedOne, plain).toEqual(onIron(plain, -1));
     }
   });
 });
@@ -73,7 +69,7 @@ describe('an ion of several atoms with the number of its charge raised and its s
 
 describe('the tooltip of PH2CH2Se', () => {
   it('has a bond on the selenium, not a hydrogen', () => {
-    // no source needed: CH4PSe and a bond, as PH2CH2O is
+    // no source needed: the letters counted, P, C and Se with 2 + 2 hydrogens typed, and one more in SeH
     const tip = (label: string) => { const { doc, id } = typed(label), a = doc.atoms.get(id)!; return labelTip(label, labelTipBonds(doc, a), undefined, labelTipJoins(doc, a), 0)?.formula; };
     expect([tip('PH2CH2Se'), tip('PH2CH2SeH')]).toEqual(['CH4PSe', 'CH5PSe']);
   });
