@@ -13,6 +13,8 @@ import * as ts from 'typescript';
 import { zipSync, type Zippable } from 'fflate';
 import { strToU8, strFromU8 } from 'fflate';
 import { unpackToMemory, packMemory } from '../src/si/unpack-memory';
+import { renamedNote } from '../src/si/packed';
+import { SiMode } from '../src/ui/si-mode';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** The body of a function of main.ts, up to the line that closes it. */
@@ -31,6 +33,7 @@ describe('a project file that holds other files beside the project’s own folde
       'notes.md': strToU8('beside'),
     };
     const folder = unpackToMemory(zipSync(z), 'My SI.chemsi');
+    expect(folder.renamed).toBeTruthy();
     expect(strFromU8(folder.files.get('readme.txt')!)).toBe('read me');
     expect(strFromU8(folder.files.get('extra/data.csv')!)).toBe('a,b');
     // (the project's own file of that name stays as it is; the one beside it is told apart)
@@ -42,6 +45,39 @@ describe('a project file that holds other files beside the project’s own folde
     // (so a save gives back everything the file held)
     const again = unpackToMemory(packMemory(folder), 'My SI.chemsi');
     expect([...again.files.keys()].sort()).toEqual(['_notes.md', 'extra/data.csv', 'notes.md', 'project.json', 'readme.txt']);
+  });
+
+  it('moves a whole folder of its own, and leaves the app’s own files and a zip program’s where they are', () => {
+    const z: Zippable = {
+      'My SI/project.json': strToU8('{}'),
+      'My SI/sections/s-1/text.md': strToU8('the project’s own'),
+      // (a folder beside it of a name the project uses: moved whole, not merged into the project's)
+      'sections/s-1/text.md': strToU8('beside'),
+      // (and one of a name the save leaves out, which would be dropped at the next save)
+      'build/left.txt': strToU8('beside'),
+      // (what a zip made in the Finder or by Windows puts beside the folder, and the app's own lock)
+      '__MACOSX/My SI/._project.json': strToU8('finder'),
+      '.DS_Store': strToU8('finder'),
+      'Thumbs.db': strToU8('windows'),
+      '.lock': strToU8('someone'),
+    };
+    const folder = unpackToMemory(zipSync(z), 'My SI.chemsi');
+    expect(strFromU8(folder.files.get('sections/s-1/text.md')!)).toBe('the project’s own');
+    expect(strFromU8(folder.files.get('_sections/s-1/text.md')!)).toBe('beside');
+    expect(strFromU8(folder.files.get('_build/left.txt')!)).toBe('beside');
+    expect([...folder.files.keys()].some((k) => /MACOSX|DS_Store|Thumbs|^\.lock$/.test(k))).toBe(false);
+    expect(folder.renamed.filter((n) => /MACOSX|DS_Store|Thumbs|lock/.test(n))).toEqual([]);
+    // (one note for each whole entry moved, not one for each file in it)
+    expect(folder.renamed).toContain('sections → My SI/_sections');
+    expect(folder.renamed).toContain('build → My SI/_build');
+  });
+
+  it('is said in the note as a move, not as a name shared with something else', () => {
+    expect(renamedNote(['readme.txt → My SI/readme.txt'])).toBe('A file or folder in the project file sat beside the project\'s folder rather than in it, so it was moved into the project: readme.txt → My SI/readme.txt. Saving the project keeps it there.');
+    // (and a name that really was shared still says so, with the move after it)
+    const both = renamedNote(['sections/AUX.cdxml → sections/_AUX.cdxml', 'readme.txt → My SI/readme.txt']);
+    expect(both).toContain('so it was renamed: sections/AUX.cdxml → sections/_AUX.cdxml');
+    expect(both).toContain('sat beside the project\'s folder');
   });
 
   it('is kept in step with the desktop app, which moves them as it unpacks the file', () => {
@@ -56,6 +92,10 @@ describe('Reload Project while the project file is read', () => {
     const file = fn('async function reloadSiFile(');
     // (what was committed when the question was asked, looked at again after the read)
     expect(file).toContain('const made = st.counter.changes;');
+    // (taken before the file is settled and read, so nothing committed in between is dropped unasked)
+    expect(file.slice(file.indexOf('const made = st.counter.changes;'), file.indexOf('await files.unpack(file)'))).toContain('await siSettled(st);');
+    // (and what is being typed goes into the project before they are counted)
+    expect(file).toContain('await siMode?.saved(p).catch(() => {});\n  if (st.counter.changes !== made');
     expect(file).toContain('if (st.counter.changes !== made && !(await dropChangesSince(baseName(file)))) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }');
     // (the live project, whose file is only looked for)
     expect(file).toContain('if (st.counter.changes !== made && !(await dropChangesSince(baseName(file)))) { st.autoPaused = paused; return; }');
@@ -67,7 +107,7 @@ describe('Reload Project while the project file is read', () => {
       askChoice: async (_t: string, text: string) => { asked = text; return 'cancel'; },
     });
     expect(await ask('Example.chemsi')).toBe(false);
-    expect(asked).toContain('Example.chemsi was changed while it was read.');
+    expect(asked).toContain('You changed this project while Example.chemsi was being reloaded.');
     const yes = run<(n: string) => Promise<boolean>>('dropChangesSince', fn('async function dropChangesSince('), { askChoice: async () => 'reload' });
     expect(await yes('Example.chemsi')).toBe(true);
   });
@@ -77,21 +117,43 @@ describe('a change that reaches the project file while a save packs it', () => {
   it('is not written over, in the desktop app or in the browser', () => {
     // (the desktop app tells the save which version of the file it may replace: si_file.rs put_packed)
     const save = fn('async function saveSiFile(');
-    expect(save).toContain("const onlyOver = over !== undefined || fresh || to ? over : await siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) })");
+    expect(save).toContain("const onlyOver = over !== undefined || fresh || to ? over : await siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }).catch(() => undefined);");
+    // (null, which says nothing was there, is passed as it is: a file that comes meanwhile is not replaced)
+    expect(save).not.toContain("si_share_stamp', { project: packed.asSiFile(file) }).then((x) => x ?? undefined)");
+    // (and a save stopped because the file changed meanwhile stops AutoSave rather than opening a window)
+    expect(save).toContain('if (how === \'autosaved\') { if (!st.autoPaused) flash(`${taken} AutoSave stopped for it;');
     expect(save).toContain('await (await siFiles()).pack(st.working.root, file, skip, token, onlyOver);');
     // (the browser looks at the file again itself, between packing it and writing it)
     const web = fn('async function saveSiWeb(');
     expect(web).toContain('let checked: FileStamp | null | undefined;');
-    expect(web).toContain("const since = checked !== undefined && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : checked;");
-    expect(web).toContain('if (checked !== undefined && !sameStamp(checked, since ?? null)) {');
+    expect(web).toContain("const since = checked && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;");
+    expect(web).toContain("if (checked && ref.kind === 'handle' && !sameStamp(checked, since)) {");
     expect(web).toContain('was changed somewhere else while it was being saved, so nothing was saved over it.');
     // (and what was changed here is kept: the save stops before it writes)
-    const at = web.indexOf('!sameStamp(checked, since ?? null)');
+    const at = web.indexOf('!sameStamp(checked, since)');
     expect(web.slice(at, web.indexOf('await writeFile(', at))).toContain('return false;');
   });
 });
 
 describe('a value still being typed in an SI project', () => {
+  it('is known about while it is written, before the project counts it as a change', async () => {
+    document.body.innerHTML = '<div id="work"></div>';
+    const host = new Proxy({ flash: () => {}, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null }, { get: (t: Record<string, unknown>, k: string) => (k in t ? t[k] : () => undefined) });
+    const mode = new SiMode(host as never);
+    expect(mode.typingLeft()).toBe(false);
+    // (typed in the page: known about at once, before anything is written)
+    const box = document.createElement('input');
+    (mode as unknown as { pane: HTMLElement }).pane.append(box);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(mode.typingLeft()).toBe(true);
+    // (and while the writing of it is on its way, though the typing itself is over)
+    const done = mode.commitAll();
+    expect(mode.typingLeft()).toBe(true);
+    await done;
+    expect(mode.typingLeft()).toBe(false);
+  });
+
+
   it('goes into the project when the page is finished with, so the browser asks about it', () => {
     let committed = 0;
     const finishTab = run<() => void>('finishTab', fn('function finishTab('), {
@@ -111,11 +173,13 @@ describe('a value still being typed in an SI project', () => {
 
 describe('the browser asking before the page goes', () => {
   it('keeps AutoSave and the recovery copies for a page that may be staying', () => {
-    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {\n    // (a structure being drawn");
+    const at = main.indexOf("window.addEventListener('beforeunload', (e) => {\n    // (a value typed in an SI project");
     expect(at).toBeGreaterThan(-1);
     const listener = main.slice(at, main.indexOf('\n  });\n', at));
     // (the library's own listener asks for what it has not written: that page may be staying too)
-    expect(listener).toContain('const asking = ws.anyDirty || siWebDirty() || library.busy || (!isTauri() && library.unwritten);');
+    expect(listener).toContain('const asking = ws.anyDirty || siWebDirty() || typedSi || library.busy || library.unwritten;');
+    // (a value being typed in an SI project is looked at before finishTab starts writing it)
+    expect(listener.indexOf('const typedSi = !!siMode?.typingLeft();')).toBeLessThan(listener.indexOf('finishTab();'));
     expect(listener).toContain('if (asking) e.preventDefault();');
     expect(listener).toContain('else void keeper.end();');
     // (nothing else ends the keeper there: once it has ended it never starts again)
