@@ -208,6 +208,7 @@ const RESTORE: Record<string, Restore> = {
           if ((await p.folder.readText(path)) === loose) { await p.folder.writeBytes(path, raw); return; }
           const now = await readTrashedJson(p, path);
           if (now.anchored === false) { now.anchored = true; await p.folder.writeText(path, dumpPyJson(now)); }
+          await p.tookOff(path, raw);
         };
         await p.folder.writeText(path, loose);
       });
@@ -465,11 +466,16 @@ function listed(c: SiCompound, key: string, entry: Json): void {
   if (Array.isArray(list)) list.push(entry); else values[key] = [entry];
 }
 
+/** A section's file as it is now (null: it can't be read). */
+const savedSection = async (p: SiProject, s: SiSection): Promise<unknown> => p.folder.readText(join(s.folder, SECTION_FILE)).then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
+
 /** The IDs that figures and tables of the project have: those placed in its texts, and those listed, also in General Information (not of `but`). */
 async function idsUsed(p: SiProject, but: SiSection | null = null): Promise<Set<string>> {
   const out = new Set<string>();
   const front = await p.folder.readText('front/front.json').then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
-  for (const data of [...p.sections.filter((x) => x !== but).map((x) => x.data), front]) if (isObj(data) && isObj(data.figures)) for (const k of Object.keys(data.figures)) out.add(k);
+  // (as they are in the files too: another program may have added one)
+  const saved = await Promise.all(p.sections.filter((x) => x !== but).map((x) => savedSection(p, x)));
+  for (const data of [...p.sections.filter((x) => x !== but).map((x) => x.data), ...saved, front]) if (isObj(data) && isObj(data.figures)) for (const k of Object.keys(data.figures)) out.add(k);
   for (const read of [...p.sections.map((x) => () => p.readSectionText(x)), () => p.readFrontText('general')]) {
     for (const m of ((await read().catch(() => '')).match(/!\s?(?:figure|table)\s{0,5}\{[^{}\n]*\}/gi) ?? [])) out.add(m.slice(m.indexOf('{') + 1, -1).trim());
   }
@@ -480,14 +486,16 @@ async function idsUsed(p: SiProject, but: SiSection | null = null): Promise<Set<
 async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: string, kind: 'figure' | 'table'): Promise<string> {
   const s = p.sections.find((x) => x.id === str(e.info.owner));
   if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
-  const kept = kind === 'figure' && isObj(s.data.figures) && Object.hasOwn(s.data.figures, str(e.info.object_id)) ? s.data.figures[str(e.info.object_id)] : null;
+  // (as its section's file lists it now, where that can be read: another program may have taken it out, or given it another picture)
+  const file = kind === 'figure' ? await savedSection(p, s) : null, figures = isObj(file) ? file.figures : s.data.figures;
+  const kept = kind === 'figure' && isObj(figures) && Object.hasOwn(figures, str(e.info.object_id)) ? figures[str(e.info.object_id)] : null;
   const shown = isObj(kept) ? str(kept.file) : '', there = !!shown && (await p.folder.exists(join(s.folder, shown)));
   const here = await p.folder.exists(join(folder, item)), images = shown.slice(0, shown.lastIndexOf('/') + 1);
   // (the figure came back when it could not be deleted, and only its picture, its drawing or its original stayed here: put back under its own name)
   const lost = here && !there && shown === images + item && !/(?:^|\/)\.{0,2}\//.test(images), text = here ? await p.readSectionText(s) : '';
   const own = lost && parseMarkup(text).some((q) => q.figure === e.info.object_id);
   // (or its line in the text could not be put back either: it goes in again, under the ID its mentions and its place in the layout are by)
-  const again = lost && !own && !(await idsUsed(p, s)).has(str(e.info.object_id));
+  const again = lost && !own && /^[^\s{}](?:[^{}\r\n]*[^\s{}])?$/.test(str(e.info.object_id)) && !(await idsUsed(p, s)).has(str(e.info.object_id));
   const align = str(e.info.align), body = trimEndNewlines(text);
   const withLine = (id: string): string => `${body ? body + '\n' : ''}${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}!${kind}{${id}}`;
   if (!here || own || again) {
@@ -499,8 +507,14 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     await orBack(p, done, async () => { for (const move of moves) { await p.folder.move(...move); done.push(move); }
       // (an older project's caption, which stood on its line in the text: kept with the figure now)
       const caption = str(e.info.caption);
-      if (again && caption && storedCaption(kept) === null) await p.setFigureEntry(s, str(e.info.object_id), (now) => ({ ...now, [CAPTION_KEY]: leadMarkerKept(caption) }));
-      if (again) await p.writeSectionText(s, withLine(str(e.info.object_id)), [text]);
+      const id = str(e.info.object_id), path = join(s.folder, SECTION_FILE), lead = leadMarkerKept(caption), had = await p.folder.readBytes(path);
+      const captioned = again && !!caption && storedCaption(kept) === null;
+      if (captioned) await p.setFigureEntry(s, id, (now) => Object.assign(now ?? {}, { [CAPTION_KEY]: lead }));
+      try { if (again) await p.writeSectionText(s, withLine(id), [text]); } catch (err) {
+        // (the caption is off the figure again: the next try, or its line when it is put back by hand, brings it)
+        if (captioned && (await p.objectCaption(s, 'figure', id)) === lead && (await p.savedQuietly(path, () => p.setFigureEntry(s, id, (now) => { if (now?.[CAPTION_KEY] === lead) delete now[CAPTION_KEY]; return now ?? {}; })))) await p.tookOff(path, had);
+        throw err;
+      }
     });
     return again ? `Restored the figure at the end of “${s.name}”.` : `Restored the files of the figure in “${s.name}”.`;
   }

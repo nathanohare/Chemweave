@@ -3,6 +3,7 @@
 // the hand-written fixture and the texts are made up; no chemistry values are checked.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MemoryFolder } from '../src/si/folder';
+import type { JournalFolder } from '../src/si/journal';
 import { ChangedOutsideError, type Json, type SiProject, type SiSection } from '../src/si/project';
 import { projectWarnings } from '../src/si/project-warnings';
 import { editorData } from '../src/si/scheme-edit';
@@ -55,6 +56,25 @@ describe('a figure that could not be deleted, nor put back', () => {
     await expect(restore()).rejects.toThrow(FULL);
     full();
     expect([decode(f, text), f.files.has(file), (await listTrash(p)).length]).toEqual(['Some text.', false, 1]);
+  });
+  it('leaves its old caption off the figure when its line can’t be saved', async () => {
+    const { p, f, s, restore } = await halfDeleted(' The old caption.'), full = failing(p, 'content.txt');
+    await expect(restore()).rejects.toThrow(FULL);
+    full();
+    expect(decode(f, `${s.folder}/section.json`)).not.toContain('The old caption.');
+    await restore();
+    expect(decode(f, `${s.folder}/section.json`)).toContain('The old caption.');
+  });
+  it('comes back as a figure of its own when another program took it off the section’s list, or gave it another picture', async () => {
+    for (const other of [false, true]) {
+      const { f, text, s, id, restore } = await halfDeleted(), path = `${s.folder}/section.json`;
+      if (other) await f.writeBytes(`${s.folder}/images/theirs.png`, bytes('theirs'));
+      await elsewhere(f, path, (o) => { if (other) (o.figures as Json)[id] = { file: 'images/theirs.png' }; else delete (o.figures as Json)[id]; });
+      await restore();
+      const now = /!figure\{([^}]+)\}$/.exec(decode(f, text))![1], figures = json(f, path).figures as Record<string, Json>;
+      expect(f.files.has(`${s.folder}/${String(figures[now].file)}`)).toBe(true);
+      expect(figures[id]?.file).toBe(other ? 'images/theirs.png' : undefined);
+    }
   });
   it.each(['text', 'list'])('gets a new ID when another section has that one by now, in its %s', async (where) => {
     const { p, f, text, id, restore } = await halfDeleted(), other = await p.addSection('text', 'Other');
@@ -120,6 +140,26 @@ it('captions that could not be moved to their figures are taken off again, but f
   expect(decode(f, path)).not.toContain('The second.');
 });
 
+it('Undo does not go over what another program saved while captions were moved and taken off again', async () => {
+  const { p, f, s, id } = await withFigure(), path = `${s.folder}/section.json`, j = p.folder as JournalFolder;
+  await p.writeSectionText(s, `!figure{${id}} The first.`);
+  j.settle();
+  const before = j.history(false), real = p.folder.writeText.bind(p.folder);
+  const full = vi.spyOn(p.folder, 'writeText').mockImplementation(async (rel, text) => {
+    if (!rel.endsWith('content.txt')) return real(rel, text);
+    await elsewhere(f, path, (o) => { o.name = 'Theirs'; });
+    throw new Error(FULL);
+  });
+  await expect(j.step('Typing', () => p.liftSectionCaptions(s))).rejects.toThrow(FULL);
+  full.mockRestore();
+  expect(decode(f, path)).not.toContain('The first.');
+  // (the failed step comes to nothing, and is none: Undo takes back the one before it)
+  expect(j.history(false)).toBe(before);
+  // (which wrote this file as well, so it is refused)
+  await expect(j.undo()).rejects.toThrow('would overwrite changes made since');
+  expect(json(f, path).name).toBe('Theirs');
+});
+
 it('a compound restored to a scheme page is shown in the order another program saved meanwhile', async () => {
   const { p, f } = await openProject(), page = p.schemes[0];
   while (page.children.length < 3) await p.addSchemeCompound(page, page.children.length, 'New');
@@ -144,8 +184,11 @@ it('an X-ray structure that can’t be restored keeps what another program saved
   await p.deleteCompound(c.id);
   const entry = (await listTrash(p)).find((e) => e.name.includes('X-ray'))!, node = p.restoreTreeNode.bind(p);
   p.restoreTreeNode = async () => { await elsewhere(f, `${x.folder}/section.json`, (o) => { o.name = 'Theirs'; }); throw new Error(FULL); };
-  await expect(restoreFromTrash(p, entry.id)).rejects.toThrow(FULL);
+  const j = p.folder as JournalFolder;
+  await expect(j.step('Restore', () => restoreFromTrash(p, entry.id))).rejects.toThrow(FULL);
   p.restoreTreeNode = node;
+  // (nor does Undo of the failed step go over it: there is none)
+  expect(j.history(false)).not.toBe('Restore');
   const path = [...f.files.keys()].find((k) => k.startsWith('trash/') && k.includes(x.id) && k.endsWith('section.json'))!;
   // (and that it is under its compound)
   expect(json(f, path)).toMatchObject({ name: 'Theirs', anchored: true });

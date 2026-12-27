@@ -950,7 +950,7 @@ export class SiProject {
   /** Text files whose other version the person chose to replace → that version. */
   private agreed = new Map<string, string>();
   /** A save whose refusal nobody is told of (the change it belongs to is done, or is put back already): the next save of that file is then refused again, and said, instead of going over the other program's change. False when it wasn't saved. */
-  private async savedQuietly(rel: string, save: () => Promise<void>): Promise<boolean> {
+  async savedQuietly(rel: string, save: () => Promise<void>): Promise<boolean> {
     // (nor is it the change made once more by someone already told of the other program's: what they were told is for their own next one)
     const told = this.told.get(rel);
     this.told.delete(rel);
@@ -959,6 +959,11 @@ export class SiProject {
       if (told) this.told.set(rel, told); else this.told.delete(rel);
       return false;
     }
+  }
+  /** A change to a file was taken off it again (`had`: what it held before): where another program's save is in it too, Undo leaves the file as it is. */
+  async tookOff(rel: string, had: Uint8Array | null): Promise<void> {
+    const now = await this.folder.readBytes(rel).catch(() => null);
+    if (now && had && !sameBytes(now, had)) this.folder.leaveOut?.(rel);
   }
   private sectionSavedQuietly(s: SiSection): Promise<boolean> { return this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSection(s)); }
   /** The person is being asked whose version stays: until they say theirs does (keepMine), a save that comes by itself (a box left) is refused again. */
@@ -1746,24 +1751,24 @@ export class SiProject {
     try {
       const figures = got.captions.filter((c) => c.kind === 'figure');
       if (figures.length) {
-        const next = cloneJson(figs);
+        const next = cloneJson(figs), file = join(s.folder, SECTION_FILE), had = await this.folder.readBytes(file);
         for (const c of figures) (next[c.id] as Json)[CAPTION_KEY] = c.caption;
         await this.saveSectionFigures(s, next);
         // (each caption taken off again, not the figures as they were: a save takes in what another program changed in them)
         const captionsOff = (): Promise<boolean> => {
           const back = cloneJson(isObj(s.data.figures) ? s.data.figures : {});
           for (const c of figures) if (isObj(back[c.id]) && (back[c.id] as Json)[CAPTION_KEY] === c.caption) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
-          return this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, back));
+          return this.savedQuietly(file, () => this.saveSectionFigures(s, back));
         };
         // (refused over another program's caption of one of them: that one stays, and the others go once more)
-        restore.push(async () => { if (!(await captionsOff())) await captionsOff(); });
+        restore.push(async () => { for (let n = 0; n <= figures.length && !(await captionsOff()); n++); await this.tookOff(file, had); });
       }
       for (const c of got.captions) {
         if (c.kind !== 'table') continue;
         const t = tables.get(c.id)!;
         const next = { ...t, [CAPTION_KEY]: c.caption };
         copyFloats(t, next);
-        const path = await tableFile(this.folder, s.folder, c.id);
+        const path = await tableFile(this.folder, s.folder, c.id), had = await this.folder.readBytes(path);
         await this.writeJson(path, next);
         // (its caption only: what another program changed in it since stays)
         restore.push(async () => {
@@ -1771,6 +1776,7 @@ export class SiProject {
           if (now?.[CAPTION_KEY] !== c.caption) return;
           putBackKey(now, CAPTION_KEY, Object.hasOwn(t, CAPTION_KEY) ? [t[CAPTION_KEY]] : [], Object.keys(t));
           await this.writeJson(path, now);
+          await this.tookOff(path, had);
         });
       }
       if (formatText !== null && raw !== null) {
@@ -2972,12 +2978,17 @@ export class SiProject {
     const values = valuesOf(c);
     const path = join(c.folder, STRUCTURE_FILE), now = molblock.endsWith('\n') ? molblock : `${molblock}\n`;
     const here = await this.folder.readText(path);
-    if (was !== undefined) this.checkStructure(path, here, molblock, was);
     // (agreed to for the version that is there, not for an earlier one)
     const agreed = here !== null && this.agreed.get(path) === here;
     if (!agreed) this.agreed.delete(path);
+    if (was !== undefined) this.checkStructure(path, here, molblock, was);
     const asked = was !== undefined && !agreed;
-    if (asked) await this.checkPicture(c);
+    if (asked) {
+      await this.checkPicture(c);
+      // (saved by another program while the picture was looked for)
+      const now = await this.folder.readText(path);
+      if (now !== here) this.checkStructure(path, now, molblock, was);
+    }
     const drawn = await this.folder.readBytes(path);
     await this.folder.writeText(path, now);
     this.present.add(path);
