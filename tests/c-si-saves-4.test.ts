@@ -61,7 +61,41 @@ it('a structure drawn where another program put a picture is not saved over it u
   expect(decode(f, `${c.folder}/structure.mol`)).toContain(' N ');
 });
 
+describe('a structure drawn over one that another program gave a picture', () => {
+  const withPicture = async () => {
+    const { p, f } = await openProject(), c = await p.addCompound(p.dataSections[0].id, undefined, 'New'), path = `${c.folder}/compound.json`;
+    await p.setStructure(c, mol('C'));
+    await elsewhere(f, path, (o) => { (o.values as Json).structure = { image_override: 'structure.png', image_source: 'chemdraw' }; });
+    return { p, f, c, path, shown: (): unknown => ((json(f, path).values as Json).structure as Json).image_override };
+  };
+  it('is refused once, and the structure stays', async () => {
+    const { p, f, c, shown } = await withPicture();
+    await expect(p.setStructure(c, mol('N'), mol('C'))).rejects.toBeInstanceOf(ChangedOutsideError);
+    expect([shown(), decode(f, `${c.folder}/structure.mol`)]).toEqual(['structure.png', mol('C')]);
+    await p.setStructure(c, mol('N'), mol('C'));
+    expect([shown(), decode(f, `${c.folder}/structure.mol`)]).toEqual(['', mol('N')]);
+  });
+  it('that can’t be saved leaves the picture for the next save', async () => {
+    const { p, c, path, shown } = await withPicture(), folder = p.folder, real = folder.writeText.bind(folder);
+    let n = 0;
+    const full = vi.spyOn(folder, 'writeText').mockImplementation((rel, text) => (rel === path && ++n === 2 ? Promise.reject(new Error(FULL)) : real(rel, text)));
+    await expect(p.setStructure(c, mol('N'))).rejects.toThrow(FULL);
+    full.mockRestore();
+    await p.saveCompound(c);
+    expect(shown()).toBe('structure.png');
+  });
+});
+
 describe('a figure', () => {
+  it('that could not be deleted as its text is locked is where it was', async () => {
+    const { p, f, s, id, text } = await withFigure(), real = p.folder.readText.bind(p.folder), full = failing(p, 'content.txt'), had = [...f.files.keys()].filter((k) => k.startsWith(s.folder));
+    let first = true;
+    const read = vi.spyOn(p.folder, 'readText').mockImplementation((rel) => { if (rel !== text || first) { if (rel === text) first = false; return real(rel); } return Promise.reject(new Error('It is locked.')); });
+    await expect(p.deleteTextObject(s, 'figure', id)).rejects.toThrow();
+    full(); read.mockRestore();
+    expect([...f.files.keys()].filter((k) => k.startsWith(s.folder))).toEqual(expect.arrayContaining(had));
+    expect(await listTrash(p)).toEqual([]);
+  });
   it('that could not be deleted stays in the Trash when its text can’t be read', async () => {
     const { p, f, s, id, text } = await withFigure(), full = failing(p, 'section.json'), real = p.folder.readText.bind(p.folder);
     let gone = false;

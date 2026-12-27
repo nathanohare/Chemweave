@@ -1745,7 +1745,7 @@ export class SiProject {
         // (each caption taken off again, not the figures as they were: a save takes in what another program changed in them)
         restore.push(async () => {
           const back = cloneJson(isObj(s.data.figures) ? s.data.figures : {});
-          for (const c of figures) if (isObj(back[c.id])) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
+          for (const c of figures) if (isObj(back[c.id]) && (back[c.id] as Json)[CAPTION_KEY] === c.caption) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
           await this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, back));
         });
       }
@@ -1759,7 +1759,7 @@ export class SiProject {
         // (its caption only: what another program changed in it since stays)
         restore.push(async () => {
           const now = await this.readTable(s, c.id);
-          if (!now) return;
+          if (now?.[CAPTION_KEY] !== c.caption) return;
           putBackKey(now, CAPTION_KEY, Object.hasOwn(t, CAPTION_KEY) ? [t[CAPTION_KEY]] : [], Object.keys(t));
           await this.writeJson(path, now);
         });
@@ -2297,7 +2297,7 @@ export class SiProject {
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
     let file = kind === 'figure' ? await this.ownFile(s, str(fig.file)) : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
     // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
-    let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [];
+    let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [], textSaved = false;
     const made: string[] = [];
     const content = join(s.folder, TEXT_CONTENT_FILE), raw = await this.folder.readBytes(content);
     // (when the text or the figures can't be saved after the files went, all of it is as it was)
@@ -2339,7 +2339,7 @@ export class SiProject {
         });
       }
       // (every placement of it: one left behind would name a figure or table that is gone)
-      if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'));
+      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n')); textSaved = true; }
       if (kind === 'figure' && Object.hasOwn(figs, id)) {
         const next = cloneJson(figs);
         delete next[id];
@@ -2348,8 +2348,8 @@ export class SiProject {
     } catch (e) {
       const left = lines.filter((l) => !placesObject(l, kind, id)).join('\n');
       // (as it was to the byte; one that can't be written back doesn't show it any more, and it stays in the Trash)
-      // (a text that can't be read now isn't known to show it)
-      const now = left === text ? text : await this.readSectionText(s).catch(() => null);
+      // (a text that was saved without it and can't be read now isn't known to show it)
+      const now = left === text ? text : await this.readSectionText(s).catch(() => (textSaved ? null : text));
       const shown = now !== null && (left === text || now !== left || (!!raw && await this.folder.writeBytes(content, raw).then(() => true, () => false)));
       const back = !trashed || (shown && await this.untrash(trashed, gone[0], gone.slice(1)));
       // (a drawing or an original beside the picture that is open in another program: Restore puts it back beside it)
@@ -2939,6 +2939,9 @@ export class SiProject {
     const drawn = await this.folder.readBytes(path);
     await this.folder.writeText(path, now);
     this.present.add(path);
+    // (another program's picture that came in with the save, put back when it can't be taken off: a later save must not take it off unasked)
+    let theirs: Json | null = null;
+    const agreed = this.agreed.has(path);
     try {
       await this.savedOr([[values, ['structure']]], () => {
         // (the same object, so the numbers in it are written as they were read)
@@ -2951,13 +2954,14 @@ export class SiProject {
         // (a ChemDraw picture another program saved for its own structure meanwhile came in with that save: it isn't this one's)
         const now = valuesOf(c).structure;
         if (!isObj(now) || !hasChemDraw(now)) return;
-        // (one with no structure file of its own, where there was none when this was drawn, is all that program's structure is)
-        if (was !== undefined && drawn === null) {
+        // (nobody was asked about that program's version: its structure file is as it was, or it has none)
+        if (was !== undefined && !agreed) {
           const path = join(c.folder, COMPOUND_FILE);
           throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Draw it again to replace that picture.`);
         }
+        const came = cloneJson(now);
         offChemDraw(now);
-        await this.saveCompound(c);
+        try { await this.saveCompound(c); } catch (e) { if (!(e instanceof ChangedOutsideError)) theirs = came; throw e; }
       });
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
@@ -2967,8 +2971,9 @@ export class SiProject {
         if (drawn !== null) await this.folder.writeBytes(path, drawn).catch(() => {});
         else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       }
-      // (what was agreed to is over: a later drawing is asked about again)
-      this.structureSaved(path);
+      // (what was agreed to is over; not while the compound's own file is asked about, which makes this change again)
+      if (!(e instanceof ChangedOutsideError)) this.structureSaved(path);
+      if (theirs) valuesOf(c).structure = theirs;
       throw e;
     }
     this.structureSaved(path);
