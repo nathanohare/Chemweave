@@ -434,8 +434,8 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   // (losses first, from the structure's own atoms, then what the adduct adds: the result doesn't
   // depend on the order the adduct's parts were written in, and a loss never takes an atom the
   // adduct itself brings; among the losses, those of a labeled atom (D, T, 13C) before the plain
-  // element's, which would take it: [M−H−D]²⁻ and [M−D−H]²⁻ are the same ion)
-  const rank = ([k, n]: [string, number]): number => (n < 0 ? (splitKey(k)[1] || k === 'D' || k === 'T' ? 0 : 1) : 2);
+  // element's, which would take it: [M−H−D]²⁻ and [M−D−H]²⁻ are the same ion; an element lost and added is a loss too)
+  const rank = ([k, n]: [string, number]): number => (n < 0 || bothWays.has(k) ? (splitKey(k)[1] || k === 'D' || k === 'T' ? 0 : 1) : 2);
   const steps = [...delta].sort((p, q) => rank(p) - rank(q));
   for (const [k, n] of steps) {
     let d = n, back = 0;

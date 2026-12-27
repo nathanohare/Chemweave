@@ -108,11 +108,12 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
   // (losses before gains, so a loss never takes an atom the adduct itself brings: [M-H+D]- of CT4
   // is CT3D; and among the losses, the atoms it names with their label, D or [13C], before the
   // plain element's, which would take them: [M-H-D]2- and [M-D-H]2- are the same ion)
-  const rank = ([x, n]: [string, number]): number => (n < 0 ? (labelElement(x) ? 0 : 1) : 2);
-  const order = [...net].sort((x, y) => rank(x) - rank(y));
   // (what is lost of an element that is also added: an 18O goes with the water of [M-H2O+MeOH+H]+, whose methanol brings another
   // O. Hydrogens only by what is lost in all: the water of [M+H-H2O]+ takes the added one with it. As in si/chem.ts)
   const both = new Map([...adductChange(adduct, true)!].filter(([el, n]) => el !== 'H' && el !== 'D' && !labelElement(el) && n < 0 && (net.get(el) ?? 0) > n));
+  // (one of those is a loss too, whatever is left of it in all: before a labeled atom the adduct brings)
+  const rank = ([x, n]: [string, number]): number => (n < 0 || both.has(x) ? (labelElement(x) ? 0 : 1) : 2);
+  const order = [...net].sort((x, y) => rank(x) - rank(y));
   for (const [el, n] of order) {
     let d = n, back = 0;
     if (both.has(el)) {

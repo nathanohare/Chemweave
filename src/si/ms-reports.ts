@@ -516,7 +516,7 @@ const attr = (attrs: string, name: string): string | null => {
   return m ? (m[2] ?? m[3] ?? '') : null;
 };
 /** Whether a file's word for a scan's polarity ("+", "negative", "Positive Polarity") means positive (1) or negative (-1) ions; 0 for any other. */
-const signOf = (said: string): number => (/^\s*(?:\+|pos)/i.test(said) ? 1 : /^\s*(?:[-−]|neg)/i.test(said) ? -1 : 0);
+const signOf = (said: string): number => (/pos.*neg|neg.*pos|\+ ?[/,&] ?[-−]|[-−] ?[/,&] ?\+/i.test(said.slice(0, 200)) ? 0 : /^\s*(?:\+|pos)/i.test(said) ? 1 : /^\s*(?:[-−]|neg)/i.test(said) ? -1 : 0);
 const accessions = (text: string): Set<string> => new Set([...text.matchAll(/accession\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
 
 // ---------------------------------------------------------------- mzML
@@ -667,14 +667,15 @@ function fullScan(level: number, precursor: number | null, charge: number, mz: n
  */
 export function readMgf(text: string): ReportData {
   const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [], signs: number[] = [], extraSigns: number[] = [];
+  let from = 0, sign = 0;
   let block: [number, number][] | null = null, precursor: number | null = null, level = 0, charge = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim(), upper = s.toUpperCase();
     const value = (): string => s.slice(s.indexOf('=') + 1);
-    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; }
+    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; sign = 0; from = extra.length; }
     else if (upper === 'END IONS') {
-      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); signs.push(Math.sign(charge)); }
-      if (block && precursor !== null) extraSigns[extra.length - 1] = Math.sign(charge);
+      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); signs.push(sign); }
+      if (block) for (let i = from; i < extra.length; i++) extraSigns[i] = sign;
       block = null;
     } else if (block && upper.startsWith('PEPMASS=')) {
       const n = numbersIn(value());
@@ -683,6 +684,8 @@ export function readMgf(text: string): ReportData {
       level = Math.trunc(numbersIn(value())[0] ?? 0);
     } else if (block && upper.startsWith('CHARGE=')) {
       charge = chargeOf(value());
+      // ("1+ and 1-" says neither)
+      sign = /\+/.test(value()) && /[-−]/.test(value()) ? 0 : Math.sign(charge);
     } else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
       const n = numbersIn(s);
       if (n.length >= 2) block.push([n[0], n[1]]);
@@ -1312,11 +1315,13 @@ function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | n
 
 /** The words of a cell that only names a column of masses. */
 const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion ions value values calc calcd calculated theor theo theory theoretical '
-  + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u').split(' '));
+  + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u predicted required requires target detected th '
+  + 'esi apci pos neg positive negative mode').split(' '));
 /** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
 function namesMass(cell: string): boolean {
   if (cell.length > 60 || !/^\s*[a-z]/i.test(cell)) return false;
-  const words = cell.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  // (with the ion they are of: "Found [M+H]+")
+  const words = cell.replace(/\[\d?M[^\][]{0,30}\]\s?\d?[+⁺−⁻-]?/g, ' ').toLowerCase().split(/[^a-z]+/).filter(Boolean);
   return words.length > 0 && words.every((w) => NAME_WORDS.has(w));
 }
 
@@ -1346,13 +1351,18 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     if (!kinds.some(Boolean)) return false;
     // (under a table, only names of masses with exact masses below them are another header: "not found", "Calculated compounds"
     // and a title are none, nor is a row of units, "m/z" twice)
-    if (later && (!kinds.every((k, c) => !k || (namesMass(row[c]) && columnNumbers(under, c, comma) === 'exact'))
+    // (a column of which every mass is missing has no numbers; and "Found" alone in a row over two columns of masses is a title)
+    const below = (c: number): string => columnNumbers(under, c, comma), lone = row.filter((c) => c.trim()).length === 1;
+    if (later && (!kinds.every((k, c) => !k || (namesMass(row[c]) && ['exact', ''].includes(below(c)))) || !kinds.some((k, c) => k && below(c) === 'exact')
+      || (lone && massCols.some(([c]) => !kinds[c] && below(c) === 'exact'))
       || (kinds.every((k) => !k || k === 'plain') && kinds.filter(Boolean).length > 1))) return false;
     const hasMeas = kinds.includes('meas');
     namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
     massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
     paired = massCols.some(([, k]) => k === 'calc');
-    const ic = row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)) && !ERROR_HEADER.test(String(cell)));
+    // (one that names intensities before one that may, "%": and a score or an isotope fit is none)
+    const column = (is: (cell: string) => boolean): number => row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)) && !ERROR_HEADER.test(String(cell)) && !/fit|score|match|purity|confid|prob/i.test(String(cell)) && is(String(cell)));
+    const named = column((cell) => /intens|abund|\bint\b|counts|height|area/i.test(cell)), ic = named >= 0 ? named : column(() => true);
     intenCol = ic >= 0 ? ic : null;
     headerAt = r;
     return true;
@@ -1360,6 +1370,8 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   for (let r = 0; r < Math.min(50, rows.length); r++) if (readHeader(r)) break;
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   const intensity = new Map<number, number>();
+  /** Masses listed with no intensity beside them: a 0 beside the same mass in another table leaves none of them out. */
+  const bare = new Set<number>();
   if (headerAt !== null) {
     for (let r = headerAt + 1; r < rows.length; r++) {
       const row = rows[r];
@@ -1375,9 +1387,10 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
         if (v === null || v <= 0) continue;
         if (k === 'calc') calculated.push(v);
         // (a mass listed twice has the larger of its intensities)
-        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, Math.max(inten, intensity.get(v) ?? inten)); }
+        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, Math.max(inten, intensity.get(v) ?? inten)); else if (intenCol === null) bare.add(v); }
       }
     }
+    for (const v of bare) if ((intensity.get(v) ?? 1) <= 0) intensity.delete(v);
     return measured.length || calculated.length || plain.length ? tableResult(kind, measured, calculated, plain, intensity) : null;
   }
   const numeric: [number, number][][] = [];
@@ -1394,7 +1407,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   for (let c = 0; c < width; c++) if (same.filter((r) => inRange(r[c][0]) && r[c][1] >= 3).length >= 0.8 * same.length) { mzCol = c; break; }
   if (mzCol === null) return null;
   const ic = mzCol + 1 < width ? mzCol + 1 : null;
-  for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, r[ic][0]); }
+  for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, Math.max(r[ic][0], intensity.get(v) ?? r[ic][0])); }
   // (a second column with no name and small numbers, or some below 0, may be errors in ppm: a 0 there says nothing of the peak)
   const errors = ic !== null && !(maxOf(same.map((r) => r[ic][0])) >= 50 && same.every((r) => r[ic][0] >= 0));
   return tableResult(kind, [], [], plain, intensity, errors);
@@ -1656,6 +1669,8 @@ export function readXlsx(content: Uint8Array): ReportData {
   const calcSheets: ReportData[] = [];
   /** The sheets of peaks that all have no intensity: read as text below, they would give those as found. */
   const silent = new Map<number, ReportData>();
+  /** One of those that is of the sample: beside it a simulated pattern is left out too. */
+  let quiet: ReportData | null = null as ReportData | null;
   /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
   const headed = new Set<ReportData>();
   /** The sheets that say they hold a simulated pattern: left out beside a sheet that has peaks. */
@@ -1667,15 +1682,16 @@ export function readXlsx(content: Uint8Array): ReportData {
   const numbers = names.size ? xlsxSheetNumbers(content) : [];
   for (const [i, rows] of sheets.entries()) {
     const d = tableValues(rows, false, 'Excel file');
-    const says = d && d.mz.length && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
+    const says = d && (d.mz.length || d.noIntensity) && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
     if (d && says) (says === 'simulated' ? simulated : aside).add(d);
-    if (d?.noIntensity) silent.set(i, d);
+    if (d?.noIntensity) { silent.set(i, d); if (says !== 'simulated') quiet = d; }
     if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
+  if (quiet && tables.length && tables.every((d) => simulated.has(d))) return { ...quiet, calculated: calcOnly?.calculated ?? quiet.calculated };
   if (simulated.size && simulated.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
   // (the m/z of every sheet with a table of them, each sheet's found values kept as found; a list with no header only when no
   // sheet of the sample's has one)
@@ -1693,13 +1709,14 @@ export function readXlsx(content: Uint8Array): ReportData {
     return merged;
   }
   // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
-  if (silent.size === sheets.length) return calcOnly ? { ...calcOnly, noIntensity: true } : silent.get(0)!;
+  if (silent.size && silent.size === sheets.length) return calcOnly ? { ...calcOnly, noIntensity: true } : silent.get(0)!;
   const each = sheets.filter((_rows, i) => !silent.has(i)).map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
   const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
   // is kept unless the text marks a value as found, by a label beside it: withCalculated)
-  return calcOnly ? withCalculated(prose, calcOnly) : prose;
+  const read = calcOnly ? withCalculated(prose, calcOnly) : prose;
+  return silent.size && !read.mz.length ? { ...read, noIntensity: true } : read;
 }
 
 // ---------------------------------------------------------------- picking the found m/z

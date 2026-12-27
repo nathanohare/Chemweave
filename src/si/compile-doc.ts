@@ -1718,7 +1718,7 @@ class Compiler {
       if (sp) { const peaks = hrmsCalc(sp.info, hrmsAdduct(v), '', hrmsTolerance(this.p.settings)).peaks; centre = (peaks.find((x) => x.mono) ?? peaks[0])?.mz ?? null; }
     } catch { centre = null; }
     const rows = peaksNear(data, centre, charge);
-    if (!rows.length) { this.para([R(!data.readable ? data.message : 'No peaks were found near the expected m/z in this file.')], {}, where, { size: 9 }); return; }
+    if (!rows.length) { this.para([R(!data.readable ? data.message : centre === null ? 'No peaks were found in this file.' : 'No peaks were found near the expected m/z in this file.')], {}, where, { size: 9 }); return; }
     const found = str(v.found).trim();
     const near = centre !== null ? ` The largest peaks near m/z ${centre.toFixed(4)}:` : ' The largest peaks:';
     this.para([R(summary(data) + near)], { keepNext: true, spaceAfter: 4 }, where, { size: 9 });
