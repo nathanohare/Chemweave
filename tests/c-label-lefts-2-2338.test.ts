@@ -83,6 +83,16 @@ describe('a dative bond drawn at a letter of a salt or an azide', () => {
       expect(donors(again(doc)), `${label} ${at}`).toEqual(want);
       if (label.endsWith('Na')) expect(warned(doc), `${label} ${at}`).toBe('');
     }
+    // no source needed: a sulfone's S has no pair, and an azide has a N at each end; beside one at the O or S of a salt, the other has only the N left
+    for (const label of ['CH3SO2N3', 'PhSO2N3']) for (const to of [[IRON], [IRON, IRON]]) {
+      const doc = arrows(label, to, to.map(() => label.indexOf('S')));
+      expect(donors(doc).map((x) => x[0]), label).toEqual(to.map(() => 'N'));
+      expect(warned(doc), label).toMatch(SEVERAL);
+    }
+    for (const [label, at, want] of [['H2NCH2CH2ONa', 9, ['O4', 'N1']], ['CH3NHCH2CH2SNa', 11, ['S5', 'N2']]] as const) {
+      expect(donors(arrows(label, [IRON, IRON], [at, undefined])), label).toEqual(want);
+      expect(warned(arrows(label, [IRON, IRON], [at, undefined])), label).toBe('');
+    }
     // no source needed: an azide's other donor, an amine's N or a sulfide's S, gives its pair first, and which one is still asked
     for (const [label, want] of [['CH3SCH2CH2N3', 'S2'], ['H2NCH2CH2N3', 'N1']] as const) {
       expect(donors(arrows(label, [IRON])), label).toEqual([want]);

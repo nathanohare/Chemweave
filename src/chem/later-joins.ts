@@ -148,10 +148,12 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
       // (an azide's other donor gives its pair before it, the N of H2NCH2CH2N3; the two O of a carboxylate take a metal each)
       const others = plainDonors(salt).filter((k) => k !== n), alike = minus === null ? [] : around(n).flatMap(around).filter((k) => k !== n && salt.atoms[k].z === salt.atoms[n].z && around(k).length === 1);
       const pool = minus === null ? [...others.slice(0, 1), n] : [n, ...alike], untaken = pool.filter((k) => !taken.has(k));
-      const each = lines.length > 1 && minus !== null && untaken.length ? untaken : pool.slice(0, 1);
+      // (beside one drawn at a salt's only O or S, the other is its amine's: the N of H2NCH2CH2ONa)
+      const all = [...new Set([...pool, ...others])], left = all.filter((k) => !taken.has(k));
+      const each = lines.length < 2 || minus === null || !left.length ? pool.slice(0, 1) : untaken.length ? untaken : left.slice(0, 1);
       loose.forEach((b, i) => out.set(b.id, { k: each[i % each.length], gives: true }));
       // (which atom isn't told: an azide has one at each end, and a carboxylate's O are alike with a metal on each)
-      if (say && given && loose.length && (minus === null || (lines.length > 1 && new Set([...pool, ...others]).size - taken.size > 1))) say.several = true;
+      if (say && given && loose.length && (minus === null || (lines.length > 1 && all.length > 1 && left.length !== 1))) say.several = true;
       return out;
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
@@ -245,11 +247,14 @@ const onPi = (g: MiniGraph, k: number): boolean => g.atoms[k].z === 6 && g.bonds
 
 /**
  * The atom of a label that a dative bond is drawn at, where it has a pair to give; 'kept' for another atom it stays on as before (a C=C's carbon, a
- * chlorine); null where it is drawn at no letter, or at one whose atom has none (a carbon, a metal), and the atom is to be looked for.
+ * chlorine); null where it is drawn at no letter, or at one whose atom has none (a carbon, a metal, a sulfone's S, a phosphate's P), and the atom is to be looked for.
  */
 function drawnAt(label: string, g: MiniGraph, at: number | undefined): number | 'kept' | null {
   const k = at ? labelJoinAt(label, 0, at, 0, true).k : null, x = k === null || k === undefined ? undefined : g.atoms[k];
   if (!x || k === null || k === undefined || isMetal(x.z) || (x.z === 6 && !onPi(g, k))) return null;
+  // (a sulfur with six bonds or a phosphorus with five has used its pair)
+  const used = x.z === 16 || x.z === 34 || x.z === 52 ? 6 : x.z === 15 ? 5 : 0;
+  if (used && valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), x.z) + (x.hCount ?? 0) >= used) return null;
   return DONORS.has(x.z) && x.charge <= 0 ? k : 'kept';
 }
 
