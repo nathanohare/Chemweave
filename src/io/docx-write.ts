@@ -2737,8 +2737,8 @@ class DocxWriter {
     const was = this.inside, cut = this.cutTable;
     this.inside = true;
     this.cutTable = tableRev(r.rev) ?? cut;
-    noteTableEntries(this.tableEntries, ps, this.cutTable);
-    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; this.cutTable = cut; }
+    const forget = noteTableEntries(this.tableEntries, ps, this.cutTable);
+    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; this.cutTable = cut; forget(); }
   }
 
   /** The tracked change of the table being written, where it is deleted or put in whole. */
