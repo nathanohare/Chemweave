@@ -2,10 +2,10 @@
 // data validation. Paste gives them to the cells pasted on, as Excel does, in place of what those
 // cells had (Paste Formatting the first two only).
 
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 import type { CondFormat } from './conditional';
 import { nameFormulaAt, transposeFormula } from './formula';
-import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, within, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, colOf, keyOf, rangeMinus, rangesOverlap, rowOf, within, type Range } from './refs';
 import { CONDITIONAL, VALIDATION, onRanges, readsAlike, type Kind } from './rule-moves';
 import type { Validation } from './validation';
 import type { CellBlock, Sheet } from './workbook';
@@ -23,7 +23,7 @@ export interface BlockExtras {
 export interface ExtraKinds { merges?: boolean; conditional?: boolean; validation?: boolean }
 
 /** Where the block goes: `down` and `across` times over, turned with `transpose`, leaving out the rows `skip` names (one copied row over a filtered list) and those above `from` (whole columns painted from a row down). */
-export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean; from?: number }
+export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean; from?: number; /** Told once when a merged cell put there has values under it. */ covers?: () => void }
 
 /** The most pieces a rule, or the merged cells, are pasted in: a pattern of rows repeated down a whole column would keep the sheet busy. */
 export const MAX_PIECES = 5_000;
@@ -83,6 +83,28 @@ function shownRuns(runs: Run[], out: (k: number) => boolean): Run[] {
   return kept;
 }
 
+/** Whether a property column works out some of a merged cell's cells in column `c`, other than its first cell. */
+function hasOwn(s: Sheet, n: Range, c: number): boolean {
+  for (let r = c === n.c1 ? n.r1 + 1 : n.r1, end = Math.min(n.r2, s.lastDataRow); r <= end; r++) if (s.defAt(r, c)) return true;
+  return false;
+}
+
+/** Whether some of a sheet's merged cells (`put`) have something under them besides their first cell's value. */
+function coversValues(s: Sheet, put: readonly Range[]): boolean {
+  const ours = new Set(put.map((n) => keyOf(n.r1, n.c1)));
+  const all: Range = { r1: minOf(put.map((n) => n.r1)), c1: minOf(put.map((n) => n.c1)), r2: maxOf(put.map((n) => n.r2)), c2: maxOf(put.map((n) => n.c2)) };
+  // (a property column works out a value in each of its rows with nothing typed in it)
+  const columns = [...s.colDefs.keys()];
+  if (put.some((n) => columns.some((c) => c >= n.c1 && c <= n.c2 && hasOwn(s, n, c)))) return true;
+  return s.keysIn(all).some((k) => {
+    const c = s.cells.get(k);
+    // (a lone apostrophe is an empty cell typed as text)
+    if (!((c?.input && c.input !== "'") || c?.structure || c?.rich)) return false;
+    const m = s.mergeAt(rowOf(k), colOf(k)), corner = m && keyOf(m.r1, m.c1);
+    return corner !== null && corner !== k && ours.has(corner);
+  });
+}
+
 /**
  * Give the cells pasted on what the copied ones had. Copied from the same sheet, a conditional
  * formatting rule goes on being one rule, on more cells. False when the rules or the merged cells would be in
@@ -133,6 +155,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     if (merges) {
       const put = merges, kept = s.merges.filter((m) => !used.some((r) => within(m, r)) && !put.some((n) => rangesOverlap(n, m)));
       if (put.length || kept.length !== s.merges.length) s.setMerges([...kept, ...put]);
+      // (as in Excel, what is under them stays, and formulas go on counting it: unlike Merge)
+      if (to.covers && put.length && coversValues(s, put)) to.covers();
     }
   }
 

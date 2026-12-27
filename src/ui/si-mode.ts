@@ -14,6 +14,7 @@ import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageC
 import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
+import { hasFormatting } from './si-paste-html';
 
 /** Render a static rich field/part label containing `<i>`, `<sub>`, or `<sup>` tags as DOM nodes. */
 export function richLabelNodes(html: string): Node[] {
@@ -80,7 +81,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
+import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -7321,7 +7322,7 @@ export class SiMode {
    * a plain box's own.)
    */
   private holdPlace(): (isDrawn: boolean) => Promise<void> {
-    const top = this.page.scrollTop, typed: (() => void)[] = [], p = this.project;
+    const top = this.page.scrollTop, typed: { again: () => void; el: Element | null; key?: string }[] = [], p = this.project;
     const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
     const boxes = (): [string, HTMLElement][] => {
       const seen = new Map<string, number>();
@@ -7332,10 +7333,13 @@ export class SiMode {
       });
     };
     const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
+    // (what a box is known by once the page is drawn again)
+    const boxOf = (e: Element | null): Element | null => e?.closest('.si-rich, input, textarea') ?? null;
+    const nameOf = (e: Element): string | undefined => [...boxes(), ...focusKeys(this.pane)].find(([, x]) => x === e)?.[0];
     const hold = (e: InputEvent): void => {
       if (!e.cancelable) return;
-      const again = typedAgain(e);
-      if (again) { e.preventDefault(); typed.push(again); }
+      const again = typedAgain(e), el = boxOf(e.target instanceof Element ? e.target : null);
+      if (again) { e.preventDefault(); typed.push({ again, el, key: el ? nameOf(el) : undefined }); }
     };
     this.pane.addEventListener('beforeinput', hold, true);
     return async (isDrawn) => {
@@ -7360,8 +7364,11 @@ export class SiMode {
       } finally {
         this.pane.removeEventListener('beforeinput', hold, true);
         const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
-        if (isBox && this.project === p) for (const f of typed) f();
-        else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
+        // (only in the box they were for: the person may have gone on to another one)
+        const into = isBox && this.project === p ? boxOf(at) : null, name = into && typed.length ? nameOf(into) : undefined;
+        let lost = false;
+        for (const t of typed) if (into && (t.el === into || (t.key !== undefined && t.key === name))) t.again(); else lost = true;
+        if (lost) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone or another one is in use, so the last keys were not put in. Type them again.', 7000);
       }
     };
   }
@@ -9072,7 +9079,7 @@ export function guessSpectrum(name: string): string {
 const boxOfCaret = (): HTMLElement | null => { const n = getSelection()?.anchorNode; return (n instanceof HTMLElement ? n : n?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null; };
 
 /** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
-function typedAgain(e: InputEvent): (() => void) | null {
+export function typedAgain(e: InputEvent): (() => void) | null {
   const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
   const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
   if (simple) return run(simple);
@@ -9081,7 +9088,13 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
-  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { const now = boxOfCaret(); if (now) putHtml(now, html); else run('insertHTML', html)(); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
+  // (cleaned as a paste is: a page's own pictures, links and scripts are not put in)
+  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : null;
+  // (words alone go in as the copied text has them, its lines too, as when pasted)
+  if (clean?.html && (clean.out || !text || hasFormatting(clean.html))) return () => { const to = boxOfCaret(); if (to) putHtml(to, clean.html); else document.execCommand('insertHTML', false, clean.html); };
+  // (nothing left of it, a picture of a page alone: not the browser's own drop either, which would put it in as it is)
+  if (clean && (clean.out || !text)) return () => {};
+  return text ? run('insertText', text) : null;
 }
 
 /**
