@@ -46,7 +46,7 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [], too = taken.get(from);
+  const out: Set<number>[] = [];
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
@@ -57,7 +57,7 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
-      if (!isCut || [...part].some((x) => selected.has(x) || too?.has(x))) parts.push(part);
+      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
     }
     pushAll(out, cut ? parts : [whole]);
   }
@@ -71,12 +71,14 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
  */
 export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
   if (from === doc) return [{ from: doc, atoms: [...atoms] }];
+  // (what a frame brings counts too, as Copy takes it)
+  const brought = taken.get(from), chosen = brought ? new Set([...selected, ...brought]) : selected;
   const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
   for (const id of atoms) {
     if (seen.has(id)) continue;
     const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
     for (const x of one) seen.add(x);
-    const [first, ...others] = structuresLeft(doc, from, [one], selected);
+    const [first, ...others] = structuresLeft(doc, from, [one], chosen);
     pushAll(first ? rest : whole, first ?? one);
     for (const x of others) cut.push([...x]);
   }

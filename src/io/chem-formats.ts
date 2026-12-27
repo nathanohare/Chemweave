@@ -2527,12 +2527,11 @@ function usablePlaces(scene: FScene): boolean {
   const ms = scene.mols.filter((m) => m.atoms.length);
   if (!ms.length || ms.every((m) => m.atoms.every((a) => Math.abs(a.x) < 1e-6 && Math.abs(a.y) < 1e-6))) return false;
   if (ms.some((m) => m.atoms.length > 1 && m.atoms.every((a) => Math.abs(a.x - m.atoms[0].x) < 1e-6 && Math.abs(a.y - m.atoms[0].y) < 1e-6))) return false;
-  const boxes = ms.map(molBox), round = ms.map((m, i) => (m.repeats?.length ? boxWithBrackets(m) : boxes[i]));
-  const meet = (p: ReturnType<typeof molBox>, q: ReturnType<typeof molBox>) => p.x1 <= q.x2 && q.x1 <= p.x2 && p.y1 <= q.y2 && q.y1 <= p.y2;
+  const boxes = ms.map(molBox);
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
-      // (nor one inside the brackets of the other's repeat group)
-      if (meet(round[i], boxes[j]) || meet(boxes[i], round[j])) return false;
+      const p = boxes[i], q = boxes[j];
+      if (p.x1 <= q.x2 && q.x1 <= p.x2 && p.y1 <= q.y2 && q.y1 <= p.y2) return false;
     }
   }
   return true;
