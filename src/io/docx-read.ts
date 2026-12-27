@@ -1120,14 +1120,14 @@ class DocxReader {
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
         // (off, it leaves a double strikethrough on, its own or a style's: mergeR)
         case 'strike':
-          if (this.on(c)) { out.strike = true; out.dstrike = undefined; delete out.under; } else if (out.dstrike) out.under = false;
+          if (this.on(c)) { out.strike = true; if (out.dstrike !== false) out.dstrike = undefined; delete out.under; } else if (out.dstrike) out.under = false;
           // (turned off again, one that took the place of a double one is as if it never had: a style's double one stays)
-          else { if (out.strike && out.dstrike === undefined) delete out.dstrike; out.strike = false; }
+          else { if (out.dstrike === undefined) delete out.dstrike; out.strike = false; }
           break;
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { if (out.strike === false) out.under = false; else if (out.strike && !out.dstrike) out.under = true; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) { out.strike = out.under; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (!out.strike) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; else if (out.strike && !out.dstrike) out.under = true; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) out.strike = out.under; else delete out.strike; out.dstrike = false; } else out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;

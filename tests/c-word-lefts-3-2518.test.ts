@@ -55,6 +55,11 @@ describe('the count of pages without the deleted text', () => {
     expect(await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three\nfour' }], [{}, again, again, again])).toMatchObject({ odt: 3, real: 3 });
     const inside = await counts([{ text: 'one' }, { text: `\n${LONG}\n`, rev: cut }, { text: 'two' }], [{}, { pageBreak: true }, {}]);
     expect(inside).toMatchObject({ odt: 1, real: 1 });
+    // a paragraph deleted whole leaves its page break to the one after it; one left empty is where the text deleted from it began
+    const head = await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three' }], [{}, { pageBreak: true }, {}]);
+    expect(head).toEqual({ odt: 2, real: 2 });
+    const empty = await counts([{ text: 'one\n' }, { text: LONG, rev: cut }, { text: '\ntwo' }], [{}, {}, { pageBreak: true }]);
+    expect(empty).toEqual({ odt: 2, real: 2 });
   });
 });
 
@@ -83,6 +88,13 @@ describe('a character style\'s single strikethrough turned off over a paragraph 
     const look = (s: string) => { const r = t.runs.find((x) => x.text.includes(s))!; return [!!r.strike, !!r.dstrike]; };
     expect([look('left'), look('single'), look('none')]).toEqual([[true, true], [true, false], [false, false]]);
   });
+  it('leaves none where the double one is turned off too, in either order or in the character style', async () => {
+    const twice = '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Twice"><w:name w:val="Twice"/><w:rPr><w:dstrike/></w:rPr></w:style>', style = '<w:pStyle w:val="Twice"/>';
+    const single = '<w:style w:type="character" w:customStyle="1" w:styleId="OneOnly"><w:name w:val="One Only"/><w:rPr><w:strike/><w:dstrike w:val="0"/></w:rPr></w:style>';
+    const t = await read(wordFile(p('first', style, '<w:dstrike w:val="0"/><w:strike w:val="0"/>') + p('second', style, '<w:rStyle w:val="OneOnly"/><w:strike w:val="0"/>') + p('third', style, '<w:rStyle w:val="OneOnly"/>'), twice + single));
+    const look = (s: string) => { const r = t.runs.find((x) => x.text.includes(s))!; return [!!r.strike, !!r.dstrike]; };
+    expect([look('first'), look('second'), look('third')]).toEqual([[false, false], [false, false], [true, false]]);
+  });
 });
 
 // 17.6.22 (type: continuous), 17.18.3 (ST_BrType: column)
@@ -97,5 +109,13 @@ describe('a column break first in a Continuous section on another paper size', (
     const wide = { w: page.h, h: page.w };
     expect(lines(await read(await writeDocx(both(wide), deps)))).toEqual(['one', 'two']);
     expect([strFromU8(await writeRtf(both(wide))).includes('{\\column}'), strFromU8(await writeRtf(both({}))).includes('{\\column}')]).toEqual([false, true]);
+  });
+  it('does so in a Rich Text file too, and after a page break', () => {
+    const text = (rtf: string) => lines(readRtf(u8(`{\\rtf1\\paperw12240\\paperh15840 ${rtf}}`)).doc);
+    const sect = (w: number, h: number) => `\\pard one\\sect\\sectd\\sbknone\\pgwsxn${w}\\pghsxn${h}\\cols2\\pard{\\column}two\\par`;
+    expect(text(sect(15840, 12240)).slice(0, 3)).toEqual(['one', '', 'two']);
+    expect(text(sect(12240, 15840)).slice(0, 2)).toEqual(['one', 'two']);
+    expect(text('\\pard one\\par\\pard\\page{\\column}two\\par').slice(0, 3)).toEqual(['one', '', 'two']);
+    expect(text('\\pard one\\par\\pard{\\column}two\\par').slice(0, 2)).toEqual(['one', 'two']);
   });
 });

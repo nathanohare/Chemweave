@@ -13,7 +13,7 @@ import * as rt from '../richtext';
 import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
+import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -1553,8 +1553,17 @@ class RtfReader {
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
   private newSection(): void {
     this.laterSect = true;
+    this.paperBefore = this.paper();
     this.sec = this.nextSect(this.b.paraCount);
     this.later.push(this.sec);
+  }
+
+  /** The paper of the section being read, and of the one before it. */
+  private paper(): Pick<PageSetup, 'w' | 'h'> { return { w: this.sec.page.w ?? this.page.w ?? this.b.doc.page.w, h: this.sec.page.h ?? this.page.h ?? this.b.doc.page.h }; }
+  private paperBefore: Pick<PageSetup, 'w' | 'h'> | undefined;
+  /** A section starts at this paragraph, and on a new page: any but a Continuous one on the same paper (sectionPageStarts). */
+  private sectOnNewPage(): boolean {
+    return this.laterSect && this.later.at(-1)?.at === this.b.paraCount && (this.sec.kind !== 'continuous' || (!!this.paperBefore && !samePaper(this.paperBefore, this.paper())));
   }
 
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
@@ -1870,7 +1879,12 @@ class RtfReader {
         if (st.dest !== 'text') return;
         if (this.paraHasText()) this.par();
         // (between a row's cells it is none: the row goes on)
-        if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) { this.flushTable(); this.b.pendingColumn = true; }
+        if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) {
+          this.flushTable();
+          // (first on a new page, it leaves the page's first column empty: an empty paragraph there, as Word's files are read)
+          if (this.b.pendingBreak || this.ps.pageBreak || this.sectOnNewPage()) { this.par(); this.ps.pageBreak = undefined; }
+          this.b.pendingColumn = true;
+        }
         return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':

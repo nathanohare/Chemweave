@@ -319,7 +319,7 @@ export function pageNumText(n: number, fmt: PageNumFormat): string {
 }
 
 /** The page sizes of two setups match (so a Continuous break can stay on the same page). */
-export function samePaper(a: PageSetup, b: PageSetup): boolean {
+export function samePaper(a: Pick<PageSetup, 'w' | 'h'>, b: Pick<PageSetup, 'w' | 'h'>): boolean {
   return Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
 }
 
