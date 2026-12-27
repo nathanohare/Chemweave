@@ -23,6 +23,7 @@ import { fieldDef } from './fields';
 import { CAPTION_KEY, leadMarkerKept, storedCaption } from './object-captions';
 import { parseMarkup } from './markup';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export interface TrashEntry {
   /** The entry's folder name (trash/<id>). */
@@ -244,7 +245,7 @@ const RESTORE: Record<string, Restore> = {
         const order = [...now.children];
         syncChildren(now);
         // (the compound is back already: it is not reported as still in the Trash over this; the order shown is the one saved)
-        await p.saveScheme(now).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); else now.children.splice(0, now.children.length, ...order); });
+        await p.saveScheme(now).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); else { now.children.length = 0; pushAll(now.children, order); } });
       }
     }
     return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
