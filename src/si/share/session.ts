@@ -430,13 +430,15 @@ export class Session {
       // (but not one in the folder of something that was deleted here since; one in a folder that was moved is in it there)
       const beside = besideContent([...(plain ?? this.files).keys()], this.restFolders), mine = [...rest.keys()].filter((p) => this.opened.has(p));
       const isThere = copy.hasFile ? await hasFiles(copy, [...new Set(mine.flatMap((p) => [p, beside(p).to]))]) : null;
+      let hidden: Set<string> | null = null;
       for (const [p, bytes] of [...rest]) {
         const { to, isGone } = beside(p), isMine = this.opened.has(p);
         if (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone) { rest.delete(p); continue; }
         if (to === p || rest.has(to)) continue;
         rest.delete(p); rest.set(to, bytes);
-        if (store.hidden?.has(p)) store.hidden = new Set([...store.hidden, to]);
+        if (store.hidden?.has(p)) (hidden ??= new Set(store.hidden)).add(to);
       }
+      if (hidden) store.hidden = hidden;
       const was = over === undefined ? await store.stamp() : over;
       if (plain) return (await store.writeProject(plainFiles(new Map([...rest, ...plain])), was)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
@@ -561,7 +563,12 @@ export class Session {
   }
   /** The folders that had content as those came. */
   private restFolders: ReadonlySet<string> = new Set();
-  private keepRest(files: Files): void { this.restFolders = foldersWith([...files.keys()].filter(isContent)); this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p))); }
+  private keepRest(files: Files): void {
+    this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p)));
+    // (the hidden files of a folder that was deleted stay in the project file: that the folder had content is still known)
+    const had = this.restFolders;
+    this.restFolders = new Set([...foldersWith([...files.keys()].filter(isContent)), ...[...foldersWith(this.rest.keys())].filter((x) => had.has(x))]);
+  }
 
   /** Another version of the project file, read as one of this history. */
   private async openShared(raw: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {

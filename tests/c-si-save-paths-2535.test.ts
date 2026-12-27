@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import type { Files } from '../src/si/merge/items';
+import { besideContent, foldersWith, type Files } from '../src/si/merge/items';
 import { Session } from '../src/si/share/session';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
@@ -55,10 +55,18 @@ describe('A shared SI project', () => {
     const name = one.split('/').pop()!;
     // (one compound in the Trash, one deleted for good)
     move(one, `trash/compounds/${name}`); move(gone, null);
-    for (const isPlain of [true, false]) {
+    // (also once the project was saved without them, and by the other one too)
+    for (const isPlain of [true, false, null, true, false]) {
+      if (isPlain === null) { await a.live.save(); settle(cloud); b.pc.put('P.chemsi', new Map(b.pc.here.get('P.chemsi')!.value as Files)); settle(cloud); await a.live.sync(); continue; }
       expect(await a.live.saveTo(other, isPlain)).toBe(true);
       expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort(), String(isPlain)).toEqual(['instrument/.meta', `trash/compounds/${name}/.raw`, `trash/compounds/${name}/nmr/.raw`]);
     }
+  });
+  it('has the hidden files of a section’s last compound, wherever that is now', () => {
+    const old = 'sections/s-1_Data/compounds/c-1_One', to = ['trash/20260101-t-1/c-1_One', 'sections/s-2_More/compounds/c-1_One'];
+    const beside = (from: string, now: string): unknown => besideContent([`${now}/compound.json`, 'sections/s-1_Data/section.json'], foldersWith([`${from}/compound.json`, `${from}/nmr/a.txt`, 'sections/s-1_Data/section.json']))(`${from}/.raw`);
+    for (const [from, now] of [[old, to[0]], [old, to[1]], [to[0], old]]) expect(beside(from, now)).toEqual({ to: `${now}/.raw`, isGone: false });
+    expect(besideContent(['sections/s-1_Data/section.json'], foldersWith([`${old}/compound.json`]))(`${old}/.raw`).isGone).toBe(true);
   });
   it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
     const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };

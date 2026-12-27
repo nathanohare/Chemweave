@@ -138,9 +138,9 @@ export function besideContent(now: readonly string[], had: ReadonlySet<string>):
     for (let i = 0, at = ''; i < dirs.length; i++) {
       at = i ? `${at}/${dirs[i]}` : dirs[i];
       const was = parts.slice(0, i + 1).join('/'), id = own >= 0 && i >= own ? undefined : ENTITY.exec(dirs[i])?.[1], folder = id && !there.has(at) ? owned.get(id) : undefined;
-      if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; }
-      isGone = had.has(was) && !there.has(at);
-      if (isGone) break;
+      // (a folder with an ID inside one that is empty now is where it was moved: a section's compounds folder goes with its last compound)
+      if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = false; }
+      if (had.has(was) && !there.has(at)) isGone = true;
     }
     return { to, isGone };
   };
