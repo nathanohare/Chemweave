@@ -660,17 +660,21 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       prev = B;
       continue;
     }
-    let map: Mapping;
+    let map: Mapping, saved: { kept?: true; keptExact?: true } | undefined;
     try {
       map = resolve(cfg, A, Bdrawn, kind === 'turn');
     } catch (e) {
-      // a saved pairing that no longer fits the drawing: say so, and animate the automatic one
+      // a saved pairing that no longer fits the drawing: say so, and animate the pairs of it that still do (without the
+      // slides, the shifts or both), or else the automatic one
       error = (e as Error).message;
       flat = false;
-      map = resolve({}, A, Bdrawn, kind === 'turn');
+      const less: StepConfig[] = [{ ...cfg, slides: undefined }, { ...cfg, shifts: undefined }, { ...cfg, slides: undefined, shifts: undefined }];
+      const rest = less.find((c) => { if (!(c.pairs?.length || c.shifts?.length || c.slides?.length)) return false; try { resolve(c, A, Bdrawn, kind === 'turn'); return true; } catch { return false; } });
+      map = resolve(rest ?? {}, A, Bdrawn, kind === 'turn');
+      if (rest) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
     }
     const { B, opt } = flatFit(A, Bdrawn, map);
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...(saved ?? keptNote(error)), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
     prev = B;
   }
   return out;

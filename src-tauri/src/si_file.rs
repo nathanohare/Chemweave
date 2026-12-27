@@ -1157,22 +1157,36 @@ fn pack_once(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_
     })();
     match result {
         // (stopped while it was written or checked: never put in place of the file)
-        // (asked again before each try: one waiting for another program to let go of the file isn't made after a stop)
-        Ok(size) => match rename_retrying_unless(&temp, file, pack_cancelled) {
-            Some(Ok(())) => Ok(size),
-            Some(Err(e)) => {
-                let _ = std::fs::remove_file(&temp);
-                Err(format!("Could not save {}: {e}", file.display()))
-            }
-            None => {
-                let _ = std::fs::remove_file(&temp);
-                Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()))
-            }
-        },
+        Ok(size) => {
+            let done = put_packed(&temp, file, PACK_OVER.with(|o| o.borrow().clone()));
+            // (gone already where it was put in place)
+            let _ = std::fs::remove_file(&temp);
+            done.map(|()| size)
+        }
         Err(e) => {
             let _ = std::fs::remove_file(&temp);
             Err(e)
         }
+    }
+}
+
+/// Put a packed file in its place. `over`: see `PACK_OVER`.
+fn put_packed(temp: &Path, file: &Path, over: Option<Option<String>>) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("Could not save {}: {e}", file.display());
+    let stopped = || format!("{PACK_STOPPED}, so {} was left as it was.", file.display());
+    let taken = || format!("{PACK_TAKEN}, so {} was left as it was.", file.display());
+    if let Some(None) = over {
+        if pack_cancelled() {
+            return Err(stopped());
+        }
+        // (nothing was there: a file that comes meanwhile is never replaced)
+        return crate::put_in_place_new(temp, file, crate::link_or_rename_new, rename_retrying).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { taken() } else { failed(e) });
+    }
+    let is_taken = || over.as_ref().is_some_and(|o| crate::si_share::is_another(file, o.as_deref()));
+    // (asked again before each try: one waiting for another program to let go of the file isn't made after a stop, nor over another version)
+    match rename_retrying_unless(temp, file, || pack_cancelled() || is_taken()) {
+        Some(done) => done.map_err(failed),
+        None => Err(if pack_cancelled() { stopped() } else { taken() }),
     }
 }
 
@@ -1367,8 +1381,9 @@ fn pack_for_roots(root: &Path, file: &Path, skip: &[String], roots: &[PathBuf]) 
 
 /// Save an SI project folder (a working folder, or a folder project for Save As) as one file.
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
+/// `over`: the stamp (si_share_stamp) of the file this one may replace, "" when none was there; not given, any.
 #[tauri::command]
-pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>) -> Result<u64, String> {
+pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>, over: Option<String>) -> Result<u64, String> {
     crate::test_copy::may_change(&file)?;
     crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
@@ -1383,6 +1398,7 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
         impl Drop for Done {
             fn drop(&mut self) {
                 PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+                PACK_OVER.with(|o| *o.borrow_mut() = None);
                 if let Some(t) = &self.0 {
                     packs().cancelled.remove(t);
                 }
@@ -1390,6 +1406,7 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
         }
         let _done = Done(token.clone());
         PACK_TOKEN.with(|t| *t.borrow_mut() = token);
+        PACK_OVER.with(|o| *o.borrow_mut() = over.map(|s| Some(s).filter(|s| !s.is_empty())));
         pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots)
     })
     .await
@@ -1420,6 +1437,8 @@ struct Packs {
 thread_local! {
     /// The token of the save this thread is making (see `si_pack_cancel`).
     static PACK_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The stamp of the file the save this thread is making may replace (Some(None): none was there; None: any).
+    static PACK_OVER: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 fn packs() -> std::sync::MutexGuard<'static, Packs> {
@@ -1434,6 +1453,8 @@ fn pack_cancelled() -> bool {
 
 /// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).
 pub(crate) const PACK_STOPPED: &str = "The save was stopped";
+/// The message of a save whose place has another file now than the one it was to replace (src/si/packed.ts knows it by this start).
+pub(crate) const PACK_TAKEN: &str = "Another program saved a file there";
 
 /// Delete a working folder (the project closed, or its recovered changes were saved or
 /// discarded). Only a folder directly inside Chemweave's own si-working folder is deleted here.
@@ -2704,6 +2725,40 @@ mod tests {
         let s = safe_name(&long);
         assert_eq!(s, "a".repeat(118));
         assert!(!s.ends_with('.') && !s.ends_with(' '));
+    }
+
+    #[test]
+    fn a_pack_replaces_only_the_file_it_was_made_for() {
+        let base = tmp("pack-over");
+        let seed = base.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        std::fs::write(seed.join("project.json"), "{}").unwrap();
+        let file = base.join("p.chemsi");
+        let stamp = || crate::si_share::si_share_stamp(file.to_string_lossy().into_owned()).unwrap();
+        // (`theirs`: what another program saves there once the project's files are listed)
+        let packed = |over: Option<String>, theirs: Option<&'static str>| {
+            let at = file.clone();
+            ON_LISTED.with(|f| *f.borrow_mut() = theirs.map(|t| Box::new(move || std::fs::write(&at, t).unwrap()) as Box<dyn FnMut()>));
+            PACK_OVER.with(|o| *o.borrow_mut() = Some(over));
+            let got = pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None);
+            PACK_OVER.with(|o| *o.borrow_mut() = None);
+            ON_LISTED.with(|f| *f.borrow_mut() = None);
+            got
+        };
+        // (none was there, and one came)
+        assert!(packed(None, Some("came")).unwrap_err().starts_with(PACK_TAKEN));
+        assert_eq!(std::fs::read(&file).unwrap(), b"came");
+        // (one was there, and another version came)
+        assert!(packed(stamp(), Some("another version")).unwrap_err().starts_with(PACK_TAKEN));
+        assert_eq!(std::fs::read(&file).unwrap(), b"another version");
+        let left: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".saving")).collect();
+        assert!(left.is_empty(), "{left:?}");
+        // (the one it was made for, and an empty place)
+        packed(stamp(), None).unwrap();
+        assert_ne!(std::fs::read(&file).unwrap(), b"another version");
+        std::fs::remove_file(&file).unwrap();
+        packed(None, None).unwrap();
+        assert!(file.is_file());
     }
 
     #[test]

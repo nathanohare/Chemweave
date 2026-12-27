@@ -22,6 +22,8 @@ export const massOf = (n: MNode): string => n.at ?? n.el;
 const elementOf = (n: MNode): string => massOf(n).split(/[\^+]/)[0];
 /** Two atoms of one element with different masses (¹⁸O and O, D and H, an ¹⁸OMe label and a plain O). */
 const otherIsotope = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p === q && isotopeClash(massOf(x), massOf(y)); };
+/** Two atoms of different elements, both of them known (not an R or a label that names no atom). */
+export const otherElement = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p !== q && /^\d+$/.test(p) && /^\d+$/.test(q); };
 /** A labeled isotope and an atom of another element: never paired (or a chain would turn end for end, C for O, to dodge an ¹⁸O). */
 const isotopeAway = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p !== q && isotopeClash(massOf(x), massOf(y)); };
 /**
