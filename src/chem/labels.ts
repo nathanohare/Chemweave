@@ -3358,6 +3358,13 @@ class LabelBuilder {
           made();
           return;
         }
+        // (and the three of MoO3(py)3 or ReO3(OSiMe3) and the four of OsO4(py) before a ligand in brackets, where the metal has a state for them all; a silyl after them, ReO3(SiMe3), is on an O)
+        const inBrackets = !!next && !isBond(next) && 'group' in next ? next.group[0] : undefined;
+        if (z === 8 && (n === 3 || n === 4) && more && !t.charge && this.g.atoms.length === 1 && 2 * n <= (HIGHEST_STATE[SYMBOLS[this.g.atoms[b].z]] ?? 0) && inBrackets && !plainItem(inBrackets, 'Si')) {
+          for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
+          made();
+          return;
+        }
         const oxo = written ? 0 : Math.max(0, Math.min(n > 1 && !more && t.charge && signedCharge(t.charge) < 0 ? n - 1 : n, Math.floor((room - (more ? 1 : 0)) / 2)));
         for (let r = 0; r < oxo; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
         if (n - oxo > 1) {

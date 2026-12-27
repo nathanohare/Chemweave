@@ -696,8 +696,27 @@ export function peroxideAfter(label: string): string {
     (isMetal(elementNumber(m) ?? 0) && !startsAsGroup(label.slice(at + all.length - m.length)) ? `${open}${m}(O2)` : all));
 }
 
+/** What a ligand with no brackets may stand after in a metal's formula, so that it is one of its own: the metal, a halide, a hydride, a cyclopentadienyl or brackets, each with its count. */
+const AFTER_LIGAND = /(?:^\[?[A-Z][a-z]?|(?:Cl|Br|I|F)|^\[?[A-Z][a-z]?H|[)\]]|Cp\*?)\d?$/;
+/** A ligand in brackets after a CO that is not one with it: a phosphine, a phosphite, an arsine, an amine or another carbonyl's kind, a halide or a carboxylate; not the Me of an acyl or the NMe2 of a carbamoyl. */
+const NOT_ON_CARBONYL = /^\((?:P(?:Ph|Me|Et|Cy|Bn|R|\(|[int]?-?(?:Pr|Bu))|As|Sb|dpp|dmp|bpy|bipy|phen|py\)|cod\)|COD\)|C2H4\)|N(?:H3|CMe|CCH3|O)\)|MeCN|CH3CN|THF|thf|H2O|OH2|OAc|O2C|acac|Cl\)|Br\)|I\)|F\)|H\))/;
+/**
+ * A metal's formula with these ligands in brackets of their own, which without them would run into the ones beside them: a carbonyl before
+ * a ligand in brackets, IrClCO(PPh3)2 as IrCl(CO)(PPh3)2 (Vaska's complex); a methyl, phenyl or hydride before a carboxylate, PdPhO2CMe as
+ * Pd(Ph)(O2CMe); the methoxide of CpMoOCH3; and two to four oxides in brackets before another ligand, Mo(O)2(OSiMe3)2 as MoO2(OSiMe3)2.
+ */
+function apartLigands(t: string): string {
+  if (t.length > 400 || !/CO\(|O2C|OCH3|\(O\)[2-4]/.test(t) || !namesTransition(t)) return t;
+  return t
+    .replace(/CO(?=\()/g, (all, at: number, text: string) => (AFTER_LIGAND.test(text.slice(Math.max(0, at - 6), at)) && NOT_ON_CARBONYL.test(text.slice(at + 2)) ? '(CO)' : all))
+    .replace(/(Me|Et|Ph)O2C(Me|Et|Ph|CF3|CH3|H)(?=$|[(\]]|[+\-−]$)/g, (all, r: string, acid: string, at: number, text: string) => (AFTER_LIGAND.test(text.slice(Math.max(0, at - 6), at)) ? `(${r})(O2C${acid})` : all))
+    .replace(/^(\[?[A-Z][a-z]?H)O2C(Me|Et|Ph|CF3|CH3|H)(?=$|[(\]])/, '$1(O2C$2)')
+    .replace(/^(Cp\*?2?[A-Z][a-z]?)OCH3(?=$|\()/, '$1(OCH3)')
+    .replace(/^(\[?)([A-Z][a-z]?)\(O\)([2-4])(?=\(|(?:Cl|Br|F|I)(?![a-z]))/, (all, open: string, metal: string, n: string) => (OXO_METALS.has(metal) ? `${open}${metal}O${n}` : all));
+}
+
 function spellMetal(label: string): string {
-  let t = phosphineBracketed(pseudohalidesBracketed(peroxideAfter(label).replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  let t = apartLigands(phosphineBracketed(pseudohalidesBracketed(peroxideAfter(label).replace(/^RHCL(?=\(COD\))/, 'RhCl'))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
     const level = plainSign(t), read = spellMetal(level);
