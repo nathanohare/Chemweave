@@ -5796,12 +5796,14 @@ function aldehydeGroup(label: string, ext: number): string | null {
 function ringsAromatic(g: MiniGraph): MiniGraph {
   const near = g.atoms.map(() => [] as { to: number; b: number; order: number }[]), ring = new Set<number>();
   g.bonds.forEach((b, i) => { near[b.a].push({ to: b.b, b: i, order: b.order }); near[b.b].push({ to: b.a, b: i, order: b.order }); });
-  const walk = (start: number, at: number, path: number[]): boolean => near[at].some(({ to, b, order }) => {
-    if (order !== (path.length % 2 ? 1 : 2) || path.includes(b) || g.atoms[to].z !== 6) return false;
-    if (path.length === 5 ? to === start : to !== start && walk(start, to, [...path, b])) { ring.add(b); return true; }
-    return false;
+  // (a carbon of such a ring has one double bond and two single ones, so a walk of six has two ways to go at most at each)
+  const can = g.atoms.map((a, i) => a.z === 6 && near[i].length <= 3 && near[i].filter((n) => n.order === 2).length === 1);
+  const walk = (at: number, path: number[], bonds: number[]): boolean => near[at].some(({ to, b, order }) => {
+    if (order !== (path.length % 2 ? 2 : 1) || !can[to]) return false;
+    if (path.length === 6) { if (to !== path[0]) return false; for (const x of [...bonds, b]) ring.add(x); return true; }
+    return !path.includes(to) && walk(to, [...path, to], [...bonds, b]);
   });
-  g.atoms.forEach((a, i) => { if (a.z === 6) walk(i, i, []); });
+  can.forEach((ok, i) => { if (ok) walk(i, [i], []); });
   return ring.size ? { ...g, bonds: g.bonds.map((b, i) => (ring.has(i) ? { ...b, order: 1.5 } : b)) } : g;
 }
 
@@ -5833,7 +5835,7 @@ function phenylenes(g: MiniGraph, joined: boolean): number[][] {
 function deuterated(label: string, ext: number, charge: number, mass: number, link: boolean): LabelRead {
   const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
   if (!g) return own;
-  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(parseSmiles(NICKNAMES[t.text]), true).length > 0)));
+  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(ringsAromatic(parseSmiles(NICKNAMES[t.text])), true).length > 0)));
   const rings = other ? [] : phenylenes(ringsAromatic(g), ext > 0);
   if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
@@ -6542,6 +6544,9 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
     const few = /^\[(?:CO2|[A-Z][a-z]?[2-9])\][2-8]?[+\-−]$/.test(plainSigns(body));
     const box = few ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(body));
     const boxed = NICKNAMES[body] || few ? null : box ? box[1] + box[2] : boxedLabel(chargeOnTheLine(body));
+    // (brackets with the charge beside them, [B12H12] with −2: what is in them, as atomLabelGraph reads it)
+    const bare = charge && !NICKNAMES[t] ? /^\[([^[\]]{1,80})\]$/.exec(t) : null;
+    if (bare) return unreadIon(bare[1], ext, charge, true);
     if (boxed || geo) return unreadIon(boxed ?? body, ext, charge, true);
   }
   // (an en dash for the sign, ReH92–)

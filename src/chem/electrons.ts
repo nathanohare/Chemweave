@@ -1582,7 +1582,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps, not its text; a label written with its
       // joining atom last, H2NCH2CH2 or HOCH2, from that atom, as labelDonates reads it: its C shares
       // an electron, X, and a chelate's second line is the N's lone pair, L)
-      const own = carboxylateOnMetal(doc, a), g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(own ? `${a.label.trim().replace(/[-−⁻]$/, '')}−` : a.label, others), q = own ? 0 : a.charge;
+      const own = carboxylateOnMetal(doc, a), g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(own ? `${chargeAsUsual(a.label.trim()).replace(/[-−⁻]$/, '')}−` : a.label, others), q = own ? 0 : a.charge;
       const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
       // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
       // a bridging CN: as the molfile writer joins them)

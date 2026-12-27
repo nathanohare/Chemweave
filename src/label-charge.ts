@@ -10,7 +10,10 @@ export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
   // (a charge typed with an en dash for its sign, (CO)4Fe2–, as the label is read: otherwise the label would
   // seem to write none and the atom's own charge would be added to it)
-  label = numberFirst(NICKNAMES[label.trim()] ? label.trim() : chargeAsUsual(label.trim())).replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
+  label = numberFirst(NICKNAMES[label.trim()] ? label.trim() : chargeAsUsual(label.trim()));
+  // (not after a group's own number, R²– or OAr²–: a bond's line)
+  if (/(?:[RX]|Ar)[⁰¹²³⁴-⁹]–$/.test(label)) return 0;
+  label = label.replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
   // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
   // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
   // (as raised ones; but the ² of R²− says which group it is, and after one element with a count, S₂²−, it stays on the line too)
@@ -52,7 +55,7 @@ export function oneCharge<A extends { charge: number; label?: string | null; gro
 }
 
 /** Whether a label is a carboxylate, dithiocarboxylate, sulfinate or sulfonate with its − beside it (typed too, or not), CO2, CS2, SO2 or SO3 with −1: joined by its carbon or sulfur, which shares its bond to a metal, with the charge on an oxygen or the other sulfur. */
-export const carboxylateBeside = (a: { charge: number; label?: string | null; group?: string }): boolean => a.charge === -1 && !a.group && /^(?:CO2|O2C|CS2|S2C|SO[23]|O[23]S)[-−⁻]?$/.test(a.label?.trim() ?? '');
+export const carboxylateBeside = (a: { charge: number; label?: string | null; group?: string }): boolean => a.charge === -1 && !a.group && /^(?:CO2|O2C|CS2|S2C|SO[23]|O[23]S)[-−⁻]?$/.test(chargeAsUsual(a.label?.trim() ?? ''));
 
 /** An atom's charge as drawn: its own, or else the one its label writes. */
 export function atomCharge(a: { charge: number; label?: string | null }): number {

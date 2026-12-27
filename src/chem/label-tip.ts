@@ -3,10 +3,10 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { isMetal, isMetalLabel } from './elements';
+import { implicitHydrogens, isMetal, isMetalLabel, valenceOfBonds } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
-import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph, startsWithOxide } from './labels';
+import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniAtom, type MiniGraph, startsWithOxide } from './labels';
 import { oneCharge } from '../label-charge';
 import { chargeAsUsual } from './typed-charge';
 import { withLabelCharge } from './label-own-marks';
@@ -199,9 +199,11 @@ function isGroupCation(label: string): boolean {
 
 /** Whether a label is a phosphine, arsine or stibine with its three groups, P(C6H4Me)3, which is a molecule on its own. */
 function isPnictine(label: string): boolean {
-  const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && !NICKNAMES[label] ? labelGraph(label, 0) : null, head = g?.atoms[0];
+  const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && (!NICKNAMES[label] || !label.startsWith('P')) ? labelGraph(label, 0) : null, head = g?.atoms[0];
   const own = g?.bonds.filter((b) => !b.a || !b.b) ?? [];
-  return !!g && !!head && [15, 33, 51].includes(head.z) && !g.atoms.some((m) => m.charge) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
+  // (a later atom with a bond to give, the CH2 of PPh2CH2)
+  const open = (m: MiniAtom, k: number) => m.hCount !== undefined && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(g!.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), m.z), m.charge) > m.hCount;
+  return !!g && !!head && [15, 33, 51].includes(head.z) && !head.charge && g.atoms.reduce((t, m) => t + m.charge, 0) === 0 && !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
 }
 
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */

@@ -16,7 +16,8 @@ const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
 
 /** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
 export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
-  const own = carboxylateBeside(a) ? doc.adj.get(a.id) ?? [] : [], b = own.length === 1 ? doc.bonds.get(own[0]) : undefined;
+  // (a counter-ion or a hydrogen bond beside it is no bond of its own)
+  const own = carboxylateBeside(a) ? (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !outsideValence(x) || x.display === 'dative') : [], b = own.length === 1 ? own[0] : undefined;
   return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
 }
 
