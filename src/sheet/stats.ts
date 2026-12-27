@@ -83,7 +83,7 @@ function betaFraction(a: number, b: number, x: number, y: number): number {
 export function betaInc(x: number, a: number, b: number, /** 1 − x, where it is known better than x says (x all but 1). */ y = 1 - x): number {
   if (x <= 0) return 0;
   if (y <= 0) return 1;
-  const front = betaFront(x, y, a, b), low = x <= a / (a + b);
+  const front = betaFront(x, y, a, b), low = x > 0.5 ? y >= b / (a + b) : x <= a / (a + b);
   const tail = front && front * (low ? betaFraction(a, b, x, y) : betaFraction(b, a, y, x));
   if (Number.isNaN(tail)) {
     // (a and b of 10^17 and more: the normal distribution, by the square root of how far below its top the curve is, Temme's leading term, DLMF 8.18(ii))
@@ -93,6 +93,9 @@ export function betaInc(x: number, a: number, b: number, /** 1 − x, where it i
   return low ? Math.min(1, tail) : Math.max(0, 1 - tail);
 }
 
+/** Degrees of freedom past which no answer changes: with more, the numbers on the way to one are too large to hold. */
+const most = (df: number): number => Math.min(df, 1e100);
+
 /** Student's t: the chance of a value at or below t, with df degrees of freedom (df need not be whole). */
 export function tCdf(t: number, df: number): number {
   const tail = tTail(t, df);
@@ -101,6 +104,7 @@ export function tCdf(t: number, df: number): number {
 
 /** The chance of a value above |t| (one tail), kept exact far out in the tail. */
 export function tTail(t: number, df: number): number {
+  df = most(df);
   const q = (t * t) / df;
   return 0.5 * betaInc(1 / (1 + q), df / 2, 0.5, q === Infinity ? 1 : q / (1 + q));
 }
@@ -137,13 +141,19 @@ export function tInv(p: number, df: number): number {
 /** The F distribution: the chance of a value above f (the right tail), with d1 and d2 degrees of freedom. */
 export function fTail(f: number, d1: number, d2: number): number {
   if (f <= 0) return 1;
+  d1 = most(d1); d2 = most(d2);
   // the right tail as I_x(d2/2, d1/2) with x = d2 / (d2 + d1 f), exact far out
   const q = (d1 / d2) * f;
   return betaInc(1 / (1 + q), d2 / 2, d1 / 2, q === Infinity ? 1 : q / (1 + q));
 }
 
 /** The F distribution: the chance of a value at or below f. */
-export const fCdf = (f: number, d1: number, d2: number): number => (f <= 0 ? 0 : betaInc((d1 * f) / (d1 * f + d2), d1 / 2, d2 / 2, d2 / (d1 * f + d2)));
+export function fCdf(f: number, d1: number, d2: number): number {
+  if (f <= 0) return 0;
+  d1 = most(d1); d2 = most(d2);
+  const all = d1 * f + d2;
+  return all === Infinity ? 1 - fTail(f, d1, d2) : betaInc((d1 * f) / all, d1 / 2, d2 / 2, d2 / all);
+}
 
 /** The F density. */
 export function fPdf(f: number, d1: number, d2: number): number {

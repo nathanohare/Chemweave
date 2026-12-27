@@ -150,6 +150,15 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
     expect(sh.ole![0].at).toEqual([2, 1, 4, 6]);
   });
 
+  it('stays with its cell where its far corner is past the last column, and is over no cell where a damaged file puts it off the sheet', async () => {
+    const placed = async (from: string, to: string): Promise<unknown> => {
+      const zip = unzipSync(book(false));
+      for (const [n, b] of Object.entries(zip)) if (/\.(xml|vml)$/.test(n)) zip[n] = strToU8(strFromU8(b).replace(/<xdr:col>2</g, `<xdr:col>${from}<`).replace(/<xdr:col>4</g, `<xdr:col>${to}<`).replace('<x:Anchor>2, 0, 1, 0, 4,', `<x:Anchor>${from}, 0, 1, 0, ${to},`));
+      return (await readXlsx(zipSync(zip))).book.sheets[0].ole?.[0].at;
+    };
+    expect([await placed('16383', '16385'), await placed('16384', '16385')]).toEqual([[16383, 1, 16385, 6], undefined]);
+  });
+
   describe('structures saved as ChemDraw objects (Settings ▸ General)', () => {
     const CDX_HEAD = [0x56, 0x6a, 0x43, 0x44, 0x30, 0x31, 0x30, 0x30, 0x04, 0x03, 0x02, 0x01];
     const cdxOf = (n: number) => new Uint8Array([...CDX_HEAD, n, n, n, n]);

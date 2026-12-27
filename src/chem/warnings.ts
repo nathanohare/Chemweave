@@ -26,6 +26,7 @@ import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
+import { chargeAsUsual } from './typed-charge';
 
 /** Whether two atoms are in one ligand: joined by bonds that pass through no metal. */
 function sameLigand(doc: Doc, from: number, to: number): boolean {
@@ -232,7 +233,7 @@ function singleInRing(doc: Doc, a: Atom): boolean {
  */
 function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelDoubt | undefined {
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
-  if (doubt !== 'hydrogens') return doubt;
+  if (doubt !== 'hydrogens' && doubt !== 'open') return doubt;
   // (a listed compound on its own, H2CrO4, is read as that, not as its text is built)
   if (a.charge || a.radical || (alone && isLoneCompound(a))) return undefined;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
@@ -357,12 +358,15 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const haptic = hapticReading(doc, a.id);
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
+        // (or a dative bond that several of its atoms could give the pair for)
+        const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined)
+        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
           ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
+        else if (say.several) out.push(`The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
+        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {
@@ -400,7 +404,7 @@ function pairToMetals(doc: Doc, a: Atom): number {
   const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
   // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
-  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
+  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN|NCH)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
   return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? metals.size : 0;
 }
 
@@ -411,7 +415,7 @@ function pairToMetals(doc: Doc, a: Atom): number {
  */
 function tooFewBonds(a: Atom, orders: number[], extraCharge = 0): string | null {
   const label = a.label!, charge = a.charge + extraCharge;
-  const toks = tokenize(label);
+  const toks = tokenize(chargeAsUsual(label));
   if (!toks.length || toks[0].kind !== 'el' || toks[0].count > 1) return null;
   if (toks.slice(1).some((t) => t.kind !== 'el' || t.text !== 'H')) return null;
   const z = elementNumber(toks[0].text);
@@ -583,7 +587,7 @@ const looseReach = (doc: Doc): number => 2.2 * Math.max(doc.style.bondLength, Ma
 
 /** An atom whose place says something about what it is joined to: not a metal, an ion (one its label writes, SO42−, too), a radical or an attachment point, nor one drawn in color. */
 function placed(doc: Doc, a: Atom): boolean {
-  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a);
+  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a, doc);
 }
 
 /**

@@ -47,8 +47,8 @@ describe('a label with two groups on its atom, between two bonds', () => {
     });
     const { doc } = chain('CMe(OH)'), ex = toMolfile(doc, doc.atoms.keys(), '', { files: true });
     expect(ex.wedgesUnsaid).toBe(1);
-    expect(molExportNotes(ex)).toEqual(['a wedge from a label with different groups, such as CMe(OH), written as a plain bond (the label does not say which side each group is on)']);
-    expect(molNoteSentences([ex])).toEqual(['A wedge from a label with different groups, such as CMe(OH), was written as a plain bond, since the label does not say which side each group is on.']);
+    expect(molExportNotes(ex)).toEqual(['a wedge from a label such as CMe(OH), or CHMe with its bonds in a straight line, written as a plain bond (nothing says which side each group is on)']);
+    expect(molNoteSentences([ex])).toEqual(['A wedge from a label such as CMe(OH), or CHMe with its bonds in a straight line, was written as a plain bond, since nothing says which side each group is on.']);
     expect(writeMolFile(doc).notes).toEqual(molExportNotes(ex));
   });
   it('Check Structure says that its wedge shows no R or S', () => {
