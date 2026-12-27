@@ -19,6 +19,8 @@ export interface TipTarget {
   joins?: number[];
   /** The charge beside the label. */
   charge?: number;
+  /** The label as typed, for the heading, when it is read in another spelling (labelTipText). */
+  typed?: string;
   /** Where the mouse is, in window coordinates. */
   x: number;
   y: number;
@@ -47,7 +49,7 @@ export class LabelTooltip {
   /** The mouse is over this label (or over nothing that has one). */
   over(t: TipTarget | null): void {
     if (!this.enabled || !t) { this.hide(); return; }
-    const key = `${t.label}|${t.ext.join(',')}|${t.group ?? ''}|${t.joins?.join(',') ?? ''}|${t.charge ?? 0}`;
+    const key = `${t.typed ?? ''}|${t.label}|${t.ext.join(',')}|${t.group ?? ''}|${t.joins?.join(',') ?? ''}|${t.charge ?? 0}`;
     if (key === this.key) {
       if (this.el.hidden) return;
       return; // stays where it first showed, so it doesn't chase the mouse
@@ -83,7 +85,7 @@ export class LabelTooltip {
     const head = document.createElement('div');
     head.className = 'label-tip-head';
     const b = document.createElement('b');
-    b.textContent = t.label;
+    b.textContent = t.typed ?? t.label;
     head.append(b);
     if (tip.name) head.append(document.createTextNode(` = ${tip.name}`));
     this.el.append(head);
