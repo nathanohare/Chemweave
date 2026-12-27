@@ -60,7 +60,8 @@ export const FIGURE_WRAPS: SiWrap[] = ['square', 'topBottom'];
 export const POSITION_NAMES: Record<SiPosition, string> = { inline: 'In Line with Text', left: 'Left', center: 'Center', right: 'Right' };
 export const WRAP_NAMES: Record<SiWrap, string> = { square: 'Square', topBottom: 'Top and Bottom', behind: 'Behind Text', front: 'In Front of Text' };
 
-const KEY = 'chemweave_layout';
+/** The settings' key these are stored under. */
+export const PLACEMENT_KEY = 'chemweave_layout';
 /** Room between a structure and the text, at most (cm): more is taken as a typing slip. */
 export const MAX_GAP = 5;
 
@@ -87,7 +88,7 @@ function own(v: unknown, kind: PlacedKind = 'structures'): OwnPlacement {
 
 /** The project's choice for compound structures or figures (its settings, else the defaults). */
 export function projectPlacement(settings: Json, kind: PlacedKind = 'structures'): Placement {
-  const all = isObj(settings[KEY]) ? (settings[KEY] as Json) : {};
+  const all = isObj(settings[PLACEMENT_KEY]) ? (settings[PLACEMENT_KEY] as Json) : {};
   const s = isObj(all[kind]) ? (all[kind] as Json) : {};
   const base = kind === 'figures' ? DEFAULT_FIGURE_PLACEMENT : DEFAULT_PLACEMENT;
   const gap = typeof s.gap === 'number' && Number.isFinite(s.gap) ? Math.max(0, Math.min(MAX_GAP, s.gap)) : base.gap;
@@ -96,7 +97,7 @@ export function projectPlacement(settings: Json, kind: PlacedKind = 'structures'
 
 /** A structure's or figure's own choices (none: the project's). */
 export function ownPlacement(settings: Json, key: string): OwnPlacement {
-  const all = isObj(settings[KEY]) ? (settings[KEY] as Json) : {};
+  const all = isObj(settings[PLACEMENT_KEY]) ? (settings[PLACEMENT_KEY] as Json) : {};
   const items = isObj(all.items) ? (all.items as Json) : {};
   return own(items[key], kindOfKey(key));
 }
@@ -107,8 +108,8 @@ export function placementOf(settings: Json, key: string): Placement {
 }
 
 function layoutOf(settings: Json): Json {
-  if (!isObj(settings[KEY])) settings[KEY] = {};
-  return settings[KEY] as Json;
+  if (!isObj(settings[PLACEMENT_KEY])) settings[PLACEMENT_KEY] = {};
+  return settings[PLACEMENT_KEY] as Json;
 }
 
 /** Store the project's choice for compound structures or figures. */
@@ -146,7 +147,7 @@ export function clearOwnPlacements(settings: Json, kind: PlacedKind = 'structure
 
 /** How many structures (or figures) have choices of their own. */
 export function ownPlacementCount(settings: Json, kind: PlacedKind = 'structures'): number {
-  const all = isObj(settings[KEY]) ? (settings[KEY] as Json) : {};
+  const all = isObj(settings[PLACEMENT_KEY]) ? (settings[PLACEMENT_KEY] as Json) : {};
   const items = isObj(all.items) ? (all.items as Json) : {};
   return Object.entries(items).filter(([k, v]) => k.startsWith(PREFIX[kind]) && Object.keys(own(v, kind)).length).length;
 }

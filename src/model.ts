@@ -2432,6 +2432,9 @@ export class Doc {
   afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
+  private sigmaBondCount = 0;
+  /** Whether a bond already has the flag for drawing it as single under an orbital. */
+  get hasSigmaBonds(): boolean { return this.sigmaBondCount !== 0; }
   captions = new Map<number, Caption>();
   arrows = new Map<number, Arrow>();
   shapes = new Map<number, Shape>();
@@ -2930,6 +2933,7 @@ export class Doc {
       this.dirtyBonds.add(id);
       const old = this.bonds.get(id);
       if (old) {
+        if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
         this.detach(old.a1, id);
         this.detach(old.a2, id);
@@ -2940,6 +2944,7 @@ export class Doc {
       }
       if (e) {
         const b = e as Bond;
+        if (b.sigma) this.sigmaBondCount++;
         this.dirtyAtoms.add(b.a1);
         this.dirtyAtoms.add(b.a2);
         this.noteAtom(b.a1);
@@ -3450,6 +3455,7 @@ export class Doc {
     this.kept = other.kept.slice();
     this.nextId = Math.max(this.nextId, other.nextId);
     this.atoms.clear(); this.bonds.clear(); this.captions.clear(); this.arrows.clear(); this.shapes.clear();
+    this.sigmaBondCount = 0;
     this.adj.clear(); this.centresOf.clear(); this.grid.clear(); this.atomCell.clear(); this.maxBondLen = 0; this.bondLenStale = false; this.bondLenShrunk = false;
     for (const a of other.atoms.values()) this.rawSet('a', a.id, take(a));
     for (const b of other.bonds.values()) this.rawSet('b', b.id, take(b));
@@ -3480,7 +3486,7 @@ export class Doc {
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash

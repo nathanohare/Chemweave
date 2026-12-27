@@ -223,12 +223,21 @@ function textObjects(text: string): TextObject[] {
 
 // ---------------------------------------------------------------- pictures
 
-/** A picture file as a document picture, at its own size (its dpi, or 96), no bigger than the room; null when it isn't one. */
-function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: number }, widthPt?: number): Extract<DocObject, { kind: 'picture' }> | null {
+/** What a picture file is and its size, when it can be placed as a picture; null when it can't. */
+function placedKind(name: string, bytes: Uint8Array): { mime: string; px: { w: number; h: number } } | null {
   const mime = pictureMime(name, bytes);
   if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp'].includes(mime)) return null;
   const px = imageSize(bytes, mime);
-  if (!px || px.w <= 0 || px.h <= 0) return null;
+  return px && px.w > 0 && px.h > 0 ? { mime, px } : null;
+}
+/** Whether a file prints as a picture, whatever its name says. */
+export const printsAsPicture = (name: string, bytes: Uint8Array): boolean => placedKind(name, bytes) !== null;
+
+/** A picture file as a document picture, at its own size (its dpi, or 96), no bigger than the room; null when it isn't one. */
+function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: number }, widthPt?: number): Extract<DocObject, { kind: 'picture' }> | null {
+  const kind = placedKind(name, bytes);
+  if (!kind) return null;
+  const { mime, px } = kind;
   // (an SVG's size is in CSS pixels, 96 to the inch: imageSize)
   const dpi = shownDpi(bytes, mime) ?? { x: 96, y: 96 };
   let w = (px.w / dpi.x) * PT, h = (px.h / dpi.y) * PT;
@@ -2012,9 +2021,9 @@ function toReference(r: Json): Reference {
   };
 }
 
-/** The project's own words to print as written (dictionary.txt), lower case. */
+/** The project's own words to print as written (dictionary.txt), lower case; one with a non-breaking hyphen or an en dash with a plain hyphen too, as the text is compared. */
 export async function leaveWords(p: SiProject): Promise<Set<string>> {
-  return new Set((await dictionaryWords(p.folder)).map((w) => w.toLowerCase()));
+  return new Set((await dictionaryWords(p.folder)).flatMap((w) => [w.toLowerCase(), w.toLowerCase().replace(/[‐‑–]/g, '-')]));
 }
 
 /**

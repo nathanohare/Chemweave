@@ -253,7 +253,7 @@ import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
-import { mayBeRaised } from './sheet/raised-text';
+import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, itemsToSvg } from './render/svg';
@@ -604,8 +604,7 @@ setStereoEngine((jobs) => chem.stereo(jobs));
 const live = new LiveStereo(doc, askStereo);
 doc.stereo = live;
 live.onChange = (atoms, bonds) => {
-  checks.recheck(atoms);
-  checks.recheck(bonds.flatMap((id) => { const b = doc.bonds.get(id); return b ? [b.a1] : []; }));
+  checks.recheck(atoms, bonds);
   const all = renderer.previewStereo;
   for (const id of atoms) {
     const a = doc.atoms.get(id);
@@ -13227,10 +13226,13 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
   const title = tab.si?.title ?? 'the SI project';
   const open = (id: string) => ({ label: 'Open', run: () => openSiCompound(tab, id) });
   if (replace) {
+    const there = tab.si?.compounds.find((c) => c.id === replace);
+    // (one that can't be read now is not replaced unseen: '' is a page that showed none)
+    const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
-    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile)) {
+    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {
       const notes = molNoteSentences(got[0].molSource ? [got[0].molSource] : [], { v3000: false });
       flash([`Put on ${number} in “${title}”.`, ...notes].join(' '), notes.length ? 9000 : 6000, open(replace));
     }
@@ -15120,8 +15122,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
-  const cells = e ? null : copiedCellsHtml(text);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  const copied = e ? null : copiedCellsHtml(text);
+  // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
+  const look = menu && text ? seen?.html ?? await menu.html() : null;
+  // (HTML without the mark of the cells copied here: the same text copied in another program since)
+  const cells = copied && look && copyMarkIn(look).foreign ? null : copied;
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
