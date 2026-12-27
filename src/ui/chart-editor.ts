@@ -16,7 +16,7 @@ import { Workbook, copyRange, type Sheet } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs, hasLevels } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { inRaisedLetters, pastedBlock } from '../sheet/raised-text';
-import { parseRange, type Range } from '../sheet/refs';
+import { MAX_COLS, MAX_ROWS, parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
 import { paneEdge } from './pane-edge';
 import { copyWasRefused, nativeText, NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
@@ -63,17 +63,28 @@ const typedName = (s: Chart['series'][number] | undefined): Pick<Chart['series']
 const refBlock = (ref: string | undefined): Range | null => (ref ? parseRange(ref.replace(/^=/, '').replace(/^.*!/, '')) : null);
 
 /**
- * Do two series' values come from the same column (or, charted by rows, the same row)? A name
- * typed in goes with its data: a row added below changes the range, not its column, but a column
- * inserted or deleted to the left puts another series at the same place in the list.
+ * The first of these series whose values (`own`) come from the same column as a block (or, charted by rows, the same
+ * row). A name typed in goes with its data: a row added below changes the range, not its column, but a column inserted
+ * or deleted to the left puts another series at the same place in the list.
  */
-const sameLine = (a: string | undefined, b: string | undefined): boolean => {
-  const p = refBlock(a), q = refBlock(b);
-  if (!p || !q) return false;
-  if (p.c1 === p.c2 && q.c1 === q.c2) return p.c1 === q.c1;
-  if (p.r1 === p.r2 && q.r1 === q.r2) return p.r1 === q.r1;
-  return false;
-};
+function byLine<T>(series: T[], own: (o: T) => string | undefined): (ref: string | undefined) => T | undefined {
+  // (a single cell is in a column and in a row: by its column with another in one column, else by its row)
+  const columns = new Map<number, number>(), rows = new Map<number, number>(), rowsOnly = new Map<number, number>();
+  const first = (m: Map<number, number>, line: number, i: number) => { if (!m.has(line)) m.set(line, i); };
+  series.forEach((o, i) => {
+    const b = refBlock(own(o));
+    if (!b) return;
+    if (b.c1 === b.c2) first(columns, b.c1, i);
+    if (b.r1 === b.r2) { first(rows, b.r1, i); if (b.c1 !== b.c2) first(rowsOnly, b.r1, i); }
+  });
+  return (ref) => {
+    const b = refBlock(ref);
+    if (!b) return undefined;
+    const row = b.r1 === b.r2 ? (b.c1 === b.c2 ? rowsOnly : rows).get(b.r1) : undefined, column = b.c1 === b.c2 ? columns.get(b.c1) : undefined;
+    const at = row === undefined ? column : column === undefined ? row : Math.min(row, column);
+    return at === undefined ? undefined : series[at];
+  };
+}
 
 /**
  * The chart charting a block again, keeping its look and each series' own settings, and a name
@@ -96,11 +107,13 @@ export function rechart(c: Chart, s: Sheet, r: Range, was: ChartKind = c.kind): 
   const newOwn = (o: Chart['series'][number]) => (hasLevels(c.kind) ? o.x : o.y);
   // (a series whose column was deleted has none, and the others still go by theirs)
   const byColumn = c.series.every((o) => { const b = refBlock(own(o)); return b ? b.c1 === b.c2 : !!own(o)?.includes('#REF!'); });
+  // (each looked up by its line, not looked for among all of them: a table can have thousands of columns)
+  const namedOn = byLine(c.series.filter((o) => typedName(o)), own), on = byColumn ? byLine(c.series, own) : null;
   return {
     ...c,
     series: fresh.series.map((f, i) => {
-      const named = c.series.find((o) => typedName(o) && sameLine(own(o), newOwn(f)));
-      const mine = byColumn ? c.series.find((o) => sameLine(own(o), newOwn(f))) : c.series[i];
+      const named = namedOn(newOwn(f));
+      const mine = on ? on(newOwn(f)) : c.series[i];
       // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
       const { size: _size, ...kept } = withoutNameText(mine);
       return { ...kept, ...(typedName(named) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
@@ -613,8 +626,12 @@ class ChartPane {
   private usePreset(id: string): void {
     const p = CHART_PRESETS.find((x) => x.id === id);
     const b = this.bind;
-    const now = b?.current();
-    if (!p || !b || !now) return;
+    if (!p || !b) return;
+    // (a change still on its way to the page goes there first, so Undo has it; not over one made on the page since)
+    const shown = b.current();
+    if (shown && boxPrint(shown) === this.committed) this.flush();
+    const now = b.current();
+    if (!now) return;
     const made = p.make(now.chart.w / PX_PER_PT, now.chart.h / PX_PER_PT);
     // (the new chart is the page's chart: same id and size, and its text size on a slide)
     const box = sizedBox({ ...made, chart: { ...made.chart, id: now.chart.id, ...(now.chart.fontSize ? { fontSize: now.chart.fontSize } : {}) } }, now.chart.w / PX_PER_PT, now.chart.h / PX_PER_PT);
@@ -749,6 +766,8 @@ class ChartPane {
     // (a chart keeps the letters of its data and not their looks: a raised part goes in as raised letters)
     for (const row of block.cells) row.forEach((x, j) => { if (x?.runs) row[j] = { input: inRaisedLetters(x) }; });
     const { r, c } = view.sel.active;
+    // (as in a sheet, cells that would run off it aren't pasted at all, rather than only the part that fits)
+    if (r + block.rows > MAX_ROWS || c + block.cols > MAX_COLS) { this.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000); return; }
     wb.edit('Paste', () => sheet.paste({ row: r, col: c }, block, 'all'));
     view.select({ r1: r, c1: c, r2: r + block.rows - 1, c2: c + block.cols - 1 }, { r, c }, { r, c });
   }

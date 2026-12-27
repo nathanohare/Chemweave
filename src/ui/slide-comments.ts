@@ -201,9 +201,21 @@ export class SlideComments {
     this.editing = null;
   }
 
+  /** The slide the comment picked is on: comments are numbered on each slide by itself, so the same number on another slide is another comment. */
+  private pickedOn: { deck: Deck; slide: number } | null = null;
+
+  /** No comment is picked once another slide shows. */
+  private leavePicked(): void {
+    const deck = this.hooks.deck(), slide = deck?.current?.id;
+    if (this.pickedOn && this.pickedOn.deck === deck && this.pickedOn.slide === slide) return;
+    this.pickedOn = deck && slide !== undefined ? { deck, slide } : null;
+    this.active = null;
+  }
+
   /** Show what there is for the mode and slide (the deck changed, or another slide is shown). */
   update(): void {
     this.leaveOthers();
+    this.leavePicked();
     const deck = this.hooks.deck();
     this.section.hidden = !(deck && this.shown);
     this.markers.hidden = !(deck && this.shown);
@@ -409,6 +421,7 @@ export class SlideComments {
     // (a comment still being typed is kept, on the slide it was typed on)
     this.leaveTyping();
     this.draft = null;
+    this.leavePicked();
     if (!this.comments().some((c) => c.id === this.active)) this.active = null;
     this.editing = null;
     this.update();

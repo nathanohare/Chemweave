@@ -323,6 +323,9 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
   return { cells, merged };
 }
 
+/** What the level of theory says after it on a diagram of electronic energies. */
+const ELECTRONIC = ' (electronic energies)';
+
 /**
  * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
  * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5", "1.234,5" or "0,1 Eh" is one
@@ -768,6 +771,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const importsFor = new Set<{ j: number | null }>();
     let spanMode = false;
     let spanFrom: number | null = null;
+    /** The pathway of the state a span starts at: another one can be chosen in the bar before the span's end is clicked. */
+    let spanPath = 0;
     /** What the banner says while a span is being picked: the step it is at (the starting state, then the target) and the axis quantity as chosen now. */
     const spanBannerText = () => spanFrom === null
       ? `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`
@@ -880,6 +885,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const r of rows) r.splice(j, 1);
       for (const w of importsFor) w.j = w.j === null || w.j === j ? null : w.j > j ? w.j - 1 : w.j;
       lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
+      if (spanPath === j) spanFrom = null; else if (spanPath > j) spanPath--;
+      if (spanMode) stageBanner.textContent = spanBannerText();
       if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
       brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
       markDialogChanged(d);
@@ -1001,16 +1008,20 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       };
       const viewIt = async () => {
         read();
-        const cell = rows[i]?.[j];
-        if (!cell?.geom?.length) return;
+        const key = keyOf(), asked = rows[i]?.[j];
+        if (!asked?.geom?.length) return;
         const sv = $<HTMLSelectElement>('select[name=structures]').value;
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
         d.close();
-        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label, cell.rich)), cell.view ?? {}, look);
+        const got = await askGeomView(who, asked.geom, qmBonds(asked.geom, isTsLabel(asked.label, asked.rich)), asked.view ?? {}, look);
         d.showModal();
         if (was || got) markDialogChanged(d);
         if (!got) return;
+        // (the species it was opened for: the rows are made again when a layout comes in meanwhile)
+        read();
+        const cell = rows.flat().find((c) => c?.key === key);
+        if (!cell) return;
         if (got === 'remove') { delete cell.geom; delete cell.flat; delete cell.view; }
         else {
           cell.view = got.view;
@@ -1898,7 +1909,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const c = tfm.toCanvas({ x: pt.x, y: pt.y });
         const hb = Math.max(12, (geom.bar * tfm.scale) / 2);
         const isSel = pt.path === lastJ && pt.col === activeCol;
-        const isSpanStart = spanMode && pt.path === lastJ && spanFrom === pt.col;
+        const isSpanStart = spanMode && pt.path === spanPath && spanFrom === pt.col;
         const pCol = cur.paths[pt.path]?.color || '#000000';
         const handle = svgEl('g', {
           class: `energy-level-handle${isSel ? ' is-selected' : ''}${pt.path === lastJ ? ' is-active-path' : ' is-other-path'}${isSpanStart ? ' is-span-start' : ''}`,
@@ -1973,10 +1984,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const handleStateClick = (hitPath: number, hitCol: number) => {
       read();
       if (spanMode) {
-        if (spanFrom === null || hitPath !== lastJ) {
+        if (spanFrom === null || hitPath !== spanPath) {
           lastJ = hitPath;
           activeCol = hitCol;
           spanFrom = hitCol;
+          spanPath = hitPath;
           stageBanner.hidden = false;
           stageBanner.textContent = spanBannerText();
           syncPathBar();
@@ -1987,11 +1999,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           stageBanner.textContent = spanBannerText();
           renderOverlay();
         } else {
-          if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
-            brackets.push({ path: lastJ, from: spanFrom, to: hitCol });
+          if (!brackets.some((b) => b.path === spanPath && b.from === spanFrom && b.to === hitCol)) {
+            brackets.push({ path: spanPath, from: spanFrom, to: hitCol });
             // (picked on the drawing, which an outside click knows nothing of)
             markDialogChanged(d);
           }
+          lastJ = spanPath;
           activeCol = hitCol;
           lastName = { i: hitCol, j: lastJ };
           setSpanMode(false);
@@ -2219,6 +2232,26 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // note, so a row "12.5<tab>-<tab>3.1" pasted is three energies, not a name and two energies)
       const isNumber = (s: string) => energy(s) !== null && looksNumeric(numberText(s)?.text ?? s);
       const isNumericCell = (s: string) => s === '' || noValueMark(s) || isNumber(s);
+      const numbersOnly = (cols: string[]) => fieldKind === 'g' && cols.every(isNumericCell);
+      // (a new pathway for each column, or name and energy, past the last that holds something, an empty one between them
+      // too: tabs left at the end of a line add none)
+      let wanted = paths.length;
+      for (const cols of grid) {
+        if (cols.length === 1) continue;
+        let last = cols.length - 1;
+        while (last >= 0 && cols[last] === '') last--; // bounded: by the line's cells
+        if (last >= 0) wanted = Math.max(wanted, startPath + 1 + (numbersOnly(cols) ? last : Math.floor(last / 2)));
+      }
+      while (paths.length < Math.min(wanted, PATH_COLOURS.length)) { // bounded: by the colors
+        const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
+        paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
+        for (const row of rows) row.push({ label: '', g: '' });
+      }
+      const note = $<HTMLParagraphElement>('.energy-import-note');
+      if (wanted > paths.length) {
+        note.hidden = false;
+        note.textContent = `A diagram has up to ${PATH_COLOURS.length} pathways, so ${wanted - paths.length === 1 ? 'the last pathway' : `the last ${wanted - paths.length} pathways`} of what you pasted ${wanted - paths.length === 1 ? 'was' : 'were'} left out.`;
+      } else if (note.textContent?.startsWith('A diagram has up to')) note.hidden = true;
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2231,7 +2264,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             rows[rIdx][startPath].label = v;
             delete rows[rIdx][startPath].rich;
           }
-        } else if (fieldKind === 'g' && cols.every(isNumericCell)) {
+        } else if (numbersOnly(cols)) {
           cols.forEach((v, cOff) => {
             const pIdx = startPath + cOff;
             if (pIdx < paths.length) {
@@ -2245,12 +2278,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             const pIdx = startPath + pair;
             const lbl = cols[pair * 2] ?? '';
             const gVal = cols[pair * 2 + 1];
-            // (a new pathway only for cells that hold something: tabs left at the end of a line add none)
-            if (pIdx >= paths.length && paths.length < PATH_COLOURS.length && (lbl !== '' || (gVal !== undefined && gVal !== ''))) {
-              const dashes: EnergyDash[] = ['dashed', 'dotted', 'solid'];
-              paths.push({ name: '', color: PATH_COLOURS.find((c) => !paths.some((p) => p.color === c)) ?? '#000000', ...(paths.length ? { dash: dashes[(paths.length - 1) % dashes.length] } : {}) });
-              for (const row of rows) row.push({ label: '', g: '' });
-            }
             if (pIdx >= paths.length) break;
             rows[rIdx][pIdx].label = lbl;
             delete rows[rIdx][pIdx].rich;
@@ -2325,6 +2352,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         return;
       }
       for (const c of cells) c.eh = c.ehs![kind];
+      // (the caption's level of theory says which energies these are: electronic ones only on a ΔE axis. One typed by hand is kept)
+      const theory = $<HTMLInputElement>('input[name=theory]'), plainTheory = theory.value.endsWith(ELECTRONIC) ? theory.value.slice(0, -ELECTRONIC.length) : theory.value;
+      if (cells.length && theory.value === autoTheory || cells.some((c) => c.theory && c.theory === plainTheory)) {
+        const auto = plainTheory && kind === 'E' ? plainTheory + ELECTRONIC : plainTheory;
+        if (theory.value === autoTheory) autoTheory = auto;
+        theory.value = auto;
+      }
       quantityWas = quantitySel.value;
       relative();
       draw();

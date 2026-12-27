@@ -6256,7 +6256,10 @@ async function contractLabel(): Promise<void> {
   if (err) flash(err, 6000);
 }
 
-const arrangeDialog = new ArrangeDialog({ apply: (o) => editor.arrangeScheme(o), undo: () => undo() });
+const arrangeDialog = new ArrangeDialog({
+  apply: (o) => editor.arrangeScheme(o), undo: () => undo(),
+  keepRedo: () => { const back = ((drawingOnTop() ? null : deckNow()) ?? doc).keepRedo(); return () => { back(); refreshHistory(); }; },
+});
 /** Animate Reaction: its code loads the first time it opens. */
 let animateDialogLoading: Promise<AnimateDialog> | null = null;
 const animateDialog = {
@@ -6564,8 +6567,8 @@ async function saveAiGuide(): Promise<void> {
   }
 }
 
-function copyText(text: string, done: string): Promise<void> {
-  return copiedText(text, done).then(() => {});
+async function copyText(text: string, done: string): Promise<void> {
+  await copiedText(text, done);
 }
 
 /** Copy text, then say `done`, or that the clipboard couldn't be used; true when it was copied. */
@@ -10103,7 +10106,10 @@ const knowledgeBaseHost = {
     },
   },
   cidForCas: (cas: string) => pubchemCidForCas(cas),
-  contains: async (q: string, smiles: string[]) => (chem.ready ? (await chem.substructureIn('knowledge-base', smiles, q)).results : null),
+  contains: async (q: string, smiles: string[]) => {
+    const got = chem.ready ? await chem.substructureIn('knowledge-base', smiles, q) : null;
+    return !got || got.error ? null : got.results;
+  },
   selected: async () => {
     const got = await selectedForLibrary();
     return typeof got === 'string' ? got : { smiles: unitToSearch([got[0]]) };
@@ -18218,7 +18224,7 @@ void Promise.all([appVersion(), portableInfo()]).then(([v, portable]) => {
 // Help > Send Feedback and Report a Problem
 const feedback = new FeedbackDialog({
   openWebPage,
-  copyText,
+  copyText: copiedText,
   about: () => ({
     Version: versionText || 'desktop app',
     Computer: computerName(navigator.userAgent, navigator.maxTouchPoints ?? 0),

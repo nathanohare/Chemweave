@@ -21,8 +21,8 @@ const VIS_TIP: Record<Visibility, string> = {
 export interface FeedbackHost {
   /** Open a web page in the computer's browser. */
   openWebPage(url: string): void;
-  /** Copy text to the clipboard, saying so when it's done. */
-  copyText(text: string, done: string): Promise<void>;
+  /** Copy text to the clipboard, saying so when it's done; false when the clipboard couldn't be used (said too). */
+  copyText(text: string, done: string): Promise<boolean | void>;
   /** The program's version, the computer and what is open, to add to the feedback if wanted. */
   about(): Record<string, string>;
   /** A picture of the current page (a PNG data: URL), or null when there is nothing on it. */
@@ -407,9 +407,15 @@ export class FeedbackDialog {
     copy.addEventListener('click', () => {
       const f = read();
       if (empty(f)) { say('Write a title or a few words first.', true); details.focus(); return; }
-      void this.host.copyText(feedbackText(feedbackIssue(f)), 'Copied your feedback, ready to paste into an email or message.');
-      sent();
-      if (d.open) d.close();
+      const text = feedbackText(feedbackIssue(f));
+      void this.host.copyText(text, 'Copied your feedback, ready to paste into an email or message.').catch(() => false).then((copied) => {
+        // (not copied: the draft is all there is of it)
+        if (copied === false) { say('The clipboard couldn’t be used, so nothing was copied.', true); return; }
+        // (written further meanwhile: that is not in the copy)
+        if (feedbackText(feedbackIssue(read())) !== text) return;
+        sent();
+        if (d.open) d.close();
+      });
     });
     for (const el of [title, details, steps, email]) el.addEventListener('input', () => { say(''); gone = false; });     // (typed in again: a draft again)
     cancel.addEventListener('click', close);

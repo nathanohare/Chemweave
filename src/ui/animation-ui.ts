@@ -141,6 +141,12 @@ let highlightPick: Selection | null = null;
 /** Remember that this selection is a highlight picked as an object (to animate it rather than its structure). */
 export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 
+/** Something else is selected: the same atoms selected again later are the structure. */
+function dropHighlightPick(sel: Selection): void {
+  const same = (a: Set<number>, b: Set<number>) => a.size === b.size && [...a].every((x) => b.has(x));
+  if (highlightPick && !(same(highlightPick.atoms, sel.atoms) && same(highlightPick.bonds, sel.bonds))) highlightPick = null;
+}
+
 /** A number box's value; NaN when it is emptied (Number('') would be 0: no time, no turn, fully see-through), so the box goes back to what it was. */
 const typed = (i: HTMLInputElement): number => (i.value.trim() ? Number(i.value) : NaN);
 
@@ -434,13 +440,16 @@ export class AnimationUI {
     const parts = slideParts(doc);
     // not the object the animations came from: its Part is a new object on every call, so it is told by its target
     // (only on the slide they came from: a duplicated slide's objects have the same ids as the original's)
-    const fromKey = pt.slide && this.hooks.deck()?.current !== pt.slide ? null : targetKey(targetOf(pt.from));
+    const elsewhere = !!pt.slide && this.hooks.deck()?.current !== pt.slide;
+    const fromKey = elsewhere ? null : targetKey(targetOf(pt.from));
     const to = selectedParts(parts, this.hooks.selection()).filter((p) => targetKey(targetOf(p)) !== fromKey);
     if (!to.length) return false;
     const kept = this.anims().filter((a) => !to.includes(partOf(parts, a.target)!));
     const added = to.flatMap((p, k) => pt.anims.map((a, j) => {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
+      // (what starts it is a thing on the slide it came from: on another slide it is the object itself, when it was that there, or a click anywhere)
+      if (elsewhere && copy.trigger) { if (targetKey(copy.trigger) === targetKey(targetOf(pt.from))) copy.trigger = t; else delete copy.trigger; }
       if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
@@ -606,6 +615,7 @@ export class AnimationUI {
 
   /** The slide changed (another slide, or an undo): the pane's pick no longer means anything. */
   slideChanged(): void {
+    highlightPick = null;
     this.picked = null;
     this.paneKey = '';
     this.refresh();
@@ -905,6 +915,7 @@ export class AnimationUI {
 
   /** Forget the pane's pick when something else is selected on the slide. */
   selectionChanged(): void {
+    dropHighlightPick(this.hooks.selection());
     if (this.painter && this.paint()) return;
     if (this.picked === null) { this.refresh(); return; }
     const a = this.anims()[this.picked];

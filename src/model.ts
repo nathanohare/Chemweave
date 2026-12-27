@@ -2716,6 +2716,14 @@ export class Doc {
   redoHolds(keys: readonly string[]): boolean {
     return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
   }
+  /**
+   * Keep the steps that can be redone while a change is only tried out: what this gives puts them back once the change
+   * has been undone again (not when anything else was done meanwhile).
+   */
+  keepRedo(): () => void {
+    const kept = [...this.redoStack], top = this.topStep;
+    return () => { if (this.topStep === top) this.redoStack = kept; };
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }

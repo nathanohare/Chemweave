@@ -215,14 +215,27 @@ export function pairSolid(SA: MScene, SB: MScene): [NodeMap, string] {
   }
   const ka = [...SA.nodes.keys()].filter((k) => SA.nodes.get(k)!.xyz), kb = [...SB.nodes.keys()].filter((k) => SB.nodes.get(k)!.xyz);
   if (ka.length === kb.length && ka.every((k, i) => SA.nodes.get(k)!.el === SB.nodes.get(kb[i])!.el)) {
-    return [new Map(ka.map((k, i) => [k, kb[i]])), 'document order'];
+    const inOrder: NodeMap = new Map(ka.map((k, i) => [k, kb[i]]));
+    const [ok, tested] = pairingQuality(SA, SB, inOrder);
+    // (a turn makes and breaks no bond: an order that keeps too few of them is another order of the same elements)
+    if (ok === tested) return [inOrder, 'document order'];
+    // (from the one atom of its kind where there is one, else wherever most bonds are kept)
+    const keeps = (nm: NodeMap) => (nm.size < small ? -1 : pairingQuality(SA, SB, nm)[0]);
+    let grown = complete(SA, SB, seedByElement(SA, SB));
+    if (keeps(grown) < tested) { const other = matchConnectivity(SA, SB); if (keeps(other) > keeps(grown)) grown = other; }
+    if (keeps(grown) <= ok) {
+      if (2 * ok >= tested) return [inOrder, 'document order'];
+      throw new TurnError(UNPAIRED);
+    }
+    return [grown, 'connectivity'];
   }
   const nm = complete(SA, SB, seedByElement(SA, SB));
-  if (nm.size < small) throw new TurnError('The two 3-D poses can\'t be paired: they carry no atom numbers and list their atoms in a different order. Pair them by hand.');
+  if (nm.size < small) throw new TurnError(UNPAIRED);
   return [nm, 'connectivity'];
 }
 
 export class TurnError extends Error {}
+const UNPAIRED = 'The two 3-D poses can\'t be paired: they carry no atom numbers and list their atoms in a different order. Pair them by hand.';
 
 export function medianBond(sc: MScene): number {
   const L: number[] = [];
@@ -267,7 +280,7 @@ export function walkMatch(D: MScene, S: MScene, seed: NodeMap, tol = 0.8): NodeM
   let core: NodeMap = new Map();
   for (const b of D.bonds.values()) {
     const u = seed.get(b.b), v = seed.get(b.e);
-    if (u !== undefined && v !== undefined && joined.has([u, v].sort().join('|'))) { core.set(b.b, u); core.set(b.e, v); }
+    if (u !== undefined && v !== undefined && S.nodes.get(u)?.xyz && S.nodes.get(v)?.xyz && joined.has([u, v].sort().join('|'))) { core.set(b.b, u); core.set(b.e, v); }
   }
   if (core.size < 3) core = new Map([...seed].filter(([, v]) => S.nodes.get(v)?.xyz));
   if (core.size < 3) return new Map(seed);

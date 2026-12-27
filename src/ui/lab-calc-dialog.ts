@@ -724,10 +724,10 @@ export class LabCalculatorPane {
       if (src !== soln) write(soln, r.solutionMl);
       const lim = read(limiting);
       // (equivalents typed are kept as typed, not marked as calculated: clearing the limiting reagent leaves them)
-      if (lim && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
+      if (lim && lim > 0 && r.mmol >= 0 && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
-      } else if (!lim) dropCalculatedEquiv();
+      } else if (!lim || lim < 0 || r.mmol < 0) dropCalculatedEquiv();
       aNote.textContent = '';
       aNote.hidden = true;
       lastAmountsSolved = { mmol: r.mmol, massMg: massOk, neatMl: r.neatMl, solutionMl: r.solutionMl };
@@ -749,8 +749,10 @@ export class LabCalculatorPane {
         r.solutionMl !== undefined ? (r.solutionMl < 1 ? `${show(r.solutionMl * 1000)} µL (${show(r.solutionMl)} mL)` : `${show(r.solutionMl)} mL`) : null,
         'set Solution M',
       );
-      gReadEq.row.hidden = !lim;
-      if (lim) setReadout(gReadEq, `${show(r.mmol / lim)} equiv`, '—');
+      // (a limiting reagent of a negative amount says nothing about equivalents)
+      const equivOf = lim && lim > 0 && r.mmol >= 0 ? r.mmol / lim : undefined;
+      gReadEq.row.hidden = equivOf === undefined;
+      if (equivOf !== undefined) setReadout(gReadEq, `${show(equivOf)} equiv`, '—');
 
       syncGuidedControl();
       this.refreshSaveState();
@@ -986,7 +988,8 @@ export class LabCalculatorPane {
         const f = factor(v2);
         const stockDisp = show(r.v1 / f);
         const solvDisp = show(Math.max(0, (r.v2 - r.v1) / f));
-        dlRecipe.textContent = `Bench mix: ${stockDisp} ${u} stock + ${solvDisp} ${u} solvent`;
+        // (the volumes of two liquids needn't add up, as ethanol's and water's don't: made up to the final volume)
+        dlRecipe.textContent = `Bench mix: ${stockDisp} ${u} stock, then solvent to ${show(r.v2 / f)} ${u} in all (about ${solvDisp} ${u})`;
         dlRecipe.hidden = false;
       } else {
         dlRecipe.hidden = true;
@@ -1076,6 +1079,8 @@ export class LabCalculatorPane {
 
     this.updateView = () => {
       if (this.look === 'guided') {
+        // (what was typed last in another look is what is known here)
+        if (guidedKnown !== given && !(guidedKnown === 'equiv' && equivTyped)) guidedKnown = given;
         if (typedDilution(dlTarget)) {
           const free = (['v1', 'v2', 'c2', 'c1'] as DilutionKey[]).find((k) => !typedDilution(k));
           if (free) dlTarget = free;
@@ -1101,7 +1106,7 @@ export class LabCalculatorPane {
         const purVal = read(purity);
         if (purVal && purVal < 100) details.push(`${show(purVal)}% purity`);
         const eqVal = read(equiv);
-        if (eqVal) details.push(`${show(eqVal)} equiv`);
+        if (eqVal && eqVal > 0) details.push(`${show(eqVal)} equiv`);
         return {
           kind: 'amounts',
           heading: compoundName,
@@ -1129,7 +1134,7 @@ export class LabCalculatorPane {
       const volU = unitLabel(v2, 'mL');
       const volF = factor(v2);
       const mix = solved.v2 >= solved.v1
-        ? ` (${show(solved.v1 / volF)} ${volU} stock + ${show(Math.max(0, (solved.v2 - solved.v1) / volF))} ${volU} solvent)`
+        ? ` (${show(solved.v1 / volF)} ${volU} stock, then solvent to ${show(solved.v2 / volF)} ${volU})`
         : '';
       return {
         kind: 'dilution',

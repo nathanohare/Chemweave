@@ -224,6 +224,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let rowKeys: number[] = rows.map(newKey);
     // (which of the answers asked for an item is the newest: a slow lookup never replaces a later change)
     const answers = new AnswerOrder<number>();
+    // (how many of them are still to come, and whether Apply waits for them)
+    let coming = 0, applying = false;
+    const awaited = async <T>(answer: Promise<T>): Promise<T> => { coming++; try { return await answer; } finally { coming--; } };
+    /** Apply, once the last structure asked for before it was pressed is in its item. */
+    const applyNow = () => { if (applying && !coming && d.open) { applying = false; form.requestSubmit(); } };
     let structsTouched = false;
     let sample = !editing;
     let activeCat: 'all' | DiagramCategory = 'all';
@@ -479,9 +484,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
       const key = rowKeys[i], asked = answers.ask();
-      const got = await o.structureHooks.paste();
-      if ('error' in got) setStructError(got.error);
-      else putStructure(key, got, asked);
+      const got = await awaited(o.structureHooks.paste());
+      if ('error' in got) { applying = false; setStructError(got.error); } else { putStructure(key, got, asked); applyNow(); }
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -496,9 +500,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;
       const asked = answers.ask();
-      const got = await o.structureHooks.fromText(text);
-      if ('error' in got) setStructError(got.error);
-      else putStructure(key, got, asked);
+      const got = await awaited(o.structureHooks.fromText(text));
+      if ('error' in got) { applying = false; setStructError(got.error); } else { putStructure(key, got, asked); applyNow(); }
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -1345,6 +1348,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       rows = rows.map((_, k) => settled(k));
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
+      // (a structure still being looked up goes in first; pressed again, the diagram is made without it)
+      if (coming && !applying) {
+        applying = true;
+        setStructError(`Waiting for a structure that is still being read. Click ${form.querySelector('button[type=submit]')?.textContent || 'OK'} again to go on without it.`);
+        return;
+      }
       // (an item that holds a structure but that the diagram doesn't show, past a Matrix's four after
       // typing or a change of layout, would lose its structure: nothing is applied until it is moved
       // up or its structure removed)
