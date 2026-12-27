@@ -48,6 +48,7 @@ import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
+import { AwaitedAnswers, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -949,6 +950,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let cellKeys = 0;
     // (which of the answers asked for a species is the newest: a slow lookup never replaces a later change)
     const answers = new AnswerOrder<number>();
+    const okWaits = new AwaitedAnswers(() => { if (d.open) form.requestSubmit(); });
     /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
@@ -1000,6 +1002,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const editIt = async () => {
         const key = keyOf(), asked = answers.ask();
         const was = dialogChanged(d);
+        okWaits.callOff();
         d.close();
         const got = await structure!.edit(rows[i]?.[j]?.drawn ?? null, `Structure for ${who} (Energy Diagram)`);
         d.showModal();
@@ -1013,6 +1016,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const sv = $<HTMLSelectElement>('select[name=structures]').value;
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
+        okWaits.callOff();
         d.close();
         const got = await askGeomView(who, asked.geom, qmBonds(asked.geom, isTsLabel(asked.label, asked.rich)), asked.view ?? {}, look);
         d.showModal();
@@ -1043,15 +1047,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const r = b.getBoundingClientRect();
         popupMenu(r.left, r.bottom + 2, [
           [has ? 'Edit Structure…' : 'Draw Structure…', () => void editIt()],
-          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key, asked); }],
+          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await okWaits.wait(structure!.paste()); if ('error' in got) { okWaits.callOff(); note(got.error); } else okWaits.settle(() => set(got, key, asked)); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
             const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
             const text = typedChemistryText(typed?.text ?? '');
             if (!text) return;
             const asked = answers.ask();
-            const got = await structure!.fromText(text);
-            if ('error' in got) note(got.error); else set(got, key, asked);
+            const got = await okWaits.wait(structure!.fromText(text));
+            if ('error' in got) { okWaits.callOff(); note(got.error); } else okWaits.settle(() => set(got, key, asked));
           }],
           ...(rows[i]?.[j]?.geom ? [['Use the File\'s Geometry', () => set(null), has] as [string, () => void, boolean]] : []),
           ...(rows[i]?.[j]?.geom?.length ? [['Geometry View…', () => void viewIt(), !has] as [string, () => void, boolean]] : []),
@@ -1904,7 +1908,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
 
       // Interactive state level handles (non-active pathways first, active pathway on top)
-      const ordered = [...geom.points].sort((a, b) => Number(a.path === lastJ) - Number(b.path === lastJ));
+      // (while a span is measured, its own pathway's: where two share a level, the span ends on its own)
+      const onTop = spanMode && spanFrom !== null ? spanPath : lastJ;
+      const ordered = [...geom.points].sort((a, b) => Number(a.path === onTop) - Number(b.path === onTop));
       for (const pt of ordered) {
         const c = tfm.toCanvas({ x: pt.x, y: pt.y });
         const hb = Math.max(12, (geom.bar * tfm.scale) / 2);
@@ -2354,10 +2360,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       for (const c of cells) c.eh = c.ehs![kind];
       // (the caption's level of theory says which energies these are: electronic ones only on a ΔE axis. One typed by hand is kept)
       const theory = $<HTMLInputElement>('input[name=theory]'), plainTheory = theory.value.endsWith(ELECTRONIC) ? theory.value.slice(0, -ELECTRONIC.length) : theory.value;
-      if (cells.length && theory.value === autoTheory || cells.some((c) => c.theory && c.theory === plainTheory)) {
-        const auto = plainTheory && kind === 'E' ? plainTheory + ELECTRONIC : plainTheory;
-        if (theory.value === autoTheory) autoTheory = auto;
-        theory.value = auto;
+      if (cells.length && plainTheory && theory.value === autoTheory) {
+        autoTheory = kind === 'E' ? plainTheory + ELECTRONIC : plainTheory;
+        theory.value = autoTheory;
       }
       quantityWas = quantitySel.value;
       relative();
@@ -2710,8 +2715,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
     let unreadWarned = '';
+    // (written on meanwhile: the window doesn't close under it)
+    form.addEventListener('input', () => { if (okWaits.callOff()) $<HTMLParagraphElement>('.energy-import-note').hidden = true; });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // (a structure still being looked up goes in first; pressed again, the diagram is drawn without it)
+      if (okWaits.holds()) {
+        const n = $<HTMLParagraphElement>('.energy-import-note');
+        n.hidden = false;
+        n.setAttribute('role', 'status');
+        n.textContent = waitingText(editing ? 'Redraw' : 'Insert');
+        return;
+      }
       await ensureFlat();
       const out = gather();
       if (!out.paths.some((p) => p.points.some((q) => q.g !== null))) {

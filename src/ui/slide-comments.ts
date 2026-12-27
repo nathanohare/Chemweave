@@ -207,9 +207,10 @@ export class SlideComments {
   /** No comment is picked once another slide shows. */
   private leavePicked(): void {
     const deck = this.hooks.deck(), slide = deck?.current?.id;
-    if (this.pickedOn && this.pickedOn.deck === deck && this.pickedOn.slide === slide) return;
+    const was = this.pickedOn;
+    if (was && was.deck === deck && was.slide === slide) return;
     this.pickedOn = deck && slide !== undefined ? { deck, slide } : null;
-    this.active = null;
+    if (was) this.active = null;
   }
 
   /** Show what there is for the mode and slide (the deck changed, or another slide is shown). */
@@ -358,6 +359,7 @@ export class SlideComments {
     const at = freeSpot(this.hooks.anchor({ slideW: deck.size.w, markerW: MARKER_W / scale }) ?? { x: 8, y: 8 }, list, deck.size, scale);
     const id = list.reduce((n, c) => Math.max(n, c.id + 1), 0);
     const c: PinnedComment = { id, x: at.x, y: at.y, author: reviewAuthor() || 'Author', date: revisionDate(), text: '' };
+    this.leavePicked();
     this.draft = { slide: deck.current.id, c };
     this.active = id;
     this.editing = id;

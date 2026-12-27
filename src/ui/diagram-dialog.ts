@@ -23,6 +23,7 @@ import {
 } from '../design/diagram-rows';
 import { labelParts, type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
+import { AwaitedAnswers, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -224,11 +225,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let rowKeys: number[] = rows.map(newKey);
     // (which of the answers asked for an item is the newest: a slow lookup never replaces a later change)
     const answers = new AnswerOrder<number>();
-    // (how many of them are still to come, and whether Apply waits for them)
-    let coming = 0, applying = false;
-    const awaited = async <T>(answer: Promise<T>): Promise<T> => { coming++; try { return await answer; } finally { coming--; } };
-    /** Apply, once the last structure asked for before it was pressed is in its item. */
-    const applyNow = () => { if (applying && !coming && d.open) { applying = false; form.requestSubmit(); } };
+    const okWaits = new AwaitedAnswers(() => { if (d.open) form.requestSubmit(); });
     let structsTouched = false;
     let sample = !editing;
     let activeCat: 'all' | DiagramCategory = 'all';
@@ -463,6 +460,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
       const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
       const was = dialogChanged(d);
+      okWaits.callOff();
       d.close();
       const key = rowKeys[i], asked = answers.ask();
       const got = await o.structureHooks.edit(rowStructs[i] ?? null, `Structure for ${who} (Diagram)`);
@@ -484,8 +482,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
       const key = rowKeys[i], asked = answers.ask();
-      const got = await awaited(o.structureHooks.paste());
-      if ('error' in got) { applying = false; setStructError(got.error); } else { putStructure(key, got, asked); applyNow(); }
+      const got = await okWaits.wait(o.structureHooks.paste());
+      if ('error' in got) { okWaits.callOff(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -500,8 +498,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;
       const asked = answers.ask();
-      const got = await awaited(o.structureHooks.fromText(text));
-      if ('error' in got) { applying = false; setStructError(got.error); } else { putStructure(key, got, asked); applyNow(); }
+      const got = await okWaits.wait(o.structureHooks.fromText(text));
+      if ('error' in got) { okWaits.callOff(); setStructError(got.error); } else okWaits.settle(() => putStructure(key, got, asked));
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -1343,17 +1341,15 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     form.querySelector('[data-act=cancel]')!.addEventListener('click', () => { d.close(); finish(null); });
     d.addEventListener('cancel', () => finish(null));
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    // (written on meanwhile: the window doesn't close under it)
+    form.addEventListener('input', () => { if (okWaits.callOff()) setStructError(null); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       rows = rows.map((_, k) => settled(k));
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
       // (a structure still being looked up goes in first; pressed again, the diagram is made without it)
-      if (coming && !applying) {
-        applying = true;
-        setStructError(`Waiting for a structure that is still being read. Click ${form.querySelector('button[type=submit]')?.textContent || 'OK'} again to go on without it.`);
-        return;
-      }
+      if (okWaits.holds()) { setStructError(waitingText(form.querySelector('button[type=submit]')?.textContent || 'Apply')); return; }
       // (an item that holds a structure but that the diagram doesn't show, past a Matrix's four after
       // typing or a change of layout, would lose its structure: nothing is applied until it is moved
       // up or its structure removed)

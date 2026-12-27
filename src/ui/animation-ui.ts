@@ -615,7 +615,7 @@ export class AnimationUI {
 
   /** The slide changed (another slide, or an undo): the pane's pick no longer means anything. */
   slideChanged(): void {
-    highlightPick = null;
+    dropHighlightPick(this.hooks.selection());
     this.picked = null;
     this.paneKey = '';
     this.refresh();

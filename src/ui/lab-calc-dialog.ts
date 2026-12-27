@@ -982,7 +982,7 @@ export class LabCalculatorPane {
       write(dBoxes[k], r[k]);
       lastDilutionSolved = { solved: r, missing: k };
 
-      // Show practical bench mix (stock + solvent) when V2 >= V1
+      // Show practical bench mix (stock, then solvent to V2) when V2 >= V1
       if (r.v2 >= r.v1) {
         const u = unitLabel(v2, 'mL');
         const f = factor(v2);
@@ -1080,7 +1080,7 @@ export class LabCalculatorPane {
     this.updateView = () => {
       if (this.look === 'guided') {
         // (what was typed last in another look is what is known here)
-        if (guidedKnown !== given && !(guidedKnown === 'equiv' && equivTyped)) guidedKnown = given;
+        if (guidedKnown !== 'equiv') guidedKnown = given;
         if (typedDilution(dlTarget)) {
           const free = (['v1', 'v2', 'c2', 'c1'] as DilutionKey[]).find((k) => !typedDilution(k));
           if (free) dlTarget = free;

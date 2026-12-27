@@ -335,9 +335,12 @@ export class FeedbackDialog {
       const { url, cut } = issueUrl(issue);
       this.host.openWebPage(url);
       if (cut) {
-        void this.host.copyText(feedbackText(issue), 'Copied the full text: paste it over the shortened text on GitHub.');
-        say('This was too long to fill in completely, so the full text is on the clipboard: paste it into the issue on GitHub.');
-        sent();
+        const text = feedbackText(issue);
+        void this.host.copyText(text, 'Copied the full text: paste it over the shortened text on GitHub.').catch(() => false).then((copied) => {
+          if (copied === false) { say('This was too long to fill in completely, and the clipboard couldn’t be used, so the full text is only here: copy it from this window into the issue on GitHub.', true); return; }
+          say('This was too long to fill in completely, so the full text is on the clipboard: paste it into the issue on GitHub.');
+          if (feedbackText(feedbackIssue(read())) === text) sent();
+        });
         return;
       }
       sent();

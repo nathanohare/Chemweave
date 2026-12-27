@@ -28,7 +28,7 @@ import { CHART_PRESETS } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { arialWidth } from '../src/text-metrics';
 import type { GeomViewChoice } from '../src/ui/geom-view-dialog';
-import { AnimationUI } from '../src/ui/animation-ui';
+import { AnimationUI, pickHighlight } from '../src/ui/animation-ui';
 import { ArrangeDialog } from '../src/ui/arrange-dialog';
 import { closeChartPane, openChartPane, rechart } from '../src/ui/chart-editor';
 import { askDiagram } from '../src/ui/diagram-dialog';
@@ -53,7 +53,8 @@ beforeAll(() => {
   dlg.close = function (this: HTMLDialogElement) { if (!this.hasAttribute('open')) return; this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
 });
 beforeEach(() => { document.body.replaceChildren(); });
-afterEach(() => { closeChartPane(); vi.restoreAllMocks(); });
+const raf = window.requestAnimationFrame;
+afterEach(() => { closeChartPane(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.requestAnimationFrame = raf; });
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const noop = () => undefined;
@@ -194,6 +195,29 @@ function wide(cols: number) {
   wb.edit('fill', () => { for (let c = 0; c < cols; c++) { s.setInput(0, c, `S${c}`); s.setInput(1, c, String(c)); s.setInput(2, c, String(c + 1)); } });
   return s;
 }
+
+describe('a highlight picked in the Animations pane', () => {
+  it('is let go of once something else is selected', () => {
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('draw', () => { for (const x of [0, 14]) ids.push(doc.addAtom(x, 0, 6, { highlight: '#ffff00' } as never).id); doc.addBond(ids[0], ids[1]); });
+    const sel = (atoms: number[]) => ({ atoms: new Set(atoms), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+    let now = sel(ids);
+    let made: Anim[] = [];
+    const ui = Object.assign(Object.create(AnimationUI.prototype, { picked: { value: null, writable: true } }), {
+      painter: null, refresh: noop, hooks: { doc: () => doc, deck: () => ({ current: null }), selection: () => now, flash: noop, select: noop }, anims: () => [], setAnims: (a: Anim[]) => { made = a; },
+    });
+    const kind = () => { ui.picked = null; ui.applyEffect('fade', false); return made.map((a) => a.target.kind); };
+    pickHighlight(now);
+    ui.selectionChanged();
+    expect(kind()).toEqual(['highlight', 'highlight']);
+    now = sel([]);
+    ui.selectionChanged();
+    now = sel(ids);
+    ui.selectionChanged();
+    expect(kind()).toEqual(['atom']);
+  });
+});
 
 describe('a chart of a table with many columns', () => {
   it('is charted again without looking for each series among all the others', () => {
@@ -381,6 +405,43 @@ describe('Apply in the Diagram window while a structure is still being read', ()
   });
 });
 
+describe('Insert in the Energy Diagram window while a structure is still being read', () => {
+  const start = async () => {
+    let answer: (c: unknown) => void = noop, closed = false;
+    const structure = { edit: async () => null, paste: () => new Promise((r) => { answer = r; }), fromText: async () => ({ error: '' }), thumb: noop };
+    // no source needed: made-up energies
+    const got = askEnergy(energy([{ label: 'SM', g: 0, geom: [{ el: 'O', x: 0, y: 0, z: 0 }] }, { label: 'P', g: -5 }] as never), { w: 300, h: 180 }, undefined, undefined, structure as never).then((v) => { closed = true; return v; });
+    await tick();
+    const d = document.querySelector<HTMLDialogElement>('dialog.energy-dialog')!;
+    d.querySelector<HTMLButtonElement>('.energy-table tbody tr button.energy-structure')!.click();
+    button(document.querySelector('.popup-menu')!, 'Paste Structure').click();
+    await tick();
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await tick();
+    const chain = new Doc();
+    chain.edit('chain', () => { chain.addBond(chain.addAtom(0, 0).id, chain.addAtom(12, 7).id); });
+    return { d, got, closed: () => closed, answer: (c: unknown = chain.contents()) => answer(c) };
+  };
+  it('waits for the structure', async () => {
+    const w = await start();
+    expect(w.closed()).toBe(false);
+    w.answer();
+    expect((await w.got)!.paths[0].points[0].drawn?.atoms).toHaveLength(2);
+  });
+  it('stays open when the structure can’t be read, or the diagram is worked on meanwhile', async () => {
+    const w = await start();
+    w.answer({ error: 'No structure there.' });
+    await tick(20);
+    expect(w.closed()).toBe(false);
+    w.d.remove();
+    const v = await start();
+    v.d.querySelector('.energy-table tbody tr [data-g]')!.dispatchEvent(new Event('input', { bubbles: true }));
+    v.answer();
+    await tick(20);
+    expect(v.closed()).toBe(false);
+  });
+});
+
 describe('Copy Text in Send Feedback', () => {
   const copy = async (works: boolean | void) => {
     document.body.replaceChildren();
@@ -429,12 +490,22 @@ describe('Lab Calculator dilutions and equivalents', () => {
     expect([rowOf('Known amount').value, root.querySelector<HTMLSelectElement>('.calc-guided-unit')!.selectedOptions[0].textContent]).toEqual(['3', 'mmol']);
     expect(root.querySelector('.calc-seg [data-known][aria-selected="true"]')!.textContent).toBe('Amount');
   });
+  it('keeps Equiv chosen in Guided, with nothing typed, through another look', () => {
+    const { pane, root } = calc('guided');
+    root.querySelector<HTMLButtonElement>('.calc-seg [data-known="equiv"]')!.click();
+    pane.setLook('standard');
+    pane.setLook('guided');
+    expect(root.querySelector('.calc-seg [data-known][aria-selected="true"]')!.textContent).toBe('Equiv');
+  });
   it('gives no negative equivalents', () => {
     const { rowOf, type } = calc('standard');
     type(rowOf('Known amount'), '3');
     type(rowOf('Limiting reagent'), '2');
     expect(rowOf('Equivalents').value).toBe('1.5');
     type(rowOf('Limiting reagent'), '-2');
+    expect(rowOf('Equivalents').value).toBe('');
+    type(rowOf('Limiting reagent'), '2');
+    type(rowOf('Known amount'), '-3');
     expect(rowOf('Equivalents').value).toBe('');
   });
 });
