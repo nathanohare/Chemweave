@@ -98,6 +98,7 @@ describe('a salt sent to an assistant', () => {
       for (const id of ids) doc.updateAtom(id, { grp: 5 });
       doc.updateCaption(na.id, { grp: 5 });
     });
+    // no source needed: the chain above written out by hand with its two units
     expect(await assistantSmilesEach(doc, [new Set(ids)], engine)).toEqual([plain('[NH3+]CCC(C(=O)[O-])C(C(=O)[O-])C.[Na+]')]);
   });
 });
