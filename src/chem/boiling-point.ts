@@ -285,8 +285,8 @@ function readings(text: string): Reading[] {
       // (or after a pressure, "599 °F at 760 mmHg (sublimes)": it boils there, with that)
       const change = beside ?? (after ? changeAt('', rest.slice(after.index + after[0].length).replace(/^\]? ?\)/, '')) : null);
       const breaksAt = !!beside && (beside.only || !/boil|distil|\bb\.?p\b/i.test(before));
-      // ("decomposes above 200 °C" says where that starts, no limit)
-      const said = breaksAt ? '' : qualifier(before);
+      // ("decomposes above 200 °C" says where that starts, no limit; ">200 °C (dec.)" is one)
+      const said = breaksAt && (beside.only || !/[<>≤≥]=? ?$/.test(before)) ? '' : qualifier(before);
       out.push({ c, mmHg, pressure, breaksAt, ...(change ? { how: change.how } : {}), ...(said === '<' || said === '>' ? { q: said } : {}) });
     });
   }
@@ -322,8 +322,12 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
   return { c, estimate: true, from: { c: best.c, pressure: best.pressure } };
 }
 
-/** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure; when there is none, the first as it is, with its pressure. */
+/** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure, a limit (>200 °C) only when no other is; when there is none, the first as it is, with its pressure. */
 export function normalBoilingText(texts: string[]): string | undefined {
   const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt || r.mmHg !== null) }));
-  return (all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg === null)) ?? all.find(({ at }) => at.some((r) => !r.breaksAt)) ?? all.find(({ at }) => at.length))?.t ?? texts[0];
+  const first = (limits: boolean) => {
+    const boils = (r: Reading) => !r.breaksAt && !!r.q === limits;
+    return all.find(({ at }) => at.some((r) => boils(r) && r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => boils(r) && r.mmHg === null));
+  };
+  return (first(false) ?? first(true) ?? all.find(({ at }) => at.some((r) => !r.breaksAt)) ?? all.find(({ at }) => at.length))?.t ?? texts[0];
 }

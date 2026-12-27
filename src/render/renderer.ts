@@ -926,7 +926,7 @@ export class Renderer {
     for (const b of doc.bonds.values()) own(b.stereoLabel);
     for (const a of doc.atoms.values()) {
       own(a.stereoLabel);
-      if (a.numberLabel && a.atomNumber) own({ ...a.numberLabel, text: a.atomNumber });
+      if (a.showNumber && a.numberLabel && a.atomNumber) own({ ...a.numberLabel, text: a.atomNumber });
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
       // (an element's own label: its symbol, hydrogens and charge)
       const chars = (a.label?.length ?? 4) + (a.charge || a.isotope ? 3 : 0);

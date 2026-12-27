@@ -10,7 +10,7 @@ import { withSharedStereo } from './copy-smiles';
 import { drawnOutMolfile } from './molfile';
 import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './polymer-smiles';
 import { plainMeasure } from './reaction';
-import { repeatGroups, withoutIons } from './polymer';
+import { groupsRound, repeatGroups, withoutIons } from './polymer';
 import { captionSpecies, chargeWithRepeats, placeSpecies } from './species';
 
 /**
@@ -38,13 +38,18 @@ export function assistantIonsEach(doc: Doc, frags: readonly Iterable<number>[], 
   });
   if (!inGroup.size) return out;
   const left = [...charge];
+  // (one typed inside a numbered repeat group of its structure is sent once for each unit)
+  const units = (c: Caption, frag: ReadonlySet<number>): number => {
+    const b = m.captionBox(c);
+    return groupsRound(repeats, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }).reduce((n, g) => (g.count !== null && frag.has(g.inner[0]) ? n * g.count : n), 1);
+  };
   for (const c of doc.captions.values()) {
     const at = c.grp === undefined || isHidden(c) ? undefined : inGroup.get(c.grp);
     const q = at && captionSpecies(doc, c, m)?.charge;
     if (!at || !q) continue;
     const to = at.find((i) => left[i] * q < 0) ?? at.find((i) => charge[i] * q < 0) ?? at[0];
     out[to].push(c);
-    left[to] += q;
+    left[to] += q * (repeats.length ? units(c, new Set(frags[to])) : 1);
   }
   return out;
 }

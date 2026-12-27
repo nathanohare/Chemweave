@@ -19,7 +19,8 @@ const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
 
 /** The hydrogens of a carbon, drawn or not, by its bonds to other atoms; '' for any other atom, and for one on a metal, whose bond can be drawn several ways. */
 function carbonH(m: Mol, i: number): number | '' {
-  const a = m.atoms[i], bonds = m.nbrs[i].filter((n) => m.atoms[n.to].z !== 1 || m.atoms[n.to].iso > 0);
+  // (a coordination or hydrogen bond, 9 and 10 in a molfile, takes none)
+  const a = m.atoms[i], bonds = m.nbrs[i].filter((n) => n.order < 9 && (m.atoms[n.to].z !== 1 || m.atoms[n.to].iso > 0));
   if (a.z !== 6 || bonds.some((n) => isMetal(m.atoms[n.to].z))) return '';
   // (bonds drawn as aromatic: a ring carbon with one hydrogen, or none where a third atom is on it)
   if (bonds.some((n) => n.order > 3)) return Math.max(0, 3 - bonds.length);

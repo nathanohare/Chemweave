@@ -17,3 +17,5 @@ Fixed: Copy as SMILES: A polymer with map numbers on very many atoms keeps them.
 Fixed: Print: In grayscale, a picture from another program no longer loses or changes shapes marked data-edge.
 Fixed: Print: In grayscale, colors a picture writes in capitals, such as RGB(255,0,0), are changed too.
 Fixed: Recovery copies: When another tab holds up the browser's storage, saving a recovery copy fails at once instead of waiting without end, and works again as soon as that tab lets go.
+Fixed: Analysis panel: An ion drawn as an atom and grouped with a chain whose charge is in its numbered repeat units is counted with it.
+Fixed: Expand Generic Structure: A compound whose drawn group can't take its R label's place is left out and the message says so, instead of the label staying in its structure.

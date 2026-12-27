@@ -565,9 +565,9 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
-/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+/** An XY series' x values that have a y to go with them (where a fitted line starts and ends; a bubble with no size is not drawn, so it isn't reached for). */
 function pairedXs(d: SeriesData): number[] {
-  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]) && (!d.sizes || d.sizes[j] > 0));
 }
 
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */

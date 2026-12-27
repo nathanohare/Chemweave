@@ -74,8 +74,8 @@ export function drawnGroupProblem(drawing: Contents): string | null {
   return typeof a === 'string' ? a : null;
 }
 
-/** An atom whose charge a symbol beside it showed, with the charge in its label: the symbols are left behind. */
-const chargeInLabel = <T extends Partial<Atom>>(a: T): T => { if (!a.hideCharge) return a; const { hideCharge: _, ...rest } = a; return rest as T; };
+/** An atom whose charge a symbol beside it showed, with the charge in its label: the symbols are left behind (one whose label has the sign typed in it, N+H3, shows it already). */
+const chargeInLabel = <T extends Partial<Atom>>(a: T): T => { if (!a.hideCharge || /[+−⁺⁻]|-$/.test(a.label ?? '')) return a; const { hideCharge: _, ...rest } = a; return rest as T; };
 
 /** Only the structure of a drawing: its atoms and bonds (text, arrows and shapes beside it are no part of a group). */
 export function groupOnly(drawing: Contents): Contents {
@@ -91,6 +91,14 @@ function eitherWay(doc: Doc, b: Bond | undefined): void {
 }
 
 const plainBond = (b: Bond): boolean => b.display === 'solid';
+
+/** Whether the carbon a label is bonded by (CF3, CH3, Ph) would have more than four bonds with bonds of these orders in all to the rest. */
+function labelOverfull(a: Atom, orders: number): boolean {
+  const g = atomLabelGraph(a), c = g?.atoms[0];
+  if (!g || !c || c.z !== 6 || c.dummy) return false;
+  const own = c.aromatic ? 3 : g.bonds.reduce((t, b) => (b.a === 0 || b.b === 0 ? t + b.order : t), 0);
+  return own + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+}
 
 /** The middle angle of the widest gap between `taken` angles. */
 function openAngle(taken: readonly number[], at = 0.5): number {
@@ -122,7 +130,9 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
     const far = doc.atoms.get(other(joint, id))!;
     if (!far.label && !far.multi && hasImplicitH(far.z) && implicitHydrogens(far.z, doc.valenceSum(far.id), far.charge) < bond.order - joint.order) return false;
   }
-  const extra = core.reduce((t, b) => t + b.order, 0) - bond.order;
+  // (a bond to a metal, a hydrogen bond and the like take no hydrogen)
+  const extra = core.reduce((t, b) => t + (outsideValence(b) ? 0 : b.order), 0) - bond.order;
+  if (extra > 0 && first.label && labelOverfull(first, bond.order + extra)) return false;
   if (core.length && extra > 0 && !first.label && hasImplicitH(first.z) && implicitHydrogens(first.z, g.valenceSum(first.id), first.charge) < extra) return false;
   // the way out: from the atoms the core bonds it by
   let dx = 0, dy = 0;

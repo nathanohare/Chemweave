@@ -119,6 +119,10 @@ interface BlitMore { mask?: BlitMask; clear?: number; to?: M; whole?: readonly n
 /** `n` counted round and round a side `of` long. */
 const wrap = (n: number, of: number): number => ((n % of) + of) % of;
 
+/** Whether a part of a picture `w` × `h` (from sx, sy, with its width and height; 0 for one not said) lies wholly outside it. */
+const outside = (sx: number, sw: number, w: number, sy: number, sh: number, h: number): boolean =>
+  (sw > 0 && (sx >= w || sx + sw <= 0)) || (sh > 0 && (sy >= h || sy + sh <= 0));
+
 /**
  * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
  * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
@@ -616,6 +620,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // that lies inside the picture: BitBlt gives the destination's size as the source's, and a
       // record's size can disagree with the picture's own, and those draw the whole picture as before)
       const whole = rasterSize(dib.bytes, dib.mime);
+      // (and nothing for a part that lies wholly outside it, as for a bitmap below)
+      if (whole && !more.back && outside(sx, sw, whole.w, sy, sh, whole.h)) return;
       const inside = !!whole && sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= whole.w && sy + sh <= whole.h;
       if (whole && inside && (sx || sy || sw !== whole.w || sh !== whole.h)) {
         const m = mul(place, T);
@@ -631,7 +637,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // them from the top or the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       let { w, h, rgba } = dib;
       // (but for a BitBlt or MaskBlt with a negative size, whose part is counted back from its corner: the bitmap is shown)
-      if (!more.back && ((sw > 0 && (sx >= w || sx + sw <= 0)) || (sh > 0 && (sy >= h || sy + sh <= 0)))) return;
+      if (!more.back && outside(sx, sw, w, sy, sh, h)) return;
       const x0 = Math.max(0, Math.min(w, sx));
       const y0 = Math.max(0, Math.min(h, fromTop || dib.topDown ? sy : h - sy - (sh || h)));
       if (w - x0 <= 0 || h - y0 <= 0) return;
@@ -797,7 +803,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${ys}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
       `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
-    if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1] - (climbs ? rise.reduce((a, b) => a + b, 0) : 0)];
+    if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1] - (climbs ? rise.reduce((a, b) => a + b, 0) * (T[3] < 0 ? -1 : 1) : 0)];
   };
 
   /**
