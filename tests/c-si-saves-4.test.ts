@@ -6,6 +6,8 @@ import type { MemoryFolder } from '../src/si/folder';
 import { mergedDictionary } from '../src/si/dictionary';
 import { figureKey, ownPlacement, storeOwnPlacement } from '../src/si/placement';
 import { ChangedOutsideError, type Json, type SiProject, type SiSection } from '../src/si/project';
+import { projectWarnings } from '../src/si/project-warnings';
+import { editorData } from '../src/si/scheme-edit';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { browserParts, failing } from './c-si-helpers';
 import { decode, openProject } from './review-batch06-helpers';
@@ -186,4 +188,68 @@ it('a long list of words another program added comes in at once, each where it w
   const words = Array.from({ length: 20_000 }, (_, i) => `word${i}`), t = performance.now();
   expect(mergedDictionary('', 'mine', words.join('\n')).split('\n')).toHaveLength(20_001);
   expect(performance.now() - t).toBeLessThan(2000);
+});
+
+it('a compound that could not be deleted is out of the order once it is', async () => {
+  const { p, f } = await openProject(), s = p.dataSections[0], path = `${s.folder}/section.json`;
+  while (s.items.length < 4) await p.addCompound(s.id, undefined, 'New');
+  const c = s.items.filter((x) => x.kind === 'compound').at(-1)!;
+  // (refused, as another program gave the section another name than the one not saved yet here)
+  s.name = 'Mine';
+  await elsewhere(f, path, (o) => { o.name = 'Theirs'; });
+  await expect(p.deleteCompound(c.id)).rejects.toBeInstanceOf(ChangedOutsideError);
+  expect(s.items).toContain(c);
+  await p.deleteCompound(c.id);
+  expect(json(f, path).compound_order).toEqual(s.items.map((x) => x.id));
+});
+
+it('a picture that another program wrote anew stays when the figure it was made for can’t be saved', async () => {
+  const { p, f, s } = await withFigure();
+  let rel = '';
+  await expect(p.addObjects(s, ['f-new'], async (made) => {
+    rel = await p.addSectionPicture(s, 'x.png', bytes('mine'), { cdxml: bytes('drawing') }, made);
+    await f.writeBytes(`${s.folder}/${rel}`, bytes('theirs'));
+    throw new Error(FULL);
+  })).rejects.toThrow(FULL);
+  expect([decode(f, `${s.folder}/${rel}`), f.files.has(`${s.folder}/${rel.replace('.png', '.cdxml')}`)]).toEqual(['theirs', false]);
+});
+
+it('a large picture that can’t be printed is read again by the project check only once it was changed', async () => {
+  const { p, f } = await openProject(), s = await p.addSection('text', 'Text');
+  await p.addTextFigure(s, bytes('II*\0'), 'tif');
+  const [id] = Object.keys(s.data.figures as Json), file = `${s.folder}/${String(((s.data.figures as Json)[id] as Json).file)}`;
+  await p.writeSectionText(s, `!figure{${id}}`);
+  const read = vi.spyOn(p.folder, 'readBytes'), reads = (): number => read.mock.calls.filter(([x]) => x === file).length;
+  const isSaid = async (): Promise<boolean> => (await projectWarnings(p)).some((w) => w.message.includes('kind of picture that can'));
+  expect([await isSaid(), await isSaid(), reads()]).toEqual([true, true, 1]);
+  // (a PNG by what it holds)
+  await f.writeBytes(file, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6]));
+  expect([await isSaid(), reads()]).toEqual([false, 2]);
+});
+
+describe('restored from the Trash', () => {
+  it('a figure does not take away what another program typed in the text while its files were copied', async () => {
+    const { p, f, s, id, text } = await withFigure();
+    await p.deleteTextObject(s, 'figure', id);
+    const add = p.addSectionPicture.bind(p);
+    vi.spyOn(p, 'addSectionPicture').mockImplementation(async (...a) => { const got = await add(...a); await f.writeText(text, 'Some text.\nTheirs.'); return got; });
+    await expect(restoreFromTrash(p, (await listTrash(p))[0].id)).rejects.toBeInstanceOf(ChangedOutsideError);
+    expect([decode(f, text), await listTrash(p)]).toEqual(['Some text.\nTheirs.', [expect.anything()]]);
+  });
+  it('a compound of a scheme page is shown where it is saved when the page can’t be saved again', async () => {
+    const { p, f } = await openProject(), page = p.schemes[0];
+    while (page.children.length < 3) await p.addSchemeCompound(page, page.children.length, 'New');
+    // (the first is in no box, the others are)
+    const [c, ...others] = page.children, list = editorData(page).starting;
+    list.splice(0, list.length, ...others.map((x, i) => ({ id: `b-${i}`, compound: x.id })));
+    await p.saveScheme(page);
+    await p.deleteCompound(c.id);
+    // (it goes back in the page's list first, and the page is saved again with its boxes' order)
+    let n = 0; const real = p.folder.writeText.bind(p.folder);
+    vi.spyOn(p.folder, 'writeText').mockImplementation((path, t) => (path.endsWith('scheme.json') && ++n > 1 ? Promise.reject(new Error(FULL)) : real(path, t)));
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    expect(n).toBeGreaterThan(1);
+    const now = p.scheme(page.id);
+    expect(now.children.map((x) => x.id)).toEqual(json(f, `${now.folder}/scheme.json`).children);
+  });
 });
