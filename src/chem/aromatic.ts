@@ -176,8 +176,8 @@ function kekuleAromatic(doc: Doc, ring: number[], single: ReadonlySet<number>): 
   const own2 = new Set(bs.map((b) => b.id)), free: number[] = [], fused: number[][] = [];
   for (const id of ring) {
     const found = doubles(id);
-    // (two double bonds on one atom, a cumulene's: no alternating ring)
-    if (found.filter((bid) => own2.has(bid) && doc.bonds.get(bid)!.order === 2).length > 1) return null;
+    // (two double bonds on one atom, a cumulene's, or one in each of two fused rings: no alternating ring)
+    if (found.filter((bid) => doc.bonds.get(bid)!.order === 2).length > 1) return null;
     if (!found.length) free.push(id);
     else if (!found.some((bid) => own2.has(bid) || doc.bonds.get(bid)!.order === 1.5)) fused.push(found);
   }

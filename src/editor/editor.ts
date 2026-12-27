@@ -485,6 +485,9 @@ function plainFormula(text: string): string {
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
 
+/** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
+export const typedElement = (name: string): boolean => isElementName(plainFormula(massAndLabel(name)?.label ?? name));
+
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
 
@@ -9082,13 +9085,14 @@ export class Editor {
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
-    if (!same && isElementName(label)) return `“${label}” is read as an element. Choose another name.`;
+    if (!same && typedElement(label)) return `“${label}” is read as an element, alone or with its hydrogens. Choose another name.`;
     // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
     const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
     if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
       return `“${label}” is already an abbreviation for a different group. Choose another name, or change it with Define Abbreviation first.`;
     }
-    if (!same && taken === undefined) addNicknames({ [label]: g.smiles });
+    // (one a file brought is the person's own from now on: another file's group of that name doesn't take its place)
+    if (!same) addNicknames({ [label]: taken ?? g.smiles });
     // (an attachment point selected with it stays, the group's own as well as another structure's)
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
     doc.edit('Contract Label', () => {

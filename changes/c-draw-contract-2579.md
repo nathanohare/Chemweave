@@ -1,5 +1,5 @@
 Fixed: Canvas: Contract Label no longer takes a repeat unit in brackets, such as [CH2CH2]3, into a label, which lost its number; it says why instead. A group within the brackets can still be contracted.
-Fixed: Canvas: Contract Label and Define Abbreviation refuse the symbol of an element, such as O or NH2, as a name, which turned the group into that atom.
+Fixed: Canvas: Contract Label and Define Abbreviation refuse the symbol of an element, alone or with hydrogens, such as O or NH2, as a name, which turned the group into that atom.
 Fixed: Canvas: Contract Label no longer changes a custom abbreviation, and every label that uses it, when its name is given to another group.
 Fixed: Canvas: Contract Label leaves an attachment point that is selected with the group.
 Fixed: Canvas: a porphyrin label that can't be read, such as ZnTPPS4 or FeTPPF20, can be typed and drawn; it gave an error, and a ChemDraw file with one could not be shown.

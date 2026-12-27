@@ -7,7 +7,7 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { bracketsAround } from '../src/objects';
-import { addNicknames, alkylPrefs, labelGraph, labelSpec, layoutLabel, linkRead, NICKNAMES, removeNickname, styleLabel } from '../src/chem/labels';
+import { addNicknames, alkylPrefs, labelGraph, labelPieces, labelSpec, layoutLabel, linkRead, NICKNAMES, removeNickname, styleLabel } from '../src/chem/labels';
 import { circleRings } from '../src/chem/aromatic';
 import { labelCharge } from '../src/label-charge';
 
@@ -21,11 +21,11 @@ function editorFor(doc: Doc): Editor {
   return ed;
 }
 /** A chain of carbons, the ones from `from` on selected, with brackets round some of them. */
-function chain(n: number, from: number, unit?: [number, number]): { doc: Doc; ed: Editor; ids: number[] } {
+function chain(n: number, from: number, unit?: [number, number], count = '3'): { doc: Doc; ed: Editor; ids: number[] } {
   const doc = new Doc(), ids: number[] = [];
   doc.edit('d', () => {
     for (let i = 0; i < n; i++) { ids.push(doc.addAtom(i * 24, i % 2 ? -7 : 0).id); if (i) doc.addBond(ids[i - 1], ids[i]); }
-    if (unit) { const [l, r] = bracketsAround({ x1: unit[0] * 24 - 12, y1: -20, x2: unit[1] * 24 + 12, y2: 14 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: '3' }); }
+    if (unit) { const [l, r] = bracketsAround({ x1: unit[0] * 24 - 12, y1: -20, x2: unit[1] * 24 + 12, y2: 14 }, 'square'); doc.addShape(l); doc.addShape({ ...r, repeat: count }); }
   });
   const ed = editorFor(doc);
   ed.sel.atoms = new Set(ids.slice(from));
@@ -43,16 +43,21 @@ describe('Contract Label', () => {
     const a = chain(6, 1, [2, 3]);
     expect(a.ed.contractLabel('Gr2579a')).toMatch(/repeat unit/);
     expect(a.doc.atoms.size).toBe(6);
+    // (a bracket round an ion or with a 1 is no repeat)
+    expect(chain(6, 1, [2, 3], '−').ed.contractLabel('Gr2579d')).toBeNull();
+    expect(chain(6, 1, [2, 3], '1').ed.contractLabel('Gr2579e')).toBeNull();
     const b = chain(6, 4, [3, 5]);
     expect(b.ed.contractLabel('Gr2579b')).toBeNull();
   });
   it('refuses the symbol of an element, which would become that atom', () => {
-    for (const name of ['O', 'N', 'S', 'NH2', 'OH']) {
+    for (const name of ['O', 'N', 'S', 'NH2', 'OH', 'NH₂', '¹³C', '¹³CH₃']) {
       const { doc, ed } = chain(4, 2);
       expect(ed.contractLabel(name), name).toMatch(/element/);
       expect(doc.atoms.size, name).toBe(4);
     }
     expect(chain(4, 2).ed.contractLabel('Et', ['Et'])).toBeNull();
+    expect(chain(4, 2).ed.contractLabel('ArH')).toBeNull();
+    removeNickname('ArH');
   });
   // (no source needed: trifluoromethyl, made up here under another name)
   it('leaves an abbreviation that is another group’s as it is', () => {
@@ -86,6 +91,12 @@ describe('a label', () => {
     }
     const ion = labelSpec(30, '[ZnTPPS4]4−', 0, 0, 0, 0)!.tokens;
     expect(ion.map((t) => [t.text, t.explicit ? t.count : 0, t.charge])).toEqual([['[ZnTPPS', 4, ''], [']', 0, '4−']]);
+    for (const t of ['[ZnTPPS4]⁴⁻', '[ZnTPPS4]^4-']) expect([t, labelSpec(30, t, 0, 0, 0, 0)!.tokens[1].charge.replace('-', '−'), labelCharge(t)]).toEqual([t, '4−', -4]);
+    expect(labelSpec(30, 'ZnTPPS04', 0, 0, 0, 0)!.tokens.map((t) => t.text).join('')).toBe('ZnTPPS04');
+    expect(labelPieces('ZnTPPS4', true).map((x) => [x.text, !!x.sub])).toEqual([['ZnTPPS', false], ['4', true]]);
+    const long = labelSpec(30, `ZnTPPS${'x'.repeat(100000)}`, 0, 0, 0, 0)!, from = performance.now();
+    layoutLabel(long, [{ x: 1, y: 0 }], 10, (t) => t.length * 6);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
   it('between two bonds follows its abbreviation when that is defined again', () => {
     addNicknames({ Qa2579: 'C' });
@@ -97,8 +108,15 @@ describe('a label', () => {
   it('is not restyled into the name of another group', () => {
     const was = alkylPrefs.look;
     addNicknames({ 'CH2i-Pr': 'C(F)(F)F' });
-    try { alkylPrefs.look = 'dash'; expect(styleLabel('CH2iPr').label).toBe('CH2iPr'); } finally { alkylPrefs.look = was; removeNickname('CH2i-Pr'); }
+    try { alkylPrefs.look = 'dash'; expect(['CH2iPr', 'OCH2iPr', 'OiPr'].map((l) => styleLabel(l).label)).toEqual(['CH2iPr', 'OCH2iPr', 'Oi-Pr']); } finally { alkylPrefs.look = was; removeNickname('CH2i-Pr'); }
   });
+});
+
+it('An ozonide in a group is refused, not made a chain of three oxygens', () => {
+  const { doc, ed, ids } = chain(3, 1);
+  doc.edit('d', () => { doc.updateAtom(ids[2], { label: 'O3-' }); doc.updateBond([...doc.bonds.keys()][1], { display: 'dative', a1: ids[2], a2: ids[1] }); });
+  ed.sel.atoms = new Set([ids[2]]);
+  expect(ed.contractLabel('Gr2579o')).toMatch(/unpaired electron|lone pair/);
 });
 
 it('Aromatic circles leave a ring with two double bonds on one atom as it is', () => {

@@ -356,7 +356,9 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
  */
 export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
   const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
-  for (const g of repeatGroups(doc)) {
+  if (whole.length < 2) return null;
+  for (const g of withoutIons(repeatGroups(doc))) {
+    if (g.count === 1) continue;
     const inner = new Set(g.inner);
     if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';
   }
