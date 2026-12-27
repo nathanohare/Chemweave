@@ -497,13 +497,19 @@ export class SiReview {
   private asking(c: ReviewCard, wasOpen: boolean): NonNullable<Shared['asked']> {
     return { id: c.id, text: '', wasOpen, kind: c.type === 'done' ? 'done' : 'open', at: this.lastOf(c) };
   }
-  /** Whether what is being written is being written on this card: another card of the same field is another card. */
+  /**
+   * Whether what is being written is being written on this card: another card of the same field is another card.
+   * (the card the comment was started on, which still shows that change even when another one has come since)
+   */
   private isAsked(s: Shared, c: ReviewCard): boolean {
     const a = s.asked;
-    return !!a && a.id === c.id && a.kind === (c.type === 'done' ? 'done' : 'open') && a.at === this.lastOf(c);
+    if (!a || a.id !== c.id || a.kind !== (c.type === 'done' ? 'done' : 'open')) return false;
+    return a.at === '' ? this.lastOf(c) === '' : this.entriesOf(c).includes(a.at);
   }
+  /** The changes a card shows, where it shows any. */
+  private entriesOf(c: ReviewCard): readonly string[] { return (c.type === 'update' || c.type === 'done' ? c.entries : undefined) ?? []; }
   /** The last change a card shows, where it shows any. */
-  private lastOf(c: ReviewCard): string { return (c.type === 'update' || c.type === 'done' ? c.entries?.at(-1) : undefined) ?? ''; }
+  private lastOf(c: ReviewCard): string { return this.entriesOf(c).at(-1) ?? ''; }
 
   /** The box a comment is written in, on a card of any kind. */
   private whyBox(s: Shared, c: ReviewCard, isFixed: boolean, by = ''): HTMLTextAreaElement {
