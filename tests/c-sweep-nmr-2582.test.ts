@@ -79,6 +79,15 @@ describe('Check Data', () => {
     // (of two peaks alike, the nearest is the signal's)
     expect(checkData(read('1H NMR (400 MHz, CDCl3) δ 2.60 (d, 1H), 2.15 (d, 1H).'), [{ ...row(2.1, 2), pairs: true }]).rows[0].peak).toBe(1);
   });
+  it('matches a very long list of far peaks in a moment', () => {
+    // (25 KB of peaks of 1 H each, all far from the signals: made up)
+    const list = read(`1H NMR (400 MHz, CDCl3) δ ${Array.from({ length: 1700 }, (_, i) => `${(3.8 + i * 0.0004).toFixed(4)} (s, 1H)`).join(', ')}.`);
+    const rows: PredictedRow[] = Array.from({ length: 12 }, (_, k) => ({ shift: 2.5 + k * 0.01, spread: 0.5, n: 3, label: `H${k}`, exchangeable: false }));
+    const at = performance.now(), got = checkData(list, rows);
+    expect(list.peaks.length).toBe(1700);
+    expect(got.extras.length).toBeGreaterThan(1600);
+    expect(performance.now() - at).toBeLessThan(4000);
+  });
   it('knows water with a little D2O from D2O with a little water', () => {
     const water = (solvent: string) => { const l = read(`1H NMR (400 MHz, ${solvent}) δ 3.60 (s, 2H), 1.20 (s, 3H).`); return [l.solvent, !!l.water]; };
     for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
@@ -165,7 +174,7 @@ describe('exchange with the solvent', () => {
   // (N-methylacetamide and ethanol)
   const rows = (smiles: string, el: string, solvent: string) => { const g = graphOf(smiles) as unknown as JGraph, i = g.atoms.findIndex((a) => a.el === el); return { g, r: exchangeRange(g, i, solvent)! }; };
   it('leaves an N-H seen in water with a little D2O, and an amide’s in CD3OD where it usually is', () => {
-    expect(['H2O/D2O 9:1', 'D2O', 'CD3OD', '10% D2O in H2O', 'CDCl3'].map((s) => rows('CC(=O)NC', 'N', s).r.gone)).toEqual([false, true, true, false, false]);
+    expect(['H2O/D2O 9:1', 'D2O', 'CD3OD', '10% D2O in H2O', 'CDCl3', 'H2O/D2O 1:9', 'H2O in D2O'].map((s) => rows('CC(=O)NC', 'N', s).r.gone)).toEqual([false, true, true, false, false, true, true]);
     const g = rows('CC(=O)NC', 'N', 'CD3OD').g, i = g.atoms.findIndex((a) => a.el === 'N');
     const row = { atoms: [i], numbers: [null], label: 'NH', hCount: 1, h1: { value: 6, spread: 0.3 }, mult: 's', j: [], c13: null, exch: {} };
     const at = (ppm: string) => checkData(parsePeakLists(`1H NMR (400 MHz, CD3OD) δ ${ppm} (br s, 1H).`)[0], checkRows({ rows: [row] as never, graph: g }, '1H', 'CD3OD').rows).extras.length;

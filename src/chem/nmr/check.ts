@@ -8,6 +8,7 @@ import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutSigns, withoutUncertainties } from './j-label';
 import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
+import { mostlyWater } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
@@ -273,20 +274,6 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   });
   const lists = blocks.map((b) => parseBlock(b.text, b.nuc));
   return { lists: lists.filter((l) => l.peaks.length), leftOut: lists.flatMap((l) => (!l.peaks.length && l.longNote ? [l.longNote] : [])) };
-}
-
-/** Whether a header's D2O is mixed with as much water or more: by a percent, "10% D2O in H2O", or a ratio, "D2O/H2O 1:9"; with
- *  neither, "H2O/D2O" is the usual water with a little D2O for the lock, and "H2O in D2O" is not. Water only named, "D2O, water suppressed", is no solvent. */
-function mostlyWater(header: string): boolean {
-  const light = /^(?:H2O|water)$/i;
-  const mix = /(?:^|[^A-Za-z\d])(D2O|H2O|deuterium oxide|water)\s{0,3}([/:+–-]|,|and\b|in\b|with\b|containing\b)?\s{0,3}(?:\d{1,3}(?:\.\d{1,2})?\s{0,2}%\s{0,3}(?:v\/v\s{0,3})?)?(D2O|H2O|deuterium oxide|water)(?![A-Za-z\d])/i.exec(header);
-  if (!mix || light.test(mix[1]) === light.test(mix[3])) return false;
-  const percent = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}%\s{0,3}(?:v\/v\s{0,3})?(D2O|H2O|deuterium oxide|water)(?![A-Za-z\d])/i.exec(header);
-  if (percent) return light.test(percent[2]) ? Number(percent[1]) >= 50 : Number(percent[1]) <= 50;
-  const ratio = /(?:^|[^\d.:])(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.:])/.exec(header);
-  if (ratio) { const [a, b] = [Number(ratio[1]), Number(ratio[2])]; return light.test(mix[1]) ? a >= b : b >= a; }
-  if (!mix[2] || mix[2] === ',') return false;
-  return mix[2].toLowerCase() !== 'in' || light.test(mix[3]);
 }
 
 /** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */
@@ -639,17 +626,24 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     flow[k].forEach((u, pi) => { if (u > 0 && (best === null || u > flow[k][best] || (u === flow[k][best] && dist(peaks[pi], rows[k].shift) < dist(peaks[best], rows[k].shift)))) best = pi; });
     return best;
   };
+  const farOff = (r: PredictedRow, half: boolean): number => Math.max(2 * r.spread, r.pairs && half ? 1 : tol.shift);
   // (a part of a row's H on another peak than its own, too far away to be of it. The two H of a CH2, or each half of
   // several, may be up to 1 ppm apart, as diastereotopic ones are)
   const tooFar = (k: number): number[] => {
     if (nuc !== '1H' || rows[k].exchangeable) return [];
     const main = mainPeak(k), r = rows[k];
-    return flow[k].flatMap((u, pi) => (u > 0 && pi !== main && dist(peaks[pi], r.shift) > Math.max(2 * r.spread, r.pairs && 2 * u === units[k] ? 1 : tol.shift) ? [pi] : []));
+    return flow[k].flatMap((u, pi) => (u > 0 && pi !== main && dist(peaks[pi], r.shift) > farOff(r, 2 * u === units[k]) ? [pi] : []));
   };
   // bounded: one round for each peak and row
   for (let round = 0; round < peaks.length + rows.length; round++) {
     const far = rows.map((_r, k) => tooFar(k));
-    far.forEach((pis, k) => { for (const pi of pis) costs[k][pi] = BARRED; });
+    far.forEach((pis, k) => {
+      if (!pis.length) return;
+      for (const pi of pis) costs[k][pi] = BARRED;
+      // (with every other peak as far off, which the next rounds would only find one at a time: a long list would take minutes)
+      const main = mainPeak(k);
+      peaks.forEach((p, pi) => { if (pi !== main && dist(p, rows[k].shift) > farOff(rows[k], true)) costs[k][pi] = BARRED; });
+    });
     const shared = peaks.map((_p, pi) => pi).filter((pi) => nuc === '1H' && single(peaks[pi]) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
     if (!shared.length && !far.some((x) => x.length)) break;
     for (const pi of shared) {
