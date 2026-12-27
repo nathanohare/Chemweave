@@ -44,7 +44,8 @@ const F_INV_RT: FnDef = {
     const d = dfs(n);
     if (isError(d)) return d;
     if (n[0] <= 0 || n[0] > 1) return ERR.num('Probability must be greater than 0 and at most 1');
-    return n[0] === 1 ? 0 : fInvTail(n[0], d[0], d[1]);
+    // (a chance next to 1 from the other tail of the reversed ratio, as F.INV: 1 less it has all its digits there)
+    return n[0] === 1 ? 0 : n[0] > 0.5 ? 1 / fInvTail(1 - n[0], d[1], d[0]) : fInvTail(n[0], d[0], d[1]);
   },
 };
 

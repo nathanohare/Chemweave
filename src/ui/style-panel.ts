@@ -60,7 +60,7 @@ import { newmanTextSize } from '../design/newman';
 import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
-import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, ligandKey, typeText, type MetalCount } from '../chem/electrons';
+import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, twoWayNotes, ligandKey, typeText, type MetalCount } from '../chem/electrons';
 import { ECOUNT_RANGE } from '../chem/ecount-settings';
 import type { ElectronCountSettings } from '../model';
 
@@ -321,6 +321,8 @@ export class StylePanel {
     if (atom || several) {
       const c = selectedComplex(this.doc, s.atoms);
       if (c) this.electronControls(c);
+      // (a label that can be read in two ways has no count: said here, as in the Analysis panel)
+      else for (const n of twoWayNotes(this.doc, s.atoms)) { this.heading('Electron Count'); this.note(n); }
     }
     const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || (x.kind === 'geo' && !isInk(x)));
     if (diagram) { /* the diagram keeps its own frame fitted */ }

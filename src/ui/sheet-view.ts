@@ -3712,7 +3712,7 @@ export class SheetView {
               else {
                 const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
-                s.typeInput(r, c, own && (own === '@' || isPercent(own)) ? text : raw, runs);
+                s.typeInput(r, c, own && (own === '@' || isPercent(own, raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined)) ? text : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 const now = s.styleAt(r, c)?.numFmt;
