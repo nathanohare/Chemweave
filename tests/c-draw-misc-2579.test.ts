@@ -158,11 +158,11 @@ describe('An atom dragged onto another at a fixed page edge', () => {
     const { chain, o } = doc.edit('d', () => {
       const ids = Array.from({ length: 8 }, (_, i) => doc.addAtom(100 + i * L * 0.87, 200 + (i % 2) * L * 0.5).id);
       ids.slice(1).forEach((id, i) => doc.addBond(ids[i], id));
-      return { chain: ids, o: doc.addAtom(260, 200, 8).id };
+      return { chain: ids, o: doc.addAtom(240, 200, 8).id };
     });
     return { doc, chain, o };
   };
-  for (const [name, right, joins] of [['held back by the edge, joins nothing', 230, false], ['with room for it, joins', 600, true]] as const) {
+  for (const [name, right, joins] of [['held back by the edge, joins nothing', 270, false], ['with room for it, joins', 600, true]] as const) {
     it(name, () => {
       const { doc, chain, o } = chainAndO();
       const { ed, fire } = editorOn(doc);
