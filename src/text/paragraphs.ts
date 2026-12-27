@@ -120,6 +120,12 @@ export function paraCount(text: string): number {
   return n;
 }
 
+/** A setting's value where all these paragraphs have the same, null where they differ. */
+export function paraShared(paras: readonly (ParaStyle | undefined)[], key: 'spaceBefore' | 'spaceAfter'): number | null {
+  const v = paras[0]?.[key] ?? 0;
+  return paras.every((p) => (p?.[key] ?? 0) === v) ? v : null;
+}
+
 /** One style per paragraph: missing ones filled in as plain, extra ones dropped. */
 export function fitParas(paras: ParaStyle[] | undefined, n: number): ParaStyle[] {
   const out: ParaStyle[] = [];
@@ -429,7 +435,9 @@ export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
   const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
     ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  // (a line break in a label, from a damaged file, is a space: a file's label is one line. A carriage return and
+  // the line feed after it are that one break, and a form feed is a break too, which RTF would write as it is)
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text.replace(/\r\n|[\u0000-\u001f\u007f]/g, ' ')).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {
@@ -634,6 +642,13 @@ export function listPatch(selected: readonly ParaStyle[], kind: 'bullet' | 'numb
   const items = selected.filter((p) => !goesOn(p));
   const all = items.length > 0 && items.every((p) => p.list === kind);
   return all ? { list: undefined, level: undefined, cont: undefined } : { list: kind, cont: undefined };
+}
+
+/** The paragraphs [a, b] with the whole of the items they are in: the lines made with Shift+Enter above and below that go on in them. */
+export function wholeItems(paras: readonly ParaStyle[], [a, b]: [number, number]): [number, number] {
+  while (a > 0 && paras[a] && goesOn(paras[a])) a--;
+  while (paras[b + 1] && goesOn(paras[b + 1])) b++;
+  return [a, b];
 }
 
 /** `patch` (one that makes list items) for each of these paragraphs: a line that goes on in an item among them stays a line of it. */

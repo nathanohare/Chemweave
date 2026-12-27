@@ -34,9 +34,9 @@ describe('Cropped pictures in exported files', () => {
   it('Export Picture as EPS cuts them down to the part shown before writing, as SVG does', () => {
     const b = body('async function exportPicture(');
     const eps = b.slice(b.indexOf('else if (type === EPS)'));
-    expect(eps.indexOf('cropPicturesForSvg(')).toBeGreaterThan(0);
-    expect(eps.indexOf('cropPicturesForSvg(')).toBeLessThan(eps.indexOf('itemsToEps('));
-    expect(eps.slice(0, eps.indexOf('EPS);'))).toMatch(/itemsToEps\(cut\.items/);
+    expect(eps.indexOf('cropPagesForSvg(')).toBeGreaterThan(0);
+    expect(eps.indexOf('cropPagesForSvg(')).toBeLessThan(eps.indexOf('itemsToEps('));
+    expect(eps.slice(0, eps.indexOf('EPS);'))).toMatch(/cropPagesForSvg\(\[p\][^]*itemsToEps\(p\.items/);
   });
   it('Export to PDF cuts them down before writing', () => {
     const b = body('async function exportPdf(');

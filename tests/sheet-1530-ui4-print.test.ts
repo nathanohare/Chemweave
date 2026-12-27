@@ -45,13 +45,12 @@ describe('long text on printed pages', () => {
     expect(p.rows[0][3].textContent).toBe('x');
   });
 
-  it('stays in its cell when it fits, is wrapped, turned, centered, merged or a number, or its neighbor is filled', () => {
+  it('stays in its cell when it fits, is wrapped, turned, merged or a number, or its neighbor is filled', () => {
     const [p] = printed((wb) => {
       const s = wb.sheet;
       const put = (r: number, input: string, style?: object) => s.setCell(r, 0, { input, ...(style ? { style } : {}) });
       put(0, 'short');
       put(1, LONG, { wrap: true });
-      put(2, LONG, { align: 'center' });
       put(3, LONG); s.setInput(3, 1, 'next');
       put(4, '1234567890123456789');
       put(5, LONG, { rotate: 45 });

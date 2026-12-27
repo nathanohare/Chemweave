@@ -473,7 +473,8 @@ export class PrintScreen {
     }
 
     // color and pictures
-    els.push(this.select('Color', o.color, [['color', 'Color'], ['gray', 'Grayscale'], ['bw', 'Pure Black and White']], (v) => this.change({ color: v as PrintOptions['color'] }), 'Pure Black and White prints text and lines black, dark fills black and light fills white; a fill with words on it prints white with an outline. Pictures print in gray in Grayscale and Pure Black and White.'));
+    els.push(this.select('Color', o.color, [['color', 'Color'], ['gray', 'Grayscale'], ['bw', 'Pure Black and White']], (v) => this.change({ color: v as PrintOptions['color'] }, !!src.sheet), 'Pure Black and White prints text and lines black, dark fills black and light fills white; a fill with words on it prints white with an outline. Pictures print in gray in Grayscale and Pure Black and White.'));
+    if (src.sheet && o.color === 'bw') els.push(this.check('Structures in Black and White', o.structuresBw, (v) => this.change({ structuresBw: v }), 'On: structures in cells print black and white, like the ones in a drawing, so a light bond prints black. Off: they print gray, as pictures do.'));
     els.push(this.select('Picture Quality', String(o.pictureDpi), [['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi']], (v) => this.change({ pictureDpi: Number(v) as PrintOptions['pictureDpi'] }), 'The most dots per inch a picture prints at: one with more is made smaller to this before printing, which keeps the printout quick. Drawings, text and lines always print sharp.'));
 
     // the paper

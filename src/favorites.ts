@@ -109,7 +109,7 @@ export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; border
   if (j === 'left' || j === 'center' || j === 'right') patch.align = j;
   let borders = savedCellBorders(look.cellBorders);
   if (!borders && sh && (sh.lineWidth ?? 1) > 0 && sh.color && sh.color !== '#000000' && /^#[0-9a-f]{6}$/i.test(sh.color)) {
-    const b: Border = { style: sh.dashed ? 'dashed' : (sh.lineWidth ?? 1) >= 2 ? 'medium' : 'thin', color: sh.color };
+    const b: Border = { style: sh.dotted ? 'dotted' : sh.dashed ? 'dashed' : (sh.lineWidth ?? 1) >= 2 ? 'medium' : 'thin', color: sh.color };
     borders = { top: b, right: b, bottom: b, left: b };
   }
   if (!Object.keys(patch).length && !borders) return null;
@@ -149,7 +149,7 @@ export function cellFavoriteLook(s: CellStyle): FavoriteLook {
   for (const side of SIDES) { const b = s.borders?.[side]; cellBorders[side] = b ? { style: b.style, ...(b.color ? { color: b.color } : {}) } : null; }
   return {
     // (a cell with no border says so: a shape given this favorite gets no outline, not its default one)
-    shape: { filled: !!s.fill, ...(s.fill ? { fillColor: s.fill } : {}), ...(edge?.color ? { color: edge.color } : {}), ...(edge?.style === 'dashed' ? { dashed: true } : {}), lineWidth: !edge ? 0 : edge.style === 'medium' || edge.style === 'thick' ? 2 : 1 },
+    shape: { filled: !!s.fill, ...(s.fill ? { fillColor: s.fill } : {}), ...(edge?.color ? { color: edge.color } : {}), ...(edge?.style === 'dashed' || edge?.style === 'dotted' ? { dashed: true } : {}), ...(edge?.style === 'dotted' ? { dotted: true } : {}), lineWidth: !edge ? 0 : edge.style === 'medium' || edge.style === 'thick' ? 2 : 1 },
     text: { run: run as RunLook, ...(s.align ? { justify: s.align } : {}) },
     ...(s.color ? { colour: { color: s.color } } : {}),
     // (a cell with no borders keeps none: cells given it keep their own, as from a shape with no outline)

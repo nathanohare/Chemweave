@@ -6,12 +6,14 @@
 // (Draw Structure…) or from a compound of the project. Cells copied from Excel or Word paste in
 // as cells. Every change is saved to the table's file at once.
 
-import type { Json } from '../si/project';
+import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
 import { mergeWhole, type Told } from '../si/table-merge';
-import { SiRichBox, selectIn, selectionIn, type BoxSelection } from './si-rich';
-import { SiPictures, type SiPictureHost } from './si-picture';
+import { SiRichBox, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
+import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
+import { cleanPastedHtml, hasFormatting } from './si-paste-html';
+import { putHtml } from './si-insert';
 import { addInfo } from './info-tip';
 import { FORMAT_KEY, MAX_EDITED_CELLS, tableSize } from '../si/tables';
 import type { TableIds } from '../si/ids';
@@ -58,6 +60,8 @@ export interface SiTableHost extends SiPictureHost {
    * first: one step of Undo, in the project's queue with the text's own saves.
    */
   captionStep?(save: () => Promise<void>): Promise<void>;
+  /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
+  whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -155,7 +159,7 @@ export class SiTableEditor {
     this.noteBox?.commit();
     this.captionBox?.commit();
     // (a label typed and not left yet)
-    if (this.t && !this.gone && this.labelBox.value.trim() !== String(this.t.label ?? '')) void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false);
+    if (this.t && !this.gone && this.labelBox.value.trim() !== String(this.t.label ?? '')) void this.saveLabel();
     return this.pending;
   }
 
@@ -323,12 +327,36 @@ export class SiTableEditor {
     return this.change(() => setPicture(this.t!, r, c, String(cell.image), Math.max(0, cm || 0)), true, 'Picture Width');
   }
 
+  /** Save the label typed. One that could not be saved is not the table's yet: it is saved again when the page's typing next is. */
+  private async saveLabel(): Promise<void> {
+    if (!this.t) return;
+    const had = Object.hasOwn(this.t, 'label'), was = this.t.label, now = this.labelBox.value.trim();
+    if (await this.tryChange(() => { this.t!.label = now; }, false)) { this.host.labelChanged?.(); return; }
+    if (this.t.label !== now) return;
+    if (had) this.t.label = was; else delete this.t.label;
+  }
+
+  /** The footnotes as typed; put back as they were when they can't be saved, so nothing saved later takes them along (they stay in their box, saved with it). */
+  private async saveNotes(v: string): Promise<void> {
+    if (!this.t) return;
+    const now = v.split('\n').filter((x) => x.trim()), shown = this.notesShown;
+    this.notesShown = v;
+    if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
+    this.noteBox?.unsaved();
+    // (what the box shows is not the table's: another program's footnotes are not put over it)
+    if (this.notesShown === v) this.notesShown = shown;
+    // (typed or taken from the file since: that stays)
+    if (JSON.stringify(this.t.footnotes) !== JSON.stringify(now)) return;
+    // (as last saved, which may be another program's now, and not another text that could not be saved)
+    if (this.base && 'footnotes' in this.base) this.t.footnotes = cloneJson(this.base.footnotes); else delete this.t.footnotes;
+  }
+
   private bottom(): HTMLElement {
     const box = el('div', 'si-tbottom');
     const lab = el('label', 'si-part');
     this.labelBox.value = String(this.t!.label ?? '');
     this.labelBox.placeholder = this.autoLabel ? `${this.autoLabel} (automatic)` : 'Automatic';
-    this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false).then(() => this.host.labelChanged?.()));
+    this.labelBox.addEventListener('change', () => void this.saveLabel());
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
     const row = el('div', 'si-objrow');
@@ -339,13 +367,13 @@ export class SiTableEditor {
         label: this.host.label,
         mentionable: this.host.mentionable,
         refused: (m) => this.host.flash(m),
-        changed: (v) => {
+        changed: (v, knew) => {
           if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
           for (const b of this.boxes) b.commit();
           const done = (ok: boolean): void => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); };
-          if (!this.host.captionStep) { void this.save(v).then(done); return; }
+          if (!this.host.captionStep) { void this.save(v, knew).then(done); return; }
           let ok = false;
-          void this.host.captionStep(async () => { ok = await this.save(v); }).then(() => done(ok), (e: unknown) => {
+          void this.host.captionStep(async () => { ok = await this.save(v, knew); }).then(() => done(ok), (e: unknown) => {
             this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
             done(false);
           });
@@ -360,7 +388,7 @@ export class SiTableEditor {
       label: this.host.label,
       mentionable: this.host.mentionable,
       refused: (m) => this.host.flash(m),
-      changed: (v) => { this.notesShown = v; void this.change(() => { this.t!.footnotes = v.split('\n').filter((x) => x.trim()); }, false); },
+      changed: (v) => void this.saveNotes(v),
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
     this.notesShown = this.noteBox.text;
     this.notes = el('div', 'si-tnotes');
@@ -544,16 +572,19 @@ export class SiTableEditor {
   // ------------------------------------------------------------------ changes
 
   /** Save the table; false when it could not be (said to the person). */
-  private save(caption?: string): Promise<boolean> {
+  private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
     let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
     this.pending = this.pending.then(async () => {
       try {
         const was = this.base;
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
+          room: MAX_EDITED_CELLS - this.beside(),
           before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
+          captionWas,
+          replacedCaption: () => this.host.flash('This table’s caption was also changed in the project’s folder. The one entered here was kept.'),
         });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
@@ -582,9 +613,14 @@ export class SiTableEditor {
   private merges = 0;
 
   /** What the person is told where both changed one thing. */
-  private tell({ replaced, isBoth }: Told): void {
+  private tell({ replaced, kept, isBoth, below }: Told): void {
     const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
-    const say = [...(isBoth ? ['Another program saved it, so its rows can’t be matched to yours: the file’s table was added below yours. Delete the rows you don’t need.'] : []), ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : [])];
+    const say = [
+      ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
+      ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
+      ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
+      ...(kept?.length ? [`Your change to the ${list(kept)} was left out, because the file’s rows or columns are different now.`] : []),
+    ];
     if (say.length) this.host.flash(`This table was also changed in the project’s folder. ${say.join(' ')}`);
   }
 
@@ -639,20 +675,23 @@ export class SiTableEditor {
    * be. With a `label` (a command, not typing) it is one step of Undo, named for it:
    * what was typed is saved first, as its own step, and a change the project refuses (it was read
    * again meanwhile) is said and leaves the table as it was. `seen`: the table the command was
-   * given for, when that was before now; `first`: what it needs written before.
+   * given for, when that was before now; `first`: what it needs written before (a picture), taken back
+   * with the step when the table can't be saved. Whether it was saved.
    */
-  private async change(f: () => void, repaint = true, label = '', seen?: Seen, first?: () => Promise<void>): Promise<void> {
-    if (!this.t) return;
+  private async tryChange(f: () => void, repaint = true, label = '', seen?: Seen, first?: () => Promise<void>): Promise<boolean> {
+    if (!this.t) return false;
     // (nothing changes in a project open read-only: not the table shown either)
-    if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return false; }
     for (const b of this.boxes) b.commit();
+    let ok = true;
     if (label) seen ??= this.seen();
     const n0 = rowsOf(this.t).length, m0 = colCount(this.t);
     const changed = (): void => { squareUp(this.t!); this.cache = null; };
     if (label) {
       await this.pending;
       try {
-        await this.host.step(label, async () => {
+        const step = (f: () => Promise<void>): Promise<void> => this.host.step(label, f);
+        const run = async (): Promise<void> => {
           await first?.();
           const before = cloneJson(this.t!), was = this.base, had = this.merges;
           if (seen && seen.merges !== this.merges) this.doneTo(seen, f, before);
@@ -663,19 +702,22 @@ export class SiTableEditor {
             // (what came from the file while it was tried stays)
             this.t = was && this.base && this.base !== was && this.merges !== had ? mergeWhole(was, before, this.base).table : before;
             this.cache = null;
+            ok = false;
+            if (first) throw new Error('');
           }
-        });
+        };
+        await (first ? pictureStep(this.host.project.folder, step, run) : step(run));
       } catch (e) {
-        this.host.flash(e instanceof Error ? e.message : String(e));
-        return;
+        // (a table that could not be saved has been said by save)
+        if (ok) { this.host.flash(e instanceof Error ? e.message : String(e)); return false; }
       }
     } else {
       // (at once: commit() waits for the save this starts)
       f();
       changed();
-      await this.save();
+      ok = await this.save();
     }
-    if (!repaint || this.gone) return;
+    if (!repaint || this.gone) return ok;
     // (rows or columns the save took from the file)
     squareUp(this.t);
     const rows = rowsOf(this.t).length, n = colCount(this.t);
@@ -691,7 +733,11 @@ export class SiTableEditor {
     }
     // (the cells drawn again: the typing goes back to the cell it was in, not to the page)
     if (typing) this.refocus();
+    return ok;
   }
+
+  /** tryChange, for a command that does nothing more once it is done. */
+  private change(...a: Parameters<SiTableEditor['tryChange']>): Promise<void> { return this.tryChange(...a).then(() => {}); }
 
   /** A command for the table as it was (`seen`), done to that and put together with the table as it is now. */
   private doneTo(seen: Seen, f: () => void, now: Json): void {
@@ -700,7 +746,7 @@ export class SiTableEditor {
       this.t = cloneJson(seen.t);
       f();
       squareUp(this.t);
-      const got = mergeWhole(seen.t, this.t, now);
+      const got = mergeWhole(seen.t, this.t, now, MAX_EDITED_CELLS - this.beside());
       if (tableSize(got.table) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
       this.t = got.table;
       this.tell(got);
@@ -770,23 +816,34 @@ export class SiTableEditor {
   private pasteEvent(e: ClipboardEvent): void {
     const d = e.clipboardData;
     if (!d) return;
-    const text = d.getData('text/plain');
+    const text = d.getData('text/plain'), html = d.getData('text/html');
     const files = [...d.files].some((f) => f.type.startsWith('image/'));
     // (plain text, one cell's worth, is typed into the cell as usual)
     // (a tab it starts or ends with is an empty first or last cell, so it isn't trimmed off)
-    const cells = /<table[\s>]/i.test(d.getData('text/html')) || isCellBlock(text);
+    const cells = /<table[\s>]/i.test(html) || isCellBlock(text);
     const refused = copyWasRefused();
     const drawing = refused || /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();
     e.stopPropagation();
     if (!this.t) return;
-    const at = { ...this.sel }, seen = this.seen();
+    const at = { ...this.sel }, seen = this.seen(), box = (e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null, chosen = box && selectionIn(box);
     void this.host.readClipboard(e).then(async (p) => {
       if (p.kind === 'table') { await this.pasteBlock(at, p.rows, seen); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, seen, rel, 'Paste');
-      else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
+      else if (text && !refused) {
+        // (into the cell it was given for, also when another box has the keys by now)
+        if (box && document.activeElement !== box) {
+          if (!box.isConnected) { this.host.flash('The table was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
+          this.focusIn(box);
+          if (chosen) selectIn(box, chosen);
+        }
+        // (one cell copied from Excel or Word, or lines of a Word text: its bold, italics, sub- and superscripts kept, as in the page's other boxes)
+        const left = { out: false }, clean = html ? cleanPastedHtml(html, false, refKeeper({}), left) : '';
+        if (clean && (hasFormatting(clean) || left.out)) { if (box) putHtml(box, clean); else document.execCommand('insertHTML', false, clean); }
+        else if (!left.out) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
+      }
     });
   }
 

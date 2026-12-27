@@ -9,8 +9,9 @@ import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { idChanges } from '../src/si/merge/id-changes';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
+import { insertRow } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
-import { apart, C, C2, clone, dec, dice, emptyTrash, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared, trash } from './si-merge-helpers';
+import { apart, C, C2, clone, dec, dice, emptyTrash, enc, GP, inApp, ownCopy, Person, read, reopen, S, sameItems, shared, trash } from './si-merge-helpers';
 
 /** The same, in both orders: no conflict either way, and the same project. */
 function merges(first: (p: Person) => unknown, second: (p: Person) => unknown, check: (files: Files) => void, base = fixture()): void {
@@ -96,12 +97,13 @@ describe('the conflict table', () => {
     conflicts(add('a.pdf', 1), add('a.pdf', 2), 'value', (f) => [...[...f].find(([k]) => k.endsWith('a.pdf'))![1]], [1], [2]);
   });
   it('tables', () => {
-    const t = (f: (o: any) => void) => (p: Person) => p.json(p.path('s-c1aa3466', 'tables/t-1ece4eb2.json'), f);
+    const t = (f: (o: any) => void) => (p: Person) => p.json(p.path('s-c1aa3466', 'tables/t-1ece4eb2.json'), inApp(f));
     const cell = (f: Files, r: number, c: number) => read(f, 's-c1aa3466', 'tables/t-1ece4eb2.json').rows[r]?.[c]?.text;
-    merges(t((o) => { o.rows[1][4].text = 'X'; }), t((o) => { o.rows[1][5].text = 'trace'; o.rows.push(o.rows[2]); }), (f) => { expect([cell(f, 1, 4), cell(f, 1, 5), cell(f, 8, 0)]).toEqual(['X', 'trace', '2']); });
+    const copyRow = (o: any): void => { insertRow(o, o.rows.length); o.rows[o.rows.length - 1] = JSON.parse(JSON.stringify(o.rows[2])); };
+    merges(t((o) => { o.rows[1][4].text = 'X'; }), t((o) => { o.rows[1][5].text = 'trace'; copyRow(o); }), (f) => { expect([cell(f, 1, 4), cell(f, 1, 5), cell(f, 8, 0)]).toEqual(['X', 'trace', '2']); });
     // what the row is known by, changed by both (its solvent, its temperature): both kept, to be checked
     for (const more of [false, true]) {
-      const solvent = t((o) => { o.rows[1][2].text = 'X'; }), temperature = t((o) => { o.rows[1][3].text = 'Y'; if (more) o.rows.push(o.rows[2]); });
+      const solvent = t((o) => { o.rows[1][2].text = 'X'; }), temperature = t((o) => { o.rows[1][3].text = 'Y'; if (more) copyRow(o); });
       for (const [x, y] of [[solvent, temperature], [temperature, solvent]]) {
         const { s: both } = apart(x, y);
         expect(both.open.map((c) => c.kind)).toEqual(['check']);

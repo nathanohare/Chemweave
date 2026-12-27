@@ -170,7 +170,7 @@ describe('A figure’s or table’s tag in the text', () => {
     const m = Object.create(SiMode.prototype) as SiMode & Any;
     Object.defineProperty(m, 'project', { value: { readOnly: false } });
     Object.assign(m, { host: { flash: (t: string) => { flashes.push(t); } }, clipboard: async () => ({ kind: 'text', text: 'CCO' }), tableHost: () => ({}) });
-    await call(m, 'pasteFigure', {}, pasteEvent({}), () => '', new Set());
+    await call(m, 'pasteFigure', {}, pasteEvent({}), () => '', new Set(), box);
     expect(put).toEqual([]);
     expect(flashes.at(-1)).toContain('Delete Table');
   });

@@ -5,12 +5,12 @@
 
 import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
 import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
-import { Doc, type Caption, type Contents, type Shape } from '../model';
+import { Doc, isMetalAtom, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, withoutIons, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -20,6 +20,7 @@ import { polymerForm, type PolymerForm } from '../chem/polymer-smiles';
 import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
+import { firstSlideNumber, type DeckSettings } from '../deck/deck';
 import type { DocText } from '../document/document';
 import { shownFigure } from '../document/shown-figure';
 import { usedObjects } from '../document/document';
@@ -37,8 +38,8 @@ export function numberedLeft(doc: Doc, atoms: number[], groups?: readonly Repeat
 /** Where in a file a structure is. */
 export type Spot =
   | { kind: 'drawing' }
-  /** A slide (from 0) of a presentation or design. */
-  | { kind: 'slide'; slide: number }
+  /** A slide (from 0) of a presentation or design, and its first slide's number when that isn't 1. */
+  | { kind: 'slide'; slide: number; first?: number }
   /** A figure in a document's text (its object id, and which of the document's figures it is, from 1). */
   | { kind: 'figure'; object: number; n: number }
   | { kind: 'cell'; sheet: number; sheetName: string; row: number; col: number };
@@ -49,6 +50,8 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
+  /** For one with a metal: its molfile as the Compound Library keeps it, with the dative bonds that the engine's (`molblock`) leaves out. */
+  kept?: string;
   /** A polymer (brackets labeled n): what its own SMILES is made from, as `molblock` holds one unit only. */
   polymer?: PolymerForm;
   /** The drawing it is in, for one that older versions read otherwise (firstVersions): with a numbered repeat group, or racemic or relative stereo. */
@@ -68,7 +71,7 @@ export function colName(c: number): string {
 export function spotText(s: Spot): string {
   switch (s.kind) {
     case 'drawing': return 'the drawing';
-    case 'slide': return `slide ${s.slide + 1}`;
+    case 'slide': return `slide ${s.slide + (s.first ?? 1)}`;
     case 'figure': return `figure ${s.n}`;
     case 'cell': return `${s.sheetName}!${colName(s.col)}${s.row + 1}`;
   }
@@ -144,7 +147,9 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groups: readonly RepeatGroup[] = repeatGroups(doc)): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = repeatGroups(doc)): string {
+  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
+  const groups = withoutIons(groupsIn);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
   // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the
@@ -204,10 +209,14 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
   return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
     const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
+    const metal = s.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isMetalAtom(a); });
     const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);
-    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(metal ? { kept: saltMolfile(doc, s, true, owners, undefined, groups) } : {}), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
   });
 }
+
+/** What a structure found and a Compound Library entry of its SMILES are compared by: the molfile that says which isomer it is drawn as (sameIsomer, noteMentions). */
+export const isomerMolfile = (f: Pick<Found, 'molblock' | 'kept'>): string => f.kept ?? f.molblock;
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
 export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Found[] {
@@ -221,13 +230,13 @@ export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Foun
  * A slide with atoms is copied once (into the drawing the structures are read from), not first
  * into its contents and then again.
  */
-export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes' | 'style'>): Found[] {
+export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes' | 'style'>, first = 1): Found[] {
   const out: Found[] = [];
   for (let i = 0; i < count; i++) {
     const d = docOf(i);
     if (!d.atoms.size) continue;
     const c: Contents = { atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [...d.captions.values()], arrows: [...d.arrows.values()], shapes: [...d.shapes.values()] };
-    out.push(...foundInContents(c, { kind: 'slide', slide: i }, d.style));
+    out.push(...foundInContents(c, { kind: 'slide', slide: i, ...(first !== 1 ? { first } : {}) }, d.style));
   }
   return out;
 }
@@ -240,16 +249,17 @@ export interface FileReaders {
   slides(bytes: Uint8Array): Promise<SlideDrawing[]>;
 }
 
-/** What is on a slide, and the style it is drawn in (the deck's; ACS 1996 when not given). */
-export type SlideDrawing = Contents & { style?: DocStyle };
+/** What is on a slide, the style it is drawn in (the deck's; ACS 1996 when not given), and the first slide's number when it isn't 1. */
+export type SlideDrawing = Contents & { style?: DocStyle; first?: number };
 
 /**
  * The slides of a presentation read from a file, as Find Structure in Files reads them: each with the
  * deck's drawing style, as the slide has when the deck is open. Structures on slides are drawn larger
  * than on a page, and how far a compound number may be from its structure goes by the bond length.
  */
-export function slideDrawings(deck: { slides: { contents: Contents }[]; master: { drawing: DocStyle } }): SlideDrawing[] {
-  return deck.slides.map((s) => ({ ...s.contents, style: deck.master.drawing }));
+export function slideDrawings(deck: { slides: { contents: Contents }[]; master: { drawing: DocStyle }; settings?: DeckSettings }): SlideDrawing[] {
+  const first = firstSlideNumber(deck.settings);
+  return deck.slides.map((s) => ({ ...s.contents, style: deck.master.drawing, ...(first !== 1 ? { first } : {}) }));
 }
 
 // (Word's and PowerPoint's macro files and templates: Word's old binary .doc is no ZIP, and isn't searched)
@@ -316,7 +326,7 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
   if (SHEET_ZIPS.includes(ext)) return foundInWorkbook(await read.sheet(bytes, name));
   if (SLIDE_ZIPS.includes(ext)) {
     const slides = await read.slides(bytes);
-    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i }, c.style));
+    return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i, ...(c.first !== undefined ? { first: c.first } : {}) }, c.style));
   }
   return [];
 }

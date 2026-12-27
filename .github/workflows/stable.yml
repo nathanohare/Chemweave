@@ -8,12 +8,12 @@ name: Mark Stable
 # How: the version's latest.json (its signed installers for each platform) is copied as
 # stable.json onto a release tagged "stable", which the app reads from
 # releases/download/stable/stable.json (src-tauri/src/lib.rs). That release is a pre-release, so
-# it never becomes "latest" and desktop.yml's "Mark the highest version as latest" passes over it.
+# it never becomes "latest".
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to mark stable, such as 0.1.120 (leave empty for the newest release)
+        description: Version to mark stable, such as 0.1.120 (leave empty for the newest complete one)
         type: string
         default: ''
 
@@ -40,8 +40,8 @@ jobs:
           if [ -n "$WANTED" ]; then
             tag="v${WANTED#v}"
           else
-            node scripts/retry.mjs -- gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName > "$RUNNER_TEMP/releases.json"
-            tag=$(node scripts/release.mjs newest 0.0.0 "$RUNNER_TEMP/releases.json")
+            # (the one marked "latest": the newest that has every system's installer, desktop-publish.yml)
+            tag=$(node scripts/retry.mjs -- gh release view --json tagName --jq .tagName)
           fi
           gh release view "$tag" --json tagName > /dev/null || { echo "There is no release $tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -50,9 +50,12 @@ jobs:
         env:
           TAG: ${{ steps.pick.outputs.tag }}
         run: |
-          retry="$PWD/scripts/retry.mjs"
+          retry="$PWD/scripts/retry.mjs"; release="$PWD/scripts/release.mjs"
           mkdir -p "$RUNNER_TEMP/s" && cd "$RUNNER_TEMP/s"
           node "$retry" -- gh release download "$TAG" --pattern latest.json --clobber
+          # each system's installers join a release when they are ready (desktop-publish.yml): one that
+          # still lacks a system would leave that system with no stable version at all
+          node "$release" complete "${TAG#v}" latest.json || { echo "::error::$TAG isn't complete yet, so it wasn't marked stable. Run this again when all its installers are on the release, or choose an earlier version."; exit 1; }
           mv latest.json stable.json
           notes="Stable is $TAG ($(date -u +%Y-%m-%d)): a version tried on a real computer before it was offered. The app's Stable update channel installs this one; the Latest channel gets every build."
           if ! gh release view stable --json tagName > /dev/null 2>&1; then

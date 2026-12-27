@@ -17,7 +17,7 @@ import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
 import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
 import { withPopulations } from '../chem/conformer-rank';
 import type { Model3d } from '../chem/model3d-build';
-import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
+import { checkData, measuredLines, parsePeakLists, parsePeakReport, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
 import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, pngBlob, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
@@ -39,8 +39,9 @@ const subscripted = (id: string): string => solventLabel(id).replace(/([A-Za-z])
 
 /** What the paste box says it has read: each list's nucleus, number of peaks and solvent (with subscripts), or why none. */
 export function peakReadNote(text: string): string {
-  const lists = parsePeakLists(text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${subscripted(l.solvent)}` : ''}`);
-  return lists.length ? lists.join(', ') : text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
+  const report = parsePeakReport(text);
+  const lists = report.lists.map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${subscripted(l.solvent)}` : ''}`);
+  return lists.length || report.leftOut.length ? [lists.join(', '), ...report.leftOut].filter(Boolean).join('. ') : text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
 }
 
 /** What to tell when a pasted list's solvent is not the one the prediction is for (undefined when they match):
@@ -923,8 +924,8 @@ export class NmrPanel {
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) st.text = ta.value;
     if (!s) return;
-    const text = st.text, lists = parsePeakLists(text);
-    if (!lists.length) { if (!again) this.host.flash('No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
+    const text = st.text, { lists, leftOut } = parsePeakReport(text);
+    if (!lists.length) { if (!again) this.host.flash(leftOut.length ? `No peaks found. ${leftOut.join(' ')}` : 'No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
     const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
     for (const list of lists) {

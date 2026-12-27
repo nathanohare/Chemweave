@@ -5,13 +5,14 @@
 // is: only the cells whose reading of it is touched change, and the rest keep reading what they did.
 
 import { pushAll } from '../io/min-max';
-import { adjustRef, formulaRefs, mapRefs, qualifyRefs, shiftFormula, shiftRef, type RefToken, type SheetChange } from './formula';
+import { adjustRef, formulaRefs, mapRefs, nameRefAt, qualifyRefs, nameFormulaAt, shiftFormula, shiftRef, type RefToken, type SheetChange } from './formula';
 import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type CellRef, type Range } from './refs';
+import { qualifyNames } from './names';
 import { newCondFormatId, type CondFormat } from './conditional';
 import { newValidationId, type Validation } from './validation';
 
-/** A block of a sheet moved by Cut and Paste, `dr` rows down and `dc` columns across (`to`: onto the sheet of that name). */
-export interface BlockMove { sheet: string; from: Range; dr: number; dc: number; to?: string }
+/** A block of a sheet moved by Cut and Paste, `dr` rows down and `dc` columns across (`to`: onto the sheet of that name, where the names `names` says yes to mean something else). */
+export interface BlockMove { sheet: string; from: Range; dr: number; dc: number; to?: string; names?: (name: string) => boolean }
 
 type Place = { row: number; col: number };
 
@@ -54,13 +55,13 @@ export function followParts(refs: RefToken[], on: string, home: Place, ranges: R
   return parts.sort((a, b) => a.follows.size - b.follows.size);
 }
 
-/** A formula with the references numbered in `follows` (the first is `from`) moved with the block, once it is copied `down` rows and `across` columns. */
-export function followIn(text: string, follows: Set<number>, mv: BlockMove, from = 0, down = 0, across = 0): string {
-  if (!follows.size) return shiftFormula(text, down, across);
+/** A formula with the references numbered in `follows` (the first is `from`) moved with the block, once it is copied `down` rows and `across` columns (`round`: a rule's, whose references go round the sheet's edges). */
+export function followIn(text: string, follows: Set<number>, mv: BlockMove, from = 0, down = 0, across = 0, round = false): string {
+  if (!follows.size) return (round ? nameFormulaAt : shiftFormula)(text, down, across);
   let i = from;
   const move = (c: CellRef): CellRef => ({ ...c, row: c.row + mv.dr, col: c.col + mv.dc });
   return mapRefs(text, (r0) => {
-    const r = shiftRef(r0, down, across);
+    const r = (round ? nameRefAt : shiftRef)(r0, down, across);
     return follows.has(i++) && !r.broken ? { ...r, ...(mv.to !== undefined ? { sheet: mv.to } : {}), a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) } : r;
   });
 }
@@ -73,6 +74,8 @@ export interface Kind<T extends { ranges: Range[] }> {
   /** The rule with each of its formulas (each starting with =) passed through `fn`. */
   map(rule: T, fn: (f: string) => string): T;
   fresh(rule: T): T;
+  /** Pasted on more cells of its sheet it goes on being one rule. */
+  spreads?: true;
 }
 
 /** `fn` for a formula stored with or without its =. */
@@ -92,6 +95,7 @@ export const CONDITIONAL: Kind<CondFormat> = {
     return formula === cf.rule.formula ? cf : { ...cf, rule: { ...cf.rule, formula } };
   },
   fresh: (cf) => ({ ...cf, id: newCondFormatId() }),
+  spreads: true,
 };
 
 export const VALIDATION: Kind<Validation> = {
@@ -111,10 +115,13 @@ const textsOf = <T extends { ranges: Range[] }>(kind: Kind<T>, rule: T): string[
 };
 
 /** A rule on other cells, its formulas written again for the first of them, so each cell still reads what it did. */
-function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, ranges: Range[]): T {
+export function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, ranges: Range[]): T {
   const a = kind.home(rule.ranges), b = kind.home(ranges);
-  return { ...kind.map(rule, (f) => shiftFormula(f, b.row - a.row, b.col - a.col)), ranges };
+  return { ...kind.map(rule, (f) => nameFormulaAt(f, b.row - a.row, b.col - a.col)), ranges };
 }
+
+/** Do two rules say the same, their formulas read on the second one's cells? */
+export const readsAlike = <T extends { ranges: Range[] }>(kind: Kind<T>, a: T, b: T): boolean => JSON.stringify({ ...onRanges(kind, a, b.ranges), ranges: 0 }) === JSON.stringify({ ...b, ranges: 0 });
 
 /** A rule taken off a block of cells (null when it was on no others). */
 export function ruleOutside<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, block: Range): T | null {
@@ -141,7 +148,7 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
       const b = kind.home(p.ranges);
       // (written for its own cells and moved in one go: a reference that runs off the sheet for them is
       // #REF! once written, which would no longer be counted among the references)
-      const next = kind.map(rule, (f) => { const out = followIn(f, p.follows, mv, from, b.row - home.row, b.col - home.col); from += counts[n++]; return out; });
+      const next = kind.map(rule, (f) => { const out = followIn(f, p.follows, mv, from, b.row - home.row, b.col - home.col, true); from += counts[n++]; return out; });
       return { ...next, ranges: p.ranges };
     };
     const leaving = carry?.leaves ? rule.ranges.filter((r) => rangesOverlap(r, mv.from)).map((r) => overlap(r, mv.from)) : [];
@@ -151,7 +158,7 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
     if (carry?.onto) stay = stay.flatMap((x) => ruleOutside(kind, x, carry.onto!) ?? []);
     for (const p of followParts(refs, on, home, leaving, mv)) {
       let moved = part(p);
-      if (mv.to !== undefined) moved = kind.map(moved, (f) => qualifyRefs(f, mv.sheet));
+      if (mv.to !== undefined) moved = kind.map(moved, (f) => qualifyNames(qualifyRefs(f, mv.sheet), mv.sheet, mv.names ?? (() => false)));
       moved = { ...moved, ranges: moved.ranges.map((r) => ({ r1: r.r1 + mv.dr, c1: r.c1 + mv.dc, r2: r.r2 + mv.dr, c2: r.c2 + mv.dc })) };
       if (mv.to !== undefined) { gone.push(kind.fresh(moved)); continue; }
       // (one rule still, when its cells in their new place read it as the others do)
@@ -236,10 +243,10 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     // (joined with the part before where both read alike)
     const last = parts[parts.length - 1];
     if (last && textsOf(kind, onRanges(kind, last, ranges)).join('\n') === textsOf(kind, part).join('\n')) {
-      parts[parts.length - 1] = { ...last, ranges: joined([...last.ranges, ...ranges]) };
+      parts[parts.length - 1] = onRanges(kind, last, joined([...last.ranges, ...ranges]));
     } else parts.push(part);
   }
-  if (parts.length === 1) return [{ ...parts[0], ranges: rule.ranges }];
+  if (parts.length === 1) return [onRanges(kind, parts[0], rule.ranges)];
   return parts.map((x, i) => (i ? kind.fresh(x) : x));
 }
 

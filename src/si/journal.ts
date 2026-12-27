@@ -21,7 +21,12 @@ type Change =
   | { kind: 'write'; path: string; before: Uint8Array | null; after: string }
   | { kind: 'move'; from: string; to: string };
 
-export interface UndoStep { label: string; changes: Change[] }
+/** Thrown by a step of `did` that can't be taken back, now or later. */
+export class ActGone extends Error {}
+
+/** Does what a step that is no change of files is taken back by, and gives what takes that back in turn; it throws when it can't. */
+export type Act = () => Promise<Act>;
+export interface UndoStep { label: string; changes: Change[]; act?: Act }
 
 /** The most steps kept (the oldest goes first). */
 export const MAX_STEPS = 100;
@@ -102,7 +107,9 @@ export class JournalFolder implements SiFolder {
   /** End the step begun last. */
   end(): void {
     if (this.depth === 0) return;
-    if (--this.depth === 0) this.finish();
+    if (--this.depth > 0) return;
+    this.finish();
+    for (const f of this.after.splice(0)) f();
   }
 
   /** `f` as one step (it waits for an Undo or Redo under way). */
@@ -153,7 +160,7 @@ export class JournalFolder implements SiFolder {
   private finish(): void {
     const s = this.open;
     this.open = null;
-    if (!s?.changes.length) return;
+    if (!s?.changes.length && !s?.act) return;
     this.undos.push(s);
     const gone = this.redos;
     this.redos = [];
@@ -164,6 +171,41 @@ export class JournalFolder implements SiFolder {
     this.dropped = keep ? { step: s, redos: gone } : null;
     this.forget([...(before?.redos ?? []), ...(keep ? [] : gone), ...this.trim()]);
     this.onChange?.();
+  }
+
+  private after: (() => void)[] = [];
+  /** The steps of `did` can't be taken back any more (the project is shared as another file now, or not at all). */
+  forgetActs(): void {
+    this.settle();
+    this.after = [];
+    this.undos = this.undos.filter((s) => !s.act);
+    this.redos = this.redos.filter((s) => !s.act);
+    this.onChange?.();
+  }
+
+  /** Something was done that is not in the project's files as this folder sees them (a decision in a shared project): one step, taken back by `act`. After the step that is open, when one is. */
+  did(label: string, act: Act): void {
+    if (this.depth > 0) { this.after.push(() => this.did(label, act)); return; }
+    this.settle();
+    this.open = { label, changes: [], act };
+    this.finish();
+  }
+
+  /** Whether the step Undo (or Redo) would take back is one of `did`: actAgain does it then, and not undo or redo. */
+  isAct(redo: boolean): boolean { this.settle(); return !!(redo ? this.redos : this.undos).at(-1)?.act; }
+
+  /** Take back the last step when it is one of `did`; its name. What it changes goes in as others' changes do, so no Undo of files may be under way, nor be waited for by it. */
+  async actAgain(redo: boolean): Promise<string | null> {
+    const step = (redo ? this.redos : this.undos).at(-1);
+    if (!step?.act) return null;
+    const list = redo ? this.redos : this.undos, drop = (): void => { const at = list.lastIndexOf(step); if (at >= 0) list.splice(at, 1); };
+    let act: Act;
+    // (what can never be taken back doesn't stand in the way of the steps before it)
+    try { act = await step.act(); } catch (e) { if (e instanceof ActGone) { drop(); this.onChange?.(); } throw e; }
+    drop();
+    (redo ? this.undos : this.redos).push({ label: step.label, changes: [], act });
+    this.onChange?.();
+    return step.label;
   }
 
   /** The Redo steps the last step ended, kept so takeBack can give them back with it. */
@@ -212,6 +254,13 @@ export class JournalFolder implements SiFolder {
     const list = redo ? this.redos : this.undos;
     if (!redo && this.open?.changes.length && this.depth === 0) return this.open.label;
     return list.length ? list[list.length - 1].label : null;
+  }
+
+  /** Files were changed under this folder by something that isn't the person's to undo (what others changed in a shared project): what was worked out from it is out of date. */
+  changedUnder(): void {
+    this.changes++;
+    this.written++;
+    this.onChange?.();
   }
 
   /** Forget the history, and empty the holding folder (when the project closes, or opens after a crash). */
@@ -272,10 +321,11 @@ export class JournalFolder implements SiFolder {
     const from = redo ? this.redos : this.undos;
     const step = from[from.length - 1];
     if (!step) return null;
+    if (step.act) throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} is not a change of files.`);
     const changed = await this.changedSince(step);
     if (changed.length) {
       const names = changed.slice(0, 3).join(', ') + (changed.length > 3 ? ` and ${changed.length - 3} more` : '');
-      throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} would overwrite changes made outside Chemweave since (to ${names}), so nothing was changed.`);
+      throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} would overwrite changes made since by someone else or another program (to ${names}), so nothing was changed.`);
     }
     let back: UndoStep;
     try {

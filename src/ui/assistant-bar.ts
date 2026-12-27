@@ -548,7 +548,10 @@ export class AssistantBar {
       // nothing was changed (the message says why, often "try again"): Accept and Reject stay usable.
       // Not when something was (a failure after the structure was drawn): a second Accept would draw it twice.
       if (!/^(Replaced|Drew|Added)/.test(said)) {
-        if (this.samePosition(start, this.position())) accept.disabled = reject.disabled = false;
+        // (another tab, slide or page showing by now has a history of its own, which says nothing of this one's: the host's message stands. A failure part way keeps Accept off)
+        const elsewhere = this.host.tab() !== tab || !this.samePosition(page, this.pageNow());
+        if (elsewhere ? !said.startsWith('Could not') : this.samePosition(start, this.position())) accept.disabled = reject.disabled = false;
+        else if (elsewhere) reject.disabled = false;
         // (the drawing changed meanwhile, by this or by the person: Accept stays off, so the host's message, which may say to try again, is
         // replaced rather than added to; Reject is usable, so the card can be dismissed)
         else {

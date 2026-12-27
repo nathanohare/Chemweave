@@ -224,8 +224,11 @@ export function runSolver(wb: Workbook, s: Sheet, m: SolverModel): SolverRun | s
   const started = Date.now();
   const result = solve(built.problem, m.engine);
   const ms = Date.now() - started;
-  const ok = result.status === 'optimal' || result.status === 'converged' || (result.status === 'limit' && Number.isFinite(result.f));
-  return { built, result, before, ok, message: result.message ?? STATUS_TEXT[result.status], ms };
+  // (stopped by a limit, the best values so far may still break a constraint: no answer to keep)
+  const broken = result.status === 'limit' && Number.isFinite(result.f) && !!result.broken;
+  const ok = result.status === 'optimal' || result.status === 'converged' || (result.status === 'limit' && Number.isFinite(result.f) && !broken);
+  const message = result.message ?? STATUS_TEXT[result.status];
+  return { built, result, before, ok, message: broken ? `${message} These values don't meet every constraint.` : message, ms };
 }
 
 /** Write the answer into the variable cells (inside an edit). */

@@ -21,7 +21,8 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
-import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { atomLabelGraph } from './labels';
+import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -800,42 +801,66 @@ function plainH(doc: Doc, id: number): boolean {
 }
 
 /**
+ * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ */
+export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
+  const out = new Set<number>();
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !atoms.has(id));
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+  }
+  return [...out];
+}
+
+/**
  * Two substituents on one ring atom are the same group: their bonds to the ring, and the whole of
- * each group (element, isotope, label, charge, radical, the order of each bond), so an ethyl and a
- * vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Compared by refining atom
- * classes over both groups at once (as possibleStereocentres does), round by round until they stop
- * splitting, which takes at most one round per atom; groups too large to compare are different.
+ * each group, so an ethyl and a vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Asked
+ * of possibleStereocentres, with copies of the two on a carbon that has an H and an atom like none of
+ * theirs besides: that carbon is no stereocenter when they are alike. So an Et label and a drawn ethyl
+ * are, and an NO2 label and a drawn N(=O)=O. Groups too large to compare are different.
  */
 function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
   if (doc.bonds.get(x.bond)!.order !== doc.bonds.get(y.bond)!.order) return false;
-  if (x.branch.length !== y.branch.length) return false;
-  const ids = [...x.branch, ...y.branch];
-  if (ids.length > GROUP_ATOMS) return false;
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const nb: [number, number][][] = ids.map((id) => {
-    const out: [number, number][] = [];
-    for (const bid of doc.adj.get(id) ?? []) {
-      const b = doc.bonds.get(bid)!;
-      const j = index.get(b.a1 === id ? b.a2 : b.a1);
-      if (j !== undefined) out.push([j, b.order]);
+  if (x.branch.length + y.branch.length > GROUP_ATOMS) return false;
+  // (how many atoms each may stand for, its plain hydrogens left out: a label is those it is read as, or up to
+  // MOST_GROUP_ATOMS where it isn't read)
+  const size = (ids: readonly number[]) => {
+    let least = 0, most = 0;
+    for (const id of ids) if (!plainH(doc, id)) { least++; const a = doc.atoms.get(id)!; most += a.label ? atomLabelGraph(a, Math.max(1, doc.degree(id)))?.atoms.length ?? MOST_GROUP_ATOMS : 1; }
+    return { least, most };
+  };
+  const p = size(x.branch), q = size(y.branch);
+  if (p.least > q.most || q.least > p.most || Math.min(p.most, q.most) > 2 * GROUP_ATOMS) return false;
+  const copy = new Doc();
+  let centre = 0;
+  copy.edit('Compare Groups', () => {
+    centre = copy.addAtom(0, 0, 6).id;
+    // (an astatine of a mass number that no atom of the two has or names: a third group that is neither of them)
+    let mass = 210;
+    // bounded: each step leaves out a mass number that one of the atoms (GROUP_ATOMS at most) has
+    while ([...x.branch, ...y.branch].some((id) => { const a = doc.atoms.get(id)!; return a.isotope === mass || !!a.label?.includes(String(mass)); })) mass++;
+    copy.addBond(centre, copy.addAtom(0, 0, 85, { isotope: mass }).id, 1);
+    const at = new Map<number, number>();
+    for (const id of [...x.branch, ...y.branch]) {
+      const { id: _, multi: _m, ...a } = doc.atoms.get(id)!;
+      at.set(id, copy.addAtom(a.x, a.y, a.z, a).id);
     }
-    return out;
+    const done = new Set<number>();
+    for (const id of at.keys()) for (const bid of doc.adj.get(id) ?? []) {
+      const { id: _, a1, a2, ...b } = doc.bonds.get(bid)!;
+      if (done.has(bid)) continue;
+      done.add(bid);
+      if (at.has(a1) && at.has(a2)) copy.updateBond(copy.addBond(at.get(a1)!, at.get(a2)!, b.order)!.id, b);
+    }
+    for (const g of [x, y]) {
+      const b = doc.bonds.get(g.bond)!, own = copy.addBond(centre, at.get(g.first)!, 1)!;
+      // (the atom of its label that the bond meets)
+      const meets = b.a1 === g.first ? b.beginAttach : b.endAttach;
+      if (meets) copy.updateBond(own.id, { [own.a1 === centre ? 'endAttach' : 'beginAttach']: meets });
+    }
   });
-  const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((id) => {
-    const a = doc.atoms.get(id)!;
-    // (an H typed as the label H is the same as one drawn bare)
-    const label = plainH(doc, id) ? '' : a.label ?? '';
-    // (the first atom of each group is marked: it is the one on the ring)
-    return `${id === x.first || id === y.first ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
-  }));
-  for (let round = 0; round <= ids.length; round++) {
-    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
-    const was = new Set(cls).size, now = new Set(next).size;
-    cls = next;
-    if (now === was) return cls[index.get(x.first)!] === cls[index.get(y.first)!];
-  }
-  return false;
+  return !possibleStereocentres(copy, copy.atoms.keys()).has(centre);
 }
 
 /**
@@ -1565,7 +1590,9 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
         const nl = Math.hypot(n[0], n[1], n[2]);
         if (!nl) continue;
         const off = Math.max(...pts.map((p) => Math.abs(((p.x - c[0]) * n[0] + (p.y - c[1]) * n[1] + (p.depth! - c[2]) * n[2]) / nl)));
-        if (off > 0.15 * L) out.push(r);
+        // (0.12: a bicyclo[3.2.0]heptane's rings stand 0.14 to 0.15 off, by the bond length its style or
+        // its drawn bonds give; Chem4Word files know only the second, and lost its configuration)
+        if (off > 0.12 * L) out.push(r);
       }
     }
   }
@@ -1575,6 +1602,18 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
     for (const x of r) for (const o of byAtom.get(x) ?? []) if (o !== r) { const k = (seen.get(o) ?? 0) + 1; if (k >= 2) return true; seen.set(o, k); }
     return false;
   });
+}
+
+/**
+ * Whether these atoms could hold a ring in perspective (shapedRingIn) once they are read from a file: they have a ring
+ * and aren't on the grid of flat hexagons. In a cage, which of its rings shapedRingIn meets goes by the order of the bonds, which a file read again
+ * has otherwise than the drawing saved: this doesn't.
+ */
+export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (atoms.size < 6) return false;
+  let ends = 0;
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
+  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
 }
 
 /**
@@ -2223,36 +2262,6 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
     const same = rings.every(({ ring, depth }) => !ring.every((x) => doc.atoms.has(x)) || shapeRead(doc, ring)?.depth.every((d, i) => d * depth[i] >= 0));
     if (!same) for (const id of ids) doc.updateAtom(id, { depth: depths.get(id)! });
   }
-}
-
-/**
- * The handedness (drawnHand's sign) each stereocentre of these atoms has as the chemistry engine is shown it: by the
- * shape of its chair (flatStandIn's wedges), or by a wedge in the drawing. Centres nothing shows are left out.
- */
-function handsShown(doc: Doc, atoms: Set<number>): Map<number, number> {
-  const st = flatStandIn(doc, atoms), d = st ? laidOut(doc, atoms, st) : doc, out = new Map<number, number>();
-  for (const c of possibleStereocentres(d, atoms)) for (const bid of d.adj.get(c) ?? []) {
-    const b = d.bonds.get(bid)!, s = stereoSense(b);
-    if ((s !== 'up' && s !== 'down') || stereoAnchor(d, b) !== c) continue;
-    const hand = drawnHand(d, c, bid, s === 'up');
-    if (hand) { out.set(c, hand); break; }
-  }
-  return out;
-}
-
-/**
- * Take a structure's depths away (`flat`), unless a stereocentre would read as its mirror image, or as none, without
- * them: a chair rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False:
- * it keeps them. Call inside an edit.
- */
-export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
-  const ids = new Set(atoms), was = handsShown(doc, ids);
-  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
-  flat();
-  const now = handsShown(doc, ids);
-  if (![...was].some(([c, hand]) => now.get(c) !== hand)) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
-  return false;
 }
 
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */

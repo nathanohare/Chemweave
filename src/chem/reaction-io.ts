@@ -112,6 +112,9 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
+/** A field that a semicolon can come before: one with a name of ChemAxon's (its text may have others: Sg:n:3,4:a;b:ht), coordinates or $ labels. */
+const CX_AFTER_SEMICOLON = /^;*\s*(?:(?:Sg|SgD|SgH|atomProp|ctu|[ctmrfus]|rb|[wW][UD]?|LN|LO|LP|lp|[CH]|RG|LOG|a|[&o]\d+|\^\d):|r(?=$|[,;])|[($])/;
+
 /** A CXSMILES field that starts with a name and a colon (Sg:, &1:, atomProp:). */
 const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 
@@ -127,11 +130,18 @@ const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 export function cxFields(extras: string): string[] {
   let parts: string[] = [];
   let depth = 0, dollar = false, cur = '';
-  for (const ch of extras) {
+  // (whether the field being read holds a text of its own, which may have a semicolon in it)
+  let text = false, start = true;
+  for (let i = 0; i < extras.length; i++) {
+    const ch = extras[i];
+    if (start) { const name = CX_NAMED.exec(extras.slice(i, i + 40).trimStart()); if (name) text = /^(?:atomProp|SgD):/.test(name[0]); else if (/^\s*[($]/.test(extras.slice(i, i + 4))) text = false; start = false; }
     if (ch === '$') dollar = !dollar;
     else if (!dollar && ch === '(') depth++;
     else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+    // (some programs part two fields with a semicolon)
+    const ends = !depth && !dollar && (ch === ',' || (ch === ';' && !text && CX_AFTER_SEMICOLON.test(extras.slice(i + 1, i + 40))));
+    if (ends && ch === ';' && !cur.trim()) { start = true; continue; }
+    if (ends) { parts.push(cur); cur = ''; start = true; } else cur += ch;
   }
   parts.push(cur);
   // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
@@ -145,6 +155,15 @@ export function cxFields(extras: string): string[] {
     else fields.push(t);
   }
   return fields;
+}
+
+/**
+ * A CXSMILES as the chemistry engine reads it, with a comma between two fields a semicolon parts: at one the engine drops the field after
+ * it, or takes it for part of the last. Any other text (a plain SMILES, a molfile) is as it was.
+ */
+export function cxForEngine(text: string): string {
+  const cx = text.includes(';') ? cxSmiles(text) : null;
+  return cx?.extras.includes(';') ? `${cx.smiles} |${cxFields(cx.extras).join(',')}|` : text;
 }
 
 /** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */
@@ -272,8 +291,8 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
 }
 
 /** The atoms of a SMILES, in the order they are written: bracket atoms, the organic subset and *. */
-function smilesAtoms(smiles: string): string[] {
-  return smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? [];
+export function smilesAtoms(smiles: string): string[] {
+  return smiles.match(/\[[^\][]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? [];
 }
 
 function smilesAtomCount(smiles: string): number {
@@ -349,8 +368,8 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
  * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
  * indices counted across the reaction in the order written (reactants, agents, products), and each
  * species' and/or groups numbered on, so two species' &1 don't become one group (with `shared`,
- * the same name in two species is one group). Extras of any other kind are left out (the engine
- * writes only enhanced stereo here).
+ * the same name in two species is one group). A polymer's repeat groups (Sg:n:1,2:n:ht) are kept too, their
+ * atoms counted on. Extras of any other kind are left out (the engine writes only enhanced stereo here).
  */
 export function reactionSmiles(parts: ReactionParts<string>, shared = false): string {
   let offset = 0;
@@ -359,11 +378,12 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
   // them (groupsAsInMolblock), so the same name in two species is one group, numbered once)
   const across = new Map<string, string>();
   // (the fields in the order first met; one a: field for every absolute centre)
-  const fields: { name: string; ids: number[] }[] = [];
+  const fields: { name: string; ids: number[] }[] = [], units: string[] = [];
   const side = (list: string[]) => list.map((t) => {
     const cx = cxSmiles(t);
     const smiles = cx ? cx.smiles : t.trim();
     if (cx) {
+      for (const [, atoms, label] of cx.extras.matchAll(/(?:^|,)Sg:n:(\d{1,6}(?:,\d{1,6}){0,5000}):([\w-]{1,24}):ht(?=,|$)/g)) units.push(`Sg:n:${atoms.split(',').map((i) => +i + offset).join(',')}:${label}:ht`);
       // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
       const own = shared ? across : new Map<string, string>();
       let cur: number[] | null = null;
@@ -388,7 +408,7 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
     return smiles;
   }).join('.');
   const r = side(parts.reactants), a = side(parts.agents), p = side(parts.products);
-  return `${r}>${a}>${p}${fields.length ? ` |${fields.map((x) => `${x.name}:${x.ids.join(',')}`).join(',')}|` : ''}`;
+  return `${r}>${a}>${p}${fields.length || units.length ? ` |${[...fields.map((x) => `${x.name}:${x.ids.join(',')}`), ...units].join(',')}|` : ''}`;
 }
 
 /** Is this text an RXN file? */

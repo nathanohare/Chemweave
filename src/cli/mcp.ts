@@ -159,7 +159,7 @@ const TOOLS: Tool[] = [
       } catch (e) {
         throw e instanceof FileExists ? new Error(`${output} already exists. Pass "overwrite": true to replace it.`) : e;
       }
-      const text = [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.warnings.map((w) => `Name reader: ${w}`), ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
+      const text = [`Wrote ${output} (${format}) with ${list.length} structure${list.length === 1 ? '' : 's'}.`, ...d.notes, ...[...written.notes, ...extensionNote(output, format)].map((n) => `Note: ${n}`)].join('\n');
       const picture = args.preview === false ? [] : await view(d);
       return picture.length ? [{ type: 'text', text }, ...picture] : text;
     },
@@ -247,7 +247,7 @@ const TOOLS: Tool[] = [
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
       const { cdxml } = await cdxmlOf(d);
       const got = await app({ op: 'insert', cdxml, replace: args.replace === true });
-      return [String(got.done ?? 'Done.'), ...d.warnings.map((w) => `Name reader: ${w}`)].join('\n');
+      return [String(got.done ?? 'Done.'), ...d.notes].join('\n');
     },
   },
   {

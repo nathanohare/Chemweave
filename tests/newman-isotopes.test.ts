@@ -322,8 +322,8 @@ describe('isotopes on a Newman projection', () => {
 
   it('written on the left have the joining atom next to the bond', () => {
     for (const [fwd, back] of [['¹³CH3', 'H3¹³C'], ['CHD2', 'D2HC'], ['CH2¹³CH3', 'H3¹³CH2C'], ['C(CD3)3', '(D3C)3C'], ['CD=CH2', 'H2C=DC'], ['C≡CD', 'DC≡C'], ['C¹⁸OOH', 'HO¹⁸OC'], ['N(CD3)3+', '(D3C)3N+'], ['CH2R*', 'R*H2C'], ['CD=NH2+', 'H2N+=DC'], ['CH2NHD+CH3', 'H3CDHN+H2C'], ['¹³CO2−', 'O2¹³C−'],
-      // (labels with no isotope as before)
-      ['CH3', 'H3C'], ['CO2−', 'O2C−'], ['CH=CH2', 'CH=CH2'], ['B(OH)2', 'B(OH)2']]) expect(reversedLabel(fwd), fwd).toBe(back);
+      // (labels with no isotope too, their bonds and brackets turned round: #1809)
+      ['CH3', 'H3C'], ['CO2−', 'O2C−'], ['CH=CH2', 'H2C=HC'], ['B(OH)2', '(HO)2B']]) expect(reversedLabel(fwd), fwd).toBe(back);
   });
 });
 

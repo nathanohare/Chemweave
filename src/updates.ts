@@ -1,5 +1,6 @@
 // Updates for the desktop app. Each build of main is published as a GitHub release with a small
-// file (latest.json) naming its version and installer. The app reads that file, and if the version
+// file naming its version and installer (one for each system, as soon as that system's is built:
+// .github/workflows/desktop-publish.yml). The app reads that file, and if the version
 // is newer it offers to download the installer, check its signature against the public key built
 // into the app (tauri.conf.json), install it and restart. Nothing is installed without asking.
 //
@@ -145,7 +146,7 @@ export function cleanNotes(body: string): string {
     .split(/\r?\n## Checklist\b/)[0]
     .split(/\r?\n/)
     .map((l) => l.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
-    .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|## What this changes$)/i.test(l))
+    .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|The installers? for .+ will be added here when ready\b|## What this changes$)/i.test(l))
     .join('\n');
 }
 

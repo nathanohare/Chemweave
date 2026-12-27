@@ -82,6 +82,48 @@ export const W16CEX_NS = 'http://schemas.microsoft.com/office/word/2018/wordml/c
  */
 export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill', 'scene3d', 'props3d', 'ligatures', 'numForm', 'numSpacing', 'stylisticSets', 'cntxtAlts'] as const;
 
+/** The least and most the numbers of Word 2010's text effects can be, whole numbers all, by name ([MS-DOCX] 2.6.3, with DrawingML's types: ECMA-376 part 1, 20.1.10). */
+const COORD: [number, number] = [0, 27273042316900], ANGLE: [number, number] = [0, 21599999], SKEW: [number, number] = [-5399999, 5399999], PERCENT: [number, number] = [-2147483648, 2147483647], SHARE: [number, number] = [0, 100000];
+const W14_NUMBERS = new Map<string, [number, number]>([
+  ...['blurRad', 'dist', 'rad', 'extrusionH', 'contourW', 'h', 'w'].map((k) => [k, COORD] as const), ...['dir', 'fadeDir', 'ang', 'lat', 'lon', 'rev'].map((k) => [k, ANGLE] as const),
+  ...['kx', 'ky'].map((k) => [k, SKEW] as const), ...['sx', 'sy'].map((k) => [k, PERCENT] as const), ...['stA', 'stPos', 'endA', 'endPos', 'pos'].map((k) => [k, SHARE] as const), ['lim', COORD] as const,
+].map(([k, v]) => [k, v] as [string, [number, number]]));
+
+/** The same for the `val` of a change to a color (20.1.2.3): a share of it. */
+const W14_VALUES = new Map<string, [number, number]>([['alpha', SHARE], ['tint', SHARE], ['shade', SHARE], ['lum', PERCENT], ['lumMod', PERCENT], ['lumOff', PERCENT], ['sat', PERCENT], ['satMod', PERCENT], ['satOff', PERCENT], ['hueMod', [0, PERCENT[1]]]]);
+
+/** The words the settings of Word 2010's text effects can be, by element and attribute, or by attribute alone where every element has the same ([MS-DOCX] 2.6.3 and 2.6.4, its simple types). */
+const W14_WORDS = new Map<string, ReadonlySet<string>>(([
+  ['ligatures val', 'none standard contextual historical discretional standardContextual standardHistorical contextualHistorical standardDiscretional contextualDiscretional historicalDiscretional standardContextualHistorical standardContextualDiscretional standardHistoricalDiscretional contextualHistoricalDiscretional all'],
+  ['numForm val', 'default lining oldStyle'], ['numSpacing val', 'default proportional tabular'],
+  ['cntxtAlts val', 'true false 0 1'], ['styleSet val', 'true false 0 1'], ['lin scaled', 'true false 0 1'],
+  ['props3d prstMaterial', 'legacyMatte legacyPlastic legacyMetal legacyWireframe matte plastic metal warmMatte translucentPowder powder dkEdge softEdge clear flat softmetal none'],
+  ['bevelT prst', 'relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'],
+  ['bevelB prst', 'relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'],
+  ['lightRig rig', 'legacyFlat1 legacyFlat2 legacyFlat3 legacyFlat4 legacyNormal1 legacyNormal2 legacyNormal3 legacyNormal4 legacyHarsh1 legacyHarsh2 legacyHarsh3 legacyHarsh4 threePt balanced soft harsh flood contrasting morning sunrise sunset chilly freezing flat twoPt glow brightRoom'],
+  ['lightRig dir', 'tl t tr l r bl b br'],
+  ['camera prst', 'legacyObliqueTopLeft legacyObliqueTop legacyObliqueTopRight legacyObliqueLeft legacyObliqueFront legacyObliqueRight legacyObliqueBottomLeft legacyObliqueBottom legacyObliqueBottomRight legacyPerspectiveTopLeft legacyPerspectiveTop legacyPerspectiveTopRight legacyPerspectiveLeft legacyPerspectiveFront legacyPerspectiveRight legacyPerspectiveBottomLeft legacyPerspectiveBottom legacyPerspectiveBottomRight orthographicFront isometricTopUp isometricTopDown isometricBottomUp isometricBottomDown isometricLeftUp isometricLeftDown isometricRightUp isometricRightDown isometricOffAxis1Left isometricOffAxis1Right isometricOffAxis1Top isometricOffAxis2Left isometricOffAxis2Right isometricOffAxis2Top isometricOffAxis3Left isometricOffAxis3Right isometricOffAxis3Bottom isometricOffAxis4Left isometricOffAxis4Right isometricOffAxis4Bottom obliqueTopLeft obliqueTop obliqueTopRight obliqueLeft obliqueRight obliqueBottomLeft obliqueBottom obliqueBottomRight perspectiveFront perspectiveLeft perspectiveRight perspectiveAbove perspectiveBelow perspectiveAboveLeftFacing perspectiveAboveRightFacing perspectiveContrastingLeftFacing perspectiveContrastingRightFacing perspectiveHeroicLeftFacing perspectiveHeroicRightFacing perspectiveHeroicExtremeLeftFacing perspectiveHeroicExtremeRightFacing perspectiveRelaxed perspectiveRelaxedModerately'],
+  ['textOutline cap', 'rnd sq flat'], ['textOutline cmpd', 'sng dbl thickThin thinThick tri'], ['textOutline algn', 'ctr in'],
+  ['prstDash val', 'solid dot sysDot dash sysDash lgDash dashDot sysDashDot lgDashDot lgDashDotDot sysDashDotDot'],
+  ['algn', 'none tl t tr l ctr r bl b br'], ['path', 'shape circle rect'],
+  ['schemeClr val', 'bg1 tx1 bg2 tx2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink dk1 lt1 dk2 lt2 phClr'],
+] as [string, string][]).map(([k, words]) => [k, new Set(words.split(' '))]));
+
+/** Whether a text effect of Word 2010's (a w14 element) holds a number, color or word it can't have (a length below none, one with a unit), which Word calls damaged. */
+export function badW14(el: Element): boolean {
+  return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => {
+    if (e.namespaceURI !== W14_NS || a.namespaceURI !== W14_NS) return false;
+    if (a.localName === 'val' && e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(a.value);
+    const words = W14_WORDS.get(`${e.localName} ${a.localName}`) ?? W14_WORDS.get(a.localName);
+    if (words) return !words.has(a.value);
+    const lim = a.localName === 'val' ? W14_VALUES.get(e.localName) : e.localName === 'fillToRect' ? PERCENT : W14_NUMBERS.get(a.localName);
+    if (!lim) return false;
+    const v = /^\s*[+-]?\d{1,15}\s*$/.test(a.value) ? Number(a.value) : NaN;
+    // (an outline's width has a limit of its own)
+    return !(v >= lim[0] && v <= (e.localName === 'textOutline' ? 20116800 : lim[1]));
+  }));
+}
+
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -109,7 +151,7 @@ export function w14Look(xml: string): { shadow?: boolean; outline?: string; outl
   if (fill && /<w14:noFill\b/.test(fill)) out.noFill = true;
   else if (fill) {
     const a = Number(/<w14:alpha\b[^>]*?\bw14:val="(\d+)"/.exec(fill)?.[1] ?? 0);
-    if (a > 0) out.transparency = Math.round((a / 100000) * 100) / 100;
+    if (a > 0 && a <= 100000) out.transparency = Math.round((a / 100000) * 100) / 100;
   }
   return out;
 }
@@ -180,7 +222,7 @@ export interface DocxModel {
    * looks the same).
    */
   /** `shd`: its cells' shading was written as Word's (files saved before that kept it only here). */
-  tables: Record<number, { table: TableData; text: string; pr?: string; /** The print of each cell by row and grid column (native-print.ts wordCellPrints), to tell which cells Word changed. */ cp?: string[][]; shd?: boolean }>;
+  tables: Record<number, { table: TableData; text: string; pr?: string; /** The print of each cell by row and grid column (native-print.ts wordCellPrints), to tell which cells Word changed. */ cp?: string[][]; shd?: boolean; /** Its columns' widths as written, in points, to tell those changed in Word. */ cw?: number[] }>;
   /** The document's references and citation style (citations are ADDIN fields naming them). */
   references?: Reference[];
   /** The SI project the document is linked to (its compounds' IDs and labels are SI_FIELD fields). */

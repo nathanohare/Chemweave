@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
+import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -365,7 +365,7 @@ const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
 /** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+, also [M]•2+. */
 export function parseAdduct(label: string): Adduct {
-  let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
+  let text = subToPlain(raisedMassNumbers(label.trim())).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
   if (text.length > MAX_ADDUCT_LENGTH) throw new ChemError(`“${label.trim().slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   const close = text.lastIndexOf(']') + 1;
@@ -386,11 +386,17 @@ export function parseAdduct(label: string): Adduct {
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map();
+  let lost = 0, others = 0;
+  for (const p of pieces) {
+    const n = p[2] ? Number(p[2]) : 1;
+    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+  }
+  const acid = lostTfaIsAcid(lost, others, (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1));
   for (const p of pieces) {
     if (p[2] && Number(p[2]) === 0) throw new ChemError(`“${label}”: “${p[0]}” adds or takes away none. Leave it out, or write how many.`);
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
-    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
-    const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt, unless a proton is added too)
+    const abbr = p[3] === 'TFA' && (p[1] === '+' || acid) ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
     const formula = abbr.replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
       try {
         isotopeKey(sym, Number(superToPlain(mass)));
@@ -403,7 +409,7 @@ export function parseAdduct(label: string): Adduct {
   }
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label, multimer, delta, charge: z, radical: !!(m[3] || m[5] || m[7]) };
+  return { label: raisedMassNumbers(label), multimer, delta, charge: z, radical: !!(m[3] || m[5] || m[7]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */

@@ -24,6 +24,11 @@ export const SI_ICONS: Record<string, string> = {
   'si:ai-import': page + '<path d="M8 11h5M8 14.5h6M8 18h4"/><path class="f a" d="M17.5 1.75l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1z"/>',
   // Review ▸ Dictionary: a book with a tick
   'si:dictionary': '<path class="p" d="M5.25 3.75h11a1.5 1.5 0 0 1 1.5 1.5v15h-11a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M5.25 18.25a1.5 1.5 0 0 1 1.5-1.5h11"/>' + check(8.5, 9.5),
+  // Review ▸ Reviewing Pane: a page with cards beside it
+  'si:review-pane': '<path class="p" d="M11.75 20.25h-6.5a1.5 1.5 0 0 1-1.5-1.5V5.25a1.5 1.5 0 0 1 1.5-1.5h6.5z"/><path d="M6.25 8h3M6.25 11.5h3M6.25 15h3"/><rect class="f a" x="14.25" y="3.75" width="6.5" height="4.5" rx="1"/><rect class="a" x="14.25" y="9.75" width="6.5" height="4.5" rx="1"/><rect class="a" x="14.25" y="15.75" width="6.5" height="4.5" rx="1"/>',
+  // Review ▸ Accept All Shown, Reject All Shown: two pages with a tick, a cross
+  'si:review-accept-all': pages + '<path class="a" d="M7.25 13.5l2.25 2.25 4-4.5"/>',
+  'si:review-reject-all': pages + '<path class="a" d="M7.75 11l5 5M12.75 11l-5 5"/>',
   // View ▸ Hide SI Page: two panes, the left one folded away toward the arrow
   'si:page-collapse': '<rect class="p" x="2.75" y="4.75" width="18.5" height="14.5" rx="1.5"/><path d="M9.25 4.75v14.5"/><path class="a" d="M7 9.5L4.75 12L7 14.5"/>',
   // View ▸ Show/Hide ¶: a pilcrow
@@ -38,6 +43,7 @@ export const SI_ICONS: Record<string, string> = {
   // Compile ▸ Save Word Snapshot: the compiled SI's page, kept by the clock
   // a page with a speech bubble: the flags as comments
   'si:save-snapshot-docx': page + '<path d="M7.75 9.25h7M7.75 12.25h4.5"/><circle class="f a" cx="16.5" cy="16.75" r="4.5"/><path class="a" d="M16.5 14.25v2.5l1.75 1.25"/>',
+  'si:save-no-history': page + '<path d="M7.75 9.25h7M7.75 12.25h3"/><circle class="a" cx="16.5" cy="16.75" r="4.5"/><path class="a" d="M16.5 14.25v2.5l1.75 1.25M12.5 20.75l8-8"/>',
   'si:snapshot': '<rect class="p" x="2.75" y="6.75" width="18.5" height="13" rx="2"/><path d="M8.25 6.75l1.5-2.5h4.5l1.5 2.5"/><circle class="a" cx="12" cy="13.25" r="3.5"/>',
   'si:project-settings': page + '<circle class="a" cx="12" cy="13.5" r="2.25"/><path class="a" d="M12 8.75v1.5M12 16.75v1.5M7.25 13.5h1.5M15.25 13.5h1.5M8.65 10.15l1.05 1.05M14.3 15.8l1.05 1.05M8.65 16.85l1.05-1.05M14.3 11.2l1.05-1.05"/>',
   'si:apply-fields': '<path d="M4 4.75h9M4 8.25h9M4 11.75h6"/><path class="a" d="M17.5 3.5v9M14.75 9.75l2.75 2.75 2.75-2.75"/><rect class="p" x="3.75" y="15.25" width="16.5" height="5.5" rx="1.25"/>',
@@ -111,6 +117,7 @@ export const SI_ICONS: Record<string, string> = {
  */
 export const SI_ICON_SAME: Record<string, string> = {
   'si:replace': 'doc:replace', 'si:comment-prev': 'doc:prev-comment', 'si:comment-next': 'doc:next-comment', 'si:show-resolved': 'doc:resolve-comment',
+  'si:review-accept': 'accept-change', 'si:review-reject': 'reject-change', 'si:review-prev': 'doc:prev-change', 'si:review-next': 'doc:next-change',
   'si:new-figure-paste': 'paste', 'si-tbl:paste-picture': 'paste', 'si-fig:paste-picture': 'paste', 'si-scheme:paste': 'paste',
   'si-tbl:compound': 'si:new-figure-compound', 'si-fig:compound': 'si:new-figure-compound',
   'si-tbl:row-above': 'doc:table-row-above', 'si-tbl:row-below': 'doc:table-row-below', 'si-tbl:col-left': 'doc:table-col-left', 'si-tbl:col-right': 'doc:table-col-right',

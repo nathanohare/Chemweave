@@ -140,8 +140,15 @@ export class PanelFields {
   put(key: string, v: string | boolean): void {
     const el = this.fields.get(key);
     if (!el || (el === document.activeElement && el !== this.forced)) return;
-    if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v;
+    if (el instanceof HTMLInputElement && el.type === 'checkbox') { el.checked = !!v; el.indeterminate = false; }
     else if (el.value !== String(v)) el.value = String(v);
+  }
+
+  /** Show that what is selected differs in a field: empty, or a box neither on nor off. */
+  putMixed(key: string): void {
+    this.put(key, '');
+    const el = this.fields.get(key);
+    if (el instanceof HTMLInputElement && el.type === 'checkbox') el.indeterminate = true;
   }
 
   /** Run `show` with the field `key` shown again even though it is the one being typed in. */
@@ -154,6 +161,8 @@ export class PanelFields {
 export interface ParaRowsHooks {
   /** The paragraph's settings now (the first one selected), or null when there is none. */
   para(): ParaStyle | null;
+  /** Every paragraph selected, as `para` gives one: a field they differ in is shown empty (left out: the first one's settings are shown). */
+  all?(): ParaStyle[];
   /** Change the selected paragraphs: a value left undefined takes that setting off (`kind`: what Undo calls it). */
   apply(patch: Partial<ParaStyle>, kind: string): void;
   /** Whether these indents leave every selected paragraph room for its text (left out: not checked). */
@@ -224,18 +233,26 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     const p = hooks.para();
     for (const el of kit.fields.values()) if (sec.contains(el)) el.disabled = !p;
     if (!p) return;
-    kit.put('p-align', p.align ?? 'left');
-    kit.put('p-indent', showLength(p.indent ?? 0, lengthUnit()));
-    kit.put('p-first', showLength(p.firstLine ?? 0, lengthUnit()));
-    kit.put('p-before', showLength(p.spaceBefore ?? 0, 'pt'));
-    kit.put('p-after', showLength(p.spaceAfter ?? 0, 'pt'));
-    kit.put('p-right', showLength(p.indentRight ?? 0, lengthUnit()));
-    kit.put('p-rule', p.linePt ? p.lineRule ?? 'atLeast' : 'multiple');
-    kit.put('p-line', p.linePt ? showLength(p.linePt, 'pt') : String(p.line ?? 1));
-    kit.put('p-break', !!p.pageBreak);
-    kit.put('p-colbreak', !!p.colBreak);
-    kit.put('p-keep', !!p.keepNext);
-    kit.put('p-keeplines', !!p.keepLines);
+    const all = hooks.all?.() ?? [];
+    const put = (key: string, of: (x: ParaStyle) => string | boolean) => {
+      const v = of(p);
+      if (all.some((x) => of(x) !== v)) kit.putMixed(key); else kit.put(key, v);
+    };
+    put('p-align', (x) => x.align ?? 'left');
+    put('p-indent', (x) => showLength(x.indent ?? 0, lengthUnit()));
+    put('p-first', (x) => showLength(x.firstLine ?? 0, lengthUnit()));
+    put('p-before', (x) => showLength(x.spaceBefore ?? 0, 'pt'));
+    put('p-after', (x) => showLength(x.spaceAfter ?? 0, 'pt'));
+    put('p-right', (x) => showLength(x.indentRight ?? 0, lengthUnit()));
+    const rule = (x: ParaStyle) => (x.linePt ? x.lineRule ?? 'atLeast' : 'multiple');
+    put('p-rule', rule);
+    // (points for one and times for another: nothing to type until they have one rule)
+    if (all.some((x) => rule(x) !== rule(p))) { kit.putMixed('p-line'); const at = kit.fields.get('p-line'); if (at) at.disabled = true; }
+    else put('p-line', (x) => (x.linePt ? showLength(x.linePt, 'pt') : String(x.line ?? 1)));
+    put('p-break', (x) => !!x.pageBreak);
+    put('p-colbreak', (x) => !!x.colBreak);
+    put('p-keep', (x) => !!x.keepNext);
+    put('p-keeplines', (x) => !!x.keepLines);
   };
   return show;
 }

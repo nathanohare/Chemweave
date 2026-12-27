@@ -24,6 +24,12 @@ export class ObjectNotes {
     this.put(b.facts, { ...b.from }, [...b.others], { ...b.skipped }, b.skippedFrom);
   }
 
+  copy(): ObjectNotes {
+    const c = new ObjectNotes();
+    c.join(this);
+    return c;
+  }
+
   private put(facts: ReadFacts, from: FactObjects, others: string[], skipped: Record<string, number>, skippedFrom: number): void {
     this.facts = joinFacts(this.facts, facts);
     for (const [k, n] of Object.entries(from) as [keyof ReadFacts, number][]) this.from[k] = (this.from[k] ?? 0) + n;

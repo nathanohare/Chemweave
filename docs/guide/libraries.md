@@ -12,7 +12,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 
 **Insert ▸ Reference Manager…** (in a document, **References** tab ▸ **Manage References…**) opens the references window. **My Library** is the first group in it, above the references of each open file. Copy references from the library into a file, or from a file into the library, with **Copy to…** or by dragging them onto a group's name. A file keeps its own copy, so a file sent to someone else still has its references.
 
-- **Add by DOI…** looks a reference up on Crossref. **Add by PubMed ID…** looks it up on PubMed (type the number, `PMID: 31234567`, or paste the PubMed link; several at once is fine). Both need the internet.
+- **Add by DOI…** looks a reference up on Crossref. **Add by PubMed ID…** looks it up on PubMed (type the number, `PMID: 31234567`, or paste the PubMed link; several at once is fine, on lines of their own too). Both need the internet.
 - **Add by Hand…**, **Import BibTeX / RIS…** and **Paste BibTeX / RIS…** work as they do for a file.
 - With My Library selected, **Show** filters the list by collection or tag. **Collections…** makes, renames, nests and deletes collections. **Tags and Collections…** sets them for the references selected.
 - **Attach PDF…** keeps a PDF with a reference (a 📎 shows in the list), and **Open PDF** opens it in your PDF reader.
@@ -23,7 +23,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 **Chemistry ▸ Compound Library ▸ Compound Library…** opens the list of your compounds: a picture of each, its number, name, formula, mass and the files it appears in.
 
 - **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by its name, a SMILES string, a CAS RN or a pasted molfile. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
-- A compound already in the library is not added twice; its number or name is filled in if it had none.
+- A compound already in the library is not added twice; its number or name is filled in if it had none. Cisplatin and transplatin, or the two enantiomers of an allene or a hindered biaryl, are kept as two compounds.
 - A polymer (brackets labeled `n`) is kept with its brackets and listed as **Polymer**, with no formula or mass, since the number of units isn't given. **Contains Drawn Structure** and **Find in Files…** search its repeat unit and its end groups, each on its own, so butane isn't found in CH₃–[CH₂CH₂]ₙ–CH₃. Select a polymer to find the ones with the same repeat unit.
 - **Edit…** (or double-click a compound) changes its number, name, other names, CAS number, tags and notes, and lists the files it is in with an **Open** button for each.
 - **Contains Drawn Structure** shows only the compounds containing the structure selected in the drawing; **Show All** shows them all again. The tag list filters by tag.

@@ -21,7 +21,7 @@ import { canvasWithLoupe, type Span } from './gap-loupe';
 import type { Measure } from '../editor/arrange';
 import { applyCharge } from '../editor/editor';
 import { drawCursorAids, hintLines, type CursorAidPrefs } from '../editor/cursor-aids';
-import { arrowGaps, arrowRules, pairBox, pushArrow, SMALL_HEAD } from '../chem/mechanism';
+import { arrowGaps, arrowRules, pairBox, pushArrow, smallHead } from '../chem/mechanism';
 import { chargeSpot } from '../chem/charge-signs';
 import { writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import { plainMeasure } from '../chem/reaction';
@@ -818,7 +818,7 @@ export function mechanismDoc(gaps: { start: number | null; end: number | null; f
         doc.addArrow({
           tail: push.tail, head: push.head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false,
           sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : {}),
-          headLength: push.small ? lw * SMALL_HEAD.length : doc.style.arrowHeadLength ?? lw * 10, headWidth: push.small ? lw * SMALL_HEAD.width : doc.style.arrowHeadWidth ?? lw * 2.5,
+          ...(push.small ? smallHead(lw, { headLength: doc.style.arrowHeadLength, headWidth: doc.style.arrowHeadWidth }) : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 }),
           ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
         });
       }

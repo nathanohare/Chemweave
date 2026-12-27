@@ -150,6 +150,15 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
     expect(sh.ole![0].at).toEqual([2, 1, 4, 6]);
   });
 
+  it('stays with its cell where its far corner is past the last column, and is over no cell where a damaged file puts it off the sheet', async () => {
+    const placed = async (from: string, to: string): Promise<unknown> => {
+      const zip = unzipSync(book(false));
+      for (const [n, b] of Object.entries(zip)) if (/\.(xml|vml)$/.test(n)) zip[n] = strToU8(strFromU8(b).replace(/<xdr:col>2</g, `<xdr:col>${from}<`).replace(/<xdr:col>4</g, `<xdr:col>${to}<`).replace('<x:Anchor>2, 0, 1, 0, 4,', `<x:Anchor>${from}, 0, 1, 0, ${to},`));
+      return (await readXlsx(zipSync(zip))).book.sheets[0].ole?.[0].at;
+    };
+    expect([await placed('16383', '16385'), await placed('16384', '16385')]).toEqual([[16383, 1, 16385, 6], undefined]);
+  });
+
   describe('structures saved as ChemDraw objects (Settings ▸ General)', () => {
     const CDX_HEAD = [0x56, 0x6a, 0x43, 0x44, 0x30, 0x31, 0x30, 0x30, 0x04, 0x03, 0x02, 0x01];
     const cdxOf = (n: number) => new Uint8Array([...CDX_HEAD, n, n, n, n]);
@@ -203,6 +212,22 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
       expect(read.warnings.join(' ')).toMatch(/changed in another program/);
       const kept = await readXlsx(zipSync(out));
       expect(kept.book.sheets[0].ole).toHaveLength(1);
+    });
+
+    it('takes one changed structure pasted over many cells into every one of them, reading it once', async () => {
+      const wb = new Workbook();
+      for (let r = 0; r < 120; r++) wb.sheets[0].setCell(r, 1, { structure: makeStructure(mol('CCO')) });
+      const out = unzipSync(await writeXlsx(wb, asObjects)), big = new Uint8Array(20_000);
+      big.set(cdxOf(2));
+      for (const n of Object.keys(out)) if (/^xl\/embeddings\/oleObject\d+\.bin$/.test(n)) out[n] = chemdrawObject(big);
+      let reads = 0;
+      const read = await readXlsx(zipSync(out), { readChemdraw: () => { reads++; return mol('CCC'); } });
+      const sheet = read.book.sheets[0];
+      expect(Array.from({ length: 120 }, (_, r) => (sheet.cell(r, 1)?.structure?.contents.atoms[0] as { label?: string } | undefined)?.label)).toEqual(Array(120).fill('CCC'));
+      expect(sheet.ole ?? []).toHaveLength(0);
+      expect(reads).toBe(1);
+      // (each its own structure: a change to one leaves the others)
+      expect(new Set(Array.from({ length: 120 }, (_, r) => sheet.cell(r, 1)!.structure!.id)).size).toBe(120);
     });
 
     // Excel saving the workbook again renames shapes; the object's own data it keeps (review F2-R05)

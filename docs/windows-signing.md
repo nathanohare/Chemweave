@@ -5,7 +5,7 @@ with a code-signing certificate. Microsoft's **Azure Artifact Signing** (called 
 until 2025) gives individual developers in the United States and Canada a certificate for a
 small monthly fee, and signs the files in the cloud, so there is no certificate file to look
 after. Once the steps below are done, every build of main signs the app, the setup `.exe` and
-the `.msi` (`.github/workflows/desktop.yml`). Until then the builds carry on unsigned.
+the `.msi` (`.github/workflows/desktop-build.yml`). Until then the builds carry on unsigned.
 
 Everything is done in the Azure portal (portal.azure.com) and on GitHub, in a web browser.
 

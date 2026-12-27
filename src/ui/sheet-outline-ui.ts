@@ -4,7 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
-import { deleteCount, groupCount } from './sheet-lines';
+import { deleteCount, groupCount, selectedLines } from './sheet-lines';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName } from '../sheet/refs';
 import {
@@ -59,11 +59,16 @@ export class SheetOutline {
       const sheet = this.view.sheet;
       if (!sheet) return;
       const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
-      const a = this.span(R, axis)[0], n = groupCount(R, axis, used), b = a + n - 1;
       let ok = true;
-      if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); }) === false) return;
+      // (every block selected with Ctrl; rows two of them are in go one level deeper, not two)
+      const areas = this.view.areas();
+      // (the first block of them too long to be grouped whole)
+      const cut = areas.find((A) => { const [a, b] = this.span(A, axis); return groupCount(A, axis, used) < (a > used ? b - a + 1 : deleteCount(A, axis, used)); });
+      if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => {
+        for (const { at, n: lines } of selectedLines(areas, axis, (A) => groupCount(A, axis, used))) ok = group(s, axis, at, at + lines - 1) && ok;
+      }) === false) return;
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
-      else if (n < (a > used ? this.span(R, axis)[1] - a + 1 : deleteCount(R, axis, used))) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
+      else if (cut) this.host.flash(`Only the first ${groupCount(cut, axis, used).toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
     this.pickAxis(R, 'Group', run, x, y);
   }
@@ -72,9 +77,9 @@ export class SheetOutline {
   ungroup(x?: number, y?: number): void {
     const R = this.view.sel.range;
     const run = (axis: Axis) => {
-      const [a, b] = this.span(R, axis);
-      let any = true;
-      if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); }) === false) return;
+      const areas = this.view.areas();
+      let any = false;
+      if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { for (const { at, n } of selectedLines(areas, axis, (A) => this.span(A, axis)[1] - this.span(A, axis)[0] + 1)) any = ungroup(s, axis, at, at + n - 1) || any; }) === false) return;
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);
     };
     this.pickAxis(R, 'Ungroup', run, x, y);

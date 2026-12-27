@@ -82,23 +82,26 @@ const stack = (down: boolean): FnDef => ({
   },
 });
 
+/** The part of a block of `h` rows and `w` columns that TAKE or DROP gives with these arguments: its first row and column, and the ones after its last. */
+export function partOf(take: boolean, args: Arg[], h: number, w: number): { r1: number; r2: number; c1: number; c2: number } | CellError {
+  const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0);
+  if (isError(r)) return r;
+  if (isError(c)) return c;
+  const span = (k: number | null, n: number): [number, number] => {
+    if (k === null) return [0, n];
+    if (take) return k >= 0 ? [0, Math.min(k, n)] : [Math.max(0, n + k), n];
+    return k >= 0 ? [Math.min(k, n), n] : [0, Math.max(0, n + k)];
+  };
+  const [r1, r2] = span(r, h), [c1, c2] = span(c, w);
+  return r2 <= r1 || c2 <= c1 ? ERR.calc('Nothing is left') : { r1, r2, c1, c2 };
+}
+
 /** TAKE and DROP: the first (or, counted negative, last) rows and columns, or all but those. */
 const takeDrop = (take: boolean): FnDef => ({
   min: 2, max: 3,
   fn: (args) => {
-    const rows = rowsOf(args[0]);
-    const h = rows.length, w = rows[0]?.length ?? 0;
-    const r = omitted(args, 1) ? null : wholeArg(args, 1, 0), c = omitted(args, 2) ? null : wholeArg(args, 2, 0);
-    if (isError(r)) return r;
-    if (isError(c)) return c;
-    const span = (k: number | null, n: number): [number, number] => {
-      if (k === null) return [0, n];
-      if (take) return k >= 0 ? [0, Math.min(k, n)] : [Math.max(0, n + k), n];
-      return k >= 0 ? [Math.min(k, n), n] : [0, Math.max(0, n + k)];
-    };
-    const [r1, r2] = span(r, h), [c1, c2] = span(c, w);
-    if (r2 <= r1 || c2 <= c1) return ERR.calc('Nothing is left');
-    return array(rows.slice(r1, r2).map((row) => row.slice(c1, c2)));
+    const rows = rowsOf(args[0]), of = partOf(take, args, rows.length, rows[0]?.length ?? 0);
+    return isError(of) ? of : array(rows.slice(of.r1, of.r2).map((row) => row.slice(of.c1, of.c2)));
   },
 });
 
@@ -233,7 +236,7 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const rows = rowsOf(args[0]);
       const p = picks(args, 1, rows.length);
-      return isError(p) ? p : array(p.map((i) => rows[i]));
+      return isError(p) ? p : p.length * (rows[0]?.length ?? 0) > MAX_ARRAY ? ERR.num('The array would be too large') : array(p.map((i) => rows[i]));
     },
   },
   CHOOSECOLS: {
@@ -241,7 +244,7 @@ export const ARRAY_FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       const rows = rowsOf(args[0]);
       const p = picks(args, 1, rows[0]?.length ?? 0);
-      return isError(p) ? p : array(rows.map((r) => p.map((j) => r[j])));
+      return isError(p) ? p : p.length * rows.length > MAX_ARRAY ? ERR.num('The array would be too large') : array(rows.map((r) => p.map((j) => r[j])));
     },
   },
   // TOCOL and TOROW(array, [ignore: 0 nothing, 1 blanks, 2 errors, 3 both], [by column])

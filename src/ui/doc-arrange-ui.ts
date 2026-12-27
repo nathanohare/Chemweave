@@ -22,7 +22,10 @@ export interface DocArrangeHost {
   /** Pick no figure on the page. */
   unpick(): void;
   /** Keep figures just placed from the margins (the first one picked) on the page they were on, in the step of Undo before. */
-  keepOnPage(page: number, ids: number[]): void;
+  /** (`at`: where those of another page go, their boxes' corners from the page's.) */
+  keepOnPage(page: number, ids: number[], at?: { id: number; x: number; y: number }[]): void;
+  /** Where a floating figure hidden in the Selection Pane would be on its page, without its frame and shadow. */
+  hiddenAt(id: number): { page: number; x: number; y: number; w: number; h: number } | null;
   /** Take a figure out of its line (Wrap Text), keeping where it shows. */
   float(id: number): void;
   /** A figure was changed, as a step of Undo (the table cell holding it may be typed into). */
@@ -65,8 +68,16 @@ export class DocArrangeUI {
     return chosen.size === 1 ? [...chosen][0] : this.host.picked();
   }
 
+  /** The figure the ribbon's commands work on: the one picked on the page, else a hidden one picked in the pane (it can't be picked on the page). */
+  onRibbon(): number | null {
+    const picked = this.host.picked();
+    if (picked !== null) return picked;
+    const id = this.toMove();
+    return id !== null && floatOf(this.host.file()?.t.objects[id])?.hidden ? id : null;
+  }
+
   private target(): number | null {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || !o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) {
       this.host.flash('Click a structure, picture or text box first.');
@@ -100,7 +111,11 @@ export class DocArrangeUI {
     if (!f || !o) return;
     const why = staysInLine(f.t, id);
     if (why) { this.host.flash(why); return; }
-    const placed = f.layout().objects.find((x) => x.id === id);
+    const onPage = (x: number) => f.layout().objects.find((q) => q.id === x);
+    // (one hidden in the Selection Pane, and the others of its group, hidden with it: where they would be)
+    const hidden = !onPage(id);
+    const where = (x: number) => onPage(x) ?? (hidden ? this.host.hiddenAt(x) : null);
+    const placed = where(id);
     const size = f.layout().sizes.get(id) ?? (placed ? { w: placed.w, h: placed.h } : null);
     if (!size) return;
     // the section the figure is in decides the margins (Word's Position is inside them)
@@ -108,10 +123,14 @@ export class DocArrangeUI {
     // a group goes there as one: the box round its figures on this page at the place, each where it was in it
     const others = groupOf(f.t, id).filter((x) => x !== id);
     const boxes = (placed ? [id, ...others] : [id]).flatMap((x) => {
-      const at = f.layout().objects.find((q) => q.id === x);
-      if (!at || at.page !== placed?.page) return [];
+      const at = where(x);
+      if (!at || !placed) return [];
       const [l, t, r, b] = lookExtent(lookOf(f.t.objects[x]));
-      return [{ id: x, x1: at.x - l, y1: at.y - t, x2: at.x + at.w + r, y2: at.y + at.h + b }];
+      // (one on another page than the figure picked: at its place there, on that figure's page, where it goes with it)
+      const pages = f.layout().pages, own = pages[at.page], to = pages[placed.page];
+      if (at.page !== placed.page && (!own || !to)) return [];
+      const dx = at.page === placed.page ? 0 : to.x - own.x, dy = at.page === placed.page ? 0 : to.top - own.top;
+      return [{ id: x, x1: at.x - l + dx, y1: at.y - t + dy, x2: at.x + at.w + r + dx, y2: at.y + at.h + b + dy }];
     });
     const one = boxes.length < 2;
     const x1 = Math.min(...boxes.map((b) => b.x1)), y1 = Math.min(...boxes.map((b) => b.y1));
@@ -120,8 +139,11 @@ export class DocArrangeUI {
     const from = { x: fl.x, y: fl.y };
     if (!one) { fl.x += boxes[0].x1 - x1; fl.y += boxes[0].y1 - y1; }
     const moved = withFloat(o, fl);
+    const away: { id: number; x: number; y: number }[] = [];
     const rest = others.map((x): [number, Partial<Float>] => {
       const b = boxes.find((q) => q.id === x);
+      // (one that comes from another page stays as it is until it goes there: keepOnPage puts it at its place)
+      if (b && where(x)?.page !== placed?.page) { away.push({ id: x, x: page.left + from.x + b.x1 - x1, y: page.top + from.y + b.y1 - y1 }); return [x, {}]; }
       if (b) return [x, { x: from.x + b.x1 - x1, y: from.y + b.y1 - y1, xFrom: 'margin', yFrom: 'margin' }];
       // (one not shown on this page, hidden for one: moved as far as the figure picked)
       const g = floatOf(f.t.objects[x])!;
@@ -133,14 +155,14 @@ export class DocArrangeUI {
     });
     if (!this.update(withFloats({ ...f.t, objects: { ...f.t.objects, [id]: moved } }, rest), 'Position')) return;
     // (in a line on a later page than its paragraph starts on: that page's place, not the one before's)
-    if (placed) this.host.keepOnPage(placed.page, [id, ...others]);
+    if (placed) this.host.keepOnPage(placed.page, [id, ...others], away);
     // (a picture hidden in Word, shown here while in the line: hidden once it floats, as in Word)
     if (floatOf(moved)?.hidden && !floatOf(o)) this.host.flash('This figure is hidden in Word. Show it in the Selection Pane.');
   }
 
   /** Rotate: a quarter right or left, flipped, or by any angle (a picture, or a drawing as a whole: an icon, a shape, a structure). */
   rotateMenu(x: number, y: number): void {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || (o?.kind !== 'picture' && o?.kind !== 'drawing')) { this.host.flash('Click a picture, icon, shape or structure first.'); return; }
     popupMenu(x, y, [
@@ -192,7 +214,7 @@ export class DocArrangeUI {
   groupMenu(x: number, y: number, near?: HTMLElement | null): void {
     const f = this.host.file();
     if (!f) return;
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const inGroup = id !== null && floatOf(f.t.objects[id])?.group !== undefined;
     popupMenu(x, y, [
       ['Group', () => this.group(near), this.chosenNow().size >= 2 || !this.pane?.open],

@@ -174,8 +174,8 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
   return { named: more ? authors.slice(0, -1) : authors, more };
 }
 
-/** Words only a group's name has, not a person's ("Example Chemical Society"). */
-const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
+/** Words only a group's name has, not a person's ("Example Chemical Society", "Museum of Example Minerals"). */
+const GROUP_WORD = /\S (?:of|for) \S|(?:^|\s)(?:Society|Research|Group|Team|Network|Project|Institution|Authority|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
 
 /**
  * A group's name in capitals: IUPAC, N.I.S.T., U.S. EPA, NIOSH-CDC. J.R. ROE and ROE-SMITH are people's: two initials
@@ -183,18 +183,39 @@ const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Co
  */
 const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.)(?: [A-Z][A-Z&]+)?|(?=(?:.*-)?[B-DF-HJ-NP-TV-XZ&]+(?:-|$))[A-Z][A-Z&]+(?:-[A-Z][A-Z&]+)+)$/;
 
-/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
-export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim());
+/** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
+const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
-/** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, or with a word that says it is a group). */
+/** An institution's name in another language, by its first word: Institut d'Example, Università di Example; but Banco M. J. is a person's, with initials. */
+const INSTITUTION = /^(?:[Ll]['’])?(?:Institut|Instituto|Istituto|Instytut|Universit[éàe]|Universität|Universidade?|Uniwersytet|Laboratoire|Laboratorio|Laboratório|Hôpital|Hospital|Ospedale|Observatoire|Osservatorio|Observatorio|Société|Sociedade?|Società|Fondation|Fundación|Fundação|Fondazione|Ministère|Ministerio|Ministério|Ministero|Comité|Conseil|Consiglio|Consejo|Académie|Academia|Accademia|Akademie|Gesellschaft|Compagnie|Fédération|Politecnico) \S|^(?:[Ll]['’])?(?:[EÉ]cole|Escuela|Escola|Scuola|Grupp?o|Groupe|Banco|Banque|[EÉ]quipe|Equipo|Museo|Musée|Verein|Verband) (?!\p{Lu}\.[ -]?(?:\p{Lu}\.?[ -]?){0,3}(?:(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$)\S/u;
+/** The same words that are also family names, before initials with no points: Banco MJ, Escola J A Jr. (Banco BCP is a bank). */
+const PERSON_LIKE = /^(?:Banco|Escuela|Escola|Scuola) \p{Lu}(?:[ -]?\p{Lu}| \p{Lu} \p{Lu})?(?: (?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?)?$/u;
+/** Whether a name is an institution's by its first word. */
+const isInstitution = (name: string): boolean => INSTITUTION.test(name) && !PERSON_LIKE.test(name);
+
+/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
+export const groupLike = (name: string): boolean => isInstitution(name.trim()) || GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
+
+/** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, with a word that says it is a group, or an acronym: U.S. EPA). */
 export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
-  if (GROUP_WORD.test(a)) return a;
+  // (U. S. LEE, with a space between, is a person's)
+  if (groupLike(a) && (GROUP_WORD.test(a) || isInstitution(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
-  return parts[parts.length - 1] ?? '';
+  // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
+  // (and a suffix or degree after the name)
+  while (parts.length > 2 && /^(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?$/.test(parts[parts.length - 1])) parts.pop();
+  let end = parts.length;
+  while (end > 1 && areInitials(parts[end - 1]) && !(end === 2 && areInitials(parts[0]))) end--;
+  return end < parts.length ? parts.slice(0, end).join(' ') : parts[parts.length - 1] ?? '';
 }
+
+/** Family names of two letters, which in capitals look like initials (XU, NG). */
+const TWO_LETTERS = new Set('AI AN AO AU BA BI BO CU DE DO DU ED EK FU GE GO GU HA HE HO HU IM IP JI JO JU KE KO KU LE LI LO LU LV LY MA MO MU MY NA NG NI OH OU PI PU QI QU RA RO SI SO SU SY TA TO TU TY UM VO VU WU XI XU YE YI YU ZU'.split(' '));
+/** Whether a word is a person's initials: J, J., J.A., JA, J-P, or three capitals that can't be said as a word (JTB). */
+const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}\.?(?:[-‐‑–]\p{Lu}\.?){1,3}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {
@@ -465,8 +486,8 @@ function namedChar(name: string): string | null {
   return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
 }
 
-/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
-const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. A bare <a> only where it is closed: see looseAnchors. */
+const TITLE_TAG = /<\/?(?:i|b|u|a|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
 
 const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
 
@@ -496,6 +517,21 @@ function raiseTags(text: string): string {
     });
 }
 
+/** Where a text has <a> with no </a> to close it, as in the mean radius <a>: what someone typed, not a tag. */
+function looseAnchors(text: string): Set<number> {
+  const bare: number[] = [];
+  let links = 0;
+  for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
+    // (a link with an address is closed before a bare one)
+    // (</a + b> is text; one with a property is taken out as a tag, so it closes)
+    if (m[1]) { if (m[2]?.trim() && !/^\s+[\w:-]+\s*=/.test(m[2])) continue; if (links) links--; else bare.pop(); }
+    else if (!m[2]?.trim()) bare.push(m.index);
+    // (only one with a property is a link, <a + b> is text; and one that ends itself needs no </a>)
+    else if (/^\s+[\w:-]+\s*=/.test(m[2]) && !/["'\s]\/$/.test(m[2])) links++;
+  }
+  return new Set(bare);
+}
+
 /**
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
@@ -503,7 +539,14 @@ function raiseTags(text: string): string {
 export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
-  return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+  // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
+  let bare = raiseTags(decoded);
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const typed = looseAnchors(bare);
+    bare = bare.replace(TITLE_TAG, (t, at: number) => (typed.has(at) ? t : /^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : ''));
+  }
+  return bare.replace(/\s+/g, ' ').trim();
 }
 
 /** Text without HTML tags, and with its entities as their characters. */
@@ -523,7 +566,46 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, (t) => (isTag(t) ? '' : t)).replace(/\s+/g, ' ').trim();
+const untaggedAll = (text: string): string => withoutTags(typedBrackets(text), isTag).replaceAll(OPEN, '<').replaceAll(CLOSE, '>');
+
+/** The brackets of typedBrackets while the tags go: two code points that are no characters. */
+const OPEN = '\uFDD0', CLOSE = '\uFDD1';
+/**
+ * Text with &lt; and &gt; round a word with tags of its own (the mean radius &lt;<named-content>r</named-content>&gt;) marked: brackets
+ * someone typed, which stay when the word's tags have gone and <r> looks like one. Not round what is a title's own tag then
+ * (<i>), which any later reading of the title would take out, nor round a tag written as entities (with a property or a slash).
+ */
+const typedBrackets = (text: string): string => {
+  const bare = text.replace(/[\uFDD0\uFDD1]|&#(?:x0*fdd[01]|0*6497[67]);/gi, '');
+  // (the names of the tags closed in entities: an opening one of those is a tag, not a word in brackets)
+  const closed = new Set(Array.from(bare.matchAll(/&(?:lt|#0*60|#x0*3c);\/([a-z][\w:.-]{0,60})/gi), (m) => m[1].toLowerCase()));
+  return bare.replace(/&(?:lt|#0*60|#x0*3c);((?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}(?:<[^<>]{1,300}>(?:[^<>&]|&(?!(?:lt|gt|#0*60|#0*62|#x0*3[ce]);)#?\w{1,30};){0,100}){1,20})(?:&(?:gt|#0*62|#x0*3e);|>)/gi, (all, inside: string) => {
+    const word = `<${plainTitle(inside.replace(/<[^<>]*>/g, ''))}>`;
+    const tag = /^<(?:\/|!--)|=|\/>$/.test(word) || closed.has(tagName(word));
+    return !/<\/|\/>/.test(inside) || tag || plainTitle(word) !== word ? all : `${OPEN}${inside}${CLOSE}`;
+  });
+};
+/**
+ * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
+ * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.
+ */
+export const untagged = (text: string): string => withoutTags(text, (t, ends) => t.startsWith('<!--') || t.includes('="') || t.includes("='") || (isTag(t) && ends.has(tagName(t))));
+
+const tagName = (t: string): string => /^<\/?([a-z][\w:.-]*)/i.exec(t)?.[1].toLowerCase() ?? '';
+
+function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>) => boolean): string {
+  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the app up
+  let bare = plainTitle(text);
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const starts = new Set<string>(), ends = new Set<string>();
+    // (</a + b> ends nothing)
+    for (const [t] of bare.matchAll(ANY_TAG)) if (!t.startsWith('</')) starts.add(tagName(t)); else if (isTag(t)) ends.add(tagName(t));
+    for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
+    bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
+  }
+  return bare.replace(/\s+/g, ' ').trim();
+}
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
@@ -535,8 +617,9 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    if (a && str(a.family)) authors.push(`${str(a.family)}, ${str(a.given)}`.trim().replace(/,$/, ''));
-    else if (a && str(a.name)) authors.push(groupAuthor(str(a.name)));
+    const family = untaggedAll(str(a?.family)), group = untaggedAll(str(a?.name));
+    if (family) authors.push(`${family}, ${untaggedAll(str(a.given))}`.trim().replace(/,$/, ''));
+    else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
   const first = arr(arr(dated?.['date-parts'])[0])[0];
@@ -544,12 +627,12 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: untagged(str(arr(m.title)[0])),
-    journal: untagged(short[0] ?? full[0] ?? ''),
+    title: untaggedAll(str(arr(m.title)[0])),
+    journal: untaggedAll(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
+    volume: untaggedAll(str(m.volume)), issue: untaggedAll(str(m.issue)), pages: untaggedAll(str(m.page) || str(m['article-number'])),
     doi: str(m.DOI),
-    publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
+    publisher: type === 'book' || type === 'chapter' ? untaggedAll(str(m.publisher)) : '',
   });
 }
 
@@ -607,11 +690,17 @@ function latexChar(name: string): string | undefined {
 const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
-/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
-const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
+/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a font's or box's command and its group (\mathrm{2+}, \mbox{2+}), a command or one character. */
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
 
-/** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/^(\d*)\.(?=[-+]$)/, '$1•').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, ''), '\ue007');
+/** One font's or box's command straight inside another's, \mbox{\mathrm{2+}}. */
+const FONT_IN_FONT = /\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{\s*(\\(?:math(?:rm|it|bf|sf|tt|cal|bb|frak|scr|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|rm|it|bf|sf|tt|[mh]box|ensuremath|operatorname|boldsymbol)\s*\{[^{}]*\})\s*\}/g;
+
+/** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
+
+/** The same in braces where it starts with a letter, or it would run into the name of a command before it (\alpha^{D}). */
+const raisedGroup = (s: string): string => { const r = raisedText(s); return /^[A-Za-z]/.test(r) ? `{${r}}` : r; };
 
 /** Where the brace opened at each place is closed; one that isn't is not there. (\{ and \} are characters.) */
 function closingBraces(t: string): Map<number, number> {
@@ -634,14 +723,35 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.[-+]|\.(?=\s|$)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? t.slice(brace + 1, to) : s[2]).replace(/^\.$/, '•'));
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : s[2]));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
+    from = end + 1;
+  }
+  return out + t.slice(from);
+}
+
+/** Whether what stands between two dollar signs is the text between two prices, "$5 and $10": a space before the second and a digit after it. */
+const isTwoPrices = (between: string, after: string | undefined): boolean => /\s\$\$?$/.test(between) && /^\d/.test(after ?? '');
+
+/** \ensuremath{…} outside math between two private-use marks, however deep its braces go: delatex reads what is between them as math. */
+function ensuredMath(t: string): string {
+  if (!t.includes('\\ensuremath')) return t;
+  const close = closingBraces(t);
+  let out = '', from = 0;
+  const next = /\$\$?[^$]*\$\$?|\\ensuremath\s*\{/g;
+  // bounded: each turn starts after the sign or command the one before found
+  for (let m; (m = next.exec(t)); ) {
+    // (two prices, $5 and $10, are no math)
+    if (m[0].startsWith('$') && isTwoPrices(m[0], t[next.lastIndex])) { next.lastIndex = m.index + 1; continue; }
+    const start = m.index + m[0].length, end = close.get(start - 1);
+    if (m[0].startsWith('$') || m.index < from || end === undefined || t.slice(start, end).includes('$')) continue;
+    out += `${t.slice(from, m.index)}\ue010${t.slice(start, end)}\ue011`;
     from = end + 1;
   }
   return out + t.slice(from);
@@ -657,6 +767,7 @@ export function delatex(text: string): string {
   t = ceAsText(t);
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
+  t = ensuredMath(t);
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
     return (letter + (LATEX_ACCENTS[mark] ?? '')).normalize('NFC');
@@ -668,10 +779,17 @@ export function delatex(text: string): string {
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
-  const raised = (_m: string, group?: string, one?: string) => raisedText(group ?? one ?? '');
-  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
-    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
-  t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
+  /** A group in two pairs of braces, {{2+}}, in one. */
+  const onePair = (m: string) => {
+    for (let k = 0; k < 3 && m.includes('{{'); k++) m = m.replace(/\{\{([^{}]*)\}\}/g, '{$1}');
+    for (let k = 0; k < 3; k++) { const one = m.replace(FONT_IN_FONT, '$1'); if (one === m) break; m = one; }
+    return m;
+  };
+  const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
+  const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
+  const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
+  t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break
   t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
@@ -730,7 +848,7 @@ function bibtexFields(body: string): Record<string, string> {
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
   const and = /\sand(?=\s)/iy;
-  const plain = (s: string) => plainTitle(delatex(s));
+  const plain = (s: string) => untagged(delatex(s));
   // (`shut`: where the brace group the name starts with ends)
   let depth = 0, from = 0, shut = -1;
   const end = (to: number, last = false) => {
@@ -781,11 +899,11 @@ export function parseBibtex(text: string): Reference[] {
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
-      type, authors, title: plainTitle(delatex(e.title ?? '')),
-      journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
+      type, authors, title: untagged(delatex(e.title ?? '')),
+      journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
       volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
-      publisher: plainTitle(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
+      publisher: untagged(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
     }));
   }
   return refs;
@@ -800,10 +918,10 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU.map(plainTitle), title: plainTitle(e.TI || e.T1 || ''),
-    journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
+    type, authors: AU.map(untagged), title: untagged(e.TI || e.T1 || ''),
+    journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
-    doi: e.DO ?? '', url: e.UR ?? '', publisher: plainTitle(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
+    doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
   });
 }
 

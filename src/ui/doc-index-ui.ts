@@ -120,7 +120,7 @@ export class DocIndexUI {
     if (o.type === 'check' && got.checked === 'true') out.checked = true;
     if (o.type === 'drop') {
       // (a blank line is a blank entry, as Word's list can have one; the blank lines at the end are only a typed Enter)
-      out.items = itemsFromText(got.items, o.items);
+      out.items = itemsFromText(got.items, o.items, o.value);
       if (o.value !== undefined && out.items.includes(o.value)) out.value = o.value;
     }
     return out;
@@ -291,7 +291,7 @@ export class DocIndexUI {
     ], { ok, note: 'Lists entries marked with References ▸ Mark Entry, A to Z, and updates automatically. In Word, right-click ▸ Update Field after editing there.' });
     if (!got) return null;
     const cols = Math.max(1, Math.min(4, Number(got.cols) || 1));
-    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : got.sep && got.sep !== ', ' ? { sep: indexSep({ sep: got.sep }) } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
+    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : got.sep !== ', ' ? { sep: indexSep({ sep: got.sep }) } : {}), ...(now.between !== undefined ? { between: now.between } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
   }
 
   /**

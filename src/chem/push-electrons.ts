@@ -9,18 +9,19 @@
 
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
+import { doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
-import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
+import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
-import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, type PushEnd } from './mechanism';
-import { pairCount, pairDirs } from './lone-pairs';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, placedSign, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, withoutCharge, type PushEnd } from './mechanism';
+import { pairCount, pairDirs, shellOf } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
-import { figureHeld } from '../editor/frames';
+import { atomDrawn, figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
@@ -28,6 +29,8 @@ import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelCharge } from '../label-charge';
+import { chargeAsUsual } from './typed-charge';
+import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { undrawnCount } from './undrawn-hydrogens';
 import { joinsLater, laterJoinValence } from './later-joins';
@@ -84,7 +87,7 @@ export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head')
   return o === null ? { kind: 'point', p: r[which] } : { kind: 'atom', id: o };
 }
 
-const NAMES: Record<number, string> = { 1: 'hydrogen', 5: 'boron', 6: 'carbon', 7: 'nitrogen', 8: 'oxygen', 9: 'fluorine', 14: 'silicon', 15: 'phosphorus', 16: 'sulfur', 17: 'chlorine', 35: 'bromine', 53: 'iodine' };
+const NAMES: Record<number, string> = { 1: 'hydrogen', 2: 'helium', 5: 'boron', 6: 'carbon', 7: 'nitrogen', 8: 'oxygen', 9: 'fluorine', 10: 'neon', 14: 'silicon', 15: 'phosphorus', 16: 'sulfur', 17: 'chlorine', 18: 'argon', 35: 'bromine', 53: 'iodine' };
 
 /** "this carbon", "this O⁻", "“OMe”": how a message names an atom. */
 function atomWord(a: Atom): string {
@@ -96,6 +99,38 @@ function atomWord(a: Atom): string {
 
 /** Si and Ge: in an aromatic ring, held to four neighbors as B to F are (productDrawing). */
 const HEAVY_GROUP_14 = new Set([14, 32]);
+/** A saline hydride written as one label. */
+const METAL_HYDRIDE = /^(?:(?:Li|Na|K|Rb|Cs)H|(?:Mg|Ca|Sr|Ba)H2)$/;
+/** Superoxide and ozonide, radical ions: O₂⁻ with its 2 lowered or a space or a raised minus after it, and O3−. O2− typed plainly is oxide, as everywhere (species.ts, #1753). */
+const SUPEROXIDE = /^O(?:[2₂3₃]\s{1,3}[-−–⁻]|[₂3₃][-−–⁻]|2⁻)$/;
+/** Halide ions of several atoms, I3− or ICl2−: without the charge the label is read as one halogen with the rest let go. */
+const POLYHALIDE = /^(?:(?:Cl|Br|I)\d?){1,3}$/;
+/** An ion typed with a space before its charge, "O2 2-", "Hg2 2+": [1] the ion, [2] the charge's number, [3] its signs. */
+const SPACED_ION = /^(\S{1,40})\s{1,3}(\d?)([+⁺]{1,3}|[-−–⁻]{1,3})$/;
+/** An oxoanion whose charge is its oxygens', with no pair on the atom its label is read from: CO3 2−, HSO4−, NO3−, ClO4−. */
+const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$|^(?:O2C|O3S|[OS]2[SC])$/;
+
+/**
+ * The charge typed in an atom's label and the label without it (`bare`): O2 of O2−− and "O2 2-", NMe3 of NMe3+. `own`: it is the
+ * charge of the atom the label is read from, the one an arrow is at, so it goes from the label once the arrow has changed it.
+ */
+function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boolean; spaced: boolean } | null {
+  const a = doc.atoms.get(id)!, t = chargeAsUsual(a.label?.trim() ?? ''), spaced = SPACED_ION.exec(t);
+  const typed = !t || a.group ? 0 : spaced ? (/[+⁺]/.test(spaced[3]) ? 1 : -1) * (Number(spaced[2]) || spaced[3].length) : labelCharge(t);
+  if (!typed) return null;
+  // (the 2 of N2+ and the 3 of N3− count atoms: only the sign comes off)
+  // (as they do in O2−− and Hg2++, whose charge is the signs, not the digit)
+  const bare = spaced ? spaced[1] : Math.abs(typed) === 1 || /[+\-−–⁺⁻]{2}$/.test(t) ? t.replace(/[+\-−–⁺⁻]{1,9}$/, '') : labelWithoutCharge(t, a.z);
+  // (where the charge is on the atom the label starts with: NMe3+, CN−, or on both ends of an ion of one element, S2−−; one kept
+  // on the atom too is counted once)
+  const own = !(POLYHALIDE.test(bare) && /\d|[A-Z].*[A-Z]/.test(bare)) && ((Math.abs(typed) === 2 && /^(?:O2|C2|Hg2|Se?\d)$/.test(bare)) || labelHydrogens(bare, a.z) !== null
+    || Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : t, Math.round(doc.valenceSum(id)))?.atoms[0]?.charge ?? 0) === Math.sign(typed));
+  return { typed, bare, own, spaced: !!spaced };
+}
+
+/** Whether Expand Label can draw an atom's label out. */
+const expands = (doc: Doc, id: number): boolean => !!oneBondSmiles(doc, doc.atoms.get(id)!);
+
 /** The message of an atom that would go past its octet (readPushes). */
 const PAST_OCTET = /: more than an octet\./;
 
@@ -134,6 +169,10 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   }
   if (!alone) return null;
   const g = atomLabelGraph(a, 0);
+  // (a borane adduct, NH3BH3, pinacolborane written pinBH, or a silane, germane or stannane, Et3SiH: the H is on an atom further on in the
+  // label; not where an oxygen or nitrogen has a pair to give: HOSiH3, MeOSiH3, Me2NSiH3)
+  const later = (shellOf(doc, id)?.nb ?? 0) >= 2 || /^(?:Me|Et|Ph|CH3)OSiH3|^(?!H3N)[^\s]*?N(?!H3)/.test(t) ? undefined : g?.atoms.find((x, i) => ((i > 0 && x.z === 5) || x.z === 14 || x.z === 32 || x.z === 50) && !!x.hCount && x.charge <= 0);
+  if (later && !a.charge && !labelCharge(t)) return { bond: `${later.z === 5 || later.z === 32 ? 'a' : 'an'} ${SYMBOLS[later.z]}–H`, expands: !labelOverValent(t, 0, 0).length && (later.z !== 5 || /\[BH3\]/.test(oneBondSmiles(doc, a) ?? '')) };
   // (BHT is no borane: its T would be tritium)
   // (a deuterium is an atom of its own in the label's graph: iBu2AlD)
   const deuteride = (i: number) => !!g?.bonds.some((b) => (b.a === i || b.b === i) && g.atoms[b.a === i ? b.b : b.a].iso === 2);
@@ -182,6 +221,28 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
     const hydride = from.kind === 'atom' ? hydrideInLabel(doc, from.id) : null;
     if (hydride) { say('error', `The electrons ${doc.atoms.get(src[0])!.label} gives are in ${hydride.bond} bond. ${hydride.expands ? 'Use Expand Label on it' : 'Draw the reagent with that bond'}, then start the arrow at that bond.`, { arrows: [r.id], atoms: src }); continue; }
+    if (from.kind === 'atom' && !doc.degree(from.id) && METAL_HYDRIDE.test(doc.atoms.get(from.id)!.label?.trim() ?? '')) {
+      say('error', `“${doc.atoms.get(from.id)!.label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`, { arrows: [r.id], atoms: src });
+      continue;
+    }
+    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(doc.atoms.get(from.id)!.label?.trim() ?? '') : null;
+    if (radicalIon) {
+      say('error', `“${radicalIon[0]}” is read as ${/[2₂]/.test(radicalIon[0]) ? 'superoxide' : 'ozonide'}, and its label can't show the unpaired electron it keeps. Use Expand Label on it, then start the arrow at its O⁻.`, { arrows: [r.id], atoms: src });
+      continue;
+    }
+    // (an ion of several atoms whose charge is on another than the label's first, or on none alone: the label can't show what is left)
+    const other = [from, to].find((e): e is { kind: 'atom'; id: number } => {
+      const ion = e.kind === 'atom' && !doc.degree(e.id) ? typedIon(doc, e.id) : null;
+      return !!ion && !ion.own && ion.typed < 0 && (POLYHALIDE.test(ion.bare) || OXOANION.test(ion.bare) || ion.spaced);
+    });
+    if (other) {
+      say('error', `“${doc.atoms.get(other.id)!.label}” can't show which of its atoms this arrow is at. ${expands(doc, other.id) ? 'Use Expand Label on it' : 'Draw it out'}, then draw the arrow at that atom.`, { arrows: [r.id], atoms: [other.id] });
+      continue;
+    }
+    if (from.kind === 'atom' && typedPlusOnly(doc, from.id, k)) {
+      say('error', `“${doc.atoms.get(from.id)!.label}” has no lone pair to give. Arrows start at electrons: a lone pair or a bond.`, { arrows: [r.id], atoms: src });
+      continue;
+    }
     if (from.kind === 'atom' && pairInBond(doc, from.id) && !arrows.some((o) => { const e = arrowEnd(doc, m, o, 'tail'); const to = arrowEnd(doc, m, o, 'head'); return e.kind === 'bond' && pairOf(doc, e).includes(from.id) && to.kind === 'atom' && to.id === from.id; })) {
       say('error', `“${doc.atoms.get(from.id)!.label}” has no lone pair to give: its nitrogen's pair is in the bond drawn on it.`, { arrows: [r.id], atoms: src });
       continue;
@@ -269,6 +330,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', text, about);
       continue;
     }
+    if ((a.z === 2 || a.z === 10 || a.z === 18) && nb + 2 * bonds > (a.z === 2 ? 2 : 8)) { say('error', `${Who} has a full shell and can't take a bond.`, about); continue; }
     if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
     const shell = nb + 2 * (bonds + e.h) + e.dative;
     if (OCTET.has(a.z) && shell > 8) {
@@ -310,6 +372,9 @@ const PLAIN_SIGNS = new Set(['Plus', 'Minus', 'RadicalCation', 'RadicalAnion']);
 const CIRCLED = new Set(['CirclePlus', 'CircleMinus']);
 const showsCharge = (s: Shape): boolean => PLAIN_SIGNS.has(s.symbol ?? '') || CIRCLED.has(s.symbol ?? '');
 
+/** The charge a plain or circled sign shows, else 0. */
+const signOf = (s: Shape): number => (s.symbol === 'Plus' || s.symbol === 'CirclePlus' ? 1 : s.symbol === 'Minus' || s.symbol === 'CircleMinus' ? -1 : 0);
+
 /** The drawn lone pairs, radical dots and charge signs on each atom. */
 function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
@@ -324,7 +389,41 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
     if (sign && !doc.atoms.get(o)!.hideCharge) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
+  // (a charge shown by no sign on or near its atom: a loose one farther off, moved out there by hand or by another program;
+  // not a scheme's big +, and not for an atom whose own sign is hidden)
+  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && signOf(s) && !s.pin && !s.hidden && !s.ole?.hidden && Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) < 0.75 * doc.style.bondLength && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen);
+  if (!loose.length) return out;
+  // (the nearest first, each sign for one atom)
+  const signed = new Set([...doc.shapes.values()].filter((s) => s.kind === 'symbol' && showsCharge(s)).map((s) => symbolAtom(doc, s).id));
+  const bare = [...doc.atoms.values()].filter((a) => a.hideCharge && Math.abs(a.charge) === 1 && atomDrawn(doc, a.id) && !signed.has(a.id));
+  const near = bare.flatMap((a) => loose.filter((s) => signOf(s) === a.charge).map((s) => ({ a, s, d: dist(centre(s), a) }))).filter((x) => x.d < 1.5 * doc.style.bondLength).sort((x, y) => x.d - y.d);
+  const used = new Set<object>();
+  for (const { a, s } of near) {
+    if (used.has(a) || used.has(s)) continue;
+    used.add(a); used.add(s);
+    if (atoms.has(a.id)) out.set(a.id, [...(out.get(a.id) ?? []), s]);
+  }
   return out;
+}
+
+/** Is there room for a sign reaching `r` from its middle at this place, for atom `id`: off every label, bond and symbol, and nearest that atom? */
+function clearFor(doc: Doc, m: Measure, id: number, at: Vec, r: number): boolean {
+  // (as signSpot lets its own signs: tucked a little into the corner of a letter)
+  const L = doc.style.bondLength, tuck = 0.09 * L, own = dist(doc.atoms.get(id)!, at), reach = Math.max(own, 2 * L);
+  if (own < r) return false;
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'symbol' || s.hidden || s.ole?.hidden) continue;
+    // (a pair's box is as thin as a line: with room for its dots)
+    const pad = 0.08 * L;
+    if (pad + Math.min(at.x + r - Math.min(s.x1, s.x2), Math.max(s.x1, s.x2) - at.x + r, at.y + r - Math.min(s.y1, s.y2), Math.max(s.y1, s.y2) - at.y + r) > 0) return false;
+  }
+  for (const a of doc.atomsNear(at, reach)) {
+    if (a.id !== id && dist(a, at) < own) return false;
+    if ((a.id === id ? withoutCharge(m) : m).atomBoxes(a).some((b) => Math.min(at.x + r - b.x1, b.x2 - at.x + r, at.y + r - b.y1, b.y2 - at.y + r) > (a.id === id ? tuck : 0))) return false;
+    // (a double bond's second line may be on either side)
+    for (const n of doc.neighbors(a.id)) if (distToSegment(at, a, n) < r + 0.05 * L + ((doc.bondBetween(a.id, n.id)?.order ?? 1) > 1 ? doubleBondGap(doc.style) : 0)) return false;
+  }
+  return true;
 }
 
 const centre = (s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
@@ -407,15 +506,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
       if (x.charge !== a.charge) delete a.stereoLabel;
       // (a charge typed in the label, OH2+, is the atom's once an arrow changes it: OH2 has none)
-      const typed = a.label && !a.group && x.charge !== a.charge ? labelCharge(a.label.trim()) : 0;
-      if (typed) {
-        // (the 2 of N2+ and the 3 of N3− count atoms: only the sign comes off)
-        // (as they do in O2−− and Hg2++, whose charge is the signs, not the digit)
-        const t = a.label!.trim(), bare = Math.abs(typed) === 1 || /[+\-−–⁺⁻]{2}$/.test(t) ? t.replace(/[+\-−–⁺⁻]{1,9}$/, '') : labelWithoutCharge(t, a.z);
-        // (where the charge is on the atom the label starts with, the one the arrow is at: NMe3+, CN−; one kept on the atom too is counted once)
-        const own = labelHydrogens(bare, a.z) !== null || Math.sign(labelGraph(t, Math.round(doc.valenceSum(id)))?.atoms[0]?.charge ?? 0) === Math.sign(typed);
-        if (own && bare !== t) { patch.label = bare; patch.charge = x.charge + (a.charge ? 0 : typed); patch.fileLabel = false; }
-      }
+      const ion = x.charge === a.charge ? null : typedIon(doc, id);
+      // (acetylide keeps its triple bond and the minus of its other carbon)
+      if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
+      else if (ion?.own && ion.bare !== a.label!.trim()) { patch.label = ion.bare; patch.charge = x.charge + (a.charge ? 0 : ion.typed); patch.fileLabel = false; }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
@@ -500,8 +594,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     // measured on the product itself, not the starting drawing: an atom's label can have moved (a
     // measure that remembers labels by atom gives the old place, and a dot would land on the label)
     // or changed (a charge sign, an H more or fewer), and a symbol goes just clear of the label it now has
-    const pm = plainMeasure(out);
-    for (const id of atoms) {
+    const pm = plainMeasure(out), before = plainMeasure(doc);
+    // (the atoms the arrows leave as they are first, so what is put on the others keeps clear of their symbols)
+    for (const id of [...atoms].sort((p, q) => Number(reading.after.has(p)) - Number(reading.after.has(q)))) {
       const list = symbols.get(id) ?? [];
       const was = doc.atoms.get(id)!, now = out.atoms.get(id)!;
       const x = reading.after.get(id);
@@ -555,11 +650,26 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
       // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
       const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
+      const taken: Vec[] = [];
+      // (a sign moved by hand stays where it is round the atom, showing the new charge, where nothing of the product is there)
+      const sign = Math.abs(now.charge) === 1 && was.hideCharge ? list.find((s) => signOf(s) === was.charge && placedSign(doc, before, s) === null) : undefined;
+      if (sign) {
+        const at = add(now, apply(turned.get(id) ?? turnLin(0), sub(centre(sign), was))), hw = Math.abs(sign.x2 - sign.x1) / 2, hh = Math.abs(sign.y2 - sign.y1) / 2;
+        const { id: _id, pin: _pin, ...rest } = structuredClone(sign);
+        if (clearFor(out, pm, id, at, Math.max(hw, hh))) {
+          out.updateAtom(id, { hideCharge: true });
+          const circled = CIRCLED.has(sign.symbol!), sh = out.addShape({ ...rest, symbol: now.charge > 0 ? (circled ? 'CirclePlus' : 'Plus') : circled ? 'CircleMinus' : 'Minus', x1: at.x - hw, y1: at.y - hh, x2: at.x + hw, y2: at.y + hh });
+          const pin = makePin(out, 'atom', [id], at, shapeAxis(sh));
+          if (pin) out.updateShape(sh.id, { pin });
+          taken.push(at);
+        }
+      }
+      const kept = taken.length > 0;
       // (a plain sign moved off its label stays plain: the label's own, put by its atom below)
-      const plain = now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
+      const plain = !kept && now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
       if (plain) out.updateAtom(id, { hideCharge: false });
-      const circle = !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
-      const taken: Vec[] = [], circled = (k: string) => k === 'CirclePlus' || k === 'CircleMinus';
+      const circle = !kept && !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
+      const circled = (k: string) => k === 'CirclePlus' || k === 'CircleMinus';
       const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
         const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : circled(kind) ? { dir: { x: 0, y: -1 }, at: chargeSpot(out, pm, id, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
         taken.push(at);

@@ -233,6 +233,17 @@ describe('an M formula typed “Fe2+”', () => {
   });
 });
 
+describe('a shift typed with too many digits', () => {
+  it('is said in a warning, for a report with or without its heading', async () => {
+    const { p } = await openProject();
+    const c = one(p);
+    for (const head of ['13C NMR ', '']) {
+      await p.setValue(c, 'nmr', [{ id: 'r-1', nucleus: '13C', label: '', text: `${head}(101 MHz, CDCl3) δ 128.400000000, 14.1.` }]);
+      expect(allWarnings(p, c, p.idReport(), null).filter((x) => x.check === 'nmr_digits').map((x) => x.message)).toEqual(['¹³C NMR: 128.400000000 was read as 128.4: typed with more digits than a shift has.']);
+    }
+  });
+});
+
 describe('an NMR report’s heading', () => {
   const messages = async (text: string): Promise<string[]> => {
     const { p } = await openProject();

@@ -18,7 +18,7 @@ import { cellAlign, isCovered, tableSize } from '../table';
 import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
-import { factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
+import { asWordShows, factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
 import { pushAll } from '../io/min-max';
 
@@ -257,7 +257,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.kind === 'symbol' && s.symbol && !(s.symbol in CHIRAL_FLAGS) ? { symbol: s.symbol } : {}),
     ...(s.kind === 'bracket' ? { bracket: s.bracket ?? 'square', ...(s.pair ? { pair: true } : {}), ...(s.repeat ? { repeat: s.repeat } : {}) } : {}),
     ...(col(s.color) ? { color: col(s.color) } : {}),
-    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
+    ...(s.filled ? { fill: s.fill ?? 'solid', ...(s.shadeSteps ? { tones: r2(s.shadeSteps) } : {}), ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
     ...(s.shadow ? { shadow: true } : {}),
     ...(s.transparency ? { transparency: r2(s.transparency) } : {}),
     ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),
@@ -369,6 +369,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
 
 /** Describe the drawing with the scale and orientation Word applies to the whole figure. */
 export async function drawingObjects(d: Drawing, notes: string[] = []): Promise<DrawnObject[]> {
+  d = asWordShows(d);
   const objects = await drawnObjects(d.doc, true, notes);
   const f = d.figureTransform;
   if (!f) return objects;

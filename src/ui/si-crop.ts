@@ -3,8 +3,8 @@
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
 // Crop; the picture's file is never changed (the figure keeps the crop), so a crop can be undone or changed later.
 
+import { shownDpi } from '../render/images';
 import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
-import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
@@ -48,6 +48,8 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
     const sides = document.createElement('div');
     sides.className = 'si-crop-sides';
     const boxes = {} as Record<Side, HTMLInputElement>;
+    // (a number typed and not left yet: Crop takes it too)
+    const typed = new Map<Side, () => void>();
     for (const [s, label] of [['l', 'Left'], ['t', 'Top'], ['r', 'Right'], ['b', 'Bottom']] as [Side, string][]) {
       const l = document.createElement('label');
       const n = document.createElement('input');
@@ -56,7 +58,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       n.max = '99';
       n.step = 'any';
       n.className = 'md-num';
-      n.addEventListener('change', () => {
+      const take = (): void => {
         // (a side typed past the one across from it stops short of it, and the box says where it stopped)
         const opp = ({ l: 'r', r: 'l', t: 'b', b: 't' } as Record<Side, Side>)[s];
         const v = Math.max(0, Math.min(0.99 - crop[opp], (Number(n.value) || 0) / 100));
@@ -64,7 +66,9 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
         n.value = String(Math.round(crop[s] * 1000) / 10);
         ratio.value = '';
         show();
-      });
+      };
+      n.addEventListener('input', () => { if (n.value === String(Math.round(crop[s] * 1000) / 10)) typed.delete(s); else typed.set(s, take); });
+      n.addEventListener('change', () => { typed.delete(s); take(); });
       boxes[s] = n;
       l.append(label, n, '%');
       sides.append(l);
@@ -143,6 +147,9 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       const [x, y] = at(e);
       const grip = gripAt(x, y);
       if (!grip) return;
+      // (what is typed beside it is taken first: leaving its box comes after this)
+      for (const take of typed.values()) take();
+      typed.clear();
       drag = { grip, x, y, from: { ...crop } };
       canvas.setPointerCapture(e.pointerId);
       ratio.value = '';
@@ -175,7 +182,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       d.remove();
       resolve(v);
     };
-    form.addEventListener('submit', (e) => { e.preventDefault(); done(cleanCrop(crop)); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); for (const take of typed.values()) take(); done(cleanCrop(crop)); });
     d.addEventListener('close', () => done(null));
     document.body.append(d);
     d.showModal();
@@ -201,6 +208,14 @@ export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: n
     bmp.close();
     return size.w > 0 && size.h > 0 ? size : null;
   } catch { return null; }
+}
+
+/** The original picture's size as it is printed, in inches where the file has a resolution (its two can differ), else at 96 pixels an inch, or null. */
+export async function printedSize(rel: string, bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
+  const size = await sourceSize(rel, bytes), ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
+  if (!size || editableKind(rel) !== 'bitmap') return size;
+  const dpi = shownDpi(bytes, PICTURE_MIME[ext] ?? `image/${ext}`) ?? { x: 96, y: 96 };
+  return { w: size.w / dpi.x, h: size.h / dpi.y };
 }
 
 /** The part kept of a bitmap `ow` × `oh` pixels, in whole pixels, never starting at or past its last pixel, at least one pixel wide and tall. */
@@ -248,11 +263,13 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, jpeg ? 'image/jpeg' : 'image/png', jpeg ? 0.95 : undefined));
   if (!blob) return null;
   const made = new Uint8Array(await blob.arrayBuffer());
-  const dpi = maxSide ? null : pictureDpi(bytes, mime);
-  if (!dpi) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
-  if (jpeg) return { bytes: jfifWithDpi(made, dpi), svg: false, mime: 'image/jpeg' };
+  const own = maxSide ? null : shownDpi(bytes, mime);
+  if (!own) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
+  // (turned a quarter by hand, its two resolutions change places too)
+  const [across, down] = e.rotate % 2 ? [own.y, own.x] : [own.x, own.y];
+  if (jpeg) return { bytes: jfifWithDpi(made, across, down), svg: false, mime: 'image/jpeg' };
   const { pngWithDpi } = await import('../render/emf-read');
-  return { bytes: pngWithDpi(made, dpi), svg: false, mime: 'image/png' };
+  return { bytes: pngWithDpi(made, across, down), svg: false, mime: 'image/png' };
 }
 
 /** Pictures made by editedPicture lately, newest last: the Live Preview and the snapshots compile the same figures again and again. */
@@ -292,12 +309,12 @@ export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, ma
 }
 
 /** A JPEG marked with its resolution in its JFIF header (as the original was), when it has one. */
-export function jfifWithDpi(jpg: Uint8Array, dpi: number): Uint8Array {
+export function jfifWithDpi(jpg: Uint8Array, dpi: number, down = dpi): Uint8Array {
   if (jpg.length < 18 || jpg[0] !== 0xff || jpg[1] !== 0xd8 || jpg[2] !== 0xff || jpg[3] !== 0xe0 || String.fromCharCode(jpg[6], jpg[7], jpg[8], jpg[9]) !== 'JFIF') return jpg;
   const out = jpg.slice();
-  const v = Math.max(1, Math.min(65535, Math.round(dpi)));
+  const [v, d] = [dpi, down].map((n) => Math.max(1, Math.min(65535, Math.round(n))));
   out[13] = 1;
   out[14] = v >> 8; out[15] = v & 0xff;
-  out[16] = v >> 8; out[17] = v & 0xff;
+  out[16] = d >> 8; out[17] = d & 0xff;
   return out;
 }

@@ -22,7 +22,7 @@ vi.mock('../src/ui/ask', () => ({
 }));
 
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type Atom, type Contents } from '../src/model';
-import { ACS_1996, ANSWERS_STEP, cleanAnswers, keepAnswers, type DocStyle, type PasteAnswers } from '../src/style';
+import { newArrowSizes, ACS_1996, ANSWERS_STEP, cleanAnswers, keepAnswers, type DocStyle, type PasteAnswers } from '../src/style';
 import { applyStyle } from '../src/drawing-styles';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from '../src/ui/stereo-group-ask';
 import { DEFAULT_SETTINGS, parseSettings } from '../src/settings';
@@ -220,7 +220,7 @@ describe('a pasted reaction whose stereo group number the drawing uses', () => {
     const doc = new Doc();
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } }); });
     const run = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
-      ...reactionIo, ...chemFormats, askStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, doc, atomsBox, pastedReactionNote, moveStructure,
+      ...reactionIo, ...chemFormats, askStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, doc, atomsBox, newArrowSizes, pastedReactionNote, moveStructure,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {}, finishTyping: () => {},
       renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },

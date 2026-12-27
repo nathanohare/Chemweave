@@ -1,5 +1,5 @@
 // Signs one Windows file with Azure Artifact Signing, for Tauri's signCommand on the Windows
-// build (.github/workflows/desktop.yml). Usage:
+// build (.github/workflows/desktop-build.yml). Usage:
 //   node scripts/sign-windows.mjs <endpoint> <account> <profile> <file>
 //
 // Azure's signing service now and then refuses a single request (2026-11-22 and 2026-11-24), and

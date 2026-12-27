@@ -3,7 +3,7 @@
 // Text, another Word file or plain text, read as text to put in its place.
 
 import type { DocObject, DocText } from '../document/document';
-import { fieldTexts } from '../document/document';
+import { fieldTexts, withoutListWpx } from '../document/document';
 import { builtInStyle } from '../document/table-styles';
 import type { ParaStyle, TextRun } from '../model';
 import { htmlToRich } from '../text/html';
@@ -68,7 +68,7 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
   for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) if (++tags > MAX_TAGS) return null;
   if (/<(?:img|svg)[\s/>]/i.test(text)) partial?.('pictures');
   if (/<table[\s/>]/i.test(text)) partial?.('tables');
-  const rich = htmlToRich(text, { keepFonts: true });
+  const rich = htmlToRich(text, { keepFonts: true, hidden: true });
   return rich ? { runs: rich.runs, paras: fitParas(rich.paras, paraCount(plainText(rich.runs))), objects: {} } : { runs: [], paras: [], objects: {} };
 }
 
@@ -164,6 +164,8 @@ export function chunkCopy(t: ChunkText, base: number): { runs: TextRun[]; paras:
       if (id !== undefined) out.obj = id; else { out.text = shown.get(out.obj) ?? ''; delete out.obj; }
     }
     if (typeof out.link === 'string' && out.link.startsWith('#')) delete out.link;
+    // (which of its own file's lists a paragraph was in: the numbers mean other lists here)
+    if (typeof out.wpx === 'string') { const rest = withoutListWpx(out.wpx); if (rest) out.wpx = rest; else delete out.wpx; }
     // (only the styles every document has)
     // (a line's style is its kind, not a paragraph style: BorderLine)
     if (typeof out.style === 'string' && !(typeof out.w === 'number' && typeof out.color === 'string') && !/^(?:Title|Caption|Heading[1-9])$/.test(out.style) && !builtInStyle(out.style)) delete out.style;

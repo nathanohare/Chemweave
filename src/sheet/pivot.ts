@@ -81,6 +81,8 @@ export interface PivotTable {
 /** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
 export interface KeptPivotCache {
   xml: string;
+  /** A number for what the cells of its records held when it was read (sourcePrint), or null where they aren't a block of this workbook. */
+  typed?: number | null;
   records?: string;
   /** Its links outside the file (the workbook its records are in), by the ids its XML has them by. */
   links: { id: string; type: string; target: string }[];
@@ -141,11 +143,12 @@ export const valueCaption = (v: PivotValueField): string => v.name || `${PIVOT_F
  * it, as Excel names them (it won't take two the same, case aside).
  */
 export function valueNames(values: PivotValueField[], fields: string[]): string[] {
-  const used = new Set(fields.map((f) => f.toLowerCase()));
+  const used = new Set(fields.map((f) => f.toLowerCase())), nextOf = new Map<string, number>();
   return values.map((v) => {
-    const base = valueCaption(v);
-    let name = base;
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    const base = valueCaption(v), low = base.toLowerCase();
+    let name = base, n = nextOf.get(low) ?? 2;
+    for (; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    nextOf.set(low, n);
     used.add(name.toLowerCase());
     return name;
   });

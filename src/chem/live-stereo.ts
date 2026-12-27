@@ -7,6 +7,12 @@ import { toMolfile } from './molfile';
 import { mayHaveStereo, StereoTags } from './stereo';
 import { flatStandIn } from './ring-views';
 
+/** The atom of the drawing that shows the R or S of each atom of the molfile: a stereocentre written later in a label, the CH(OH) of CH2CH(OH), is that label's. */
+export function centreMap(ex: { map: number[]; owners: number[]; inLabel: number[] }): number[] {
+  const hidden = new Set(ex.inLabel);
+  return ex.map.map((id, i) => (id >= 0 || hidden.has(i) ? id : ex.owners[i]));
+}
+
 export interface StereoJob { molblock: string; skip: number[]; generic: [number, string][] }
 /** Works out labels for some molfiles (the chemistry worker, or RDKit directly in tests). */
 export type StereoRunner = (jobs: StereoJob[]) => Promise<StereoTags[]>;
@@ -18,7 +24,7 @@ export function stereoJobOf(doc: Doc, frag: Set<number>): { map: number[]; key: 
   // (in the order of the ids, not of the atom it was found from: a copy asks the same question)
   const ex = toMolfile(doc, [...frag].sort((a, b) => a - b), '', { stereo: true });
   const job = { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic };
-  return { map: ex.map, key: stereoKey(job), job };
+  return { map: centreMap(ex), key: stereoKey(job), job };
 }
 export const stereoKey = (j: StereoJob): string => j.molblock + '|' + j.skip.join(',') + '|' + j.generic.map(([i, l]) => i + ':' + l).join(',');
 

@@ -18,7 +18,7 @@ export function cellsForDocument(rows: PastedRows, first: number, to: DocStyle, 
   let id = first;
   const out = rows.map((row) => row.map((cell, c) => {
     if (!cell.drawing) return cell;
-    const { drawing, ...rest } = cell;
+    const { drawing, paras: _, ...rest } = cell;
     const contents = fitted(drawing, to).contents();
     objects[id] = { kind: 'drawing', contents };
     const m = cellMargins({ cols: [], rows: [], head: 0, lines: 'grid' }, 0, 0);

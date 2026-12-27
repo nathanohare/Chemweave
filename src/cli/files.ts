@@ -5,6 +5,7 @@
 import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, open } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
+import { constants, type Stats } from 'node:fs';
 import { uniqueName } from '../io/batch-convert';
 import { emptyNote, readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
 import type { PngOptions } from './png';
@@ -52,10 +53,18 @@ async function isInput(path: string, inputs: Inputs): Promise<boolean> {
 const NO_TEMP = new Set(['EACCES', 'EPERM', 'EROFS', 'ENAMETOOLONG']);
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Write into a file that is there: opened without making it (a sticky folder refuses that for another user's file), written from the start, then cut to the new length. */
-async function writeInPlace(target: string, data: Uint8Array | string): Promise<void> {
-  const fh = await open(target, 'r+');
+/**
+ * Write into the file that was there, `old`: opened without making it (a sticky folder refuses that for another user's file) and
+ * for writing only (one that can be written but not read is still written), then written from the start and cut to the new length.
+ * A link, or another file, put in its place meanwhile is not written into.
+ */
+async function writeInPlace(target: string, data: Uint8Array | string, old: Stats): Promise<void> {
+  // (a named pipe put in its place is refused, not waited for; Windows has neither flag)
+  const fh = await open(target, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    const now = await fh.stat();
+    // (Windows can give a file's drive differently by its name and by its handle)
+    if (!now.isFile() || now.ino !== old.ino || (process.platform !== 'win32' && now.dev !== old.dev)) throw new Error(`${target} was replaced by another file while it was being written, so it was left as it is.`);
     await fh.writeFile(data);
     await fh.truncate(typeof data === 'string' ? Buffer.byteLength(data) : data.length);
   } finally {
@@ -77,7 +86,7 @@ export async function replaceFile(path: string, data: Uint8Array | string, move:
   const target = await realpath(path).catch(() => path);
   const old = await stat(target).catch(() => null);
   if (!old || !old.isFile()) { await writeFile(target, data, { flag: 'w' }); return; }
-  if (old.nlink > 1) { await writeInPlace(target, data); return; }
+  if (old.nlink > 1) { await writeInPlace(target, data, old); return; }
   const temp = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomBytes(8).toString('hex')}.tmp`);
   const mode = old.mode & 0o7777;
   let made = false;
@@ -88,7 +97,7 @@ export async function replaceFile(path: string, data: Uint8Array | string, move:
       made = true;
     } catch (e) {
       // (nothing of the data was read yet: it goes into the file itself)
-      if (NO_TEMP.has((e as NodeJS.ErrnoException).code ?? '')) { await writeInPlace(target, data); return; }
+      if (NO_TEMP.has((e as NodeJS.ErrnoException).code ?? '')) { await writeInPlace(target, data, old); return; }
       throw e;
     }
     try {
@@ -109,7 +118,7 @@ export async function replaceFile(path: string, data: Uint8Array | string, move:
         const code = (e as NodeJS.ErrnoException).code;
         // (a sticky folder such as /tmp refuses to replace another user's file the person may write: the file itself is written, as before the temporary file was used;
         // a file the person owns is never written in place, so a refusal for it is the error)
-        if (process.platform !== 'win32' && (code === 'EPERM' || code === 'EACCES') && me !== undefined && old.uid !== me) { await writeInPlace(target, data); await unlink(temp).catch(() => {}); break; }
+        if (process.platform !== 'win32' && (code === 'EPERM' || code === 'EACCES') && me !== undefined && old.uid !== me) { await writeInPlace(target, data, old); await unlink(temp).catch(() => {}); break; }
         if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY') || tries >= 4) throw e;
         await wait(50 * (tries + 1));
       }

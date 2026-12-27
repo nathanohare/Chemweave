@@ -6,10 +6,10 @@
 // with a small, good sample written here, or listed in NOT_FILE_READERS under why it isn't one.
 // KNOWN_PROBLEMS holds what the harness found the day it began; it only shrinks. See
 // docs/developers.md, Rules for changes ("Hostile input").
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { hostileProblems, hostileVariants, runHostile } from './hostile-input';
+import { hostileProblems, hostileVariants, machineSlowness, REFERENCE_MS, runHostile } from './hostile-input';
 
 const ROOT = join(__dirname, '..');
 
@@ -102,6 +102,8 @@ export const READERS: Reader[] = [
   // (the tags a resonance hybrid's bonds and atoms are kept in)
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
+  // (what was seen of a shared SI project)
+  { entry: 'src/si/share/review.ts', fn: 'readSeen', sample: '{"base":{"PC_1.1":4},"cards":{"c-1|yield":{"PC_1.1":6}}}', nest: jsonNest },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
@@ -117,6 +119,8 @@ export const READERS: Reader[] = [
   { entry: 'src/chem/stereo.ts', fn: 'readCtab', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/chem/reaction-io.ts', fn: 'parseRxn', sample: RXN },
   { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakLists', sample: PEAKS },
+  { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakReport', sample: PEAKS },
+  { entry: 'src/si/nmr.ts', fn: 'readPeaks', sample: PEAKS },
   { entry: 'src/document/references.ts', fn: 'parseBibtex', sample: BIBTEX, nest: (n) => `@article{k, title = ${'{'.repeat(n)}x${'}'.repeat(n)}}`, grow: bibOf, growTo: 5_000 },
   { entry: 'src/document/references.ts', fn: 'parseRis', sample: RIS },
   { entry: 'src/library/online.ts', fn: 'parseZoteroLink', sample: '{"library":"users/1","key":"example","version":4}', nest: jsonNest },
@@ -170,7 +174,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/editor/guides.ts#parseGuideLength', 'src/editor/keymap.ts#parseAction', 'src/sheet/units.ts#readWithUnit', 'src/sheet/validation.ts#readDate',
     'src/sheet/validation.ts#readTime', 'src/sheet/refs.ts#parseCellRef', 'src/sheet/refs.ts#parseRange', 'src/sheet/values.ts#readTyped', 'src/sheet/dates.ts#readDateTime',
     'src/chem/biopolymer.ts#parsePeptide', 'src/chem/compound-numbers.ts#parseIdStart', 'src/chem/hrms.ts#parseAdduct', 'src/chem/crystal.ts#parseSymop',
-    'src/chem/cas.ts#readCas', 'src/chem/labels.ts#parseSmiles', 'src/chem/species.ts#readSpecies', 'src/ui/sheet-format-ui.ts#parseRanges',
+    'src/chem/cas.ts#readCas', 'src/chem/labels.ts#parseSmiles', 'src/chem/species.ts#readSpecies', 'src/chem/species.ts#readReagent', 'src/ui/sheet-format-ui.ts#parseRanges',
     'src/ui/sheet-page-ui.ts#readRanges', 'src/ui/para-rows.ts#parseLength', 'src/design/dsplit.ts#parseIon', 'src/design/mo.ts#parseMarkup',
     'src/design/timescale.ts#parseTaskLine', 'src/design/diagrams.ts#parseOutline', 'src/design/plates.ts#parseMarks', 'src/library/online.ts#parsePmids',
     'src/library/library.ts#parseTags', 'src/kb/tables.ts#parseUserTable', 'src/document/math.ts#parseMath', 'src/deck/outline.ts#parseOutline',
@@ -256,7 +260,7 @@ describe('hostile input', () => {
 
   it('catches each way a reader can break the rule', async () => {
     const v = hostileVariants(MOL);
-    const of = async (fn: string) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1500));
+    const of = async (fn: string) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1500, [], () => 1));
     expect(await of('fine')).toEqual([]);
     expect(await of('refuses')).toEqual([]);
     expect((await of('crashes')).some((p) => p.includes('crashed (TypeError)'))).toBe(true);
@@ -270,5 +274,19 @@ describe('hostile input', () => {
     expect(slow.some((p) => p.includes('not run'))).toBe(false);
     // a promise is awaited, and what it rejects with is judged like a throw
     expect((await of('rejects')).some((p) => p.includes('crashed (TypeError)'))).toBe(true);
+  }, 60_000);
+
+  it('gives a slower machine a longer budget, up to a limit, and never a shorter one', async () => {
+    expect([0, REFERENCE_MS / 2, REFERENCE_MS * 1.4, REFERENCE_MS * 2.5, REFERENCE_MS * 100].map((took) => machineSlowness(took))).toEqual([1, 1, 1, 2.5, 4]);
+    expect(machineSlowness()).toBeGreaterThanOrEqual(1);
+    const v = hostileVariants('x'), of = async (fn: string, slower?: number) => hostileProblems(await runHostile('tests/hostile-input-fake.ts', fn, v, 1000, [], slower ? () => slower : undefined));
+    // (1.7 s: over 1 s, within four times that)
+    expect((await of('slow', 1)).some((p) => /too slow|still running/.test(p))).toBe(true);
+    expect(await of('slow', 4)).toEqual([]);
+    // (measured when nothing else is said: a clock that runs a hundred times faster here, not in the reader's worker, is a slow machine)
+    const now = performance.now.bind(performance), clock = vi.spyOn(performance, 'now').mockImplementation(() => now() * 100);
+    try { expect(await of('slow')).toEqual([]); } finally { clock.mockRestore(); }
+    // (a hang is stopped on a slow machine too)
+    expect((await of('hangsOnBig', 4)).some((p) => p.includes('still running'))).toBe(true);
   }, 60_000);
 });

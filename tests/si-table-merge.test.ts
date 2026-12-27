@@ -4,7 +4,7 @@ import { mergeTables, mergeWhole, type Merged } from '../src/si/table-merge';
 import type { Json } from '../src/si/project';
 import { IDS_KEY, idsIn } from '../src/si/ids';
 import { withOwnIds, markIds } from '../src/si/table-ids';
-import { colCount, deleteColumn, deleteRow, insertColumn, insertRow, insertRows, merge, spans, split, squareUp, tableIds } from '../src/si/tables';
+import { MAX_EDITED_CELLS, colCount, deleteColumn, deleteRow, insertColumn, insertRow, insertRows, merge, spans, split, squareUp, tableIds } from '../src/si/tables';
 import { dice } from './si-merge-helpers';
 
 type Table = any;
@@ -271,4 +271,86 @@ describe('two people who do anything', () => {
       expect(texts(mergeTables(base, mine, copy(base)).table)).toEqual(texts(mine));
     }
   }, 120_000);
+});
+
+describe('small faults of two versions of a table', () => {
+  it('a table of one row or column has the one put in its place there, once', () => {
+    const one = (t: Table): void => { insertRow(t, 1); say(t, 1, 'Methanol', '55'); deleteRow(t, 0); }, base = table([['Ethanol', '51']], { header_rows: 0 });
+    const got = both(base, (t) => { t.columns = ['left', 'left']; }, one);
+    expect([texts(got.table), got.replaced]).toEqual([[['Methanol', '55']], []]);
+    expect(idsIn(got.table, 1, 2)).not.toBeNull();
+    const typed = both(base, (t) => say(t, 0, 'Ethanol', '52'), one);
+    expect([texts(typed.table).sort(), typed.replaced]).toEqual([[['Ethanol', '52'], ['Methanol', '55']], ['a deleted row']]);
+    const col = both(table([['S'], ['Furan']]), (t) => { t.header_rows = 0; }, (t) => { insertColumn(t, 1); say(t, 0, 'S', 'ee'); say(t, 1, 'Furan', '5'); deleteColumn(t, 0); });
+    expect([texts(col.table), col.replaced]).toEqual([[['ee'], ['5']], []]);
+  });
+  const large = (n: number, more: string[][] = []): string[][] => [['Substrate', 'Yield'], ...Array.from({ length: n }, (_, i) => [`S${i}`, String(i)]), ...more], N = Math.floor(MAX_EDITED_CELLS / 3);
+  it('a table too large to be there twice has the rows that are different there below, with their headings', () => {
+    const got = both(table(large(N, [['Furan', '5'], ['', '6'], ['Pyrrole', '7']])), (t) => say(t, 5, 'S4', '99'), (t) => { say(t, N + 1, 'Indole', '5'); }, true);
+    expect([got.isBoth, got.below, got.replaced]).toEqual([true, ['part'], []]);
+    expect(texts(got.table).slice(4, 8)).toEqual([['S3', '3'], ['S4', '99'], ['S5', '5'], ['S6', '6']]);
+    expect(texts(got.table).slice(-3)).toEqual([['Substrate', 'Yield'], ['Indole', '5'], ['', '6']]);
+    const near = both(table(large(N, [['Furan', '5'], ['', '6'], ['Pyrrole', '7']])), (t) => say(t, N + 3, 'Pyrrole', '8'), (t) => { say(t, N + 1, 'Indole', '5'); }, true);
+    expect(texts(near.table).slice(-6)).toEqual([['Furan', '5'], ['', '6'], ['Pyrrole', '8'], ['Substrate', 'Yield'], ['Indole', '5'], ['', '6']]);
+    expect(near.table.rows.length * 2).toBeLessThanOrEqual(MAX_EDITED_CELLS);
+    // (one row under a name: the name is there too)
+    const under = both(table(large(N, [['Furan', '5'], ['', '6'], ['Pyrrole', '7']])), (t) => say(t, N + 2, '', '61'), (t) => say(t, N + 2, '', '62'), true);
+    expect(texts(under.table).slice(-3)).toEqual([['Substrate', 'Yield'], ['Furan', '5'], ['', '62']]);
+  });
+  it('rows only taken out there of a table too large to be there twice stay, and it is said', () => {
+    const got = both(table(large(N)), (t) => { insertRow(t, N + 1); say(t, N + 1, 'Furan', '5'); }, (t) => { t.rows.pop(); }, true);
+    expect([got.isBoth, got.replaced]).toEqual([false, ['deleted rows']]);
+    expect(got.table.rows.length * 2).toBeLessThanOrEqual(MAX_EDITED_CELLS);
+    expect(texts(got.table).filter((r) => r[0] === 'Furan')).toEqual([['Furan', '5']]);
+  });
+  it('is said with all there is to say, and is small enough, however the file was changed', () => {
+    const wide = (n: number): string[][] => [['S', 'Yield', 'Note'], ...Array.from({ length: n }, (_, i) => [`S${i}`, String(i), ''])], fits = (t: Table): void => expect(t.rows.length * colCount(t)).toBeLessThanOrEqual(MAX_EDITED_CELLS);
+    const typed = (t: Table): void => say(t, 5, 'S4', '99');
+    // a column with nothing in it, two changes far apart, a merged cell in the first row
+    const got = both(table(wide(5000)), typed, (t) => { say(t, 40, 'S39', 'x'); say(t, 4000, 'S3999', 'y'); }, true);
+    fits(got.table);
+    expect(texts(got.table).slice(-3).map((r) => r[1])).toEqual(['Yield', 'x', 'y']);
+    const joined = both(table(wide(5000)), typed, (t) => { merge(t, { r: 1, c: 0, rows: 2, cols: 1 }); say(t, 900, 'S899', 'x'); }, true);
+    fits(joined.table);
+    expect(spans(joined.table).filter((x) => x.rows > 1)).toEqual([expect.objectContaining({ r: 5002, rows: 2 })]);
+    // rows taken out and moved, and how the columns look
+    const looks = both(table(wide(5000), { widths: [1, 1, 1] }), typed, (t) => { t.rows.pop(); t.widths = [3, 7, 1]; t.header_rows = 2; }, true);
+    expect([looks.isBoth, looks.table.widths, looks.replaced]).toEqual([false, [3, 7, 1], ['deleted rows', 'another number of header rows']]);
+    const moved = both(table(wide(5000)), typed, (t) => { t.rows.push(...t.rows.splice(9, 1)); say(t, 900, 'S900', 'x'); }, true);
+    expect(moved.replaced).toEqual(['another order of the rows']);
+    // (as much as the page has room for)
+    const small = table(wide(30)), a = copy(small), b = copy(small); typed(a); say(b, 9, 'S8', 'x'); delete b[IDS_KEY];
+    expect([mergeTables(small, a, b).table.rows.length, mergeTables(small, a, b, 120).table.rows.length]).toEqual([62, 33]);
+  });
+  it('columns in another order in a table without heading rows are said', () => {
+    const base = table([['Ethanol', '51'], ['Furan', '60']], { header_rows: 0 }), turn = (t: Table): void => { for (const r of t.rows) r.reverse(); };
+    expect(both(base, (t) => say(t, 0, 'Ethanol', '52'), turn, true)).toMatchObject({ isBoth: true, below: ['columns'] });
+    expect(both(base, (t) => say(t, 0, 'Ethanol', '52'), (t) => say(t, 1, 'Pyrrole', '60'), true).below).toBeUndefined();
+    expect(both(table([['1', '2'], ['3', '4']], { header_rows: 0 }), (t) => say(t, 0, '1', '9'), (t) => say(t, 1, '2', '1'), true).below).toBeUndefined();
+    expect(both(table([['', ''], ['Ethanol', '51']]), (t) => say(t, 1, 'Ethanol', '52'), turn, true).below).toEqual(['columns']);
+  });
+  it('the number of header rows chosen here never makes a heading of a row that came there', () => {
+    const base = table([['Substrate', 'Yield'], ['', '(%)'], ['Toluene', '81']]), two = (t: Table): void => { t.header_rows = 2; };
+    const put = both(base, two, (t) => { insertRow(t, 1); say(t, 1, 'Furan', '55'); }, true);
+    expect([put.table.header_rows, put.table.rows.length, put.kept, put.isBoth]).toEqual([1, 4, ['number of header rows'], false]);
+    expect(both(base, two, (t) => { insertRow(t, 3); say(t, 3, 'Furan', '55'); }, true)).toMatchObject({ table: { header_rows: 2 }, isBoth: false });
+  });
+  it('a width or alignment chosen here goes with its column, or is left out', () => {
+    const base = table([['S', 'Yield', 'ee'], ['Furan', '5', '6']], { widths: [1, 1, 1] }), mine = (t: Table): void => { t.widths = [1, 4, 1]; t.columns[2] = 'right'; };
+    const turned = both(base, mine, (t) => { for (const r of t.rows) r.reverse(); }, true);
+    expect([turned.table.widths, turned.table.columns, turned.kept, turned.isBoth]).toEqual([[1, 4, 1], ['right', 'center', 'center'], undefined, false]);
+    // (one cell changed there: the columns are where they were, whatever their headings)
+    for (const top of [['', 'Yield'], ['Yield', 'Yield'], ['S', 'Yield']]) for (const header_rows of [0, 1]) {
+      const got = both(table([top, ['Furan', '5']], { header_rows, widths: [1, 1] }), (t) => { t.widths = [4, 1]; t.header_rows = 1 - header_rows; }, (t) => say(t, 1, 'Furan', '6'), true);
+      expect([got.table.widths, got.table.header_rows, got.kept]).toEqual([[4, 1], 1 - header_rows, undefined]);
+    }
+    const odd = both(base, mine, (t) => { t.widths = 'auto'; say(t, 1, 'Furan', '9'); }, true);
+    expect([odd.table.widths, odd.table.columns]).toEqual(['auto', ['center', 'center', 'right']]);
+    const looks = both(base, (t) => say(t, 1, 'Furan', '7', '6'), (t) => { for (const r of t.rows) r.reverse(); t.widths = [9, 1, 1]; }, true);
+    expect([looks.table.widths, looks.replaced]).toEqual([[1, 1, 1], ['formatting']]);
+    const renamed = both(base, mine, (t) => { t.rows[0][1].text = 'Time'; }, true);
+    expect([renamed.table.widths, renamed.table.columns, renamed.kept]).toEqual([[1, 1, 1], ['center', 'center', 'right'], ['formatting']]);
+    const fewer = both(base, mine, (t) => { deleteColumn(t, 0); }, true);
+    expect([fewer.table.widths, fewer.table.columns, fewer.isBoth]).toEqual([[4, 1], ['center', 'right'], false]);
+  });
 });

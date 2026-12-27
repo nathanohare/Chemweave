@@ -171,13 +171,13 @@ describe('figures made on the command line', () => {
 
   it('a Word figure turned or flipped in Word says so when it is written as anything else', async () => {
     const d: Drawing = { name: 'a', doc: arrow(), figureTransform: { scale: 0.5, rot: 90, flipH: true } };
-    for (const f of ['svg', 'cdxml', 'cdx', 'pdf'] as const) expect((await writeDrawing(d, f)).notes.join()).toContain('scaled to 50%, rotated by 90°, flipped horizontally');
+    for (const f of ['svg', 'cdxml', 'cdx', 'pdf'] as const) expect((await writeDrawing(d, f)).notes.join()).toContain('scaled to 50%, rotated by 90°;');
     for (const still of [{ scale: 1, rot: 0 }, { rot: 0.01 }, { rot: -360 }]) expect((await writeDrawing({ ...d, figureTransform: still }, 'svg')).notes).toEqual([]);
     expect((await writeDrawing({ ...d, figureTransform: { rot: 450 } }, 'svg')).notes.join()).toContain('rotated by 90°');
-    // a flip shows the mirror image of a stereocenter: a chemistry file has the one drawn
+    // a flip shows the mirror image of a stereocenter: a chemistry file has the one shown, so nothing is left out
     const w = new Doc();
     w.edit('Draw', () => { const c = w.addAtom(0, 0).id; for (const [x, y, z, display] of [[20, 0, 9, 'wedge'], [-10, 17, 17, 'solid'], [-10, -17, 8, 'solid']] as const) w.addBond(c, w.addAtom(x, y, z).id, 1, display); });
-    for (const f of ['mol', 'smi', 'ket'] as const) expect((await writeDrawing({ name: 'a', doc: w, figureTransform: { flipH: true } }, f)).notes.join()).toContain('not the mirror image');
+    for (const f of ['mol', 'smi', 'ket'] as const) expect((await writeDrawing({ name: 'a', doc: w, figureTransform: { flipH: true } }, f)).notes).toEqual([]);
   });
 });
 

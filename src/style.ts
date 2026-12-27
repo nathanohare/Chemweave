@@ -291,3 +291,9 @@ export const BOND_END_CHOICES: { value: number; label: string }[] = [
   { value: 0.25, label: 'Slightly round' },
   { value: 0, label: 'Square' },
 ];
+
+/** The line width and head of a new arrow in a drawing with this style: its own where the style gives them, or a head 10 and 2.5 line widths long and wide. */
+export function newArrowSizes(style: Pick<DocStyle, 'lineWidth' | 'arrowWidth' | 'arrowHeadLength' | 'arrowHeadWidth'>): { headLength: number; headWidth: number; lineWidth?: number } {
+  const w = style.arrowWidth ?? style.lineWidth;
+  return { headLength: style.arrowHeadLength ?? w * 10, headWidth: style.arrowHeadWidth ?? w * 2.5, ...(style.arrowWidth !== undefined ? { lineWidth: style.arrowWidth } : {}) };
+}

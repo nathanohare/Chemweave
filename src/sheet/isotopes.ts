@@ -33,9 +33,9 @@ export function holdsCompound(v: Value | undefined, structure: boolean): boolean
  * Does this text read as a molecular formula rather than SMILES? A formula names each element
  * once, with counts (CO2, C10H12N2O, CH2Cl2, C8H11N4O2+), so SMILES such as CCO or C1CCCCC1
  * (which repeat an element) are left as SMILES. A formula needs a number or an H in it, so CN
- * and CO stay SMILES too.
+ * and CO stay SMILES too. T is tritium (T2O, CT4), weighed as [3H] is.
  */
-export function readsAsFormula(text: string, known: (el: string) => boolean = (el) => !!isotopesOf(el)): boolean {
+export function readsAsFormula(text: string, known: (el: string) => boolean = (el) => el === 'T' || !!isotopesOf(el)): boolean {
   const t = text.trim();
   const m = /^((?:(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)\d*)+)((?:\s+\d+)?[+\-−])?$/.exec(t);
   if (!m) return false;
@@ -102,7 +102,7 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
   // no cell past the sheet's edges (C0, XFE2, A2000000): such text is a formula or nothing
   // (leading zeros are no digits of the row: C00000010 is C10)
   if (!parseCellRef(`${m[1].toUpperCase()}${m[2].replace(/^0+(?=\d)/, '')}`)) return null;
-  // (TcO2 and T2 are formulas, though no isotope pattern can be worked out for them)
+  // (TcO2 is a formula, though it has no isotope pattern)
   if (text.includes('$') || !readsAsFormula(text, anyElement)) return m;
   const row = Number(m[2]) - 1, col = colIndex(m[1].toUpperCase());
   return row >= 0 && col >= 0 && filled(row, col) ? m : null;

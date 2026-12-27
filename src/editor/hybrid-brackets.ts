@@ -28,7 +28,7 @@ function earlier(d: Doc, before: Before): View {
   ];
   return { atoms: of('a', d.atoms), captions: of('c', d.captions), shapes: of('s', d.shapes) };
 }
-const net = (atoms: readonly Atom[]): number => atoms.reduce((t, a) => t + ionCharge(a), 0);
+const net = (atoms: readonly Atom[], d: Doc): number => atoms.reduce((t, a) => t + ionCharge(a, d), 0);
 
 /** The hybrids' brackets with their charges: two equal brackets facing each other, turned any way, with a charge by a corner. */
 function signs(v: View, L: number): Sign[] {
@@ -109,7 +109,7 @@ export function showLostCharges(d: Doc, ids: Iterable<number>): void {
     for (const x of all) seen.add(x);
     const own = all.map((x) => d.atoms.get(x)!).filter((a) => a.hybrid && !said.has(a.id));
     // (a part that is neutral as a whole, a nitro group's, has no charge written)
-    if (net(own)) showOn(d, own.filter((a) => a.charge).map((a) => a.id));
+    if (net(own, d)) showOn(d, own.filter((a) => a.charge).map((a) => a.id));
     // (the electron's δ• are by the atoms it moves over)
     const odd = own.filter((a) => a.radical && a.hybrid === true);
     if (odd.length && !all.some((x) => dotted.has(x))) showOn(d, odd.map((a) => a.id));
@@ -136,11 +136,11 @@ export function refitHybridBrackets(d: Doc, before: Before): void {
   const gone = [...before].filter(([k, was]) => k[0] === 'b' && was && (was as Bond).hybrid && !d.bonds.has(was.id)).map(([, was]) => was as Bond);
   for (const s of signs(old, d.style.bondLength)) {
     // (one whose text was already something else, typed by hand, is the person's own)
-    if (net(s.own.map((id) => wasAt.get(id)!)) !== s.value) continue;
+    if (net(s.own.map((id) => wasAt.get(id)!), d) !== s.value) continue;
     if (!d.captions.has(s.caption)) { showOn(d, s.own); continue; }
     if (!s.inside.some((id) => before.has('a' + id)) && !gone.length) continue;
     const inside = new Set(s.inside), own = s.own.map((id) => d.atoms.get(id)).filter((a): a is Atom => !!a?.hybrid);
-    if (net(own) !== s.value || gone.some((b) => inside.has(b.a1) && inside.has(b.a2))) {
+    if (net(own, d) !== s.value || gone.some((b) => inside.has(b.a1) && inside.has(b.a2))) {
       for (const b of [...d.bonds.values()]) if (b.hybrid && inside.has(b.a1) && inside.has(b.a2)) d.updateBond(b.id, { hybrid: undefined, dpos: 'auto' });
       showOn(d, s.inside);
       if (!before.has('c' + s.caption)) d.removeCaption(s.caption);

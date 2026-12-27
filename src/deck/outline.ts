@@ -44,8 +44,8 @@ export function parseOutline(text: string, had: OutlineLine[] = [], tail = 0): O
   const shown = had.map((l) => outlineText([l])), lines = text.split('\n');
   // (each line it had is one line now: another typed like it is read as typed)
   const known = new Map<string, OutlineLine[]>();
-  // (the lines wholly in the end left alone are the last ones it had, whatever was put in before them)
-  const ends = tail > 0 && tail < text.length ? Math.min(text.slice(-tail).split('\n').length - 1, had.length) : 0;
+  // (the lines wholly in the end left alone are the last ones it had, whatever was put in before them: its first line too, where a line starts there, but for an empty one, which can be the line just made)
+  const ends = tail > 0 && tail < text.length ? Math.min(text.slice(-tail).split('\n').length - (text[text.length - tail - 1] === '\n' && text[text.length - tail] !== '\n' ? 0 : 1), had.length) : 0;
   const from = lines.map((line, i): number => {
     const k = i >= lines.length - ends ? i - lines.length + had.length : i < had.length - ends ? i : -1;
     return k >= 0 && shown[k] === line ? k : -1;

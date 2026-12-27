@@ -161,7 +161,7 @@ While you work, each tab with unsaved changes is copied every 2 minutes (choose 
 With AutoSave on, a file that has been saved saves itself a few seconds after your last change (30 seconds unless you change it), and every two minutes or so during long stretches of work. Switch it on for every file in AutoSave and Recovery Options, or for the file showing with **File ▸ AutoSave** (a file never saved is saved first). It is off unless you switch it on.
 
 - AutoSave never writes CSV, TSV or SD files, which keep only one sheet's values (and an SD file, one column's structures).
-- If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies.
+- If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies. A save that takes more than two minutes goes on by itself while AutoSave saves your other files.
 - A file reopened from its recovery copy after a crash isn't AutoSaved until you save it yourself with Ctrl+S.
 - AutoSave is one switch for a file, whichever of its windows you use it in.
 - In a browser, AutoSave works in Chrome and Edge for files opened from or saved to your computer.
@@ -197,7 +197,7 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 **File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
 
 - **Pages** prints all of them, the current one, what is selected, or the ones you type (**Custom Print**: `1-3, 5, 8-`). **Odd/Even** then prints only the odd or the even ones of those.
-- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline). Bonds and arrows print black, and white where they cross something dark, such as a dark shape or the dark part of a picture.
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline). Bonds and arrows print black, and white where they cross something dark, such as a dark shape or the dark part of a picture. In a spreadsheet, structures in cells print as gray pictures; turn on **Structures in Black and White** to print them as black and white lines instead.
 - **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
 - **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
 

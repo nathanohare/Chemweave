@@ -3,6 +3,7 @@
 // Windows takes \ and / alike (on Mac and Linux a \ is a letter of a name); Linux tells every letter apart. A file opened by two spellings of
 // its path is then one tab, not two (each saving over the other).
 
+import type { FileRef } from './files';
 import { windowsPath } from './path-name';
 
 /**
@@ -40,4 +41,11 @@ export class PathMap<V> extends Map<string, V> {
   override set(path: string, value: V): this { return super.set(this.k(path), value); }
   override has(path: string): boolean { return super.has(this.k(path)); }
   override delete(path: string): boolean { return super.delete(this.k(path)); }
+}
+
+/** Whether two tabs' files are one: the same path as it is written, or the same file of the browser's. */
+export function sameRef(a: FileRef, b: FileRef): boolean {
+  if (a.kind === 'path' && b.kind === 'path') return a.path === b.path;
+  if (a.kind === 'handle' && b.kind === 'handle') return a.handle === b.handle;
+  return false;
 }

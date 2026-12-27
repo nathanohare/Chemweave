@@ -60,7 +60,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   const tmp = new Workbook([s.name]);
   const out = tmp.sheet;
   // the rows showing now, with the slicers and every chart's pick applied
-  const mask = tileMask(book, d);
+  const mask = tileMask(book, d, undefined, s);
   const charts: Chart[] = [];
   /** What each chart shows, as worked out here (the stand-in's cells aren't in the workbook). */
   const data = new Map<number, SeriesData[]>();
@@ -72,7 +72,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   // chart's in columns of its own, so they never run into another tile's cells
   let spare = 0;
   /** The columns a table's or a gallery's tile shows, by name. */
-  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source)?.names ?? []);
+  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source, s)?.names ?? []);
   /** How many columns a tile's cells have: up to the next tile to its right beside it, else as many as it needs. */
   const wide = (t: Tile): number => {
     const b = tileBox(d, t), c0 = cellAt(b.x, DEFAULT_COL_W), r1 = cellAt(b.y, DEFAULT_ROW_H), r2 = cellAt(b.y + b.h, DEFAULT_ROW_H);
@@ -104,10 +104,12 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           // the numbers as the tile shows them (slicers applied, same labels combined) go in the
           // cells under the chart, and the Excel chart reads those (plain numbers there, dates too, so as the file counts them)
           // (the labels as the tile draws them, a date and not its number: the cells under the chart hold them as text)
-          const shown = groupSeries(chartData(book, book.sheet, t.chart, mask, datesAsFiled(book)), t.chart.kind, t.group).map(({ texts, catFmt: _fmt, ...d }) => ({ ...d, cats: texts ?? d.cats }));
+          const shown = groupSeries(chartData(book, s, t.chart, mask, datesAsFiled(book)), t.chart.kind, t.group).map(({ texts, catFmt: _fmt, ...d }) => ({ ...d, cats: texts ?? d.cats }));
           // (bubble charts are x-y too: numbers for x, and a column of sizes after each series)
           const scatter = isXY(t.chart.kind);
           const bubble = t.chart.kind === 'bubble';
+          // (boxes with no categories are one box a series, not one for each number)
+          const bare = t.chart.kind === 'box' && t.chart.series.every((x) => !x.x);
           const n = Math.max(0, maxOf(shown.map((d) => d.ys.length)));
           const ref = (c: number, r1: number, r2: number) => refText(s.name, { r1, c1: c, r2, c2: c });
           const series: Series[] = [];
@@ -124,7 +126,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
             for (let j = 0; j < n; j++) {
               const first = shown[0];
               if (scatter) { if (Number.isFinite(first?.xs[j])) put(r0 + 1 + j, dc, first.xs[j]); }
-              else if (first?.cats[j]) put(r0 + 1 + j, dc, first.cats[j]);
+              else if (!bare && first?.cats[j]) put(r0 + 1 + j, dc, first.cats[j]);
             }
           });
           let col = dc + 1;
@@ -144,14 +146,15 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
               if (mc !== null) { put(r0, mc, `${d.name} −`); d.minus!.forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, mc, e); }); }
             });
             // (the series' own size reference reads the whole source, slicers or not: the stand-in's column replaces it;
-            // and so do its outer category levels, a block of the whole source that the stand-in's categories are not part of)
-            const { size: _size, xLevels: _levels, ...own } = t.chart.series[i] ?? { y: '' };
+            // and so do its outer category levels, a block of the whole source that the stand-in's categories are not part of;
+            // its x, its error bars and a name typed as text are the stand-in's own too)
+            const { size: _size, xLevels: _levels, x: _x, errors, nameText: _text, ...own } = t.chart.series[i] ?? { y: '' };
             series.push({
               ...own,
               ...(sc !== null && n ? { size: ref(sc, r0 + 1, r0 + n) } : {}),
               name: ref(yc, r0, r0),
-              ...(n ? { x: ref(xc, r0 + 1, r0 + n), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
-              ...(own?.errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(mc !== null ? { minus: ref(mc, r0 + 1, r0 + n) } : {}), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
+              ...(n ? { ...(bare ? {} : { x: ref(xc, r0 + 1, r0 + n) }), y: ref(yc, r0 + 1, r0 + n) } : { y: ref(yc, r0 + 1, r0 + 1) }),
+              ...(errors && ec !== null && n ? { errors: { kind: 'cells' as const, plus: ref(ec, r0 + 1, r0 + n), ...(mc !== null ? { minus: ref(mc, r0 + 1, r0 + n) } : {}), ...(d.dir ? { dir: d.dir } : {}) } } : {}),
             });
           });
           const chart: Chart = {
@@ -169,7 +172,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
         }
         case 'kpi': {
           title(t.title ?? (t.formula ? 'Formula' : kpiName(t)));
-          const v = kpiValue(book, t, mask);
+          const v = kpiValue(book, t, mask, s);
           // a number stays a number in Excel: the text after it goes in its format
           const fmt = t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined);
           const withSuffix = t.suffix ? withUnit(fmt ?? 'General', t.suffix) : fmt;
@@ -188,12 +191,12 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           break;
         case 'slicer': {
           title(t.title ?? t.column);
-          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${slicerWords(book, t).join(', ')}` : `Showing every ${t.column}`);
+          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${slicerWords(book, t, s).join(', ')}` : `Showing every ${t.column}`);
           break;
         }
         case 'table': case 'gallery': {
           title(t.title ?? sourceName(t.source));
-          const res = resolveSource(book, t.source);
+          const res = resolveSource(book, t.source, s);
           if (!res) break;
           const cols = tileColumns(t).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null).slice(0, wide(t));
           cols.forEach(({ n }, i) => put(r0 + 1, c0 + i, n, { bold: true, borders: { bottom: { style: 'thin', color: '#9aa3b5' } } }));

@@ -50,6 +50,19 @@ export function repeatCount(text: string): number | null {
   return /^\d+$/.test(t) ? Number(t) : null;
 }
 
+/** Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which repeats nothing. */
+export const ionLabel = (text: string): boolean => {
+  const t = text.trim();
+  // (the double dagger may stand before the dot or the charge, too)
+  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$/.test(t.replace('‡', ''));
+};
+
+/** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
+export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
+
+/** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
+export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
+
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
 
 /** The direction a bracket's lips point (to the right of its spine's direction, as ChemDraw stores them). */

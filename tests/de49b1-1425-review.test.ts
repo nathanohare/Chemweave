@@ -39,10 +39,8 @@ describe('de49b1-1425 review: a charge written after a metal with its phosphines
   it('keeps the count and charge on the metal, not in the ligands\' count', () => {
     // PubChem, triphenylphosphine C18H15P: two of them on Pd, C36H30P2Pd, with the charge written.
     expect(labelTip('(PPh3)2Pd+', [0])?.formula).toBe('C36H30P2Pd+');
-    // (the 2 after Pd is read as it is on the metal-first spelling, never as 22 ligands)
-    const lead = labelTip('(PPh3)2Pd2+', [0])?.formula;
-    expect(lead).toBe(labelTip('Pd2(PPh3)2+', [0])?.formula);
-    expect(lead).toMatch(/^C36H30P2/);
+    // (the 2 after Pd is its charge, never a second Pd or 22 ligands)
+    expect(labelTip('(PPh3)2Pd2+', [0])?.formula).toBe('C36H30P2Pd 2+');
   });
 });
 

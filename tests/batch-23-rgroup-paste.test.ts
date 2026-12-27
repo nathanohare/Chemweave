@@ -15,7 +15,7 @@ const paste = (i: HTMLInputElement, text: string) => {
 
 describe('R-group grid paste', () => {
   it('pastes a row that starts with an empty cell across the columns', () => {
-    const g = rGroupGrid(['R1', 'R2'], [], (i) => String(i + 1));
+    const g = rGroupGrid(['R1', 'R2'], []);
     document.body.append(g.el);
     expect(paste(box(g.el, 'Compound 1 R1'), '\tCl\n')).toBe(true);
     expect(box(g.el, 'Compound 1 R1').value).toBe('');

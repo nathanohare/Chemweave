@@ -98,9 +98,12 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     }
   });
   it('the inverted bitmap ORed or ANDed with what is there is drawn inverted, and nothing where that leaves it as it is', () => {
+    // (over a line drawn before: over the white page alone, white ORed with anything is white, tests/b-metafiles.test.ts)
     // (MERGEPAINT, wingdi.h, and DSna, 0x00220326, of the ternary raster operations in the Windows GDI reference: red, green and blue are inverted)
     const inverted = [[0, 255, 255, 255], [255, 0, 255, 255], [255, 255, 0, 255]];
-    expect(pixelsIn(emfToSvg(bitBlt(0xbb0226))!.svg)).toEqual([...inverted, [0, 0, 0, 0]]);
+    const line = join(ints(27, 16, 0, 0), ints(54, 16, 9, 9)), over = (file: Uint8Array) => join(file.subarray(0, 108), line, file.subarray(108));
+    expect(pixelsIn(emfToSvg(over(bitBlt(0xbb0226)))!.svg)).toEqual([...inverted, [0, 0, 0, 0]]);
+    expect(pixelsIn(emfToSvg(over(bitBlt(0x220326)))!.svg)).toEqual([...inverted, [0, 0, 0, 255]]);
     expect(pixelsIn(emfToSvg(bitBlt(0x220326))!.svg)).toEqual([...inverted, [0, 0, 0, 255]]);
   });
   it('BitBlt and MaskBlt with a negative size go left and up from their corner, and are not mirrored', () => {

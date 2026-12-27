@@ -12,6 +12,7 @@
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf, MAX_COORD } from './ooxml';
+import { TextAnswers } from './repeat-cache';
 import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
@@ -120,7 +121,16 @@ const inRange = (name: string, v: string): boolean => {
   return Math.abs(m[2] === '%' ? Number(m[1]) * 1000 : emuOf(t)) <= (name === 'spc' ? 4000 * 12700 : MOST);
 };
 /** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
-const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
+const badNumber = (a: Attr): boolean => {
+  const at = a.ownerElement?.localName ?? '';
+  // (a stop's place in a gradient is a share of it, 20.1.8.36 gs; a tab's is a length, 21.1.2.1.13 tab; how far a see-through edge grows may be less than none, 20.1.8.1 alphaOutset)
+  if (!a.prefix && a.name === 'pos' && at === 'gs') return !share(a.value);
+  if (!a.prefix && a.name === 'pos' && at === 'tab' && a.value.trim().endsWith('%')) return true;
+  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value.trim() || 'none'));
+  return !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
+};
+/** Whether a value is a share from none to all, in thousandths of a percent or with its sign (20.1.10.49 ST_PositiveFixedPercentage). */
+const share = (v: string): boolean => { const m = /^\s*\+?(\d{1,6}(?:\.\d{1,12})?)(%?)\s*$/.exec(v); return !!m && (m[2] ? Number(m[1]) <= 100 : /^\d+$/.test(m[1]) && Number(m[1]) <= 100000); };
 /** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
 function badValues(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
@@ -140,6 +150,8 @@ function badValues(el: Element): boolean {
 export function withoutBadNumbers(level: Element): Element | null {
   const el = level.cloneNode(true) as Element;
   for (const e of [el, ...Array.from(el.children).filter((k) => k.localName === 'defRPr')]) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+  // (what still holds one goes by itself: a tab, a fill or effects of the text's, a space, a bullet's color)
+  for (const e of [...kids(kid(el, 'tabLst')), ...kids(kid(el, 'defRPr')), ...kids(el)]) if (badValues(e)) e.remove();
   return badValues(el) ? null : el;
 }
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
@@ -178,8 +190,8 @@ export function readRunKept(rPr: Element | null): RunKept | null {
   return Object.keys(k).some((x) => x !== 'cs') || k.cs ? k : null;
 }
 
-/** Texts checked by `fits`, so a deck's many runs with the same fonts are checked once (emptied when it grows long). */
-const checked = new Map<string, boolean>();
+/** Texts checked by `fits`, so a deck's many runs with the same fonts or the same effect are checked once. */
+const checked = new TextAnswers<boolean>();
 
 /**
  * Whether XML kept in one of our tags (which a damaged or changed file may hold anything in) can be written back:
@@ -189,18 +201,21 @@ const checked = new Map<string, boolean>();
 function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: ReadonlySet<string> }): boolean {
   if (typeof text !== 'string') return false;
   if (!text) return true;
+  // (a DOCTYPE or an entity's declaration is cut before the text is read below, and would be written: a part with one opens nowhere)
+  if (/<!(?:doctype|entity)/i.test(text)) return false;
   const attrs = 'not' in want;
   const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
-  const had = checked.get(key);
-  if (had !== undefined) return had;
+  return checked.get(key, () => fitting(text, want));
+}
+
+function fitting(text: string, want: Parameters<typeof fits>[1]): boolean {
+  const attrs = 'not' in want;
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
     ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
-    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim())));
-  // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
-  if (key.length > 4000) return ok;
-  if (checked.size > 2000) checked.clear();
-  checked.set(key, ok);
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim()))
+    // (each once, as the schema has them)
+    && new Set(kids(root).map((n) => n.localName)).size === kids(root).length);
   return ok;
 }
 
@@ -209,6 +224,35 @@ function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters
   const out = { ...k };
   for (const f of Object.keys(want) as (keyof T)[]) if (out[f] !== undefined && !fits(out[f], want[f]!)) delete out[f];
   return out;
+}
+
+/**
+ * A text's effects (a:effectLst, 20.1.8.25, or a:effectDag, 20.1.8.24) with a value they can't have, without what holds it: a shadow
+ * without that setting, which is then the usual one (its color the usual one too, for a color that is none), any other effect whole.
+ * Undefined when nothing is left, or when an effect that is left names one that went (20.1.8.23 effect).
+ */
+function soundEffects(xml: unknown): string | undefined {
+  if (typeof xml !== 'string') return undefined;
+  const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
+  if (!list || !/^effect(?:Lst|Dag)$/.test(list.localName) || list.namespaceURI !== NS_DML) return undefined;
+  // (a container, and an effect that holds one, is cleaned inside, not taken out whole; each is looked through once, however deep they go)
+  const holds = (e: Element) => list.localName === 'effectDag' && (e.localName === 'cont' || kids(e).some((c) => c.localName === 'cont'));
+  const todo = [list];
+  for (let of = todo.pop(); of; of = todo.pop()) for (const e of Array.from(of.children)) {
+    if (holds(e) && !Array.from(e.attributes).some(badNumber)) { todo.push(e); continue; }
+    if (!badValues(e)) continue;
+    const shadow = /Shdw$/.test(e.localName);
+    if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+    // (an effect made of a container goes with it)
+    if (!shadow) (e.localName === 'cont' && of !== list && of.localName !== 'cont' ? of : e).remove(); else if (badValues(e)) {
+      const usual = parseNoDoctype(`<x xmlns:a="${NS_DML}"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></x>`).documentElement.firstElementChild!;
+      e.replaceChildren(e.ownerDocument.importNode(usual, true));
+    }
+  }
+  const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name') ?? '')]);
+  if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => { const ref = e.getAttribute('ref'); return !ref || !names.has(ref); })) return undefined;
+  const got = list.childElementCount ? xmlOf(list) : '';
+  return got && fits(got, RUN_XML.fx!) ? got : undefined;
 }
 
 const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
@@ -246,13 +290,28 @@ export function finishRunKept(r: TextRun): TextRun {
   return { ...r, pfx: JSON.stringify(k) };
 }
 
+/** What runs kept, by the text it was kept as: many runs have the same, and a long or damaged effect takes long to look through. */
+const keptRuns = new TextAnswers<RunKept | null>((k) => Object.values(k ?? {}).reduce((n: number, v) => n + (typeof v === 'string' ? v.length : 0), 0));
+/** Effects mended, by their text: runs that differ in their color or font have the same one. */
+const mended = new TextAnswers<string | undefined>((fx) => fx?.length ?? 0);
+
 export function runKept(r: TextRun): RunKept | null {
-  if (!r.pfx) return null;
+  const pfx = r.pfx;
+  if (!pfx) return null;
+  const k = keptRuns.get(pfx, () => readKept(pfx));
+  return k && { ...k };
+}
+
+function readKept(pfx: string): RunKept | null {
   try {
-    const k = JSON.parse(r.pfx) as RunKept | null;
+    const k = JSON.parse(pfx) as RunKept | null;
     if (!k || typeof k !== 'object') return null;
     if (typeof k.c !== 'string') k.c = null;
-    return onlyFitting(k, RUN_XML);
+    // (a run keeps texts, numbers and yes or no: anything else in a damaged file is no part of it)
+    for (const f of Object.keys(k) as (keyof RunKept)[]) if (typeof k[f] === 'object' && k[f] !== null) delete k[f];
+    const out = onlyFitting(k, RUN_XML);
+    if (k.fx !== undefined && out.fx === undefined) { const fx = typeof k.fx === 'string' ? mended.get(k.fx, () => soundEffects(k.fx)) : undefined; if (fx) out.fx = fx; }
+    return out;
   } catch { return null; }
 }
 
@@ -558,6 +617,13 @@ function alignedHere(c: Caption, k: FrameKept): { c: Caption; k: FrameKept } | n
   return { c: { ...c, x: c.x + now.dy * Math.sin(a), y: c.y - now.dy * Math.cos(a) }, k: { ...k, bp, x: was.x, y: was.y } };
 }
 
+/** A kept element that isn't written the way this program writes them, written so. */
+function plainForm(x: string): string {
+  if (!/'|\s=|=\s|^\s/.test(x)) return x;
+  const el = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${x}</x>`).documentElement.firstElementChild;
+  return el ? xmlOf(el) : x;
+}
+
 /**
  * The frame kept for a text box, moved as far as its text was moved here (in EMU, `emu` turning
  * points into them), while its fit, direction and turn are as read; else null. A box made wider
@@ -580,6 +646,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
   if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
+  // (a changed tag's may be in single quotes, or have spaces round the =: in the form read here first, else a setting put in here would be there twice)
+  k = { ...k, xf: plainForm(k.xf), bp: plainForm(k.bp) };
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;
@@ -631,7 +699,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   if (resized) {
     w1 = wrapped ? Math.max(1, emu(c.wrap!) + lr) : Math.max(1, w0 + emu(c.wrap! - k.wrap!));
     if (wrapped) fx = at.x - lIns;
-    if (k.boxH !== null && c.boxH !== undefined) h1 = h0 + emu(c.boxH - k.boxH);
+    // (one that grows with its text and was made only wider or narrower is fitted to it again, as PowerPoint does)
+    if (k.boxH !== null && c.boxH !== undefined && !(fit && autoFit && near(c.boxH, k.boxH))) h1 = h0 + emu(c.boxH - k.boxH);
     else if (fit && autoFit) {
       h1 = emu(fit.h) + tIns + bIns;
       // (fitted from where its text starts: at the middle or bottom of a box that was taller than it, that is not the box's old top)

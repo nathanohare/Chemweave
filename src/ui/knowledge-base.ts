@@ -16,13 +16,13 @@ import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, fin
 import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
+import { drawToolsRow, type DrawToolsHost } from './draw-tools';
 import { infoIcon, setInfo } from './info-tip';
 import { templateIcon } from './template-icons';
 import { svgNode } from './svg-node';
 import { prettyChem } from '../kb/pretty';
 import type { Template } from '../chem/templates';
 import type { Contents } from '../model';
-import { ICONS } from '../icons';
 import { dragPress } from './drag-press';
 import { windowOpened } from './window-open';
 import { keepAboveFoot } from './float-box';
@@ -236,15 +236,11 @@ export interface KnowledgeBaseHost {
 }
 
 /** The program's drawing tools, working in the Draw window's box. */
-export interface KbDrawing {
+export interface KbDrawing extends DrawToolsHost {
   /** Draw `contents` (null: start empty) in the box `area` gives the place of on screen; `done` hears the drawing when it ends (null: cancelled). */
   start(contents: Contents | null, area: () => DOMRect | null, done: (c: Contents | null) => void): void;
   /** End the drawing: true keeps it (Search), false cancels. */
   finish(keep: boolean): void;
-  /** Pick a drawing tool by name (bond-single, ring-benzene, eraser…), or an element by its atomic number. */
-  tool(t: string | number): void;
-  /** The tool in use (the element tool as its element's atomic number), to light its button. */
-  current(): string | number;
   /** The structure selected in the drawing (read before the Draw window opens), or a sentence saying why there is none. */
   selection(): Contents | string;
   /**
@@ -256,12 +252,6 @@ export interface KbDrawing {
   group(): Contents;
 }
 
-/** The Draw window's tools: bonds, rings, a chain and the eraser, then common elements. */
-const DRAW_TOOLS: [string, string][] = [
-  ['bond-single', 'Single bond'], ['bond-double', 'Double bond'], ['bond-triple', 'Triple bond'], ['bond-wedge', 'Wedged bond'], ['bond-hashWedge', 'Hashed wedged bond'],
-  ['ring-benzene', 'Benzene ring'], ['ring-6', 'Cyclohexane ring'], ['ring-5', 'Cyclopentane ring'], ['chain', 'Chain'], ['eraser', 'Eraser'],
-];
-const DRAW_ATOMS: [string, number][] = [['C', 6], ['H', 1], ['N', 7], ['O', 8], ['S', 16], ['P', 15], ['F', 9], ['Cl', 17], ['Br', 35], ['I', 53]];
 const DRAW_INFO = 'Draw the structure or substructure to find, using these buttons, the toolbox and the usual keys (point at an atom and type N, O, Cl…). Search finds that compound, then every compound containing it, in every table. Draw… reopens the drawing; Use Selected starts from the structure selected in the drawing.';
 const GROUP_INFO = 'Draw the group outward from the attachment point (the wavy line): point at the carbon and type O, N, Cl…, or draw bonds from it. Search finds that group, then every group containing it. Without an attachment point, the drawing is searched as a whole substituted benzene. Draw… reopens the drawing.';
 
@@ -324,7 +314,7 @@ export class KnowledgeBaseWindow {
   private drawSelected: Contents | string = '';
   /** Each drawing started (a newer one makes the older one's end not count). */
   private drawToken = 0;
-  private drawLight = 0;
+  private drawTools: { stop: () => void } | null = null;
   /** The structure card showing beside a name (one at a time; see structureOnHover). */
   private structurePop: HTMLElement | null = null;
   /** Column layouts, when the host doesn't keep them. */
@@ -700,27 +690,14 @@ export class KnowledgeBaseWindow {
     if (!dr || !this.d || this.drawWin) return;
     this.drawOn = this.current.drawOn ?? null;
     this.drawSelected = dr.selection();
-    const tools = el('div', { className: 'kb-draw-tools', role: 'toolbar' });
-    tools.setAttribute('aria-label', 'Drawing tools');
-    const lit: { b: HTMLButtonElement; t: string | number }[] = [];
-    const tool = (t: string | number, title: string, face: string | null, text = ''): HTMLButtonElement => {
-      const b = el('button', { type: 'button', title, className: typeof t === 'number' ? 'kb-draw-atom' : '' });
-      if (face) b.innerHTML = face; else b.textContent = text;
-      b.addEventListener('click', () => { dr.tool(t); light(); });
-      lit.push({ b, t });
-      return b;
-    };
-    for (const [name, title] of DRAW_TOOLS) tools.append(tool(name, title, ICONS[name] ?? null, title));
-    tools.append(el('span', { className: 'kb-draw-sep' }));
-    for (const [sym, z] of DRAW_ATOMS) tools.append(tool(z, `${sym}: click an atom to make it ${sym}, or empty space to add one`, null, sym));
-    const light = () => { const now = dr.current(); for (const { b, t } of lit) b.classList.toggle('on', t === now); };
+    const tools = (this.drawTools = drawToolsRow(dr));
     this.drawBox = el('div', { className: 'kb-draw-box' });
     const name = this.drawOn ? 'Draw a Group to Search' : 'Draw a Structure to Search';
     const title = el('h3', { className: 'kb-draw-title has-info', textContent: name });
     title.append(infoIcon(this.drawOn ? GROUP_INFO : DRAW_INFO));
     const w = (this.drawWin = el('div', { className: 'kb-draw', role: 'dialog' },
       el('div', { className: 'kb-draw-head' }, title, button('✕', 'Close without searching (Esc)', () => dr.finish(false))),
-      tools,
+      tools.el,
       this.drawBox,
       el('div', { className: 'kb-draw-foot' },
         button('Clear', this.drawOn ? 'Start again from the attachment point' : 'Start again with an empty drawing', () => this.restartDrawing(this.drawStart())),
@@ -734,8 +711,6 @@ export class KnowledgeBaseWindow {
     w.setAttribute('aria-label', name);
     this.d.append(w);
     this.startDrawing(this.drawOn ? this.drawnGroup ?? this.drawStart() : this.drawn);
-    light();
-    this.drawLight = window.setInterval(light, 250);
   }
 
   /** What the Draw window starts from afresh: nothing, or an attachment point to draw a group out from. */
@@ -759,11 +734,6 @@ export class KnowledgeBaseWindow {
 
   /** The drawing ended: Search (with the drawing) or Cancel (null). */
   private async drawEnded(got: Contents | null): Promise<void> {
-    if (got && !got.atoms.length) {
-      this.host.flash('Draw a structure to search for first.');
-      this.startDrawing(this.drawStart());
-      return;
-    }
     const on = this.drawOn;
     this.closeDraw(false);
     if (!got) return;
@@ -780,7 +750,7 @@ export class KnowledgeBaseWindow {
   /** The Draw window goes (`stop`: the drawing tools are still at work in it, and stop without searching). */
   private closeDraw(stop: boolean): void {
     if (!this.drawWin) return;
-    clearInterval(this.drawLight);
+    this.drawTools?.stop();
     if (stop) { this.drawToken++; this.host.drawing?.finish(false); }
     this.drawWin.remove();
     this.drawWin = this.drawBox = null;

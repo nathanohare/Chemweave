@@ -16,11 +16,11 @@ import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
-import { pageOfPlace, type InnerPages, type PageOf } from './inner-objects';
+import { pageOfPlace, placeInside, withParas, type InnerPages, type PageOf } from './inner-objects';
 import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
-import { fitParas, paraCount, storedParas } from '../text/paragraphs';
-import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
+import { storedParas } from '../text/paragraphs';
+import { PRINT_VIEW, continuous, firstLinesOnly, hiddenParas, screenText, type ScreenView } from './doc-views';
 import * as rt from '../richtext';
 
 let screenMeasure: Measure = (t, s) => t.length * s * 0.5;
@@ -579,7 +579,8 @@ export class DocFile {
     const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
     let i = 0, p = 0;
     for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
-    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends, inner };
+    const moved = <T>(xs: readonly T[], none: T): T[] => (more > 0 ? [...xs.slice(0, p), ...Array.from({ length: more }, () => xs[p] ?? none), ...xs.slice(p)] : [...xs.slice(0, p), ...xs.slice(p - more)]);
+    return { numbers: moved(numbers, ''), count, ends, inner: withParas(inner, (paras) => moved(paras, paras.at(-1) ?? 0)) };
   }
 
   /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */
@@ -598,7 +599,7 @@ export class DocFile {
 
   /**
    * A part of this document laid out on pages by itself (File > Print > Print Selection), the document's own pages left as they
-   * are. Its fields, references, note numbers and bibliography read as in the whole document printed the same way.
+   * are. Its fields, references, note numbers, bibliography, contents and indexes read as in the whole document printed the same way.
    */
   layoutApart(t: DocText, review: ReviewView): DocLayout {
     const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
@@ -607,6 +608,7 @@ export class DocFile {
     const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
     l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
     l.entriesFrom = bibliography(this.t, gone);
+    l.partOf(this.t, whole);
     return l.layout(t);
   }
 
@@ -619,10 +621,15 @@ export class DocFile {
       const tops = objectOffsets(this.t.runs), holder = new Map<number, number>(), seen = new Set<number>();
       for (const k of Object.keys(this.t.objects).map(Number)) for (const inner of innerObjects(this.t.objects[k])) if (!holder.has(inner)) holder.set(inner, k);
       // bounded: each object once, a damaged file's tables that hold each other too
+      let cell = this.box.cell;
       for (let id: number | undefined = this.box.id; id !== undefined && !seen.has(id); id = holder.get(id)) {
         seen.add(id);
         const note = lay.notes.get(id), top = tops.get(id);
         if (note) return note.page;
+        // (a table runs over pages: the row's; a text box can be on a later page than its paragraph)
+        const own = cell ? lay.tables.get(id)?.rows[cell.r]?.page : lay.objects.find((o) => o.id === id)?.page;
+        if (own !== undefined) return own;
+        cell = placeInside(this.t.objects, id)?.cell;
         if (top !== undefined) { at = top; break; }
       }
     }
@@ -645,8 +652,9 @@ export class DocFile {
         const hidden = hiddenParas(t, v.outline);
         let firstLine: Set<number> | undefined;
         if (v.outline.firstLine) {
-          firstLine = new Set();
-          fitParas(t.paras, paraCount(rt.plainText(t.runs))).forEach((ps, p) => { if (!outlineLevel(t, ps)) firstLine!.add(p); });
+          const { cut, left } = firstLinesOnly(t);
+          firstLine = cut;
+          for (const p of left) hidden.add(p);
         }
         lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true, ...printed() });
       } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true, ...printed() });

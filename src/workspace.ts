@@ -4,6 +4,7 @@
 // tool works the same everywhere; the other tabs wait in documents of their own (Doc.swap).
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
+import { flippedContents } from './document/shown-figure';
 import { startsAsCdxml } from './io/cdxml-sniff';
 import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
@@ -30,7 +31,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, wr
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
-import { pathKey, samePath } from './io/same-path';
+import { pathKey, samePath, sameRef } from './io/same-path';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -39,8 +40,8 @@ import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready, savesInBrowser,
 } from './io/files';
 import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
@@ -845,13 +846,36 @@ export class Workspace {
     }
   }
 
+  /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
+  private heirOf(tab: Tab): Tab {
+    for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
+    return tab;
+  }
+
+  /** The tab a save of `tab` was for: the window that took over its file while it was written (handOver), which then has the file as this save left it. */
+  private savedFor(tab: Tab, was: FileRef): Tab {
+    const heir = this.heirOf(tab);
+    if (heir === tab || !(heir.ref === was || sameRef(heir.ref, was) || sameRef(heir.ref, tab.ref))) return tab;
+    Object.assign(heir, { ref: tab.ref, name: tab.name, stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
+    delete heir.wordInside;
+    return heir;
+  }
+
   /** The tab owning a file is closing while other windows of its document are open: the next window takes over the file. */
   private handOver(main: Tab): Tab | null {
     const next = this.tabs.find((w) => w.windowOf === main);
     if (!next) return null;
     next.windowOf = null;
     Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
+    if (main.wordInside) next.wordInside = true;
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
+    // (a save of the file not over yet, on a drive that stopped answering: this window's saves wait for it too, or its older contents could land last)
+    const under = this.writing.get(main);
+    if (under) {
+      this.writing.set(next, under);
+      const over = () => { if (this.writing.get(next) === under) this.writing.delete(next); };
+      under.then(over, over);
+    }
     return next;
   }
 
@@ -1237,7 +1261,7 @@ export class Workspace {
     const was = this.active;
     for (let t of tabs) {
       // (closed meanwhile, another window of the document has what it held)
-      for (let h = this.heirs.get(t); h && !this.tabs.includes(t); h = this.heirs.get(t)) t = h;
+      t = this.heirOf(t);
       while (this.tabs.includes(t) && t.dirty && t.ref.kind === 'none') {
         // (typing held in a cell by a data validation alert would be lost: asked about from where it is then)
         if (t !== this.active && !this.hooks.typingHeld?.(this.active)) this.activate(t);
@@ -1959,7 +1983,11 @@ export class Workspace {
    * file or printout is made of it; false when some could not be worked out in time.
    */
   labelsReady(tab: Tab): Promise<boolean> {
-    if (tab.deck) return masterLabelsReady(tab.deck, stereoReady(tab.deck.outOfView(() => tab.deck!.slides.map((_, i) => tab.deck!.docOf(i)))));
+    if (tab.deck) {
+      const deck = tab.deck;
+      // (in Slide Master view, copies of the slides as they are saved: a drawing style picked there may redraw their structures)
+      return masterLabelsReady(deck, stereoReady(deck.inMasterView ? deck.asSaved(() => deck.slides.map((_, i) => frozenCopy(deck.docOf(i)))) : deck.slides.map((_, i) => deck.docOf(i))));
+    }
     if (tab.book) {
       const drawn: Contents[] = [];
       for (const s of tab.book.sheets) for (const c of s.cells.values()) if (c.structure) drawn.push(c.structure.contents);
@@ -1967,7 +1995,7 @@ export class Workspace {
     }
     if (tab.document) {
       const t = tab.document.t;
-      return stereoReadyFor(Object.values(t.objects).flatMap((o) => (o?.kind === 'drawing' ? [o.contents] : [])), t.drawingStyle);
+      return stereoReadyFor(Object.values(t.objects).flatMap((o) => (o?.kind === 'drawing' ? [flippedContents(o, t.drawingStyle) ?? o.contents] : [])), t.drawingStyle);
     }
     return stereoReady([this.docOf(tab)]);
   }
@@ -1977,8 +2005,10 @@ export class Workspace {
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
-      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures loaded first)
+      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures and stereo labels loaded first)
+      await this.labelsReady(tab);
       await zoomsReady(deck);
+      // (again for what was drawn while the pictures loaded; nothing to wait for otherwise)
       const labels = await this.labelsReady(tab);
       if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
@@ -2071,13 +2101,14 @@ export class Workspace {
     // (a CSV or SD file that would leave something out is offered as a workbook first, as its copy in a workspace is)
     const lost = tab.book && VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
     let workbook = lost !== '', asked = false;
-    // (a browser with no Save window downloads the name offered: the question about keeping the
-    // format comes first there, and is not asked again as the file is written)
-    if (workbook && !asWorkbook && this.hooks.valuesFile && savesAsDownload()) {
+    // (in a browser the question about keeping the format comes first, and is not asked again as the file is
+    // written: one with no Save window downloads the name offered, and one with it empties the file chosen there
+    // at once, so Cancel after it would leave that file with nothing in it)
+    if (workbook && !asWorkbook && this.hooks.valuesFile && savesInBrowser()) {
       const answer = await this.hooks.valuesFile(tab.name, ext === 'csv' ? 'csv' : 'sd', lost);
       if (answer === 'cancel' || !this.tabs.includes(tab)) return this.tellUnsaved(said);
       workbook = answer === 'save-as';
-      asked = true;
+      asked = !workbook;
     }
     const first = (tab.wordInside ? DOCX : workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(suggest, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
@@ -2104,7 +2135,9 @@ export class Workspace {
       }
     }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked, false, end);
+    // (another format chosen in the Save window than the one asked about is asked about on its own)
+    const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2122,8 +2155,8 @@ export class Workspace {
     return this.writing.has(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile). `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own = false, end?: () => void): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2166,7 +2199,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2187,7 +2220,11 @@ export class Workspace {
         const lost = VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
         if (lost && !asked && this.hooks.valuesFile) {
           const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
-          if (answer === 'cancel') return false;
+          if (answer === 'cancel') {
+            // (the format was chosen in the browser's Save window, which had emptied the file by then)
+            if (ref.kind === 'handle' && ref !== tab.ref) this.hooks.flash(`${name} was not saved. It is empty now: the browser empties a file as it is chosen in its Save window.`, 9000);
+            return false;
+          }
           if (answer === 'save-as') { this.workbookChosen.add(tab); return 'save-as'; }
         }
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
@@ -2214,7 +2251,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
-      await writeFile(ref, name, enc.data, enc.type, { own });
+      await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
@@ -2228,8 +2265,9 @@ export class Workspace {
         if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
         return false;
       }
+      if (own === 'new' && fileThereAlready(e)) throw e;
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
-      if (auto) this.hooks.autoSaveFailed?.(tab, msg);
+      if (auto) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg);
       else await showError(msg);
       return false;
     }
@@ -2250,8 +2288,11 @@ export class Workspace {
     tab.stamp = await stampOf(ref);
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
-    this.syncWindows(tab);
-    this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
+    // (typed in while its stamp was read, in another window too: that is unsaved)
+    if (!drawing) tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
+    const of = this.savedFor(tab, was);
+    this.syncWindows(of);
+    this.hooks.saved?.(of, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);
     else if (ref.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(ref.handle);
     this.hooks.changed();
@@ -2295,10 +2336,20 @@ export class Workspace {
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
         const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
-        let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
-        while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
-        taken.add(name);
-        if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], false, true))) return false;
+        const first = safeFileName(withExtension(t.name, ext));
+        let name = freeName(first, taken);
+        // (a file that arrives there between the look and the write is not replaced: the next name is tried)
+        for (let tries = 0, written = false; !written; tries++) {
+          while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(first, taken); }
+          taken.add(name);
+          try {
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new'))) return false;
+            written = true;
+          } catch (e) {
+            if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+            name = freeName(first, taken);
+          }
+        }
       } else if (t.dirty && opts.saveChanges) {
         if (!(await this.save(t))) return false;
       }

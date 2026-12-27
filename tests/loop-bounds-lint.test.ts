@@ -29,7 +29,7 @@ export const KNOWN: Record<string, number> = {
   'src/chem/reaction.ts': 1,
   'src/chem/scheme-tree.ts': 1,
   'src/chem/smart-scheme.ts': 1,
-  'src/chem/stereo.ts': 3,
+  'src/chem/stereo.ts': 2,
   'src/chem/torsion-profile.ts': 1,
   'src/chem/untangle.ts': 3,
   'src/cli/compare.ts': 1,

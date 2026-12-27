@@ -4,6 +4,7 @@
 // steps are kept with the workbook, so Refresh reads the data again and runs the same steps on
 // it. Everything here is pure: reading the file or page is the caller's job.
 
+import { readWithUnit } from './units';
 import { trimChars } from '../text/space-runs';
 import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, maxOf } from './values';
 import { readDateTime } from './dates';
@@ -239,6 +240,8 @@ export function jsonTable(text: string, path = ''): QTable {
 /** A web page's tables: a name for each (its caption, else its id, else Table 1, Table 2…) and its cells. */
 export function htmlTables(html: string): { name: string; table: QTable }[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  // (a phonetic guide's small text is not a cell's)
+  for (const el of doc.querySelectorAll('table ruby rt, table ruby rtc, table ruby rp')) el.remove();
   const out: { name: string; table: QTable }[] = [];
   doc.querySelectorAll('table').forEach((t, i) => {
     // cells spanning rows or columns are copied into each place they cover
@@ -351,7 +354,10 @@ export function convert(v: Value, type: ColType): Value {
         if (typeof t.value !== 'number' || t.formula || (t.format && /[dmyhs]/i.test(t.format.replace(/"[^"]*"/g, '')) && !/%/.test(t.format))) return bad();
         n = t.value;
         // "12" as a percentage is 12%, as Power Query reads it
-        if (type === 'percent' && !/%/.test(v)) n /= 100;
+        // (and so is a number with a unit that has a % in it, 5 mol% or 95% ee, kept as the number typed; 25 mg is no percentage)
+        const bare = (t.format ?? '').replace(/"[^"]*"/g, '');
+        if (type === 'percent' && readWithUnit(v.trim()) && !/%/.test(v)) return bad();
+        if (type === 'percent' && !(/%/.test(v) && /%/.test(bare))) n /= 100;
       }
       return type === 'whole' ? Math.round(n) : n;
     }

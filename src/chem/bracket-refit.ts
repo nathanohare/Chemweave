@@ -293,7 +293,7 @@ export interface BracketsAt {
  * pair's repeat unit now.
  */
 export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { ends: Map<number, Ends>; left: number; unsure: number } {
-  const now = partOf(after, new Set(after.atoms.keys()), [...before.shapes.values(), ...(how.brackets ?? [])]), L = before.style.bondLength;
+  const now = partOf(after, new Set(after.atoms.keys()), [...before.shapes.values(), ...(how.brackets ?? [])]), L = after.style.bondLength;
   // (the innermost first: a bracket round another group goes round its brackets too)
   const beside = how.beside ?? new Set<number>(), all = repeatGroups(before);
   const groups = all.map((g) => {
@@ -369,6 +369,9 @@ export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { end
 
 /** Drawings whose repeat brackets followBrackets could not put round the right atoms alone (or can't tell which those are). */
 const unsettled = new WeakSet<Doc>();
+let unsettledTimes = 0;
+/** How often that has happened, for a command that changes drawings kept in slides, cells or documents: more than before it means one of them. */
+export const timesUnsettled = (): number => unsettledTimes;
 /** Whether that happened in this drawing since it was last asked, for the command that did it to say so (BRACKETS_UNSETTLED). */
 export const bracketsUnsettled = (doc: Doc): boolean => unsettled.delete(doc);
 export const BRACKETS_UNSETTLED = 'Check the repeat brackets: they may not go round the right atoms now.';
@@ -401,6 +404,35 @@ export function followBrackets(doc: Doc, before: Doc | null, how?: BracketsAt): 
   if (how?.quick) return left;
   // (or another structure's brackets go round atoms that came to them)
   const into = brackets.some((s) => { const g = repeatGroupOf(doc, s); return !!g && (before.shapes.has(g.other.id) || g.inner.some((id) => own.atoms.has(id))); });
-  if (left || unsure || into) unsettled.add(doc);
+  if (left || unsure || into) { unsettled.add(doc); unsettledTimes++; }
   return left;
+}
+
+/**
+ * Puts the repeat brackets of structures just resized (`before`: a bracketedCopy of each from before; `was`: repeatReadings then)
+ * round their own atoms again, where they have come to hold others: made bigger, they can reach round an atom of a structure
+ * beside theirs. bracketsUnsettled tells of any no place keeps. Call inside an edit.
+ */
+export function refitBrackets(doc: Doc, before: readonly Doc[], was: ReadonlyMap<number, string>): void {
+  if (!before.length) return;
+  const now = repeatReadings(doc);
+  for (const d of before) if ([...d.shapes.keys()].some((id) => was.has(id) && was.get(id) !== now.get(id))) followBrackets(doc, d);
+}
+
+/**
+ * Puts right the repeat brackets of `before` (a bracketedCopy) just resized with their atoms, where they have come to hold others: a
+ * little less high where that is enough, else as followBrackets puts them. Call inside an edit.
+ */
+export function keepRepeats(doc: Doc, before: Doc): void {
+  for (const g of repeatGroups(before)) {
+    // (the same atoms, with the same bonds through the brackets)
+    const was = reading(before, g), holds = () => { const s = doc.shapes.get(g.label.id), now = s && repeatGroupOf(doc, s); return !!now && reading(doc, now) === was; };
+    if (holds()) continue;
+    const drawn = (g.other === g.label ? [g.label] : [g.label, g.other]).flatMap((s) => doc.shapes.get(s.id) ?? []).map((s) => ({ ...s }));
+    const at = (f: number) => { for (const s of drawn) { const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2; doc.updateShape(s.id, { x1: x + (s.x1 - x) * f, y1: y + (s.y1 - y) * f, x2: x + (s.x2 - x) * f, y2: y + (s.y2 - y) * f }); } };
+    if (g.other !== g.label && [0.9, 0.8, 0.7, 0.6, 0.5].some((f) => { at(f); return holds(); })) continue;
+    at(1);
+    followBrackets(doc, before);
+    return;
+  }
 }

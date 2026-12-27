@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, drBeforeLabel, drPattern, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
+import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -42,13 +42,15 @@ const CELL_DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM, true)}`;
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
 const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
-  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
-  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
+  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
-  ['er', String.raw`\b(?:e\.?r\.?|er)\s*[=:]?\s*\(?(?<v>${RATIO})`],
-  ['dr', String.raw`(?<v>${DR})\s*(?:d\.?r\.?|dr)\b`],
-  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*\(?(?<v>${DR})`],
+  // ("(97:3) er": all its brackets hold, compile)
+  ['er', String.raw`(?<v>${RATIO})\s?[)\]]\s?(?:e\.?r\.?|er)\b(?!\()`],
+  ['er', String.raw`\b(?:e\.?r\.?|er|enantiomeric\s+ratios?)(?![A-Za-z])${ER_GAP}(?<v>${RATIO})`],
+  ['dr', String.raw`(?<v>${DR})\s*(?:d\.\s?r|dr)\.?\b`],
+  ['dr', String.raw`\b(?:d\.\s?r|dr)\.?\s*[=:]?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
@@ -79,12 +81,22 @@ const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
   // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
   if (['er', 'dr', 'rr', 'ez'].includes(k)) {
-    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length)
-      : /[=:]\s*\(?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
+    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length) && (!p.includes('[)') || (aloneInBrackets(s, m.index, m.index + m.groups!.v.length) && !labelHasOwn(s, m.index + m.groups!.v.length)))
+      : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
   }
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };
 const COMPILED = PATTERNS.map(compile);
+/**
+ * An ee as matched, with its minus as a table's is written ("−94", the other enantiomer). One before "94% ee" is a minus at the
+ * start or after a bracket, a comma, "=" or "of", not where it can be a dash between two values ("10:1 dr –94% ee", "92 –94% ee").
+ */
+function signedEe(t: string, m: RegExpExecArray): string {
+  const v = m.groups!.v.replace(/\s+/g, '');
+  if (v.includes('-')) return v.replace('-', '−');
+  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
+  return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
+}
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 
 // Footnote markers: "90%a", "8k[c]", "8k^c", "[a]" (a ring-fusion letter is not one: "benzo[b]thiophene")
@@ -100,7 +112,7 @@ const all = (re: RegExp, text: string): RegExpExecArray[] => { re.lastIndex = 0;
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)];
 
 // What a percentage or a ratio measured by NMR, GC or HPLC can be: a yield, or something else
-const VALUE_NAME = /(?:^|[^A-Za-z])(yields?|ee|e\.e\.|er|e\.r\.|de|d\.e\.|dr|d\.r\.|rr|r\.r\.|\w{0,8}(?:enantio|diastereo|regio)\w{0,14}|pur(?:e|ity)|conv(?:ersions?|\.)?|converted|ratios?|selectiv\w{0,5}|area|isomers?)(?![A-Za-z])/gi;
+const VALUE_NAME = /(?:^|[^A-Za-z])(yields?|ee|e\.e\.|er|e\.r\.|de|d\.e\.|dr|d\.\s?r\.|rr|r\.r\.|\w{0,8}(?:enantio|diastereo|regio)\w{0,14}|pur(?:e|ity)|conv(?:ersions?|\.)?|converted|ratios?|selectiv\w{0,5}|area|isomers?)(?![A-Za-z])/gi;
 const isYield = (m: RegExpExecArray): boolean => /^yield/i.test(m[1]);
 /** Whether a text names a value other than a yield. */
 const namesOther = (text: string): boolean => all(VALUE_NAME, text).some((m) => !isYield(m));
@@ -219,6 +231,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     for (const m of all(rx, t)) {
       if (taken(m.index, m.index + m[0].length)) continue;
       let v = m.groups!.v.replace(/\s+/g, '');
+      if (key === 'ee') v = signedEe(t, m);
       if (key === 'yield_nmr') {
         const is = methodYield(t, m, labelish);
         if (is === 'isolated') continue;
@@ -236,7 +249,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     const v = m.groups!.v.replace(/\s+/g, '');
     // ("3a, 85% yield by NMR, 98% purity": the purity is no yield)
     const purity = /^\s?(?:(?:HPLC|GC|NMR|chemical|isomeric)\s)?(?:pur(?:e|ity)|conv(?:erted|ersion))(?![A-Za-z])/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 40));
-    if (!('yield' in found) && labelish && !purity) { found.yield = v; found.yield_assumed = true; }
+    // (or named before it, "94% ee. Purity 98% by GC")
+    const named = /(?:^|[^A-Za-z])(?:(?:im)?purity|conversion)(?:\s?\([^()]{1,30}\)|\s(?:determined\s|measured\s)?by\s(?:(?:chiral|quantitative|analytical|reversed?[- ]phase)\s)?(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:[HBCFNP]|S[ein]|Pt)(?:\s?\{[1¹]H\})?\s)?[\w/-]{1,10}(?:\s?\([^()]{1,30}\))?|\sof\s\d{1,3}[a-z]?(?=\s?[=:]))?\s?(?:(?:of|was|is|[=:])\s?)?(?:[<>≥≤~≈]\s?)?$/i.test(t.slice(Math.max(0, m.index - 100), m.index));
+    if (!('yield' in found) && labelish && !purity && !named) { found.yield = v; found.yield_assumed = true; }
     else ((found.other_percent ??= []) as string[]).push(v);
     spans.push([m.index, m.index + m[0].length]);
   }
@@ -438,14 +453,14 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.\s?r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
-  ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
+  ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
 ];
@@ -557,7 +572,13 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const blocks = starts.map((s, i) => all.slice(i ? s : 0, starts[i + 1] ?? all.length));
   const sets = blocks.map((b, i) => new Set(b.filter((k) => k >= starts[i] && fields[k]).map((k) => fields[k])));
   const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
-  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x))) ? blocks : [all];
+  // (each half has a result of its own beside what both have: "Product, Yield, ee, Product, Yield, dr")
+  const sharesMore = (a: Set<string>, b: Set<string>): boolean => [...a].filter((x) => b.has(x)).length > 1;
+  const results = (x: Set<string>): number => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].filter((f) => x.has(f)).length;
+  // (or each half starts with its product and has two results or more, which are that one's: "Product, Yield, ee, Product, Conversion, dr")
+  // (what only names the row may stand before the first: "Entry, Product, Yield, ee, Product, Conversion, dr")
+  const ownResults = fields.slice(0, starts[0]).every((f) => !['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].includes(f)) && sets.every((x) => results(x) > 1);
+  return sets.every((x) => results(x) > 0 && (ownResults || within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
 }
 
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }
@@ -629,7 +650,7 @@ export function findTables(lines: Line[]): Table[] {
 }
 
 /** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r.") and its footnote's letter: CELL_DR, labelled. */
-const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\bd\.?r\.?\s*[=:]?\s*)?${CELL_DR}(?:${CELL_NOTE})?(?:\s*d\.?r\.?(?![a-z]))?`]);
+const [, ANY_RATIO] = compile(['any ratio', String.raw`(?:\b(?:d\.\s?r|dr)\.?\s*[=:]?\s*)?${CELL_DR}(?:${CELL_NOTE})?(?:\s*(?:d\.\s?r|dr)\.?(?![a-z]))?`]);
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
@@ -643,7 +664,7 @@ function labelledEr(text: string): RegExpExecArray | null {
 }
 
 /** Whether a header names the er (as "ee / er" does), and no dr beside it. */
-const namesEr = (h: string): boolean => /\b(?:er|e\.r\.)(?![a-z])/i.test(h) && !/\b(?:dr|d\.r\.)(?![a-z])/i.test(h);
+const namesEr = (h: string): boolean => /\b(?:er|e\.r\.)(?![a-z])/i.test(h) && !/\b(?:dr|d\.\s?r\.)(?![a-z])/i.test(h);
 
 /** A name beside a ratio that makes it no er: "3:1 E/Z", "rr 10:1", "b:l 10:1", "10:1 regioisomers" ("R:S" and "R/S" are an er's). */
 const NOT_ER = /(?:^|[^a-z])(?:(?!r\s?[:/]\s?s(?![a-z])|s\s?[:/]\s?r(?![a-z]))[a-zαβ]\s?[:/]\s?[a-zαβ]|[bdfr]\.?\s?r\.?|syn|anti|cis|trans|endo|exo|mono|di|branched|linear|regio\w*|diastereo\w*|isomer\w*|ratio|conv\w*|d\.?\s?e\.?)(?![a-z])/i;

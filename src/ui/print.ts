@@ -17,7 +17,9 @@ import type { PrintDevice } from './print-screen';
 let root: HTMLDivElement | null = null;
 let pageRule: HTMLStyleElement | null = null;
 
-function clear(): void {
+/** Take the pages away: whatever is there, or only `mine` (another print since then has its own). */
+function clear(mine: HTMLDivElement | null = root): void {
+  if (mine !== root) return;
   root?.remove();
   pageRule?.remove();
   root = pageRule = null;
@@ -46,17 +48,21 @@ export function printPages(what: { pages: string[]; w: number; h: number }, devi
   document.body.append(root);
   document.body.classList.add('printing');
   // let pictures load before the dialog takes its copy
+  // (a print started while this one waits takes its place: this one's pages are gone, so it stops)
+  const mine = root;
   const pics = [...root.querySelectorAll('img')].filter((i) => !i.complete).map((i) => new Promise((r) => { i.onload = i.onerror = r; }));
   void Promise.all(pics).then(() => {
-    if (onWindows() && device?.printer) void printTo(what, device);
-    else if (onWindows() && !device) void printHere(what);
-    else systemPrint();
+    if (root !== mine) return;
+    if (onWindows() && device?.printer) void printTo(what, device, mine);
+    else if (onWindows() && !device) void printHere(what, mine);
+    else systemPrint(mine);
   });
 }
 
-function systemPrint(): void {
-  window.addEventListener('afterprint', clear, { once: true });
-  requestAnimationFrame(() => window.print());
+function systemPrint(mine: HTMLDivElement): void {
+  if (root !== mine) return;
+  window.addEventListener('afterprint', () => clear(mine), { once: true });
+  requestAnimationFrame(() => { if (root === mine) window.print(); });
 }
 
 const onWindows = () => isTauri() && /Windows/.test(navigator.userAgent);
@@ -79,9 +85,10 @@ export function pageRange(typed: string, n: number): { pages: string } | { error
 }
 
 /** The Windows app: printer, copies and pages asked here, then printed at the pages' own size. */
-async function printHere(what: { pages: string[]; w: number; h: number }): Promise<void> {
+async function printHere(what: { pages: string[]; w: number; h: number }, mine: HTMLDivElement): Promise<void> {
   const list = await invoke<{ names: string[]; default: string | null }>('printers').catch(() => null);
-  if (!list?.names.length) { systemPrint(); return; }
+  if (!list?.names.length) { systemPrint(mine); return; }
+  if (root !== mine) return;
   const printer = list.names.includes(lastPrinter) ? lastPrinter : list.default && list.names.includes(list.default) ? list.default : list.names[0];
   const n = what.pages.length;
   const v = await ask('Print', [
@@ -89,19 +96,20 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
     { name: 'copies', label: 'Copies', value: '1', type: 'number' },
     ...(n > 1 ? [{ name: 'pages', label: 'Pages', value: '', placeholder: `All ${n}`, help: 'Such as 1-3, 5' }] : []),
   ], { ok: 'Print', note: `${n} page${n > 1 ? 's' : ''}, ${inchesShown(what.w / 72)} × ${inchesShown(what.h / 72)} ${lengthUnit()}, ${what.w > what.h ? 'landscape' : 'portrait'}. Microsoft Print to PDF saves a PDF.` });
-  if (!v) { clear(); return; }
+  if (!v) { clear(mine); return; }
+  if (root !== mine) return;
   lastPrinter = v.printer;
   // (a range backward or past the last page is refused here, so the printer and copies picked aren't lost to the system's Print window)
   const range = pageRange(v.pages ?? '', n);
-  if ('error' in range) { clear(); await showError(range.error); return; }
+  if ('error' in range) { clear(mine); await showError(range.error); return; }
   const copies = Math.max(1, Math.min(999, Math.round(Number(v.copies) || 1)));
   try {
     await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages: range.pages, collate: true, duplex: 'default', color: 'default' });
-    clear();
+    clear(mine);
   } catch (e) {
     // a WebView2 too old for its print settings: the system's Print window instead
-    if (String(e).startsWith('unsupported')) { systemPrint(); return; }
-    clear();
+    if (String(e).startsWith('unsupported')) { systemPrint(mine); return; }
+    clear(mine);
     await showError(`Could not print to ${v.printer}: ${String(e)}`);
   }
 }
@@ -110,16 +118,16 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
  * The Windows app, from the Print screen: the printer, copies, collation, sides and color chosen
  * there (the pages already picked, laid out and colored), printed at the pages' own size.
  */
-async function printTo(what: { pages: string[]; w: number; h: number }, d: PrintDevice): Promise<void> {
+async function printTo(what: { pages: string[]; w: number; h: number }, d: PrintDevice, mine: HTMLDivElement): Promise<void> {
   const printer = d.printer!;
   lastPrinter = printer;
   try {
     await invoke('print_page', { printer, w: what.w, h: what.h, copies: d.copies, pages: '', collate: d.collate, duplex: d.duplex, color: d.color });
-    clear();
+    clear(mine);
   } catch (e) {
     // a WebView2 too old for its print settings: the system's Print window instead
-    if (String(e).startsWith('unsupported')) { systemPrint(); return; }
-    clear();
+    if (String(e).startsWith('unsupported')) { systemPrint(mine); return; }
+    clear(mine);
     await showError(`Could not print to ${printer}: ${String(e)}`);
   }
 }

@@ -5,7 +5,7 @@
 
 import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
-import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
+import { Doc, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -19,7 +19,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -39,6 +39,7 @@ import { markupRuns } from '../render/chart-draw';
 import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
+import { shownFigure } from '../document/shown-figure';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -160,17 +161,17 @@ function range(values: Iterable<number>): [number, number] {
 /**
  * Several structures in one drawing, side by side in a row, each laid out from SMILES or a name
  * as pasting it in the app would. Throws with why for the first that can't be read. One structure
- * alone is a record (its parts, such as a salt's ions, are one compound).
+ * alone is a record (its parts, such as a salt's ions, are one compound). `notes`: the warnings, each with who says it.
  */
-export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'name' }[], name = 'structures'): Promise<Drawing & { warnings: string[] }> {
+export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'name' }[], name = 'structures'): Promise<Drawing & { warnings: string[]; notes: string[] }> {
   const doc = new Doc();
-  const warnings: string[] = [];
+  const warnings: string[] = [], notes: string[] = [];
   const each: Drawing[] = [];
   const L = doc.style.bondLength;
   let right: number | null = null;
   for (const [n, it] of inputs.entries()) {
     const read = await readStructureText(it.text, it.kind);
-    for (const w of read.warnings) warnings.push(w);
+    for (const w of read.warnings) { warnings.push(w); notes.push(`${read.named ? 'Name reader' : 'Note'}: ${w}`); }
     const own = new Doc();
     own.bulk(() => { addRead(own, read); });
     each.push({ name: `${name} ${n + 1}`, doc: own, record: true });
@@ -192,7 +193,7 @@ export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'n
     doc.moveAtoms(ids, 36 - x, 36 - y);
   });
   // (one structure alone is a record; several are kept as one record each for the formats that hold many)
-  return { name, doc, warnings, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
+  return { name, doc, warnings, notes, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
 }
 
 /** Show the R, S, E and Z labels of a drawing made here. */
@@ -225,16 +226,16 @@ function nameReason(message: string): string {
 /**
  * Text that is SMILES or a chemical name, as a laid-out molfile. With no `kind`, SMILES is tried
  * first and then the name (a word like "CO" reads as SMILES, so ask for a name to be sure).
- * `attach`: the atoms (counted from 0) that are points of attachment, from a substituent's name.
+ * `named`: it was read as a name. `attach`: the atoms (counted from 0) that are points of attachment, from a substituent's name.
  */
-export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[]; attach: number[] }> {
+export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[]; attach: number[]; named: boolean }> {
   const t = text.trim();
   if (!t) throw new Error('An empty SMILES or name was given.');
   // (a CXSMILES is SMILES, a space and its |…| extras)
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
     // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
     const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
-    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [] };
+    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [], named: false };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
@@ -248,7 +249,7 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   }
   const mb = await smilesToMol(r.smiles);
   if (!mb) throw new Error(`The name "${t}" was read as ${r.smiles}, which could not be laid out.`);
-  return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles) };
+  return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles), named: true };
 }
 
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */
@@ -696,8 +697,20 @@ export interface WriteOptions {
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
 /**
+ * A drawing read from a Word file turned over as Word shows it, where its figure is flipped one way: that shows the mirror
+ * image, so its wedges stand for the other enantiomer (shownFigure). Flipped up and down, it is turned over left for right
+ * and is half a turn from what Word shows. Any other drawing as it is.
+ */
+export function asWordShows(d: Drawing): Drawing {
+  const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
+  if (!!flipH === !!flipV) return d;
+  const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
+}
+
+/**
  * What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it
- * was drawn. (Only a Word file can hold how Word shows a whole figure.)
+ * was drawn, but for a flip (asWordShows). (Only a Word file can hold how Word shows a whole figure.)
  */
 export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
   if (format === 'docx') return [];
@@ -707,13 +720,12 @@ export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
     ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
     ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
   ];
-  // (flipped once, a drawing shows its mirror image: its wedges stand for the other enantiomer in Word)
-  const mirrored = !!flipH !== !!flipV && [...d.doc.bonds.values()].some((b) => isWedge(b.display));
-  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that${mirrored ? ', so its stereocenters are those drawn and not the mirror image Word shows' : ''}`] : [];
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here without that`] : [];
 }
 
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
+  if (format !== 'docx') d = asWordShows(d);
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
@@ -817,6 +829,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
+    drawings = drawings.map(asWordShows);
     // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
     const figs = new Map<string, number>();
     const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {
@@ -912,7 +925,7 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
   const merged = mergeGroupedIons(doc, sets);
   const of = new Map<number, number>();
   merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
-  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
+  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a, doc); } return q; };
   // (two still alike, the Na⁺ and K⁺ of one oxide: the heavier, then by their atoms, never by which was drawn first)
   const mass = (ids: Set<number>) => { let z = 0; for (const id of ids) z += doc.atoms.get(id)?.z ?? 0; return z; };
   const atomsOf = (ids: Set<number>) => [...ids].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}${a.charge}` : ''; }).sort().join(' ');
@@ -936,7 +949,7 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
 export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
-  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
+  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : asWordShows(d);
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   // (a grouped salt is one entry here but several structures there: each entry says their numbers)
@@ -949,7 +962,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
   };
   const out: StructureInfo[] = [];
-  const groups = repeatGroups(doc);
+  // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
+  const groups = withoutIons(repeatGroups(doc));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -979,7 +993,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const moved = movedCuts(x, raw);
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
-    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
+    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: [...new Set(ex.unknownLabels)] };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
@@ -1067,7 +1081,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
 }
 
 /** The kinds of picture a ChemDraw file holds as they are (cdxml-write.ts fillPicture). */
-const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
+const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/i;
 
 /**
  * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the

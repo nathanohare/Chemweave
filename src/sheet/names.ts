@@ -4,9 +4,9 @@
 // A name belongs to the whole workbook or to one sheet; a sheet's own name wins on that sheet.
 
 import type { Sheet } from './workbook';
-import { formulaRefs, isRelativeRef, tokenize, untokenize } from './formula';
-import { Range, parseRange, quoteSheet, colName } from './refs';
-import { boundNameTokens } from './array-formulas';
+import { formulaRefs, isRelativeRef, nameParts, tokenize, untokenize, type Token } from './formula';
+import { Range, parseRange, typedRange, quoteSheet, colName } from './refs';
+import { BUILT_IN, boundNameTokens } from './array-formulas';
 
 export interface DefinedName {
   name: string;
@@ -75,6 +75,15 @@ export function nameTarget(formula: string): { sheet: string | null; range: Rang
   return range ? { sheet: sheet !== undefined ? sheet.replace(/''/g, "'") : null, range } : null;
 }
 
+/** As nameTarget, for names of whole columns or rows too: =Sheet1!$A:$B, =$3:$5. */
+export function nameBlock(formula: string): ReturnType<typeof nameTarget> {
+  const cells = nameTarget(formula);
+  if (cells) return cells;
+  const m = /^=?(?:(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!)?(\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d+:\$?\d+)$/u.exec(formula.trim());
+  const range = m && typedRange(m[3]), sheet = m?.[1] ?? m?.[2];
+  return range ? { sheet: sheet !== undefined ? sheet.replace(/''/g, "'") : null, range } : null;
+}
+
 /** What a name for some cells refers to, as Excel writes it: =Sheet1!$A$1:$C$9. */
 export function refersTo(sheet: string, r: Range): string {
   const cell = (row: number, col: number) => `$${colName(col)}$${row + 1}`;
@@ -83,7 +92,7 @@ export function refersTo(sheet: string, r: Range): string {
 }
 
 /** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too (`calls`; off for a name that isn't a LAMBDA, so a built-in function of the same spelling keeps its name). */
-export function renameInFormula(formula: string, from: string, to: string, calls = true): string {
+export function renameInFormula(formula: string, from: string, to: string, calls = true, means: (sheet: string | undefined) => boolean = (sheet) => sheet === undefined): string {
   let toks;
   try { toks = tokenize(formula.startsWith('=') ? formula.slice(1) : formula); } catch { return formula; }
   let bound: Set<number>;
@@ -91,10 +100,25 @@ export function renameInFormula(formula: string, from: string, to: string, calls
   const low = from.toLowerCase();
   let changed = false;
   const out = toks.map((t, i) => {
-    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn')) && t.v.toLowerCase() === low) { changed = true; return to; }
+    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn'))) {
+      const { sheet, name } = nameParts(t.v);
+      if (name.toLowerCase() === low && means(sheet)) { changed = true; return sheet === undefined ? to : `${quoteSheet(sheet)}!${to}`; }
+    }
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;
+}
+
+/** A formula with this sheet written before the names that need it (`needs`), but for LET's and LAMBDA's own and those with a sheet already: Loc as Data!Loc. */
+export function qualifyNames(formula: string, sheet: string, needs: (name: string) => boolean): string {
+  let toks;
+  try { toks = tokenize(formula.slice(1)); } catch { return formula; }
+  // (a LAMBDA one called as a function too; a built-in function goes before a name of its spelling)
+  const takes = (t: Token): boolean => (t.t === 'name' || (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()))) && !t.v.includes('!') && needs(t.v);
+  if (!formula.startsWith('=') || !toks.some(takes)) return formula;
+  let bound: Set<number>;
+  try { bound = boundNameTokens(toks); } catch { bound = new Set(); }
+  return '=' + toks.map((t, i) => (!bound.has(i) && takes(t) ? `${quoteSheet(sheet)}!${t.s}` : t.t === 'ref' ? untokenize([t]) : t.s)).join('');
 }
 
 /** A label from a cell made into a name, as Create from Selection does: "Yield (%)" → Yield__. */

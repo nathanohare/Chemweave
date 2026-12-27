@@ -593,7 +593,7 @@ export const ORBITAL_LOBE = 'orbLobe';
 GEOS.push({
   id: ORBITAL_LOBE, name: 'Orbital lobe', group: 'Orbitals', size: [22, 36], keywords: 'orbital lobe p',
   draw: (w, h) => ({
-    body: scaled([['M', 0.5, 1], ['C', 0.36, 0.86, 0, 0.64, 0, 0.38], ['C', 0, 0.16, 0.22, 0, 0.5, 0], ['C', 0.78, 0, 1, 0.16, 1, 0.38], ['C', 1, 0.64, 0.64, 0.86, 0.5, 1], ['Z']], w, h),
+    body: scaled([['M', 0.5, 1], ['C', 0.36, 0.88, 0, 0.56, 0, 0.28], ['C', 0, 0.09, 0.17, 0, 0.5, 0], ['C', 0.83, 0, 1, 0.09, 1, 0.28], ['C', 1, 0.56, 0.64, 0.88, 0.5, 1], ['Z']], w, h),
   }),
 });
 

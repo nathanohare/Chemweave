@@ -4,7 +4,7 @@ Once the Apple Developer Program membership is active, these steps give the GitH
 they need to:
 
 - **sign and notarise the Mac installer** (.dmg), so Macs open it without the "Apple cannot
-  check it" warning (`.github/workflows/desktop.yml`);
+  check it" warning (`.github/workflows/desktop-build.yml`);
 - **build the iPad app and send it to TestFlight** (`.github/workflows/ios.yml`).
 
 Everything is done in a web browser plus a few commands in **Git Bash** on Windows (it comes

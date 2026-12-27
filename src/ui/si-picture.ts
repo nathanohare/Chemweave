@@ -9,6 +9,8 @@ import type { Pasted } from '../io/clipboard';
 import type { DocStyle } from '../style';
 import type { SiProject, SiSection } from '../si/project';
 import type { PictureEdit } from '../si/picture-edit';
+import type { SiFolder } from '../si/folder';
+import { journalOf, type UndoStep } from '../si/journal';
 
 export interface SiPictureHost {
   project: SiProject;
@@ -34,6 +36,39 @@ const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).to
 
 /** What a picture method gives with `deferWrite` starts with this: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */
 const PENDING_PICTURE = 'pending:';
+
+/** Whether a step holds nothing but new files, some of them taken away again. */
+function onlyNewFiles(s: UndoStep): boolean {
+  const made = new Set<string>();
+  return s.changes.every((c) => {
+    if (c.kind === 'write') { made.add(c.path); return c.before === null; }
+    const mine = made.has(c.from);
+    made.add(c.to);
+    return mine;
+  });
+}
+
+/**
+ * `f` (a picture written, and what shows it saved) as one step of Undo, run by `step`. When it
+ * fails the step is taken back, so the picture doesn't stay in the folder with nothing showing it,
+ * nor a step in Undo that does nothing to see. Its failure is the caller's to say.
+ */
+export async function pictureStep<T>(folder: SiFolder, step: (f: () => Promise<T>) => Promise<T>, f: () => Promise<T>): Promise<T> {
+  const j = journalOf(folder);
+  let mine: UndoStep | null = null;
+  try {
+    return await step(() => {
+      mine = j?.openStep ?? null;
+      if (mine) j?.mayTakeBack(mine);
+      return f();
+    });
+  } catch (e) {
+    // (only while it is still the last step, and holds nothing but new files: another box's save that landed in it
+    // stays, and so does what can't be taken back, for Undo)
+    if (mine && onlyNewFiles(mine)) await j?.takeBack(mine).catch(() => false);
+    throw e;
+  }
+}
 
 export class SiPictures {
   /**

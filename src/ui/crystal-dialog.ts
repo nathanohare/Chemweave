@@ -12,6 +12,7 @@ import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
 import { formulaHtml } from './analysis-panel';
 import { markDialogChanged } from './outside-click';
+import { wheelFactor } from '../editor/input-prefs';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
 
@@ -428,7 +429,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('wheel', (e) => { e.preventDefault(); mag = Math.min(8, Math.max(0.5, mag * Math.exp(-e.deltaY * 0.0015))); draw(); }, { passive: false });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); mag = Math.min(8, Math.max(0.5, mag * wheelFactor(e))); draw(); }, { passive: false });
     canvas.addEventListener('keydown', (e) => {
       if (!spec) return;
       const step = e.shiftKey ? 15 : 5;

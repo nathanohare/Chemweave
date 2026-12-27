@@ -124,13 +124,13 @@ describe('Spreadsheet formatting and rules', () => {
     wb.edit('No Fill', () => s.patchStyle(R(0, 3, MAX_ROWS - 1, 3), { fill: undefined }));
     expect(s.styleAt(100, 3)?.fill).toBeUndefined();
   });
-  it("a rule's reference follows a cell moved, past one that runs off the sheet for that part of the rule", () => {
+  it("a rule's reference follows a cell moved, past one that goes round the sheet's edge for that part of the rule", () => {
     const { wb, s } = sheetOf([['1', '', '', '7'], [], ['1', '', '', '7']]);
     wb.edit('Rule', () => s.setCondFormats([newCondFormat([R(0, 0), R(2, 0)], { kind: 'formula', formula: `=OR(A${MAX_ROWS}>0,D1>0)`, look: { fill: '#ff0000' } })]));
     wb.edit('Cut', () => s.move(R(2, 3), { row: 2, col: 5 }));
     const at = (row: number) => { const rule = s.condFormats.find((c) => c.ranges.some((r) => r.r1 === row))!.rule; return rule.kind === 'formula' ? rule.formula : ''; };
     expect(at(0)).toBe(`=OR(A${MAX_ROWS}>0,D1>0)`);
-    expect(at(2)).toBe('=OR(#REF!>0,F3>0)');
+    expect(at(2)).toBe('=OR(A2>0,F3>0)');
   });
 });
 

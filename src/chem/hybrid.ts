@@ -12,8 +12,16 @@ import type { Atom, Bond, Doc } from '../model';
  */
 export const hybridsOnPage = { allowed: false };
 
-/** A bond as its lines are drawn: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line; a double bond that may be cis or trans is not crossed), any other as it is. */
+/** A bond as its lines are drawn: as asHybrid has it, and without the line of a π bond that an orbital shows (Bond.sigma). */
 export function asDrawn(b: Bond): Bond {
+  b = asHybrid(b);
+  if (!b.sigma || b.order <= 1) return b;
+  // (a double bond's crossed lines and second line go with its π bond)
+  return { ...b, sigma: undefined, order: b.order === 3 ? 2 : 1, dpos: b.order === 3 ? 'center' : 'auto', circle: undefined, plain: undefined, line2: undefined, fileOrder: undefined, ...(b.display === 'wavy' ? { display: 'solid' } : {}) };
+}
+
+/** A bond as a file for other programs has it: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line; a double bond that may be cis or trans is not crossed), any other as it is. */
+export function asHybrid(b: Bond): Bond {
   return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined, ...(b.display === 'wavy' ? { display: 'solid' } : {}) } : b;
 }
 

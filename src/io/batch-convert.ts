@@ -12,6 +12,7 @@ import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
+import { smilesOfPolymer } from '../chem/polymer-smiles';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
 import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
@@ -330,7 +331,9 @@ export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string
   if (!d.atoms.size && !species.length) return null;
   const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), species);
   if (unknownLabels.length || repeatLeft) return null;
-  const smi = await deps.molToSmiles(molblock).catch(() => null);
+  // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
+  const polymer = await smilesOfPolymer(d, d.atoms.keys(), species, deps.molToSmiles, true).catch(() => null);
+  const smi = polymer === undefined ? await deps.molToSmiles(molblock).catch(() => null) : polymer;
   return smi ? `${smi}\t${it.name}` : null;
 }
 

@@ -191,9 +191,11 @@ describe('Property columns', () => {
 
 describe('Spreadsheet windows', () => {
   it("Merge and Center says so when the corner's link gives way to another cell's", () => {
+    // (one window for the three: each takes a second or more to build)
+    const { mode, wb, flashes, priv } = rig();
     for (const [corner, other, warns] of [['https://a.example', 'https://b.example', true], [undefined, 'https://b.example', false], ['https://a.example', undefined, false]] as const) {
-      const { mode, wb, flashes, priv } = rig();
-      wb.edit('Type', () => { if (corner) wb.sheet.setCell(0, 0, { link: corner }); wb.sheet.setCell(0, 1, { input: '5', ...(other ? { link: other } : {}) }); });
+      flashes.length = 0;
+      wb.edit('Type', () => { wb.sheet.setMerges([]); for (const c of [0, 1]) wb.sheet.setCell(0, c, undefined); if (corner) wb.sheet.setCell(0, 0, { link: corner }); wb.sheet.setCell(0, 1, { input: '5', ...(other ? { link: other } : {}) }); });
       mode.view.select(R(0, 0, 0, 1));
       priv.mergeCells();
       expect(flashes.some((x) => x.includes('keeps only one link')), `${corner} ${other}`).toBe(warns);

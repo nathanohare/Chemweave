@@ -41,7 +41,7 @@ export interface ImageItem {
 }
 
 export type Item =
-  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean; /** One of the pieces a gradient or a soft edge is painted as: thin, and one shape with the others. */ band?: boolean }
+  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean; /** One of the pieces a gradient or a soft edge is painted as: thin, and one shape with the others. */ band?: boolean; /** Part of an orbital: its fill is a phase, never a background, so a light one that prints white needs an outline. */ edge?: boolean; /** Of an orbital's gradient: the outline of the whole shape and the two colors, as each piece has only its own strip. */ whole?: { segs: Seg[]; colors: string } }
   | { kind: 'text'; clip?: ClipBox; /** Drawn right to left (the canvas's direction): a PDF puts its letters in the order they are seen. */ rtl?: boolean; /** Outlined letters, not filled (strokeText): the outline's width; `color` its colour. */ stroke?: number; text: string; x: number; y: number; size: number; family: string; bold: boolean; italic: boolean; color: string; widths: number[]; /** Turned anticlockwise, in degrees (90: reads upwards). */ angle?: number }
   | ImageItem;
 
@@ -200,6 +200,10 @@ export class VectorContext {
   ink = false;
   /** What is drawn now is a piece of a gradient or a soft edge (see Item). */
   band = false;
+  /** What is drawn now is part of an orbital (see Item): set by the renderer. */
+  edge = false;
+  /** The two colors of the gradient whose pieces are drawn now, of the path traced (see Item's `whole`). */
+  shades: string | null = null;
   private path = new VecPath();
   private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
@@ -291,6 +295,13 @@ export class VectorContext {
     return !!cut;
   }
 
+  /** The path traced now with a gradient's two colors: one for all its pieces. */
+  private wholeNow(colors: string): { segs: Seg[]; colors: string } {
+    if (this.wholeKept?.path !== this.path || this.wholeKept.whole.colors !== colors) this.wholeKept = { path: this.path, whole: { segs: this.moved(this.path.segs), colors } };
+    return this.wholeKept.whole;
+  }
+  private wholeKept: { path: VecPath; whole: { segs: Seg[]; colors: string } } | null = null;
+
   /** An item drawn now, cut off by the clip rectangle there is. */
   private put(it: Item): void {
     const a = this.st.alpha;
@@ -308,6 +319,7 @@ export class VectorContext {
     }
     if (this.ink && it.kind === 'path') it = { ...it, ink: true };
     if (this.band && it.kind === 'path') it = { ...it, band: true };
+    if (this.edge && it.kind === 'path') it = { ...it, edge: true, ...(this.band && this.shades ? { whole: this.wholeNow(this.shades) } : {}) };
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 

@@ -30,7 +30,7 @@ import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
 import { followParas, stretchPath, type Transition, type Anim } from './animation';
-import { plainText } from '../richtext';
+import { normalizeRuns, plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -221,6 +221,9 @@ export interface Master {
   /** What else a PowerPoint file's Notes Master and Handout Master hold (a logo, a line), kept as it is and saved back. */
   notesMasterShapes?: KeptXmlPart[];
   handoutMasterShapes?: KeptXmlPart[];
+  /** Their own themes, which the colors of those are from. */
+  notesTheme?: KeptXmlPart;
+  handoutTheme?: KeptXmlPart;
   /** Size and colour of the slide numbers and footer. */
   footerSize: number;
   footerColor: string;
@@ -248,6 +251,8 @@ export interface Master {
   itemsUnlocked?: boolean;
   /** The rest of each kind of placeholder's look on the master (italic, paragraph spacing, bullets; see masterFmt). */
   phFmt?: Partial<Record<Placeholder, Pick<PlaceholderFmt, 'bold' | 'italic' | 'lineSpacing' | 'spaceBefore' | 'spaceAfter' | 'bullet'>>>;
+  /** How large PowerPoint's levels 2 to 9 of the body text are beside the first (0.8: 80%), as an opened file's master has them, for lines typed there later. */
+  bodyScale?: number[];
   /** Where the master's own title and text boxes are (Slide Master view); layouts whose boxes are there follow them. Title and Content's when not set. */
   phBoxes?: PlaceholderBox[];
   /** What is drawn on the master itself (Slide Master view): on every slide, behind its layout's things. */
@@ -898,9 +903,12 @@ export function contentArea(layout: LayoutId, size: SlideSize, m?: Master): Rect
   return box(x1, y1, x2 - x1, y2 - y1);
 }
 
+/** A box whose text starts at its very top and sides: a title made smaller to stay on its band is put there again as its size changes. */
+const NO_MARGINS: BoxText = { l: 0, t: 0, r: 0, b: 0 };
+
 /** Where a layout's placeholders go on a slide of this size, in points (the master's own layouts when given). */
 export function layoutFrames(layout: LayoutId, size: SlideSize, m?: Master): Frame[] {
-  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true } : {}) }));
+  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true, text: b.text ?? NO_MARGINS } : {}) }));
 }
 
 /** A layout's or the master's box in slide points. */
@@ -1169,6 +1177,55 @@ export function scaleShapeData(s: Shape, k: number, drawing: (c: Contents) => Co
     ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
     ...scaleFigure(s, k, drawing, text),
   };
+}
+
+/** `runs` with the links `was` has where they have none, as `f` gives them (undefined: none); the same runs when the text isn't the same or no link comes back. */
+function linkedAs(runs: TextRun[], was: TextRun[], f: (link: string | undefined) => string | undefined): TextRun[] {
+  if (!was.some((r) => f(r.link)) || plainText(runs) !== plainText(was)) return runs;
+  // (cut where either is, so each piece is in one run of both)
+  const out: TextRun[] = [];
+  let changed = false, j = 0, left = was[0].text.length;
+  for (const r of runs) {
+    // bounded: each turn takes a run of `was` or the rest of this one's text
+    for (let at = 0; at < r.text.length;) {
+      while (!left && j < was.length - 1) left = was[++j].text.length;
+      const n = left ? Math.min(left, r.text.length - at) : r.text.length - at, old = was[j], link = r.link ? undefined : f(old.link);
+      if (link) changed = true;
+      // (with the look of a link it had, which plainLook took off it, where nothing has been set in its place)
+      const look = !link ? {} : { link, ...(old.color !== undefined && r.color === undefined ? { color: old.color } : {}), ...(old.underline !== undefined && r.underline === undefined ? { underline: old.underline } : {}), ...(old.cstyle !== undefined && r.cstyle === undefined ? { cstyle: old.cstyle } : {}) };
+      out.push({ ...r, text: r.text.slice(at, at + n), ...look });
+      at += n;
+      left -= n;
+    }
+    if (!r.text) out.push(r);
+  }
+  return changed ? normalizeRuns(out) : runs;
+}
+
+/** The links `was` (the same slide's contents elsewhere) has, put on what has none in `d`, as `f` gives them (undefined: none). Call inside a change. */
+function linksFrom(d: Doc, was: Contents, f: (link: string | undefined) => string | undefined): void {
+  for (const c of was.captions) {
+    const now = d.captions.get(c.id), runs = now && linkedAs(now.runs, c.runs, f);
+    if (runs && runs !== now.runs) d.updateCaption(c.id, { runs });
+  }
+  for (const s of was.shapes) {
+    const now = d.shapes.get(s.id);
+    if (!now || now.kind !== s.kind) continue;
+    const patch: Partial<Shape> = {};
+    const link = now.link ? undefined : f(s.link), to = now.zoom && !now.zoom.to ? f(s.zoom?.to) : undefined;
+    if (link) patch.link = link;
+    if (to) patch.zoom = { ...now.zoom!, to };
+    if (now.text && s.text) {
+      const runs = linkedAs(now.text.runs, s.text.runs, f);
+      if (runs !== now.text.runs) patch.text = { ...now.text, runs };
+    }
+    if (now.table && s.table) {
+      const old = s.table.rows;
+      const rows = now.table.rows.map((row, y) => row.map((cell, x) => { const runs = linkedAs(cell.runs, old[y]?.[x]?.runs ?? [], f); return runs === cell.runs ? cell : { ...cell, runs }; }));
+      if (rows.some((row, y) => row.some((cell, x) => cell !== now.table!.rows[y][x]))) patch.table = { ...now.table, rows };
+    }
+    if (Object.keys(patch).length) d.updateShape(s.id, patch);
+  }
 }
 
 /** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
@@ -2015,7 +2072,7 @@ export class Deck {
       const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
       const name = (redo ? d.redoLabels() : d.undoLabels())[n] ?? '';
       const at = this.slides.indexOf(e.slide);
-      out.push(at >= 0 ? `${name || '(no name)'} (slide ${at + 1})` : name);
+      out.push(at >= 0 ? `${name || '(no name)'} (slide ${at + firstSlideNumber(this.settings)})` : name);
     }
     return out;
   }
@@ -2554,8 +2611,8 @@ export class Deck {
     const texts = was ? layoutFrames(was.layout, this.size, was.master) : [];
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
-      const own = c && c.ph === f.ph && was ? boxTextOf(c) : undefined;
-      const fields = frameFields(own && !texts.some((x) => x.ph === f.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
+      const own = c && was ? boxTextOf(c) : undefined;
+      const fields = frameFields(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
@@ -2564,6 +2621,8 @@ export class Deck {
       } else d.addCaption({ ...fields, runs: [], ...startFields(master, layout, f.ph) });
     }
     for (const c of have) if (!used.has(c) && isEmptyText(c)) d.removeCaption(c.id);
+    // (a filled title the layout has no place for goes on the template's band, in whose color it can be read)
+    if (titleOnBand(master) && !frames.some((f) => f.ph === 'title')) this.titlesOnBand(d, layout, master);
   }
 
   /**
@@ -2601,18 +2660,23 @@ export class Deck {
    */
   private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
     const on = titleOnBand(m);
-    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title');
+    // (on a layout with no title, Blank, the band is where Title and Content has its own title: decorShapes)
+    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title') ?? { ...boxFrame(builtinLayout('title-content').boxes[0], this.size), shrink: on, ...(on ? { text: NO_MARGINS } : {}) };
     const band = decorShapes(this.size, m, layout)[0];
     const styles = textStyles(m, layout);
     let first = true;
     for (const c of [...d.captions.values()]) {
       if (c.ph !== 'title') continue;
-      if (!on) { if (c.fit) d.updateCaption(c.id, { fit: undefined }); continue; }
-      if (!f || !first || band?.kind !== 'rect') continue;
+      if (!on) {
+        const r = placeholderRect(c, styles.title), own = !sameData(boxTextOf(c), NO_MARGINS);
+        if (c.fit) d.updateCaption(c.id, { fit: undefined, ...(own ? {} : { inBox: undefined, y: r.y1 + ASCENT * (styles.title.size ?? 18) }) });
+        continue;
+      }
+      if (!first || band?.kind !== 'rect') continue;
       first = false;
       const r = placeholderRect(c, styles.title);
       const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
-      d.updateCaption(c.id, there ? { fit: 'shrink' } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+      d.updateCaption(c.id, there ? { fit: 'shrink', inBox: c.inBox ?? { ...NO_MARGINS, dy: c.y - r.y1 } } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
     }
   }
 
@@ -3076,13 +3140,28 @@ export class Deck {
    * in Compare before the one its link means). One undo step of the deck's; false when no link changes.
    */
   relinkTo(slides: Slide[], to: ReadonlyMap<number, number>, label = 'Accept Change'): boolean {
+    return this.changeLinks(slides, (s) => relinkSlides(s.doc, (link) => { const n = slideOfLink(link), k = n === null ? undefined : to.get(n); return k === undefined ? link : `#slide=${k}`; }), label);
+  }
+
+  /**
+   * Links that slides accepted in Compare had in the other version (`from`: each slide's contents there) to slides that had
+   * nothing here to go to, so that they were let go, put back now that there is one (`to`: the other version's number to this
+   * deck's). Text typed over since is left as it is. One undo step of the deck's; false when no link comes back.
+   */
+  linksBack(from: ReadonlyMap<Slide, Contents>, to: ReadonlyMap<number, number>, label = 'Accept Change'): boolean {
+    const here = (link: string | undefined): string | undefined => { const n = link === undefined ? null : slideOfLink(link), k = n === null ? undefined : to.get(n); return k === undefined ? undefined : `#slide=${k}`; };
+    return this.changeLinks([...from.keys()], (s) => linksFrom(s.doc, from.get(s)!, here), label);
+  }
+
+  /** Change links in these slides (`change`, called inside a change of each slide's drawing), as one undo step of the deck's; false when none changes. */
+  private changeLinks(slides: Slide[], change: (s: Slide) => void, label: string): boolean {
     type Links = Pick<Shape, 'link' | 'zoom' | 'text' | 'table'>;
     const linksOf = (s: Shape): Links => ({ link: s.link, zoom: s.zoom, text: s.text, table: s.table });
     // (the slide being edited put back in its own document first)
     const steps: { s: Slide; texts: { id: number; was: Caption['runs']; now: Caption['runs'] }[]; boxes: { id: number; was: Links; now: Links }[] }[] = [];
     this.detachKeep(() => { for (const s of slides) {
       const d = s.doc, captions = [...d.captions.values()].map((c) => ({ id: c.id, was: c.runs })), shapes = [...d.shapes.values()].map((x) => ({ id: x.id, was: linksOf(x) }));
-      d.bulk(() => relinkSlides(d, (link) => { const n = slideOfLink(link), k = n === null ? undefined : to.get(n); return k === undefined ? link : `#slide=${k}`; }));
+      d.bulk(() => change(s));
       const texts = captions.flatMap((c) => { const now = d.captions.get(c.id)!.runs; return now === c.was ? [] : [{ ...c, now }]; });
       const boxes = shapes.flatMap((x) => { const now = linksOf(d.shapes.get(x.id)!); return (Object.keys(now) as (keyof Links)[]).every((k) => now[k] === x.was[k]) ? [] : [{ ...x, now }]; });
       if (texts.length || boxes.length) steps.push({ s, texts, boxes });
@@ -3730,11 +3809,15 @@ export class Deck {
     }
   }
 
+  /** Whether `asSaved` is doing its work now with Slide Master view open. */
+  viewSaved = false;
+
   /**
    * Do `fn` with the deck as it is saved: in Slide Master view, the deck's own slides with the
    * master and layouts as the view's pages now have them (as Close Master View would make them),
    * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
    * master from before the view opened would lose its changes once the file counts as saved.)
+   * So are the pictures of the slide zooms that `fn` draws again (`viewSaved` is true for it): the view's own steps, undone later, must not hold them.
    */
   asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
@@ -3749,9 +3832,13 @@ export class Deck {
       try {
         this.applyMaster(next, undefined, styles);
         const step = this.undoList.pop();
+        const zooms = this.slides.map((_, i) => this.docOf(i)).flatMap((doc) => [...doc.shapes.values()].filter((x) => x.kind === 'picture' && x.zoom).map((x) => ({ doc, id: x.id, src: x.src, px: x.px })));
+        this.viewSaved = true;
         try {
           return fn();
         } finally {
+          this.viewSaved = false;
+          for (const { doc, id, src, px } of zooms) if (doc.shapes.has(id) && doc.shapes.get(id)!.src !== src) doc.bulk(() => doc.updateShape(id, { src, px }));
           if (step?.kind === 'deck') step.undo();
         }
       } finally {

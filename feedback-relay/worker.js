@@ -14,6 +14,7 @@
 //   PRIVATE_REPO  e.g. nathanohare/Chemweave-feedback
 //   PAUSED        "1" turns sending off (the app then offers Copy Text and GitHub instead)
 //   PER_HOUR      most reports one computer may send in an hour (default 5)
+//   APP_ORIGINS   other web addresses Chemweave is served from, with commas (default none)
 //   FEEDBACK_KV   KV namespace binding: rate counts and public pictures
 
 const LIMITS = { title: 200, body: 30000, email: 200, picture: 3_000_000 /* bytes after decoding */ };
@@ -24,54 +25,74 @@ const PICTURE_TYPES = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['im
 const MAX_REQUEST = LIMITS.picture * 1.4 + LIMITS.body * 4 + 10_000;
 const CUT_NOTE = `\n\n[The rest of this report was cut: it was longer than ${LIMITS.body.toLocaleString('en-US')} characters.]`;
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
+const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Chemweave',
   'Access-Control-Max-Age': '86400',
 };
 
-function reply(status, data, headers = {}) {
-  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...CORS, ...headers } });
+const APP_ORIGINS = new Set([
+  'http://localhost:5173',
+  'https://nathanohare.github.io',
+  'tauri://localhost',
+  'http://tauri.localhost',
+]);
+
+function cors(request, env) {
+  const origin = request.headers.get('Origin');
+  const allowed = allowedOrigin(origin, env);
+  return { ...CORS_HEADERS, 'Vary': 'Origin', ...(allowed && origin ? { 'Access-Control-Allow-Origin': origin } : {}) };
 }
-const refuse = (status, error) => reply(status, { error });
+
+function allowedOrigin(origin, env) {
+  if (!origin) return true;
+  // (typed by hand: a browser's Origin is in lower case and has no slash at the end)
+  const extra = String(env.APP_ORIGINS ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/\/$/, '')).filter(Boolean);
+  return APP_ORIGINS.has(origin) || extra.includes(origin);
+}
+
+function reply(request, env, status, data, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...cors(request, env), ...headers } });
+}
+const refuse = (request, env, status, error) => reply(request, env, status, { error });
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(request, env) });
     if (request.method === 'GET' && url.pathname.startsWith('/img/')) return picture(url.pathname.slice(5), env);
-    if (request.method === 'GET' && url.pathname === '/') return reply(200, { ok: true, paused: env.PAUSED === '1' });
-    if (request.method !== 'POST' || url.pathname !== '/feedback') return refuse(404, 'Not found.');
+    if (request.method === 'GET' && url.pathname === '/') return reply(request, env, 200, { ok: true, paused: env.PAUSED === '1' });
+    if (request.method !== 'POST' || url.pathname !== '/feedback') return refuse(request, env, 404, 'Not found.');
     try {
       return await feedback(request, env);
     } catch (e) {
       // the failing step (e.g. "GitHub 401: Bad credentials") goes to the Worker's log
       // (Cloudflare dashboard ▸ Workers ▸ Logs, or `wrangler tail`), never back to the sender
       console.error(e);
-      return refuse(502, 'The report couldn’t be filed just now. Try again later, or use Copy Text.');
+      return refuse(request, env, 502, 'The report couldn’t be filed just now. Try again later, or use Copy Text.');
     }
   },
 };
 
 async function feedback(request, env) {
-  if (env.PAUSED === '1') return refuse(503, 'Sending from the app is turned off for now. Use Copy Text or Open on GitHub instead.');
+  if (!allowedOrigin(request.headers.get('Origin'), env)) return refuse(request, env, 403, 'Reports can only be sent from Chemweave.');
+  if (env.PAUSED === '1') return refuse(request, env, 503, 'Sending from the app is turned off for now. Use Copy Text or Open on GitHub instead.');
   // set-up problems, said plainly so whoever set it up can see what is missing
   const missing = ['GITHUB_TOKEN', 'PUBLIC_REPO', 'PRIVATE_REPO', 'FEEDBACK_KV'].filter((k) => !env[k]);
-  if (missing.length) return reply(503, { error: 'The feedback service isn’t fully set up yet. Use Copy Text or Open on GitHub for now.', setup: `missing: ${missing.join(', ')}` });
-  if (request.headers.get('X-Chemweave') !== '1') return refuse(400, 'Reports can only be sent from Chemweave.');
+  if (missing.length) return reply(request, env, 503, { error: 'The feedback service isn’t fully set up yet. Use Copy Text or Open on GitHub for now.', setup: `missing: ${missing.join(', ')}` });
+  if (request.headers.get('X-Chemweave') !== '1') return refuse(request, env, 400, 'Reports can only be sent from Chemweave.');
   const read = await readBody(request, MAX_REQUEST);
-  if (read.tooLarge) return refuse(413, 'This report is too large. Try a smaller picture.');
+  if (read.tooLarge) return refuse(request, env, 413, 'This report is too large. Try a smaller picture.');
   let r;
-  try { r = JSON.parse(read.text); } catch { return refuse(400, 'The report couldn’t be read.'); }
+  try { r = JSON.parse(read.text); } catch { return refuse(request, env, 400, 'The report couldn’t be read.'); }
   const v = check(r);
-  if (typeof v === 'string') return refuse(400, v);
-  if (v.trap) return reply(200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
+  if (typeof v === 'string') return refuse(request, env, 400, v);
+  if (v.trap) return reply(request, env, 200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
   // a few reports per computer per hour
   const perHour = Number(env.PER_HOUR ?? 5);
   if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
-    return refuse(429, `That’s ${perHour} reports from this computer in the last hour. Please wait a while and send again.`);
+    return refuse(request, env, 429, `That’s ${perHour} reports from this computer in the last hour. Please wait a while and send again.`);
   }
 
   const gh = github(env.GITHUB_TOKEN);
@@ -100,7 +121,7 @@ async function feedback(request, env) {
       contact = false;
     }
   }
-  return reply(200, { number: issue.number, visibility: v.visibility, url: isPublic ? issue.html_url : undefined, ...(contact ? {} : { contact: false }), ...(v.cut ? { cut: true } : {}) });
+  return reply(request, env, 200, { number: issue.number, visibility: v.visibility, url: isPublic ? issue.html_url : undefined, ...(contact ? {} : { contact: false }), ...(v.cut ? { cut: true } : {}) });
 }
 
 /**

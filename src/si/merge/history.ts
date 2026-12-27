@@ -23,6 +23,7 @@ import { differences, FIRST, newState, State, type Change, type Conflict, type D
 import { fileKeyOf, HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
+import { ownInSpecial } from '../folder';
 import { IDS_KEY } from '../ids';
 import { dumpPyJson } from '../pyjson';
 import { changesOf, decisionOn, drops, holdersOf, restoring, type DecisionDraft, type Draft } from './record';
@@ -41,6 +42,9 @@ const contentHash = (items: Items): string => hashOf(new TextEncoder().encode(JS
 
 /** An SI project with its history: `id` says which history it is, so two are never mixed. `ranks`: the places the shared project gave its entries. */
 export interface History { id: string; state: State; ranks: Map<string, number> }
+
+/** An ID for a copy that goes its own way from here on (Save As): the same start, but never put together with the first. */
+export const copyId = (id: string): string => `${id.split('.')[0]}.${crypto.randomUUID()}`;
 
 /** Whether each piece can be in a history: a file's name that means another folder on another computer, for one, can't. */
 function mustFit(items: Items): void {
@@ -66,12 +70,14 @@ export function seenIn(s: State): Record<string, number> {
 
 const mustRead = (e: Entry): void => { if (!readEntry(e)) throw new HistoryError('name', 'This change can’t be written into the project’s history.'); };
 /** Add an entry of `me` with these changes or decisions, and apply it. */
-export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string }): Entry {
+export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string; undid?: string; note?: Entry['note'] }): Entry {
   const saw = seenIn(s), changes = new Map((what.changes ?? []).map((c) => [c.key, c])), deletions = [...(what.deletions ?? [])], decisions: Decision[] = [];
   for (const { changes: c, deletions: d, ...own } of what.decisions ?? []) { for (const x of c) changes.set(x.key, x); pushAll(deletions, d); decisions.push(own); }
   const e: Entry = { id: `${me.who}.${(saw[me.who] ?? 0) + 1}`, n: 1 + s.entries.reduce((m, x) => Math.max(m, x.n), 0), who: me.who, by: me.by, at: me.at, saw: Object.fromEntries(Object.entries(saw).filter(([w]) => w !== me.who)), changes: [...changes.values()] };
   if (deletions.length) e.deletions = deletions;
   if (decisions.length) e.decisions = decisions;
+  if (what.undid) e.undid = what.undid;
+  if (what.note) e.note = what.note;
   // (what waited when the whole project was put back is decided by that)
   const open = what.restored === undefined ? [] : s.conflicts.filter((c) => c.state === 'open');
   if (what.restored !== undefined) e.restored = what.restored;
@@ -227,7 +233,13 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
   // (what they changed, and the rows, files and folders that is in)
   const changed = new Set(s.entries.flatMap((e) => e.changes.map((c) => c.key))), touched = new Set([...changed].flatMap((k) => [k, ...holdersOf(view, k)]));
   const isOurs = (d: Deletion): boolean => [...d.of, ...d.with].some((k) => touched.has(k));
-  const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with])), isOver = (c: Change): boolean => c.over.some((id) => id !== '');
+  const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with]));
+  // (and what a row that stays is known by: a name above it, or the column that says it)
+  for (let n = -1; n < stays.length;) {
+    n = stays.length;
+    for (const d of draft.deletions) if (!stays.includes(d) && d.names?.some((k) => back.has(k))) { stays.push(d); for (const k of [...d.of, ...d.with]) back.add(k); }
+  }
+  const isOver = (c: Change): boolean => c.over.some((id) => id !== '');
   /** Whether it would take out what they changed (a folder moved to the Trash, a file or list that is broken or of another kind now), or can't wait beside it. */
   const isLeft = (c: Change): boolean => (c.after === null && back.has(c.key)) || (touched.has(c.key) && drops(regOf(c.key)!, view.shown(c.key)?.value ?? null, c.after)) || (isOver(c) && FIRST.has(regOf(c.key)!.type));
   if (!stays.length && !draft.changes.some((c) => isOver(c) || isLeft(c))) return { entry: commit(s, me, draft, items), kept: false };
@@ -249,6 +261,8 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
     changes = changes.filter((c) => !off.has(placeIn(c.key)));
     deletions = deletions.filter((x) => !x.of.some((k) => off.has(placeIn(k))));
   }
+  const out = new Set(changes.flatMap((c) => (c.after === null ? [c.key] : [])));
+  deletions = deletions.map(({ names, ...d }) => { const l = names?.filter((k) => out.has(k)) ?? []; return l.length ? { ...d, names: l } : d; });
   return { entry: changes.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
 }
 const ownerIn = (key: string): string => regOf(key)!.owner;
@@ -305,8 +319,28 @@ export function historyFiles(h: History, blobs: Blobs, who: string | null = null
   return out;
 }
 
-/** A project's files without its history (Save a Copy Without History; and before writing a new one). */
+/** A project's files without its history (before writing a new one). */
 export const withoutHistory = (files: Files): Files => new Map([...files].filter(([p]) => p !== HISTORY_FILE && !p.startsWith(HISTORY_DIR + '/')));
+
+/** Whether this is the project's history, in capitals too (`path`: also that of a file in its folder). */
+export const isHistory = (path: string): boolean => [HISTORY_FILE, HISTORY_DIR].includes(path.split('/')[0].toLowerCase());
+/**
+ * Whether this has earlier versions of the project: its history, and the zipped snapshots of a project that was a folder.
+ * (A Snapshots/ in capitals is the person's own, but for the snapshots a disk that doesn't tell case apart put in it: folder.ts.)
+ */
+export const isEarlier = (path: string): boolean => {
+  const [top, ...rest] = path.split('/');
+  return isHistory(top) || top === 'snapshots' || (top.toLowerCase() === 'snapshots' && rest.length === 1 && ownInSpecial('snapshots', rest[0], false));
+};
+/** What the Manuscript check read from the project's manuscripts, one deleted since too (ms-check.ts): it is made again when it is missing. */
+export const READ_BEFORE = 'manuscript/check.json';
+/**
+ * Whether this is something Chemweave made from the manuscripts: what the check read, and the findings dismissed, which hold their
+ * words, who and why; in capitals, as a damaged one set aside and as a sync service's conflict copy too ("dismissed (Example Lab's conflicted copy).json").
+ */
+export const isFromManuscript = (path: string): boolean => /^manuscript\/(?:check|dismissed)(?![a-z])[^/]*\.json$/i.test(path);
+/** A project's files with nothing of its earlier versions (Save a Copy Without History). */
+export const plainFiles = (files: Files): Files => new Map([...files].filter(([p]) => !isEarlier(p) && !isFromManuscript(p)));
 
 const KINDS = new Set<Kind>(['at', 'json', 'quiet', 'obj', 'order', 'lines', 'rows', 'tree', 'thread', 'text', 'blob']);
 const isText = (v: unknown): v is string => typeof v === 'string';
@@ -365,11 +399,15 @@ export function readEntry(v: unknown): Entry | null {
   // (nothing was replaced, taken back or picked that its author had not seen)
   const saw = v.saw as Record<string, number>, own = seqOf(v.id), who = v.who;
   const isSeen = (id: string | null | undefined): boolean => { if (!id) return true; const w = id.slice(0, Math.max(0, id.lastIndexOf('.'))), n = seqOf(id); return w === who ? n < own : Object.hasOwn(saw, w) && n <= saw[w]; };
-  if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen))) return null;
+  if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen)) || !isOptional(v.undid, (x) => isText(x) && x !== '' && isSeen(x))) return null;
+  const out = new Set(changes.flatMap((c) => (c!.after === null ? [c!.key] : [])));
   const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
-    && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type]);
+    && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type])
+    && isOptional(d.about, (l) => { const r = regOf((d.of as string[])[0])!, cell = r.type === 'row' ? regOf(`${r.item}@x/0/0`) : null; return !!cell && areTexts(l) && l.every((t) => isValue(cell, t)); })
+    && isOptional(d.names, (l) => { const of = regOf((d.of as string[])[0])!; return (of.type === 'row' || of.type === 'col') && areTexts(l) && new Set(l).size === l.length && l.every((k) => { const r = regOf(k); return out.has(k) && r?.type === 'row' && r.item === of.item; }); });
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;
+  if (!isOptional(v.note, (x) => isObj(x) && isText(x.text) && areTexts(x.about) && x.about.every((k) => !!regOf(k)))) return null;
   // (each thing once)
   const deleted = (v.deletions ?? []) as Deletion[], of = deleted.flatMap((d) => d.of);
   if (new Set(of).size !== of.length || deleted.some((d) => new Set(d.with).size !== d.with.length)) return null;
@@ -393,7 +431,7 @@ export interface OpenedHistory {
  * files are of, as they are then what that one sees (viewOf), its own waiting versions included;
  * without it they are the shared project's.
  */
-export function openHistory(files: Files, who = ''): OpenedHistory {
+export function openHistory(files: Files, who = '', me: { by: string; at: string } = { by: '', at: '' }): OpenedHistory {
   const { items, blobs } = itemsOf(files);
   const raw = files.get(HISTORY_FILE);
   for (const [p, b] of files) if (p.startsWith(FILES_DIR)) { const h = hashOf(b); if (p === FILES_DIR + h) blobs.set(h, b); }
@@ -409,7 +447,7 @@ export function openHistory(files: Files, who = ''): OpenedHistory {
     if (!Array.isArray(o) || !isText(o[0]) || !isKind(o[1]) || !isText(o[2]) || !readable(o[1], o[2]) || !isPiece(o[0], o[1], [o[2]])) return damaged();
     start.set(o[0], { kind: o[1], value: o[2] } satisfies Item);
   }
-  if (contentHash(start) !== v.id) return damaged();
+  if (contentHash(start) !== v.id.split('.')[0]) return damaged();
   const entries = (v.entries as unknown[]).map(readEntry);
   if (entries.some((e) => !e) || new Set(entries.map((e) => e!.id)).size !== entries.length) return damaged();
   // (the places entries got in the shared project, those without one last)
@@ -423,7 +461,7 @@ export function openHistory(files: Files, who = ''): OpenedHistory {
   const { state } = history, draft = changesOf(state, who, items);
   // (the same entry on every computer that opens this file, so it is not one change made twice)
   const name = who || `outside-${hashText(JSON.stringify([state.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`;
-  const outside = commit(state, { who: name, by: '', at: '' }, draft, items);
+  const outside = commit(state, { who: name, ...me }, draft, items);
   return { history, blobs, had: true, outside };
 }
 

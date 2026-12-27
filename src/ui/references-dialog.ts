@@ -22,7 +22,7 @@ import {
   type CiteStyle, type Piece, type Reference,
 } from '../document/references';
 import { ask } from './ask';
-import { MANAGERS, type CiteManager } from '../document/live-cites';
+import { MANAGERS, withPeople, type CiteManager } from '../document/live-cites';
 import { mergeReferences } from '../deck/slide-refs';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -151,7 +151,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       // id a Word file's citation would otherwise carry with this paper's details (and Zotero or
       // Mendeley would put the old paper back on Refresh)
       if (out.live && start.doi && out.doi && out.doi.toLowerCase() !== normaliseDoi(start.doi).toLowerCase()) delete out.live;
-      return out;
+      return withPeople(start, out);
     };
     // a DOI cleared or added, or the title made another with no DOI to tell: may be another paper or
     // a correction, so the link stays and the window says what it means
@@ -996,11 +996,14 @@ export class ReferencesDialog {
   private async addByPubmed(): Promise<void> {
     const h = this.holder();
     if (!h || !this.host.pubmed) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
-    const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '' }], {
-      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces or commas. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
+    const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '', type: 'textarea', growRows: true, enterSubmits: true }], {
+      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces, commas or lines. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
     });
     const ids = parsePmids(got?.ids ?? '');
-    if (!ids.length) return;
+    if (!ids.length) {
+      if (got?.ids.trim()) this.host.flash('No PubMed ID was found in that text. Type one like 31234567.', 6000);
+      return;
+    }
     let found: Reference[];
     try {
       this.host.flash('Looking the articles up on PubMed…', 3000);

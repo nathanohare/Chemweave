@@ -9,6 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, dot, mul, sub } from '../geom';
 import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
+import { heldWith } from './bracket-refit';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -241,8 +242,8 @@ function rolesFor(r: Arrow, items: Item[], bond: number, doc: Doc): StepRoles {
   return rolesOf(r, items, bond, doc);
 }
 
-/** Captions that label a structure (its compound number, say): short text just below it. */
-export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number): Map<Item, Item[]> {
+/** Captions that label a structure (its compound number, say): short text just below it (`long`: of any length, and one wider than its structure may stick out to a side). */
+export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number, long = false): Map<Item, Item[]> {
   const out = new Map<Item, Item[]>();
   const structures = items.filter((it) => it.atoms.length);
   const byAtom = new Map<number, Item>();
@@ -258,12 +259,13 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
     }
     const text = plainText(c.runs).trim();
     // compound numbers are short: 1, 2a, (±)-3
-    if (text.length > 8 || text.includes('\n')) continue;
+    if (!long && (text.length > 8 || text.includes('\n'))) continue;
     const cx = (it.box.x1 + it.box.x2) / 2;
     let best: Item | null = null, bestD = 1.4 * bond;
     for (const s of structures) {
-      if (cx < s.box.x1 || cx > s.box.x2) continue;
-      const d = it.box.y1 >= s.box.y2 - 2 ? it.box.y1 - s.box.y2 : Infinity;
+      if (long ? it.box.x1 > s.box.x2 || it.box.x2 < s.box.x1 : cx < s.box.x1 || cx > s.box.x2) continue;
+      // (under two structures at once, it is that of the one its middle is nearer to)
+      const d = it.box.y1 >= s.box.y2 - 2 ? it.box.y1 - s.box.y2 + (long ? 0.01 * Math.abs(cx - (s.box.x1 + s.box.x2) / 2) : 0) : Infinity;
       if (d < bestD) { best = s; bestD = d; }
     }
     if (best) out.set(best, [...(out.get(best) ?? []), it]);
@@ -395,7 +397,13 @@ function straighten(f: Frame): Frame {
   return { ...f, u, n };
 }
 
-/** Whether a scheme item is locked: in a locked figure (`held`: figureHeld's locked parts), or a locked picture. */
+/** What locked figures hold (figureHeld), with the structures that share a pair of repeat brackets with one: moved without it, a salt's other ion would leave the brackets, or take them along. */
+export function lockedParts(doc: Doc): ReturnType<typeof figureHeld>['locked'] {
+  const locked = figureHeld(doc).locked;
+  return locked.atoms.size ? { ...locked, atoms: heldWith(doc, locked.atoms) } : locked;
+}
+
+/** Whether a scheme item is locked: in a locked figure (`held`: lockedParts), or a locked picture. */
 export const isLockedItem = (doc: Doc, held: ReturnType<typeof figureHeld>['locked'], it: Item): boolean =>
   it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked);
 
@@ -453,7 +461,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const all = stepsRead(doc, items);
   // (a step with an arrow, structure or text in a locked figure is left as it is: laying it out as if that moved would plan its
   // other parts for a place it never takes; the other steps are still tidied)
-  const held = figureHeld(doc).locked;
+  const held = lockedParts(doc);
   const touchesLocked = (ref: string): boolean => {
     const it = find(ref);
     return !!it && isLockedItem(doc, held, it);
@@ -744,7 +752,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
     // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
-    const locked = figureHeld(doc).locked;
+    const locked = lockedParts(doc);
     // (a structure's repeat brackets move with it, and so does a box or a pair of brackets drawn round it; outside review of #1285)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     for (const [ref, d] of plan.shifts) {

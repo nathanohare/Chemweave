@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { Doc, type Atom } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { countElectrons } from '../src/chem/electrons';
-import { linkRead } from '../src/chem/labels';
+import { linkRead, tokenize } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { inPlaceSmiles } from '../src/chem/expand';
@@ -158,10 +158,16 @@ describe('what a label between two bonds is not read as', () => {
       expect(read(again)).not.toMatch(/[\\/]/);
     }
   });
+  it('takes the longest name that fits at each place', () => {
+    const names = (l: string) => tokenize(l).map((t) => t.text);
+    expect(names('OEWG')).toEqual(['O', 'EWG']);
+    expect(names('CH2LG')).toEqual(['C', 'H', 'LG']);
+    expect(names('CH2Boc')).toEqual(['C', 'H', 'Boc']);
+  });
   it('reads a label of a hundred thousand characters without failing', () => {
     const { doc, id } = between('CO'.repeat(70000));
     expect(() => { toMolfile(doc, doc.atoms.keys()); atomWarnings(doc, doc.atoms.get(id)!); }).not.toThrow();
-  });
+  }, 30000); // (2 s alone, and past the usual 5 s on a busy machine: what is checked is that it doesn't throw)
 });
 
 describe('a group contracted or copied with such a label in it', () => {

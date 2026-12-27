@@ -186,6 +186,25 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     expect(small.warnings).toEqual([]);
   });
 
+  it('Word: a damaged picture a stored drawing was made from takes no room from the sound ones', async () => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]), deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
+    const d = newDocument(), at = { x: 0, y: 0, w: 1, h: 1 }, big = `data:image/png;base64,${'x'.repeat(4_000_000)}`;
+    const drawing = (y2: number) => ({ kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 2, kind: 'rect', x1: 0, y1: 0, x2: 20, y2 }] }, fromPicture: { picture: { kind: 'picture', src: big, w: 1, h: 1 }, at, style: 'match' } }) as never;
+    const files = unzipSync(await writeDocx({ ...d, runs: [1, 2].map((i) => objectRun(i, runStyleOf(d.styles.Normal))), paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: drawing(20), 2: drawing(30) } }, deps));
+    const part = Object.keys(files).find((k) => /^customXml\/item\d+\.xml$/.test(k) && strFromU8(files[k]).includes('Chem Illustrator'))!;
+    const xml = new DOMParser().parseFromString(strFromU8(files[part]), 'application/xml'), stored = JSON.parse(xml.documentElement.textContent!) as { drawings: Record<string, { fromPicture: { style: unknown } }> };
+    // (the first is damaged, and shown 13 times; the second is sound, and shown twice)
+    Object.values(stored.drawings)[0].fromPicture.style = 7;
+    xml.documentElement.textContent = JSON.stringify(stored);
+    files[part] = strToU8(new XMLSerializer().serializeToString(xml));
+    let n = 0;
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace(/<w:drawing>.*?<\/w:drawing>/gs, (x) => x.repeat(n++ ? 2 : 13)));
+    const got = await readDocx(zipSync(files));
+    expect(Object.values(got.doc.objects).filter((o) => o.kind === 'drawing')).toHaveLength(15);
+    expect(Object.values(got.doc.objects).filter((o) => o.kind === 'drawing' && o.fromPicture)).toHaveLength(2);
+    expect(got.warnings).toHaveLength(1);
+  });
+
   it('Word: a stored drawing of many short entries, or with a long frame, is copied only while there is room', async () => {
     const many = new Array(100_000).fill({});
     for (const add of [(e: object) => Object.assign((e as { contents: { shapes: object[] } }).contents.shapes[0], { list: many }), (e: object) => Object.assign(e, { frame: { x: 0, y: 0, w: 10, h: 10, list: many } })]) {

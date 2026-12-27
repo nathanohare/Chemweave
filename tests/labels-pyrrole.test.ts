@@ -147,10 +147,10 @@ describe('hypervalent halogens in a condensed label', () => {
     }
   });
 
-  it('a label that would leave the I with an even number of bonds, or (O)2 or O2C groups, is read as before', () => {
-    // PhICl: Ph–I–Cl would be an I with two bonds; PhI(O)2, PhI(O2CCF3)2, PhI(OTFA)2: brackets
+  it('a label that would leave the I with an even number of bonds, or (O)2 groups, is read as before', () => {
+    // PhICl: Ph–I–Cl would be an I with two bonds; PhI(O)2, PhI(OTFA)2: brackets
     // that would put an O on an O
-    for (const label of ['PhICl', 'PhI(O)2', 'PhI(O2CCF3)2', 'PhI(OTFA)2']) {
+    for (const label of ['PhICl', 'PhI(O)2', 'PhI(OTFA)2']) {
       const g = labelGraph(label, 0)!;
       const i = find(g, 53);
       expect(around(g, i), label).toEqual(['6']);
@@ -158,8 +158,8 @@ describe('hypervalent halogens in a condensed label', () => {
   });
 
   // (Diacetoxyiodo)benzene C10H11IO4 and [bis(trifluoroacetoxy)iodo]benzene C10H5F6IO4 (CRC Handbook)
-  it('PhI(OAc)2 and PhI(OCOCF3)2 on their own have the formula they have', () => {
-    for (const [label, formula] of [['PhI(OAc)2', 'C10H11IO4'], ['PhI(OCOCF3)2', 'C10H5F6IO4']] as const) {
+  it('PhI(OAc)2, PhI(OCOCF3)2 and PhI(O2CCF3)2 on their own have the formula they have', () => {
+    for (const [label, formula] of [['PhI(OAc)2', 'C10H11IO4'], ['PhI(OCOCF3)2', 'C10H5F6IO4'], ['PhI(O2CCF3)2', 'C10H5F6IO4']] as const) {
       const doc = new Doc();
       doc.edit('e', () => doc.addAtom(0, 0, 6, { label }));
       const r = engine(doc);

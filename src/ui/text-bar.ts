@@ -41,9 +41,9 @@ export interface TextBarState {
   list?: 'bullet' | 'number';
   /** Line spacing (1 = single). */
   line: number;
-  /** Space before and after the paragraph, in points. */
-  before: number;
-  after: number;
+  /** Space before and after the paragraphs, in points; null where those selected differ. */
+  before: number | null;
+  after: number | null;
   /** Width the lines wrap to (none: they break only at Enter). */
   wrap?: number;
   /** The caret is in a link. */
@@ -173,6 +173,8 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     }
     const go = () => {
       const v = input.value.trim() === '' ? null : Number(input.value);
+      // (left empty where the paragraphs differ: nothing to set)
+      if (v === null && (id === 'before' || id === 'after') && ops.state()?.[id] === null) return;
       if (v === null || (Number.isFinite(v) && v >= opts.min)) {
         apply(v === null ? null : Math.min(opts.max, v));
         // a number above the top is applied as the top: the box says so
@@ -441,7 +443,7 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   /** What the spacing boxes show for the text as it is now. */
   function stateValues(): Record<'line' | 'before' | 'after' | 'wrap', string> {
     const s = ops.state();
-    return { line: s ? r2(s.line) : '', before: s ? r2(s.before) : '', after: s ? r2(s.after) : '', wrap: s?.wrap !== undefined ? r2(s.wrap) : '' };
+    return { line: s ? r2(s.line) : '', before: s && s.before !== null ? r2(s.before) : '', after: s && s.after !== null ? r2(s.after) : '', wrap: s?.wrap !== undefined ? r2(s.wrap) : '' };
   }
   function finish(): TextBar {
     refresh();

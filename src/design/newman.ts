@@ -165,7 +165,16 @@ export function reversedLabel(label: string, isotopes = false): string {
   // the charge stays at the end, after the whole group (CO2− → O2C−, not O2−C), as ChemDraw writes it
   const charge = toks[toks.length - 1].charge;
   if (isotopes || saysIsotope(toks)) { const back = reversedTokens(toks); return back === null ? label : back + (toks.some(isBondSign) ? '' : charge); }
-  if (toks.some((t) => t.kind === 'other')) return label;
+  // (a double or triple bond and brackets are turned round as well: C≡CH → HC≡C, B(OH)2 → (HO)2B)
+  if (toks.some((t) => t.kind === 'other')) {
+    const back = toks.every((t) => t.kind !== 'other' || isBondSign(t) || t.text === '(' || t.text === ')') ? reversedTokens(toks) : null;
+    const text = back === null ? label : back + (toks.some(isBondSign) ? '' : charge);
+    // (one whose charge would come after a count or a bracket, (CH2)2NH3+ or CH=CHCO2−, stays as it is: "2+" would
+    // read as two charges; so does one with a bracket missing, whose pieces can't be told)
+    let depth = 0;
+    const paired = toks.every((t) => (depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0) >= 0) && depth === 0;
+    return paired && !/[\d)][+\-−]/.test(text) ? text : label;
+  }
   return toks.map((t, i) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + (i === toks.length - 1 ? '' : t.charge)).reverse().join('') + charge;
 }
 

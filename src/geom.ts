@@ -177,6 +177,19 @@ export type Ink = readonly number[];
 export const boxInk = (r: Rect): Ink => [r.x1, r.y1, r.x2, r.y1, r.x2, r.y2, r.x1, r.y2];
 
 /**
+ * How much of a line is left out at its two ends (0 to 1 of it, as inkCut gives) so that some of it still shows: a
+ * short bond between two labels is let into their letters, by degrees as they come to take all of it, up to 0.45 at each end.
+ */
+export function keepSome(t1: number, t2: number): [number, number] {
+  const over = Math.min(1, (t1 + t2 - 0.9) / 0.2);
+  if (!(over > 0)) return [t1, t2];
+  const less = (t: number) => t - over * Math.max(0, t - 0.45), a = less(t1), b = less(t2);
+  // (and never less than a tenth of it)
+  const k = Math.min(1, 0.9 / (a + b));
+  return [a * k, b * k];
+}
+
+/**
  * How far along s→e (0 to 1) a bond from s starts so that it clears the ink by `margin`: none of the ink
  * is within `margin` past its end, in a band `half` wide on either side of it (as wide as the margin,
  * unless said otherwise). 0 when there is no ink in its way.

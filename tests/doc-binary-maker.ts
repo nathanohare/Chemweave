@@ -24,14 +24,14 @@ export const sprm = (code: number, ...op: number[]) => [code & 0xff, code >> 8, 
 export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: number[]; papx?: number[] }
 
 /** A list for the list tables: one level ([MS-DOC] 2.9.147 LSTF with fSimpleList), its number format (nfc: 0 1, 2, 3; 0x17 a bullet) and start; list override n (ilfo n) is list n. */
-export interface TestList { nfc: number; start?: number }
+export interface TestList { nfc: number; start?: number; /** Its number text, where it is words alone. */ words?: string }
 
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = []): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string; /** Its mark, typed by hand in the text too. */ mark?: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = [], fonts: string[] = ['Times New Roman', 'Arial']): Uint8Array {
   let main = paras.map((p) => p.text).join('');
-  const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
+  const ftn = notes.map((n) => `${n.mark ?? '\x02'} ${n.text}\r`).join('');
   // the header document ([MS-DOC] Headers and Plcfhdd: after the footnote document, in the stories PlcfHdd gives): each story that has content ends with a paragraph mark that is not its content (the guard), and the document with one more
   const hdd = headers.length ? headers.map((h) => (h ? `${h}\r` : '')).join('') + '\r' : '';
   const all = main + ftn + (ftn ? '\r' : '') + hdd;
@@ -154,7 +154,7 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     for (const l of lists) {
       const at = tb.length;
       tb.u32(l.start ?? 1).u8(l.nfc).at(at + 28);
-      const text = l.nfc === 0x17 ? [0x2022] : [0, 0x2e];
+      const text = l.words !== undefined ? [...l.words].map((c) => c.charCodeAt(0)) : l.nfc === 0x17 ? [0x2022] : [0, 0x2e];
       tb.u16(text.length);
       for (const c of text) tb.u16(c);
     }
@@ -170,10 +170,10 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     for (const o of overrides) { tb.u32(0xffffffff); for (const l of o.starts) tb.u32(l.start).u32((l.ilvl & 0x0f) | 0x10); }
     pair(74, lfo, tb.length - lfo);
   }
-  // fonts: Times New Roman, Arial
+  // fonts
   const ff = tb.length;
-  tb.u16(2).u16(0);
-  for (const name of ['Times New Roman', 'Arial']) {
+  tb.u16(fonts.length).u16(0);
+  for (const name of fonts) {
     const data = [...new Array(39).fill(0)];
     for (const ch of name) data.push(ch.charCodeAt(0), 0);
     data.push(0, 0);
@@ -184,11 +184,11 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     const fr = tb.length;
     for (const n of notes) tb.u32(n.at);
     tb.u32(main.length);
-    for (let i = 0; i < notes.length; i++) tb.u16(1);
+    for (const n of notes) tb.u16(n.mark ? 0 : 1);
     pair(2, fr, tb.length - fr);
     const ft = tb.length;
     let c = 0;
-    for (const n of notes) { tb.u32(c); c += n.text.length + 3; }
+    for (const n of notes) { tb.u32(c); c += n.text.length + 2 + (n.mark ?? 'x').length; }
     tb.u32(c).u32(c + 1);
     pair(3, ft, tb.length - ft);
   }

@@ -10,6 +10,7 @@ import { plainMeasure } from '../chem/reaction';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { scaleOwnWidths } from '../style';
 import { mix } from '../design/plates';
+import { isPenId } from '../design/geo';
 import { paintedBox } from '../objects';
 import { unionRect } from './canvas';
 import { scaleArrow, scaleCaption, scaleShape } from './scale-drawing';
@@ -133,6 +134,16 @@ const hex6 = (c: string | undefined): string | null => {
   return /^#[0-9a-f]{6}$/i.test(v) ? v : /^#[0-9a-f]{3}$/i.test(v) ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}` : null;
 };
 
+/** An open curve drawn with the pen: a line, with nothing to fill. */
+export const openCurve = (s: Shape): boolean => isPenId(s.geo) && !s.filled && !s.picFill;
+
+/**
+ * Whether a shape is filled in its outline's color, so that it shows no outline: with a new fill it would get one, so a Color Change
+ * gives its outline the new color too. A design shape's outline shows round a tint or a gradient of that color, and stays.
+ */
+export const filledAsOutline = (s: Shape): boolean =>
+  !!s.filled && !s.picFill && !(s.kind === 'geo' && s.fill) && (!s.fillColor || s.fillColor.toLowerCase() === (s.color ?? '#000000').toLowerCase());
+
 /** The color a Color Change left, and how solid a Transparency left it: text, fills and pictures see-through, lines (which have no such setting) in a color that much nearer the slide's. */
 function recolor(d: Doc, sel: Selection, h: Held, highlight: boolean): void {
   const behind = hex6(d.background ?? '#ffffff') ?? '#ffffff';
@@ -165,14 +176,12 @@ function recolor(d: Doc, sel: Selection, h: Held, highlight: boolean): void {
   function shapeLook(s: Shape): Partial<Shape> {
     if (s.kind === 'table') return {};
     if (s.kind === 'picture') return solid(e) < 1 ? { fx: { ...s.fx, alpha: see(e, s.fx?.alpha) } } : {};
-    const area = s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'ring';
-    // (Color Change colors a shape's fill, as in PowerPoint; a line, a bracket or a symbol is that color itself)
+    const area = (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'ring') && !openCurve(s);
+    // (Color Change colors a shape's fill, as in PowerPoint; a line, an open curve, a bracket or a symbol is that color itself)
     if (!area) return { color: ink(e, s.color) };
     const structure = h.part.kind === 'drawing';
     const fill: Partial<Shape> = e.color && (!structure || s.filled) ? { filled: true, fillColor: e.color, fill: undefined, picFill: undefined } : {};
-    // (a shape filled in its outline's color shows no outline: with a new fill it would get one. A design shape's
-    // outline shows round a tint or a gradient of that color, and stays)
-    if (e.color && (structure || (s.filled && !s.picFill && !(s.kind === 'geo' && s.fill) && (!s.fillColor || s.fillColor.toLowerCase() === (s.color ?? '#000000').toLowerCase())))) fill.color = e.color;
+    if (e.color && (structure || filledAsOutline(s))) fill.color = e.color;
     if (solid(e) >= 1) return fill;
     const now = { ...s, ...fill };
     return {

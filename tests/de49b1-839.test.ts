@@ -10,7 +10,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { SiProject, valuesOf, type Json, type SiSection } from '../src/si/project';
 import { MemoryFolder } from '../src/si/folder';
-import { compileSi, pictureDpi } from '../src/si/compile-doc';
+import { compileSi } from '../src/si/compile-doc';
+import { shownDpi } from '../src/render/images';
 import { linkTypedIds, type SiView } from '../src/si/manuscript';
 import { DocBuilder } from '../src/io/doc-build';
 import { rowFields, tableRecords } from '../src/si/ms-parse';
@@ -90,9 +91,9 @@ describe('a PNG’s pHYs chunk', () => {
   };
 
   it('saying 0 pixels per meter gives no dpi (the picture is then sized at 96 dpi)', () => {
-    expect(pictureDpi(png(0), 'image/png')).toBeNull();
+    expect(shownDpi(png(0), 'image/png')).toBeNull();
     // (3780 pixels per meter is 96.012 dpi: 3780 × 0.0254)
-    expect(pictureDpi(png(3780), 'image/png')).toBeCloseTo(96.012, 3);
+    expect(shownDpi(png(3780), 'image/png')?.x).toBeCloseTo(96.012, 3);
   });
 });
 

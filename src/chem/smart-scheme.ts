@@ -11,7 +11,7 @@
 
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
-import { scaleOwnLabels, scaleOwnWidths } from '../style';
+import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
@@ -22,7 +22,7 @@ import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textB
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
-import { arrowMid, bezPathAt } from '../objects';
+import { arrowMid, bezPathAt, shapeRect } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -649,10 +649,19 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
-  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.arrowHeadLength ?? st.lineWidth * 10;
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
+  }
+  // (an arrow with no width of its own is drawn at the style's line width, whatever its arrow width: its head goes by that)
+  const styleHead = (r: Arrow) => newArrowSizes(r.lineWidth === undefined ? { ...st, arrowWidth: undefined } : st);
+  if (was?.headLength !== undefined && clean?.headLength === undefined) {
+    for (const id of s.frame.arrows) {
+      const r = doc.arrows.get(id);
+      if (!r) continue;
+      const { headLength, headWidth } = styleHead(r);
+      if (r.headLength !== headLength) doc.updateArrow(id, { headLength, headWidth: r.headLength > 0 ? r.headWidth * (headLength / r.headLength) : headWidth });
+    }
   }
   // Older files can keep a zero-sized head on an arrow after their zero head length is dropped
   // from the format (alone or beside other settings): it gets the drawing style's head again.
@@ -660,7 +669,8 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     for (const id of s.frame.arrows) {
       const arrow = doc.arrows.get(id);
       if (arrow?.headLength !== 0 || (arrow.headStyle === 'none' && arrow.tailStyle === 'none')) continue;
-      doc.updateArrow(id, { headLength: st.arrowHeadLength ?? st.lineWidth * 10, headWidth: st.arrowHeadWidth ?? st.lineWidth * 2.5 });
+      const { headLength, headWidth } = styleHead(arrow);
+      doc.updateArrow(id, { headLength, headWidth });
     }
   }
   if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }
@@ -757,7 +767,7 @@ const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLef
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
     ? { ...(like.equilibrium ? { headStyle: 'full' as const, tailStyle: 'none' as const } : forwardHeads(like)), headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
-    : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
+    : newArrowSizes(doc.style);
 }
 
 /** A new species to type over, as a slot (not yet in any step). */
@@ -1148,7 +1158,7 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
   if (!made.length) return;
   for (const s of [...doc.shapes.values()]) {
     if (!s.holder || holderFrameOf(doc, s.id) === null) continue;
-    const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
+    const b = shapeRect(s);
     const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);
   }

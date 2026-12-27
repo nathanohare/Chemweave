@@ -6,8 +6,9 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
+import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
 import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, nameFormulaAt, normalizeFormula, parseFormula } from '../sheet/formula';
 import { maxOf } from './min-max';
@@ -86,7 +87,7 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
   }
   // functions under another program's name, and names LibreOffice gives Excel's newer ones
   if (!excel) out = cumulativeNames(out, /^oooc:/i.test(f));
-  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|LEGACY|_xlfn)\.([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
+  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|LEGACY|_xlfn)\.(?:_xlws\.)?([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
   // OpenFormula writes TRUE and FALSE as functions
   return outsideQuotes(out, (t) => t.replace(/\b(TRUE|FALSE)\(\)/gi, (_, b: string) => b.toUpperCase()));
 }
@@ -147,6 +148,8 @@ function cumulativeNames(f: string, old: boolean): string {
 interface OpenRefs {
   /** Write every reference as fixed ($A$1). */
   fixed?: boolean;
+  /** The sheet the formula is on, for a range that starts on it with no name for it and ends on another ([.A1:$Sheet3.B3]). */
+  home?: string;
   /**
    * Only to see whether the formula can be read here: joined references and ranges across sheets, which Excel has and this
    * program's reader doesn't, as the first of them. `sheets`: those named; `external`: is a cell of another file read;
@@ -171,7 +174,7 @@ function outsideQuotes(f: string, fn: (t: string) => string): string {
 }
 
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
-function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefined, { fixed, check }: OpenRefs): string {
+function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefined, { fixed, home, check }: OpenRefs): string {
   // cells that are gone ([.#REF!$1]), or their sheet is ([$#REF!.$A$1])
   const bare = ref.replace(/'(?:[^']|'')*'/g, '');
   if (bare.includes('#REF!')) return '#REF!';
@@ -200,9 +203,11 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
       sheets.push(renamed?.get(name) ?? name);
     }
     const cell = p.slice(dot + 1);
-    if (check && !/^\$[A-Z]+(\$\d+)?$/i.test(cell)) check.relative = true;
-    return fixed ? cell.replace(/^\$?([A-Z]+)(?:\$?(\d+))?$/i, (_, c: string, row?: string) => `$${c}${row ? `$${row}` : ''}`) : cell;
+    if (check && !/^(?:\$[A-Z]+(?:\$\d+)?|\$\d+)$/i.test(cell)) check.relative = true;
+    return fixed ? cell.replace(/^(\d+)$/, '$$$1').replace(/^\$?([A-Z]+)(?:\$?(\d+))?$/i, (_, c: string, row?: string) => `$${c}${row ? `$${row}` : ''}`) : cell;
   });
+  // (a second part on another sheet, the first with none: from the formula's own sheet to it)
+  if (home !== undefined && inFile === null && parts.length === 2 && sheets.length === 1 && sheets[0].toLowerCase() !== home.toLowerCase() && lastDot(parts[0]) <= 0) sheets.unshift(home);
   for (const s of sheets) check?.sheets.add(s);
   if (!sheets.length) return cells.join(':');
   // a range across sheets ("$Sheet1.A1:$Sheet3.A1") is a 3-D reference ("Sheet1:Sheet3!A1")
@@ -298,7 +303,11 @@ let spacesCut = 0;
 
 function paraText(el: Element, left: { n: number }): string {
   let s = '';
-  for (let n = el.firstChild; n; n = n.nextSibling) {
+  // (walked without calling itself: spans can be thousands deep. `open`: the elements the walk is inside of)
+  const open: Node[] = [];
+  let n: Node | null = el.firstChild;
+  while (n || open.length) {
+    if (!n) { n = open.pop()!.nextSibling; continue; }
     if (n.nodeType === 3 || n.nodeType === 4) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
     else if (n.nodeType === 1) {
       const e = n as Element;
@@ -314,8 +323,10 @@ function paraText(el: Element, left: { n: number }): string {
       }
       else if (e.localName === 'tab') s += '\t';
       else if (e.localName === 'line-break') s += '\n';
-      else if (e.localName !== 'annotation') s += paraText(e, left);
+      // (nor a phonetic guide's small text, over the text read)
+      else if (e.localName !== 'annotation' && e.localName !== 'ruby-text') { open.push(e); n = e.firstChild; continue; }
     }
+    n = n.nextSibling;
   }
   return s;
 }
@@ -447,24 +458,19 @@ function readStyles(docs: (Document | null)[]): Styles {
   return out;
 }
 
-/** The rows of a table, inside groups and header rows as well. */
-function rowsOf(table: Element): Element[] {
-  const out: Element[] = [];
-  for (const k of kids(table)) {
-    if (k.localName === 'table-row') out.push(k);
-    else if (k.localName === 'table-header-rows' || k.localName === 'table-row-group' || k.localName === 'table-rows') for (const r of rowsOf(k)) out.push(r);
+/** A table's parts called `name`, in order, inside the groups and headers called one of `within` as well (any number deep). */
+function partsOf(table: Element, name: string, within: readonly string[]): Element[] {
+  const out: Element[] = [], open = [kids(table)[Symbol.iterator]()];
+  while (open.length) {
+    const next = open[open.length - 1].next();
+    if (next.done) open.pop();
+    else if (next.value.localName === name) out.push(next.value);
+    else if (within.includes(next.value.localName)) open.push(kids(next.value)[Symbol.iterator]());
   }
   return out;
 }
-
-function columnsOf(table: Element): Element[] {
-  const out: Element[] = [];
-  for (const k of kids(table)) {
-    if (k.localName === 'table-column') out.push(k);
-    else if (k.localName === 'table-header-columns' || k.localName === 'table-column-group' || k.localName === 'table-columns') for (const c of columnsOf(k)) out.push(c);
-  }
-  return out;
-}
+const rowsOf = (table: Element) => partsOf(table, 'table-row', ['table-header-rows', 'table-row-group', 'table-rows']);
+const columnsOf = (table: Element) => partsOf(table, 'table-column', ['table-header-columns', 'table-column-group', 'table-columns']);
 
 const tAttr = (el: Element, name: string) => el.getAttributeNS(TABLE, name);
 const oAttr = (el: Element, name: string) => el.getAttributeNS(OFFICE, name);
@@ -487,7 +493,7 @@ export const REPEATED_MERGES = 10_000;
 interface LostNames { refused: number; unread: number }
 
 /** Text a formula can use as a name. */
-const NAME_LIKE = /^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u;
+const NAME_LIKE = /^[\p{L}_][\p{L}\p{M}\p{Nd}_.]*$/u;
 
 /**
  * The names a spreadsheet (or one sheet, `sheet`) defines: its table:named-expressions (OpenDocument 1.3
@@ -547,7 +553,7 @@ function nameFormula(text: string, renamed: ReadonlyMap<string, string>, sheets:
 /** Is a name one Excel would refuse (one that reads as a cell, such as TAX2024, which a file with one would be damaged for)? */
 const unusableName = (name: string): boolean => (/^[\x20-\x7e]*$/.test(name) ? nameProblem(name) !== null : !NAME_LIKE.test(name));
 
-/** The most cells looked at to see whether one of the file's filters can be kept. */
+/** The most cells looked at to see whether the file's filters can be kept, for all of them. */
 const FILTER_CELLS = 4e6;
 /** A filter's comparisons (OpenDocument 1.3 Part 3, 19.684 table:operator) as they are here. */
 const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='], ['!=', '<>']]);
@@ -560,6 +566,7 @@ const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '
  */
 function readFilters(sheet: Element, book: Workbook, names: string[], renamed: ReadonlyMap<string, string>, filtered: Map<Sheet, Set<number>>): void {
   const kept: [Sheet, Filter][] = [];
+  let room = FILTER_CELLS;
   for (const list of kids(sheet, 'database-ranges')) for (const el of kids(list, 'database-range')) {
     const test = kid(el, 'filter'), at = tAttr(el, 'target-range-address');
     if (!test || !at || tAttr(el, 'contains-header') === 'false' || tAttr(el, 'orientation') === 'column') continue;
@@ -567,11 +574,15 @@ function readFilters(sheet: Element, book: Workbook, names: string[], renamed: R
     const s = book.sheets[names.indexOf(ref?.sheet ?? '')], hid = s && filtered.get(s);
     if (!ref?.b || !s || !hid || kept.some(([x]) => x === s)) continue;
     const range = { r1: ref.a.row, c1: ref.a.col, r2: Math.min(ref.b.row, Math.max(s.lastRow, maxOf([...hid]))), c2: ref.b.col };
+    // (one that starts past the last row has no rows to filter)
+    if (range.r2 <= range.r1) continue;
     const tests = Array.from(test.getElementsByTagNameNS(TABLE, 'filter-condition'));
     const uses = new Map<string | null, number>();
     for (const x of tests) uses.set(tAttr(x, 'field-number'), (uses.get(tAttr(x, 'field-number')) ?? 0) + 1);
     // (each tested column is read down its rows: more cells than a spreadsheet's own filter could need are not gone through)
-    if (uses.size * (range.r2 - range.r1) > FILTER_CELLS) continue;
+    const looked = uses.size * (range.r2 - range.r1);
+    if (looked > room) continue;
+    room -= looked;
     const conditions: Record<number, Condition> = {};
     for (const x of tests) {
       const field = Number(tAttr(x, 'field-number') ?? NaN), col = range.c1 + field;
@@ -628,7 +639,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const warnings: string[] = [];
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   const lostNames: LostNames = { refused: 0, unread: 0 };
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  const columnRoom = new ColumnRoom();
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, overMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
@@ -653,11 +665,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // ('filter' too, and a column dragged shut, of no width: hidden, of the usual width once shown again)
         const vis = tAttr(col, 'visibility'), hidden = vis === 'collapse' || vis === 'filter' || w === 0;
         if (n <= 1024) {
-          for (let k = 0; k < n; k++) {
-            if (w) s.setColWidth(c + k, w);
-            if (hidden) s.setColHidden(c + k, true);
-            colStyle[c + k] = tAttr(col, 'default-cell-style-name');
-          }
+          s.readColumns(c, columnRoom.upTo(c, c + n - 1, (w ? 1 : 0) + (hidden ? 1 : 0)), { ...(w ? { width: w } : {}), hidden });
+          for (let k = 0; k < n; k++) colStyle[c + k] = tAttr(col, 'default-cell-style-name');
         } else longRuns.push({ c, n, w, hidden, style: tAttr(col, 'default-cell-style-name') });
         c += n;
       }
@@ -670,11 +679,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // where a run of cells with no style of their own takes another column's look
       const styleBreaks: number[] = [];
       {
-        // (by the style each names: none named, and no column listed, are the same)
-        let was = colStyleAt(0) ?? '';
+        // (by the look each gives: none named, one that says nothing, and no column listed, are the same)
+        const lookAt = (k: number) => { const n = colStyleAt(k) ?? '', st = styles.cells.get(n); return st && Object.keys(st).length ? n : ''; };
+        let was = lookAt(0);
         for (let k = 1; k < c;) {
           const long = colStyle[k] === undefined ? longRuns.find((x) => k >= x.c && k < x.c + x.n) : undefined;
-          const now = colStyleAt(k) ?? '';
+          const now = lookAt(k);
           if (now !== was) { styleBreaks.push(k); was = now; }
           // (a long run has one look all along: past it in one step)
           k = long ? long.c + long.n : k + 1;
@@ -705,10 +715,11 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const read = cells.flatMap((cell) => {
           const from = col;
           const all = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
+          if (all <= 0) return [];
           col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const link = links.get(cell);
-          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed) ?? (link ? { text: '' } : undefined);
+          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed, s.name) ?? (link ? { text: '' } : undefined);
           const own = tAttr(cell, 'style-name');
           // (a repeated cell with no style of its own takes each column's look: split where that changes)
           // (but only where a piece could make something: an empty cell wider than 256 columns makes
@@ -787,8 +798,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // (empty rows' heights and hiding count against the budget too, a row each: run after
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
-          // (a hidden tail with no height is the sheet's own setting above: nothing set row by row)
-          if (tail && hidden && !h) n = 0;
+          // (a hidden tail is the sheet's own setting above, whatever height it has: a row given one would show)
+          if (tail && hidden && (!h || vis !== 'filter')) n = 0;
           if (!holds && n > 1) {
             const want = n;
             n = Math.min(n, Math.max(1, lookBudget));
@@ -865,15 +876,16 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
         r += rn;
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      overMerges += merges.length - apart.length;
+      if (apart.length) s.setMerges(apart);
       // a long run's width, up to the column after the last in use (not on the thousands of empty columns
       // past it, which would each be kept and saved), and not when it is the width every column has;
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
       for (const x of longRuns) {
-        for (let k = x.c; k < x.c + x.n; k++) {
-          if (x.w && x.w !== DEFAULT_COL_W && k <= lastUsed + 1) s.setColWidth(k, x.w);
-          if (x.hidden) s.setColHidden(k, true);
-        }
+        const end = x.c + x.n - 1, wideTo = x.w && x.w !== DEFAULT_COL_W ? Math.min(end, lastUsed + 1) : -1;
+        if (wideTo >= x.c) s.readColumns(x.c, columnRoom.upTo(x.c, wideTo, 1), { width: x.w });
+        if (x.hidden) s.readColumns(x.c, columnRoom.upTo(x.c, end, 1), { hidden: true });
       }
     });
     const known = new Set(names.map((n) => n.toLowerCase()));
@@ -886,8 +898,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (filtered.size) {
     readFilters(sheet, book, names, renamed, filtered);
     let n = 0;
-    for (const rows of filtered.values()) n += rows.size;
-    if (n) warnings.push(`${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} hidden by a filter ${n > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${n > 1 ? 'them' : 'it'} with Show Hidden Rows. Totals made with SUBTOTAL count ${n > 1 ? 'them' : 'it'}.`);
+    book.build(() => { for (const [s, rows] of filtered) for (const r of rows) { n++; s.setRowHidden(r, true, 'filter'); } });
+    if (n) warnings.push(`${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} hidden by a filter ${n > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${n > 1 ? 'them' : 'it'} with Show Hidden Rows.`);
   }
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   const leftOut = (n: number, why: (many: boolean) => string) => { if (n) warnings.push(`${n} name${n > 1 ? 's were' : ' was'} left out, ${why(n > 1)}.`); };
@@ -899,6 +911,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (rows of formatting alone said apart from rows of values; review of PR #1085)
   if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cell${cutLookRowCells > 1 ? 's' : ''}) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
+  if (columnRoom.cut) warnings.push(COLUMNS_CUT);
+  if (overMerges) warnings.push(MERGES_OVER);
   if (cutMerges) warnings.push(`${cutMerges.toLocaleString('en-US')} merge${cutMerges > 1 ? 's' : ''} in repeated rows ${cutMerges > 1 ? 'were' : 'was'} left out: merges the file repeats are read up to ${REPEATED_MERGES.toLocaleString('en-US')} in all, besides each row's first.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
@@ -935,10 +949,10 @@ function formulaFormat(cell: Element, type: string | null): string | undefined {
 }
 
 /** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
-function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text: string; numFmt?: string } | undefined {
+function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>, home?: string): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: formulaFormat(cell, type) };
+  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed, { home })), numFmt: formulaFormat(cell, type) };
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');

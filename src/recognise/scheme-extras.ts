@@ -54,7 +54,7 @@ export function marksOf(p: Pixels, min = 1): Mark[] {
  * What color the picture is just round a mark: white, or the pale color of the panel it is drawn
  * on (a gray card on a white page).
  */
-export function paperRound(p: Pixels, m: Mark): [number, number, number, number] {
+export function paperRound(p: Pixels, m: Pick<Mark, 'pixels'>, /** Whether a pixel is ink: not a gray card's own. */ inked: (k: number) => boolean = (k) => dark(p, k) > INK): [number, number, number, number] {
   const W = p.width, H = p.height, sum = [0, 0, 0];
   let near = 0, pale = 0;
   for (const k of m.pixels) {
@@ -62,7 +62,7 @@ export function paperRound(p: Pixels, m: Mark): [number, number, number, number]
     for (const [nx, ny] of [[x - 3, y], [x + 3, y], [x, y - 3], [x, y + 3]]) {
       if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
       const j = ny * W + nx, d = dark(p, j);
-      if (d > INK) continue;
+      if (inked(j)) continue;
       near++;
       if (d <= 0.04) continue;
       pale++;
@@ -475,7 +475,9 @@ export function chemWord(w: string): string {
   for (let i = 0; i < w.length; i++) {
     const c = w[i], before = out, after = w.slice(i + 1);
     // a comma between a letter (or bracket) and a capital, digit or bracket, with no space: a subscript
-    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after);
+    // (not after a hydroxide's, an alkoxide's or an acetate's own group, or the metal after one, which take none: NaOEt;NH4Cl, KOH,MeOH and
+    // tBuOK,THF are two reagents. On P or Si there can be more than one: POPh,Cl is Ph2P(O)Cl)
+    const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after) && (!/[A-Za-z0-9)]O(?:H|Me|Et|[in]?Pr|[istn]?Bu|Ph|Bn|Bz|Ac|Piv|Tf|Ts|Ms|Li|Na|K|Cs)$/.test(before) || /(?:P|Si)O[A-Z][a-z]?$/.test(before));
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), Cs,CO, but not THF, or 23,)
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
     // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)

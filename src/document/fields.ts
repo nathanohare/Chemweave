@@ -6,9 +6,11 @@
 // updates it too, and Word's come back as fields.
 
 import type { ParaStyle, TextRun } from '../model';
-import type { DocObject, PageNumFormat } from './document';
-import { innerMarks, shownInText, type InnerPlace, type PageOf } from './inner-objects';
-import { formatNumber } from '../text/paragraphs';
+import type { DocObject, HeaderFooter, PageNumFormat } from './document';
+import { innerMarks, MOST_WORDS, shownInText, type InnerPlace, type PageOf } from './inner-objects';
+import { formatNumber, splitParagraphs } from '../text/paragraphs';
+import { isCutCell } from './revisions';
+import { pushAll } from '../io/min-max';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -156,10 +158,12 @@ export interface FieldDoc {
   paras: ParaStyle[];
   /** The text's objects: table cells, text boxes and notes are searched for bookmarks (a REF or PAGEREF to one finds it at its object). */
   objects?: Record<number, DocObject>;
+  /** The headers and footers, searched for bookmarks too: one there is where its section starts (its later sections' are on `paras`). */
+  hf?: HeaderFooter;
   props?: DocProps;
   /** Text a markup view leaves out (deleted text in No Markup): not part of a REF's words. */
   gone?: (r: TextRun) => boolean;
-  /** What the caption numbers, cross-references, form fields and citations show (by object id): part of a REF's words. */
+  /** What the caption numbers, cross-references, form fields, citations, SI numbers and other fields show (by object id): part of a REF's words. */
   shown?: Map<number, string>;
 }
 
@@ -175,15 +179,65 @@ function marksOf(t: FieldDoc, cells?: Map<string, string>, places?: Map<string, 
   };
   t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
   // (one in a table's cell, a text box or a note: the same walk, in the same order, as a link's)
-  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, m.para, m.text, m.at);
+  if (t.objects) {
+    const inner = innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown);
+    // (those of cells cut with Track Changes on come last: one is where the cells were pasted, as for a link (cellBookmarks in bookmarks.ts))
+    const cut = (m: (typeof inner)[number]): boolean => { const o = t.objects![m.at.id]; return o?.kind === 'table' && !!m.at.cell && isCutCell(o.table.rows[m.at.cell.r][m.at.cell.c].paras?.[m.at.para] ?? {}); };
+    for (const m of inner) if (!cut(m)) add(m.name, m.para, m.text, m.at);
+    hfMarks(t, add);
+    for (const m of inner) if (cut(m)) add(m.name, m.para, m.text, m.at);
+  } else hfMarks(t, add);
+  return out;
+}
+
+/** The bookmarks in the headers and footers (and in the tables and text boxes there), each at the paragraph its section starts at, in the order a link looks for them (hfBookmarks in bookmarks.ts). */
+function hfMarks(t: FieldDoc, add: (name: string, para: number, text: string) => void): void {
+  const take = (hf: HeaderFooter | undefined, para: number) => {
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      let texts: string[] | undefined;
+      b.paras?.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, para, (texts ??= paraTexts(b.runs, t.gone, t.objects, t.shown))[i] ?? ''); });
+      if (t.objects) for (const m of innerMarks({ runs: b.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, para, m.text);
+    }
+  };
+  take(t.hf, 0);
+  t.paras.forEach((p, i) => take(p?.section?.hf, i));
+}
+
+/** The paragraphs with bookmarks in table cells, text boxes, notes, headers and footers, each with its runs, in the order a reference looks for them (marksOf) after the text's own. */
+export function markedInside(t: FieldDoc): { mark: string; runs: TextRun[] }[] {
+  const out: { mark: string; runs: TextRun[] }[] = [], objects = t.objects ?? {}, split = new Map<TextRun[], TextRun[][]>();
+  const line = (runs: TextRun[], i: number): TextRun[] => { let l = split.get(runs); if (!l) split.set(runs, l = splitParagraphs(runs)); return l[i] ?? []; };
+  const inside = (runs: TextRun[]): { mark: string; runs: TextRun[]; cut: boolean }[] => innerMarks({ runs, objects }, t.gone).map(({ name, at }) => {
+    const o = objects[at.id], x = o?.kind === 'table' ? at.cell && o.table.rows[at.cell.r]?.[at.cell.c] : o?.kind === 'textbox' || o?.kind === 'note' ? o : undefined;
+    return { mark: name, runs: x ? line(x.runs, at.para) : [], cut: o?.kind === 'table' && isCutCell(x?.paras?.[at.para] ?? {}) };
+  });
+  const body = inside(t.runs);
+  pushAll(out, body.filter((m) => !m.cut));
+  const take = (hf: HeaderFooter | undefined) => {
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      b.paras?.forEach((p, i) => { for (const mark of p?.marks ?? []) out.push({ mark, runs: line(b.runs, i) }); });
+      pushAll(out, inside(b.runs));
+    }
+  };
+  take(t.hf);
+  for (const p of t.paras) take(p?.section?.hf);
+  pushAll(out, body.filter((m) => m.cut));
   return out;
 }
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */
 function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Record<number, DocObject>, shown?: Map<number, string>): string[] {
-  let text = '';
-  for (const r of runs) text += r.obj !== undefined ? (gone?.(r) ? '' : shownInText(objects?.[r.obj], shown?.get(r.obj))) : gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text;
-  return text.split('\n');
+  // (what an object shows is in its own paragraph, line breaks of it too: a form field's text can have some)
+  const texts = [''];
+  for (const r of runs) {
+    if (r.obj !== undefined) { if (!gone?.(r) && texts[texts.length - 1].length < MOST_WORDS) texts[texts.length - 1] += shownInText(objects?.[r.obj], shown?.get(r.obj)); continue; }
+    const parts = (gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text).split('\n');
+    texts[texts.length - 1] += parts[0];
+    for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
+  }
+  return texts;
 }
 
 /**

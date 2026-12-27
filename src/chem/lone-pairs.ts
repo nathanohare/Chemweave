@@ -17,7 +17,7 @@ import { isMetalAtom, isOxideBond, outsideValence } from '../model';
 import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
-import { arrowDrawn, atomDrawn } from '../editor/frames';
+import { arrowDrawn, atomDrawn, figureHeld } from '../editor/frames';
 import { circledShift, electronsOf, OCTET, sharedOrders, type Electrons } from './atom-electrons';
 import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './elements';
 import { heldAtoms } from './hydrogens';
@@ -76,7 +76,9 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
     // (one moved by hand stays, and the pairs go round it)
     if (near(b) && symbolShown(doc, s) && placedSign(doc, m, s) !== id) boxes.push(b);
   }
-  for (const c of doc.captions.values()) if (!c.hidden && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
+  // (nor a hidden figure's text)
+  const away = figureHeld(doc).hidden.captions;
+  for (const c of doc.captions.values()) if (!c.hidden && !c.ole?.hidden && !away.has(c.id) && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
   for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, a) < 6 * L) for (const p of arrowPath(r, 24)) if (dist(p, a) < 1.2 * L) points.push(p);
   // (far enough from a curved arrow's line for both dots to show clear of it)
   const r = PAIR_SIZE / 2, clear = PAIR_HALF + 0.13 * L;
@@ -256,12 +258,15 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
     : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
-  if (!g || !head || head.dummy || head.aromatic || (!link && head.z !== a.z)) return null;
+  // (nor one with the mass number of an atom inside it, the ¹⁸O of SCH2CH2OH, whose element the drawn atom then has)
+  const inside = !!g && !!a.isotope && !a.group && g.atoms.some((x, i) => i > 0 && x.z === a.z);
+  if (!g || !head || head.dummy || head.aromatic || (!link && head.z !== a.z && !inside)) return null;
   const group = groupNumber(head.z);
   if (group === null || group < 13) return null;
   let bonds = valenceOfBonds(orders, head.z);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
-  const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || a.charge;
+  const v = head.z === 2 ? 2 : group - 10, signs = g.atoms.map((x) => Math.sign(x.charge) * Math.sign(a.charge)), charge = (head.charge ?? 0) || (signs.includes(1) && !signs.includes(-1) ? 0 : a.charge);
+  // (the charge beside a label whose graph has it already on other atoms, the two O⁻ of OPO3 2−, is not this atom's)
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
   // (nor has the O of an N-oxide drawn N→O any)
   const oxide = (doc.adj.get(id) ?? []).some((b) => { const x = doc.bonds.get(b)!; return x.a2 === id && isOxideBond(doc, x); });
@@ -340,9 +345,9 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
   if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-  // (a hydrogen drawn as an atom, on nothing else, with nothing said about it and nothing stuck to it)
+  // (a hydrogen drawn as an atom, on nothing else, an agostic C–H's metal included, with nothing said about it and nothing stuck to it)
   const held = heldAtoms(doc);
-  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1; });
+  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1 && !doc.centresOf.get(o.id)?.length; });
   if (h) { doc.removeAtom(other(h).id); charge(id, a.charge - 1); return true; }
   // (the π bond to the atom that can best be left without it: a carbon before a sulfur or phosphorus. Never one that can't
   // be: the O of C=O or N of C≡N would be read as OH2⁺, given hydrogens nobody drew, and an N⁺ has no more to lose)

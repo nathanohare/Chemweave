@@ -24,7 +24,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/clipboard.ts': 1,
   'src/io/doc-binary.ts': 1,
   'src/io/font-embed.ts': 5,
-  'src/io/office-chart.ts': 2,
   'src/io/pdf-fonts.ts': 8,
   'src/io/png-hash.ts': 6,
   'src/io/pptx-write.ts': 1,

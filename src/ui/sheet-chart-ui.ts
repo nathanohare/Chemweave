@@ -8,17 +8,19 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { pickedCells } from './picked-cells';
 import { ask, Field } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { whyAway } from './sheet-away';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { cellHoldsContent, contentOf } from '../sheet/cell-holds';
+import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
-  doughnutHole, holeSize, DOUGHNUT_HOLE,
+  doughnutHole, holeSize, DOUGHNUT_HOLE, plainTitle,
 } from '../sheet/chart';
-import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
+import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
 import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
@@ -34,6 +36,8 @@ export interface ChartHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
   /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
   openPanel?(): void;
 }
@@ -78,6 +82,17 @@ export class SheetCharts {
   private patch(fn: (c: Chart) => Chart, label?: string): void {
     const c = this.chart;
     if (c) this.change(fn(c), label);
+  }
+
+  /**
+   * Whether the chart a window was opened for is still the one selected, with what the window shows of it
+   * (`of`) as it was then; says so when not. (By what it holds: refreshing a PivotTable makes its charts again.)
+   */
+  private still(c: Chart | null, on: Sheet | null, label: string, of: (c: Chart) => unknown = () => null): boolean {
+    const now = this.chart, same = !!c && now?.id === c.id && this.view.sheet === on;
+    if (same && JSON.stringify(of(now!)) === JSON.stringify(of(c))) return true;
+    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : (on && whyAway(this.host, on)) ?? 'the chart is no longer selected'}.`, 6000);
+    return false;
   }
 
   private patchSeries(i: number, p: Partial<Series>, label?: string): void {
@@ -231,20 +246,21 @@ export class SheetCharts {
   }
 
   private async fixedErrors(): Promise<void> {
-    const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(this.chart?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
+    const c = this.chart, on = this.view.sheet;
+    const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(c?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
     const v = got ? num(got.v) : undefined;
-    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error Bars');
+    if (v !== undefined && this.still(c, on, 'Error Bars')) this.patch((x) => ({ ...x, series: x.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error Bars');
   }
 
   private async cellErrors(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const fields: Field[] = c.series.flatMap((s, i) => [
       { name: `p${i}`, label: `${seriesLabel(c, i)}: plus`, value: s.errors?.kind === 'cells' ? s.errors.plus ?? '' : '', placeholder: '=Sheet1!$D$2:$D$9' },
       { name: `m${i}`, label: `${seriesLabel(c, i)}: minus (blank: same)`, value: s.errors?.kind === 'cells' ? s.errors.minus ?? '' : '' },
     ]);
     const got = await ask('Error Bars from Cells', fields, { ok: 'Apply', note: 'One amount per point, such as a column of standard deviations from repeat runs. Type a range like D2:D9.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Error Bars', (x) => x.series.map((s) => [s.name, s.errors]))) return;
     this.patch((x) => ({
       ...x,
       series: x.series.map((s, i) => {
@@ -271,7 +287,7 @@ export class SheetCharts {
   }
 
   async titles(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const got = await ask('Chart Titles', [
       { name: 'title', label: 'Chart title', value: c.title ?? '' },
@@ -282,7 +298,7 @@ export class SheetCharts {
       { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Chart Titles', (x) => [x.kind, x.title, x.titleRuns, x.x, x.y, x.y2])) return;
     this.patch((x) => clean({
       ...x, ...titleWithLook(retitle(x, got.title), { bold: got.titleBold === 'true', italic: got.titleItalic === 'true' }, markupRuns), x: clean({ ...x.x, ...retitle(x.x, got.x) }), y: clean({ ...x.y, ...retitle(x.y, got.y) }),
       ...(got.y2 !== undefined ? { y2: clean({ ...x.y2, ...retitle(x.y2 ?? {}, got.y2) }) } : {}),
@@ -290,7 +306,7 @@ export class SheetCharts {
   }
 
   async axes(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     if (!hasAxes(c.kind)) { this.host.flash('This type of chart has no axes.'); return; }
     const f = (p: 'x' | 'y' | 'y2', label: string): Field[] => [
@@ -303,9 +319,18 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    const second = c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i));
+    const second = c.kind === 'combo' && c.series.some(onSecondAxis), axes = c.series.map(onSecondAxis);
+    /** Whether each series is still on the axis it had: by its place (its values may have moved), or by its values (it may be in another place; the second of two with the same values is the second still). One taken out has none. */
+    const asBefore = (x: Chart): boolean => {
+      if (x.kind !== 'combo') return true;
+      const now = new Map<string, number[]>(), used = new Map<string, number>();
+      x.series.forEach((s, i) => { const at = now.get(s.y); if (at) at.push(i); else now.set(s.y, [i]); });
+      const moved = c.series.map(({ y }) => { const n = used.get(y) ?? 0; used.set(y, n + 1); return now.get(y)?.[n] ?? -1; });
+      const at = moved.every((i) => i >= 0) ? moved : axes.map((_, i) => i);
+      return axes.every((on2, i) => !!x.series[at[i]] && onSecondAxis(x.series[at[i]], at[i]) === on2);
+    };
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, asBefore(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
@@ -314,7 +339,7 @@ export class SheetCharts {
   }
 
   async addSeries(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const last = c.series[c.series.length - 1];
     const got = await ask('Add Series', [
@@ -323,7 +348,7 @@ export class SheetCharts {
       { name: 'x', label: isXY(c.kind) ? 'X values' : 'Category labels', value: last?.x ?? '', placeholder: 'A2:A10' },
       ...(c.kind === 'bubble' ? [{ name: 'size', label: 'Bubble sizes', value: '', placeholder: 'D2:D10' }] : []),
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
-    if (!got || !got.y.trim()) return;
+    if (!got || !got.y.trim() || !this.still(c, on, 'Add Series', (x) => x.kind)) return;
     const y = this.asRef(got.y)!;
     const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), ...this.seriesName(got.name) });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add Series');
@@ -349,8 +374,7 @@ export class SheetCharts {
   }
 
   /** The chart as shapes in points, and a bitmap of it. */
-  private pictureOf(c: Chart, dpi = 300): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
-    const data = this.dataOf(c);
+  private pictureOf(c: Chart, dpi = 300, data = this.dataOf(c)): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
     return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96) };
   }
 
@@ -371,6 +395,8 @@ export class SheetCharts {
   async savePicture(): Promise<void> {
     const c = this.chart;
     if (!c) return;
+    // (its numbers as they are now: another workbook may be showing once both windows are answered)
+    const numbers = this.dataOf(c);
     const got = await ask('Save Chart as Picture', [
       { name: 'format', label: 'Format', value: 'png', options: [
         { value: 'png', label: 'PNG (Word, journals, web)' },
@@ -381,9 +407,9 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(c.title || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
-      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
+      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)), numbers);
       const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
       await writeFile(where.ref, where.name, data, type);
       this.host.flash(`Saved ${where.name}.`);
@@ -410,7 +436,8 @@ export class SheetCharts {
       note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
-    if (!ref || this.view.wb !== wb || this.view.sheet !== sheet) return;
+    const still = (): boolean => this.still(c, sheet, 'Fitted Line in Cells', (x) => [x.series[i]?.x, x.series[i]?.y]);
+    if (!ref || !still()) return;
     const plain = (t: string | undefined) => (t ?? '').replace(/^=/, '');
     const yref = plain(s.y), xs = plain(s.x);
     if (!xs) return;
@@ -436,7 +463,7 @@ export class SheetCharts {
       for (let r = range.r1; r <= range.r2; r++) {
         for (let col = range.c1; col <= range.c2; col++) {
           const cell = sheet.cell(r, col);
-          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(JSON.stringify([r, col, cell?.input, cell?.structure?.id, cell?.link]));
+          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col} ${contentOf(cell)}`);
         }
       }
       return out.join(' ');
@@ -450,7 +477,7 @@ export class SheetCharts {
         note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
       });
       if (ok) this.view.commitEdit();
-      if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
+      if (!ok || !still()) return;
       const now = blocked();
       if (now) { this.host.flash(now, 6000); return; }
     }
@@ -488,13 +515,13 @@ export class SheetCharts {
   }
 
   /** Alt Text… for the chart picked on the sheet. */
-  async altText(): Promise<void> {
-    const c = this.chart;
-    if (!c) return;
-    const got = await askAltText(c.title?.trim() ? `"${c.title.trim()}"` : 'chart', c.alt);
-    const cur = this.chart;
-    if (got === null || !cur || cur.id !== c.id) return;
-    this.change({ ...cur, alt: got || undefined }, 'Alt Text');
+  async altText(): Promise<boolean> {
+    const c = this.chart, on = this.view.sheet;
+    if (!c) return false;
+    const got = await askAltText(plainTitle(c.title) ? `"${plainTitle(c.title)}"` : 'chart', c.alt);
+    if (got === null || !this.still(c, on, 'Alt Text')) return false;
+    this.change({ ...this.chart!, alt: got || undefined }, 'Alt Text');
+    return true;
   }
 
   contextMenu(x: number, y: number): void {
@@ -677,7 +704,7 @@ export class SheetCharts {
       out.push(fitRow);
       if (f) {
         out.push(row('Show', check(!!f.showEq, (v) => setFit({ showEq: v }), 'Equation'), check(!!f.showR2, (v) => setFit({ showR2: v }), 'R²')));
-        if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => {
+        if (f.kind === 'linear' || f.kind.startsWith('poly') || fromAbove(f.kind) || f.kind === 'hammett') out.push(row(fromAbove(f.kind) ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => {
           if (v !== undefined && v <= 0 && fromAbove(f.kind)) { this.host.flash('The value at x = 0 must be more than 0 for this fit, whose curve never reaches 0.', 6000); return false; }
           setFit({ intercept: v });
           return true;
@@ -685,7 +712,7 @@ export class SheetCharts {
         if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))),
           row('Energies in', select([['', `As in Settings (${fitEnergyUnit()})`], ['kJ/mol', 'kJ/mol'], ['kcal/mol', 'kcal/mol']], isEnergyUnit(f.energy) ? f.energy : '', (v) => setFit({ energy: isEnergyUnit(v) ? v : undefined }))));
         out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
-        out.push(row('Color', colour(f.color ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color ? button('Auto', () => setFit({ color: undefined })) : null));
+        out.push(row('Color', colour(f.color ?? f.themeColor ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color || f.scheme ? button('Auto', () => setFit({ color: undefined, scheme: undefined, themeColor: undefined })) : null));
         out.push(row('Legend', check(f.legend !== false, (v) => setFit({ legend: v ? undefined : false }), 'List it')));
         if (f.labelAt) out.push(row('Equation', button('Reset Position', () => setFit({ labelAt: undefined }))));
         const fit = fits[i];
@@ -700,7 +727,9 @@ export class SheetCharts {
           if (fit.kind === 'linear' && f.intercept === undefined && s.x && c.kind === 'scatter' && !this.target) btns.append(button('Insert into Cells…', () => void this.fitToCells(i)));
           box.append(btns);
           out.push(box);
-        } else out.push(note(isChemFit(f.kind)
+        } else out.push(note(fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
+          ? 'No line: this fit never reaches 0, so its value at x = 0 must be more than 0.'
+          : isChemFit(f.kind)
           ? 'Not enough valid points to fit (rate fits need y > 0; Arrhenius and Eyring need k > 0 and T above absolute zero).'
           : 'Too few usable points to fit (log and power fits need x > 0; exponential and power fits need y > 0).', 'cp-error'));
       }
@@ -743,7 +772,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
-  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && axis.numFmt && positivesShown(axis.numFmt).has('percent')) ? undefined : axis.numFmt }) };
 }
 
 /**
@@ -759,9 +788,12 @@ export function withKind(was: Chart, k: ChartKind): Chart {
   const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
-    const pct = !!c.stacked && !!c.percent;
+    // (and its own percent format goes with them)
+    const pct = !!c.stacked && !!c.percent, k2 = k === 'bar' ? 'x' : 'y', numFmt = (c.kind === 'bar' ? c.x : c.y).numFmt;
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
-    return stacks ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+    if (!stacks) return withStacking(turned, false, false);
+    const out = withStacking(turned, !!c.stacked, pct);
+    return pct && numFmt && numFmt !== '0%' ? { ...out, [k2]: { ...out[k2], numFmt } } : out;
   }
   return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }
@@ -847,8 +879,6 @@ function text(value: string, set: (v: string) => void, placeholder = '', wide = 
   return i;
 }
 
-/** Fits of ln y against x, whose value at x = 0 can only be more than 0. */
-const fromAbove = (k: FitKind): boolean => k === 'exp' || k === 'order1';
 /** A fitted line's settings for another kind: a value at x = 0 that the kind can't have (Through the Origin, on an exponential) is left out. */
 function ofKind<T extends Partial<SeriesFit>>(fit: T, kind: FitKind): T & { kind: FitKind } {
   return { ...fit, kind, ...(fromAbove(kind) && fit.intercept !== undefined && fit.intercept <= 0 ? { intercept: undefined } : {}) };

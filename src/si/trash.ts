@@ -18,7 +18,7 @@ import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { isAppFile } from './folder';
-import { editorData, findStep, START, syncChildren } from './scheme-edit';
+import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 import { CAPTION_KEY, leadMarkerKept, storedCaption } from './object-captions';
 import { parseMarkup } from './markup';
@@ -88,12 +88,13 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   const top = await p.folder.entries('');
   const own = top.some((e) => e.name === TRASH_DIR && !e.link);
   if (top.some((e) => e.link && (e.name === TRASH_DIR || (!own && e.name.toLowerCase() === TRASH_DIR.toLowerCase())))) return out;
-  for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
+  for (const e of (await p.folder.entries(TRASH_DIR, { hidden: true })).reverse()) {
     // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
-    if (e.link) continue;
-    // (a file put there by hand: listed after the rest, so that it can be deleted)
+    if (e.link || (e.folder && e.name.startsWith('.'))) continue;
+    // (a file put there by hand, a hidden one too: listed after the rest, so that it can be deleted)
     if (!e.folder) {
-      if (!trashIgnored(e.name)) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
+      // (nor what a Mac or a network drive leaves beside files)
+      if (!trashIgnored(e.name) && !e.name.startsWith('._') && !e.name.startsWith('.nfs')) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
       continue;
     }
     let info: unknown = null;
@@ -168,6 +169,14 @@ async function readTrashedJson(p: SiProject, path: string): Promise<Json> {
   }
 }
 
+/** Files moved out of the Trash (`moves`: from where, to where) go back there when `save`, which lists them again, fails: the item stays one that can be restored. */
+async function orBack<T>(p: SiProject, moves: readonly (readonly [string, string])[], save: () => Promise<T>): Promise<T> {
+  try { return await save(); } catch (e) {
+    for (const [from, to] of [...moves].reverse()) await p.folder.move(to, from).catch(() => {});
+    throw e;
+  }
+}
+
 const RESTORE: Record<string, Restore> = {
   async section(p, e, folder, item) {
     const all = [item, ...names(e.info, 'companions')];
@@ -209,15 +218,13 @@ const RESTORE: Record<string, Restore> = {
     const pageGone = !!str(e.info.scheme_id) && !k;
     const at = pageGone ? null : indexOf(e.info);
     if (k && k.kind === 'scheme') {
-      const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x) => x !== cid) : [];
+      const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x): x is string => typeof x === 'string' && x !== cid) : [];
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      k.data.children = order;
-      await p.folder.writeText(join(k.folder, SCHEME_FILE), dumpPyJson(k.data));
+      await p.saveOrder(k, order);
     } else {
       const order = s.items.map((x) => x.id).filter((x) => x !== cid);
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      s.data.compound_order = order;
-      await p.folder.writeText(join(s.folder, SECTION_FILE), dumpPyJson(s.data));
+      await p.saveOrder(s, order);
     }
     await p.reload();
     if (k && k.kind === 'scheme') {
@@ -240,8 +247,7 @@ const RESTORE: Record<string, Restore> = {
     const order = s.items.map((x) => x.id).filter((x) => x !== kid);
     const at = indexOf(e.info);
     order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
-    s.data.compound_order = order;
-    await p.folder.writeText(join(s.folder, SECTION_FILE), dumpPyJson(s.data));
+    await p.saveOrder(s, order);
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
   },
@@ -371,22 +377,23 @@ const RESTORE: Record<string, Restore> = {
     const box: Json = isObj(e.info.box) ? structuredClone(e.info.box) : {};
     box.id = newId('b');
     delete box.picture; delete box.structure;
-    const files = isObj(e.info.files) ? e.info.files : {};
+    const files = isObj(e.info.files) ? e.info.files : {}, moves: [string, string][] = [];
+    const move = async (from: string, to: string): Promise<void> => { await p.folder.move(from, to); moves.push([from, to]); };
     for (const key of ['picture', 'structure'] as const) {
       const name = files[key];
       if (!safeName(name) || !(await p.folder.exists(join(folder, name)))) continue;
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
       let pick = `${box.id}${ext}`;
       for (let n = 2; await p.folder.exists(join(k.folder, 'editor', pick)); n++) pick = `${box.id} (${n})${ext}`;
-      await p.folder.move(join(folder, name), join(k.folder, 'editor', pick));
+      await move(join(folder, name), join(k.folder, 'editor', pick));
       box[key] = `editor/${pick}`;
       if (key === 'picture') {
         const stem = name.slice(0, name.lastIndexOf('.'));
-        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await p.folder.move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
+        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
       }
     }
     const ed = editorData(k);
-    const where = str(e.info.where) || START;
+    const where = str(e.info.where) || START, steps = [...ed.steps];
     if (where === START) ed.starting.push(box);
     else {
       const st = findStep(k, where);
@@ -396,7 +403,11 @@ const RESTORE: Record<string, Restore> = {
         ed.steps[ed.steps.length - 1].products.push(box);
       }
     }
-    await p.saveScheme(k);
+    // (not saved: not in the scheme shown either, to go in with its next change)
+    await orBack(p, moves, () => savedOr(p, k, () => {
+      for (const l of [ed.starting, ...ed.steps.map((st) => st.products)]) if (l.includes(box)) l.splice(l.indexOf(box), 1);
+      if (ed.steps.length > steps.length && !steps.length && !ed.steps[0].products.length) ed.steps.pop();
+    }));
     return `Restored a structure of the scheme “${str(k.data.name)}”.`;
   },
 };
@@ -407,9 +418,11 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
   if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
   const used = new Set<string>();
-  for (const x of p.sections) {
-    if (isObj(x.data.figures)) for (const k of Object.keys(x.data.figures)) used.add(k);
-    for (const m of ((await p.readSectionText(x).catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
+  // (General Information's too: a table or figure of it can have this ID by now)
+  const front = await p.folder.readText('front/front.json').then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
+  for (const data of [...p.sections.map((x) => x.data), front]) if (isObj(data) && isObj(data.figures)) for (const k of Object.keys(data.figures)) used.add(k);
+  for (const read of [...p.sections.map((x) => () => p.readSectionText(x)), () => p.readFrontText('general')]) {
+    for (const m of ((await read().catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
   }
   let id = str(e.info.object_id);
   const text = await p.readSectionText(s);
@@ -427,7 +440,9 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
     const edited = new Set(names(e.info, 'edited_files'));
     for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-    const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
+    const bytes = await p.folder.readBytes(join(folder, item));
+    if (!bytes) throw new SiProjectError(`The picture ${item} in the Trash folder could not be read, so nothing was restored. Try again when no other program is using it.`);
+    const path = await p.addSectionPicture(s, stem + ext, bytes, others);
     let editRec: Record<string, unknown> | null = null;
     const orig = str(e.info.edited_original);
     if (orig && edited.has(orig) && isObj(e.info.edited)) {

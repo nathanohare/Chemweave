@@ -8,6 +8,7 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
+import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS } from './chem/elements';
 import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
@@ -264,6 +265,8 @@ export interface Atom {
    * dot for an H toward the viewer, a hashed one for an H away.
    */
   hDot?: 'dot' | 'dash';
+  /** Tables, diagrams or both lie over its structure without holding it: it was there first (editor/loose.ts). */
+  loose?: 'table' | 'diagram' | 'both';
   /** A stacked label with ChemDraw's LineHeight auto: its lines 1.15 of the size apart, not the tighter usual. */
   stackedLoose?: boolean;
   /** The file's node said which way the label runs (ChemDraw's LabelDisplay), so a save says so too. */
@@ -362,7 +365,7 @@ export interface ElectronCountSettings {
    * typeKey. Keys that match no ligand are not used.
    */
   types?: Record<string, string>;
-  /** The metal's oxidation state (a whole number, −4 to +9, no more than the metal's group number). */
+  /** The metal's oxidation state (a whole number, −4 to +9, no more than the metal's valence electrons). */
   ox?: number;
   /** The complex's overall charge (otherwise the sum of the charges drawn on it; a whole number, −8 to +8). */
   charge?: number;
@@ -373,8 +376,11 @@ export interface ElectronCountSettings {
 /** A metal atom: a metal element, or a label written for one (Pd, PdCl2, LnPd, [M]). */
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
-  // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+  if (!a.label) return isMetal(a.z);
+  // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
+  // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
+  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
+  return !NICKNAMES[a.label] && metalLabel(a.label);
 }
 
 /**
@@ -399,7 +405,10 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
 export function ringCarbonCharge(a: Atom): number {
   if (a.z !== 6) return 0;
   if (!a.label) return a.charge;
-  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  let g = a.group ? null : atomLabelGraph(a, 3);
+  // (a − typed after a full group, CCH3−, is the ring's only where the carbon has room for it: read as on two single bonds)
+  if (g && !g.atoms[0]?.charge && labelCharge(a.label) < 0) g = atomLabelGraph(a, 2) ?? g;
+  const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z !== 6) return 0;
   if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
   if (!a.charge || labelCharge(a.label)) return head.charge;
@@ -562,6 +571,8 @@ export interface StereoLabel {
   offset?: boolean;
   /** From ChemDraw's file: `text` stands until the structure changes, with a warning where the rules work out otherwise. */
   fromFile?: boolean;
+  /** Placed and sized by Chemweave when it was saved, not by a person or another program: it keeps its place while Settings gives the size it was saved at, and is placed anew at another. */
+  auto?: boolean;
   /** A typed label's text before it was typed (a file's, or one saved with the drawing): it comes back when the typed text is cleared. */
   typedOver?: { text: string; fromFile?: boolean };
 }
@@ -699,6 +710,11 @@ export interface Bond {
    * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
    */
   hybrid?: 1.5 | 2 | 3;
+  /**
+   * Drawn without the line of the π bond that the orbital on it shows: a double bond as a single one, a triple
+   * one as a double one. The bond itself is what it was. Kept in step with the orbitals (chem/orbital-follow.ts).
+   */
+  sigma?: boolean;
   /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
@@ -1436,6 +1452,13 @@ export interface Pin {
    * middle, where it stays put) is told from a turn of the thing itself by hand.
    */
   turn?: Vec;
+  /**
+   * An orbital's part on a structure turned in perspective: which way the orbital points (and, for one
+   * that isn't round, its other axis) as a unit vector in the 3-D frame of the same atoms
+   * (chem/orbital-follow.ts), so it turns with them out of the page too.
+   */
+  dir3?: number[];
+  right3?: number[];
 }
 
 /**
@@ -1483,6 +1506,8 @@ export interface StepRoles {
 export interface OrbitalTag {
   kind: string;
   look: string;
+  /** Lobes in a few flat tones ('matte') or with a light on them ('3d', Glossy), or a π system's orbital as one blended surface ('mo'); not set for lobes as in a line drawing. */
+  style?: 'matte' | '3d' | 'mo';
   flip?: boolean;
   colours?: [string, string];
   part: number;
@@ -1492,6 +1517,63 @@ export interface OrbitalTag {
    * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
    */
   id?: number;
+  /**
+   * Seen in perspective: which way the orbital points, as a unit vector on the page (x right, y down,
+   * z toward the reader), and its other axis where it isn't round (a cloverleaf d). Not set for one that
+   * lies in the page.
+   */
+  up?: number[];
+  right?: number[];
+  /** Its direction was set by hand: it turns with the structure, and is not stood up again on its atom's plane. */
+  fixed?: boolean;
+  /** This part is nearer the reader than the structure, and is drawn over it. */
+  front?: boolean;
+  /** All of it is drawn behind the structure, wherever its lobes are in space. */
+  behind?: boolean;
+  /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
+  face?: boolean;
+  /** How far from its atom this lobe starts, clear of the label (chem/orbitals.ts labelGap). Not set for one on no atom, or drawn before lobes kept off labels. */
+  gap?: number;
+  /** A π system's orbital (kind 'pi'; chem/pi-orbitals.ts): the same on every part but for `c`, `e` and `h`, which are its atom's. */
+  pi?: PiTag;
+}
+
+/** What each part of a π system's orbital remembers. Its atoms are the ones its parts are pinned to: parts 2i and 2i+1 are the two lobes on atom i. */
+export interface PiTag {
+  /** Which orbital is shown, from 0 for the lowest; −1 for the p orbitals before they mix. */
+  level: number;
+  /** Its coefficient on this atom. */
+  c: number;
+  /** The lobes face the viewer: drawn at their full length whatever the angle they are seen at, and on a flat drawing up the page, or across a bond or chain that runs up it. */
+  side?: boolean;
+  /** Every lobe the same size, whatever its coefficient. */
+  equal?: boolean;
+  /** Only these atoms of a longer π system, picked by hand. */
+  part?: boolean;
+  /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
+  off?: boolean;
+  /** Perspective: nearer lobes are drawn larger. */
+  near?: boolean;
+  /** The sizes of the farthest and the nearest lobes, as shares of their usual size, where they aren't the usual ones. */
+  scale?: [number, number];
+  /** With no perspective: the size of every lobe, as a share of its usual size, where it isn't that. */
+  all?: number;
+  /** The π bonds under the orbital are drawn as single bonds (Bond.sigma). */
+  sigma?: boolean;
+  /** Perspective, and glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
+  d?: number;
+  /** The blended surface's own see-through amount, 0 to 1. */
+  clear?: number;
+  /** A part of the blended surface, not a lobe: which one (chem/pi-orbitals.ts), the lobe length it was drawn for and how wide it was then. */
+  sheet?: number;
+  size?: number;
+  w?: number;
+  /** Set by hand: this atom's π electrons and h, the bonds' k (by the atoms' places), the electrons in all, and the other set of published values. */
+  e?: number;
+  h?: number;
+  k?: number[][];
+  electrons?: number;
+  set?: string;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */
@@ -1500,6 +1582,8 @@ export type Pattern = 'hatch' | 'backhatch' | 'crosshatch' | 'horizontal' | 'ver
 export interface Shape {
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
+  /** Ink that was renamed: the pen it was drawn with, which its name said before (design/ink.ts). */
+  pen?: 'pen' | 'highlighter';
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
   ole?: OleMark;
   /**
@@ -1580,6 +1664,8 @@ export interface Shape {
   /** The gradient's direction in degrees: 0 left to right, 90 top to bottom. */
   gradAngle?: number;
   gradRadial?: boolean;
+  /** An orbital lobe's shaded fill in this many flat tones (2 to 32), one beside the other, as if drawn by hand; not set for one that changes evenly. Other shapes keep it without a use for it. */
+  shadeSteps?: number;
   /** Lines or dots drawn over the fill (or on their own when there is no fill): hatching, stippling. */
   pattern?: Pattern;
   /** The pattern's colour (the outline colour when not given) and its spacing in points. */
@@ -2249,7 +2335,8 @@ export interface Frame {
   atoms: number[];
   /**
    * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
-   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   * structure, in that structure's order, 0 for one no longer there; then the other atoms a label of it was drawn
+   * out as (Expand Label). The next redraw finds the species by it.
    */
   speciesAtoms?: number[][];
   captions: number[];
@@ -2345,6 +2432,9 @@ export class Doc {
   afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
+  private sigmaBondCount = 0;
+  /** Whether a bond already has the flag for drawing it as single under an orbital. */
+  get hasSigmaBonds(): boolean { return this.sigmaBondCount !== 0; }
   captions = new Map<number, Caption>();
   arrows = new Map<number, Arrow>();
   shapes = new Map<number, Shape>();
@@ -2843,6 +2933,7 @@ export class Doc {
       this.dirtyBonds.add(id);
       const old = this.bonds.get(id);
       if (old) {
+        if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
         this.detach(old.a1, id);
         this.detach(old.a2, id);
@@ -2853,6 +2944,7 @@ export class Doc {
       }
       if (e) {
         const b = e as Bond;
+        if (b.sigma) this.sigmaBondCount++;
         this.dirtyAtoms.add(b.a1);
         this.dirtyAtoms.add(b.a2);
         this.noteAtom(b.a1);
@@ -3239,6 +3331,7 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
+    if (!next.sigma) delete next.sigma;
     // (a dashed, bold or hashed second line is a double bond's, and a dashed third line a triple bond's: a bond given another order loses it, so it doesn't come back when the bond is changed back)
     if (next.line2 && (!line2Fits(next.order, next.line2) || (next.order !== b.order && !('line2' in patch)))) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
@@ -3362,6 +3455,7 @@ export class Doc {
     this.kept = other.kept.slice();
     this.nextId = Math.max(this.nextId, other.nextId);
     this.atoms.clear(); this.bonds.clear(); this.captions.clear(); this.arrows.clear(); this.shapes.clear();
+    this.sigmaBondCount = 0;
     this.adj.clear(); this.centresOf.clear(); this.grid.clear(); this.atomCell.clear(); this.maxBondLen = 0; this.bondLenStale = false; this.bondLenShrunk = false;
     for (const a of other.atoms.values()) this.rawSet('a', a.id, take(a));
     for (const b of other.bonds.values()) this.rawSet('b', b.id, take(b));
@@ -3392,7 +3486,7 @@ export class Doc {
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash
@@ -3428,6 +3522,8 @@ export class Doc {
       for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
       if (!hybridsOnPage.allowed) hybridsPlain(this);
+      // (kept without the orbitals on it, a molecule has all its bonds drawn)
+      sigmaBonds(this);
     });
     this.allDirty = true;
   }

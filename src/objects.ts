@@ -555,6 +555,36 @@ export function bracketPath(p: Vec, q: Vec, kind: Shape['bracket']): PathStep[] 
   return [['M', at(p, 0, -lip)], ['L', p], ['L', q], ['L', at(q, 0, -lip)]];
 }
 
+/**
+ * Points along a drawn bracket, close together, one list for each half of a pair: down its spine from end
+ * to end, and along its outline (`drawn`), which bows out from the spine and has lips.
+ */
+export function bracketPoints(s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'bracket' | 'pair'>, drawn: boolean): Vec[][] {
+  const p = { x: s.x1, y: s.y1 }, q = { x: s.x2, y: s.y2 }, l = dist(p, q);
+  const n = Math.min(400, Math.max(24, Math.ceil(l / 5))), steps = Array.from({ length: n + 1 }, (_, k) => k / n);
+  const between = (a: Vec, b: Vec): Vec[] => steps.map((t) => add(mul(a, 1 - t), mul(b, t)));
+  const along = (a: Vec, b: Vec): Vec[] => {
+    if (!drawn || l < 0.1) return between(a, b);
+    let at = a;
+    return bracketPath(a, b, s.bracket).flatMap((st) => {
+      if (st[0] === 'A') {
+        const [, c, r, from, to, back] = st, whole = 2 * Math.PI, turn = (((back ? from - to : to - from) % whole) + whole) % whole;
+        return steps.map((t) => { const w = from + (back ? -turn : turn) * t; return { x: c.x + r * Math.cos(w), y: c.y + r * Math.sin(w) }; });
+      }
+      const was = at;
+      at = st[0] === 'Q' ? st[2] : st[1];
+      if (st[0] === 'M') return [at];
+      if (st[0] === 'L') return between(was, at);
+      const [, mid, end] = st;
+      return steps.map((t) => add(add(mul(was, (1 - t) * (1 - t)), mul(mid, 2 * t * (1 - t))), mul(end, t * t)));
+    });
+  };
+  if (!s.pair || l < 0.1) return [along(p, q)];
+  // (the other half mirrors this one, 0.6 of its length to the right of it, as drawn)
+  const o = mul(perp(mul(sub(q, p), 1 / l)), l * 0.6);
+  return [along(p, q), along(add(q, o), add(p, o))];
+}
+
 /** Is this oval a circle? */
 export const isCircle = (s: Shape): boolean => s.kind === 'oval' && Math.abs(Math.abs(s.x2 - s.x1) - Math.abs(s.y2 - s.y1)) < 0.01;
 

@@ -185,3 +185,13 @@ export function themeColorHex(colors: Record<string, string>, name: string, ...m
   const hex = ownValue(colors, key);
   return typeof hex === 'string' ? hex : null;
 }
+
+/**
+ * How a line (a:ln) with dashes of its own lengths shows here: dots where none is longer than the line is wide, dashes otherwise
+ * (ECMA-376 Part 1, 20.1.8.21 custDash, 20.1.8.22 ds: in thousandths of a percent of the line's width, or percent). Undefined: it has none.
+ */
+export function customDash(ln: Element | null | undefined): 'dot' | 'dash' | undefined {
+  const own = Array.from(ln?.children ?? []).find((k) => k.localName === 'custDash');
+  const long = Array.from(own?.children ?? []).filter((k) => k.localName === 'ds').map((d) => dmlFraction(d.getAttribute('d'), 0));
+  return long.length ? (long.every((d) => d <= 1) ? 'dot' : 'dash') : undefined;
+}

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
 import { Doc, usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom } from '../src/model';
-import { ACS_1996 } from '../src/style';
+import { newArrowSizes, ACS_1996 } from '../src/style';
 import { addMolfile, readMolfile, countQueries, queryNotes, writeMolFile, molfileNote, molfileToSave, writeMrvFile, writeRxnFile, writeKetFile, writeCmlFile, readScene, sceneToDoc } from '../src/io/chem-formats';
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { readCdxml } from '../src/io/cdxml';
@@ -67,7 +67,7 @@ describe('Paste Reaction keeps a pasted species\' repeat brackets round its atom
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveStructure, rxnWrittenHere, reactionGroupNames,
-      usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, pastedReactionNote, isReactionSmiles: () => false,
+      usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, newArrowSizes, pastedReactionNote, isReactionSmiles: () => false,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {},
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) }, editor, placingPage: () => null,
       selectPastedReaction: (_a: number[], _c: number[], _r: number[], s: number[] = []) => { selected = s; }, keepPasteInsideTold: async () => null,

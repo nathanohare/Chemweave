@@ -8,15 +8,21 @@
 // stay together). Text set to Plain is listed but not read as a compound. The formulas and
 // weights come from the chemistry engine (`analyze`), asked once for every row.
 
-import type { Doc } from '../model';
+import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, readSpecies, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
+import { chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
+import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
+
+/** The charge a label ends with in raised signs, NMe3⁺ or SO3⁻, on a group of a larger structure too (ionCharge reads the signs on the line). */
+function raisedCharge(a: Atom): number {
+  const m = a.label && !a.group ? /([²³⁴⁵⁶⁷⁸⁹]?)([⁺⁻])$/.exec(a.label.trim()) : null;
+  return m ? (m[2] === '⁺' ? 1 : -1) * (m[1] ? '²³⁴⁵⁶⁷⁸⁹'.indexOf(m[1]) + 2 : 1) : 0;
+}
 
 export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
   const rows: StoichRow[] = [];
@@ -40,13 +46,19 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (the arrow's Results line, "85%, 96% ee", names no reagent: kept as text with the conditions,
       // as stepMembers says)
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
+      // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
+      let named = false;
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
-        if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
+        // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
+        const counted = w.cap?.chem === false ? null : ionWithCount(bare);
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
+        named = true;
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(bare);
+        const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         if (!sp) { rows.push(row); continue; }
+        if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }
@@ -63,9 +75,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         frags.push(f);
       }
     }
-    // (a fragment with a net charge is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
+    // (a fragment with a net charge, its atoms' or a label's own, NMe3+, is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
-    const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
+    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a, doc) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
     if (frags.length > 1 && !charged) {
       // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);
@@ -73,7 +85,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     }
     // (read as the step's members are, a list number left off: "1. Oxone")
     const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
-    const equivNote = w.cap && w.cap.chem !== false ? readSpecies(withoutPhase(one))?.equivNote : undefined;
+    const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
     read({ role: w.role, name, ...(equivNote ? { equivNote } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });

@@ -110,6 +110,8 @@ const HEAD_TYPE = list('Unspecified', 'Solid', 'Hollow', 'Angle');
 const FILL = { Unspecified: 0, None: 1, Solid: 2, Shaded: 4, Gradient: 8, Pattern: 16 };
 const NOGO = list('Unspecified', 'None', 'Cross', 'Hash');
 
+/** kCDXProp_LineWidth. */
+const LINE_WIDTH = 0x0807;
 const P: Record<string, Prop> = {
   // general
   CreationUserName: { tag: 0x0001, kind: 'str' },
@@ -236,7 +238,7 @@ const P: Record<string, Prop> = {
   BondSpacing: { tag: 0x0804, kind: 'x10' },
   BondLength: { tag: 0x0805, kind: 'coord' },
   BoldWidth: { tag: 0x0806, kind: 'coord' },
-  LineWidth: { tag: 0x0807, kind: 'coord' },
+  LineWidth: { tag: LINE_WIDTH, kind: 'coord' },
   // the side of a table cell a border is on; the numbers are from a CDX table saved by ChemDraw 25
   Side: { tag: 0x0825, kind: 'enum16', values: { top: 1, left: 2, bottom: 3, right: 4 } },
   MarginWidth: { tag: 0x0808, kind: 'coord' },
@@ -1082,7 +1084,8 @@ function decodeValue(p: Prop, d: Uint8Array): string | null {
     case 'f64': return len >= 8 ? String(v.getFloat64(0, true)) : null;
     case 'x10': { const x = int(true); return x === null ? null : fmt(x / 10); }
     case 'x20': { const x = int(false); return x === null ? null : name(x) ?? fmt(x / 20); }
-    case 'deg65536': case 'coord': return len >= 4 ? fmt(i32(0)) : null;
+    // (a line width to four decimals where two aren't it, as the writer has it: a scaled bond's scale is read from two of them)
+    case 'deg65536': case 'coord': return len < 4 ? null : p.tag === LINE_WIDTH && Math.abs(Number(fmt(i32(0))) - i32(0)) >= 5e-5 ? i32(0).toFixed(4) : fmt(i32(0));
     case 'pt2': return len >= 8 ? `${fmt(i32(1))} ${fmt(i32(0))}` : null;
     case 'curvepts': {
       const count = len >= 2 ? v.getUint16(0, true) : 0;

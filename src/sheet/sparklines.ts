@@ -281,7 +281,7 @@ export function sparkShape(g: SparklineGroup, values: (number | null)[], w: numb
   // (one value all along runs through the middle, the largest number there is too, which has none above it)
   const flat = max === min && g.kind !== 'column' ? max : null;
   // (by 1, or enough to tell apart: 1 more than 1E16 is 1E16)
-  if (max === min) { const step = Math.max(1, Math.abs(max) * 1e-9); max = Math.min(Number.MAX_VALUE, max + step); if (g.kind !== 'column') min = Math.max(-Number.MAX_VALUE, min - step); }
+  if (max === min) { const step = Math.max(1, Math.abs(max) * 1e-9); max = Math.min(Number.MAX_VALUE, max + step); if (g.kind !== 'column' || max === min) min = Math.max(-Number.MAX_VALUE, min - step); }
   // (in halves where the span is more than a number holds: from -1E308 to 1E308)
   const half = Number.isFinite(max - min) ? 1 : 2;
   const yOf = (v: number) => v === flat ? pad + innerH / 2 : pad + innerH - ((Math.min(max, Math.max(min, v)) / half - min / half) / (max / half - min / half)) * innerH;

@@ -11,9 +11,11 @@ import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksTe
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
-import { MENTION, STRUCT, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
+import { cssLook } from './si-look';
+import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
   /** How a link shows: a mention as its compound's ID ("2b"), citations as numbers. */
@@ -25,7 +27,8 @@ export interface SiRichHost {
   /** Whether a structure in the text (@struct{s-…}) pasted here is one this box has (its scheme's own); without this, none is. */
   hasStructure?(ref: string): boolean;
   /** Typing stopped (or the box was left) with this text. */
-  changed(text: string): void;
+  /** `knew`: the texts the box knows its file by (as it was read, and as saved from here since). */
+  changed(text: string, knew: readonly string[]): void;
   /**
    * A paste with no text on the clipboard (a drawing or a picture) or a CDXML drawing as text:
    * the host makes it an object of the text (a figure). `place` puts the object's paragraph where
@@ -54,7 +57,7 @@ export interface SiRichHost {
    * Text pasted with figures in it: the box's text with them, taken as saved, for the host to save
    * with each copy made (a figure of its own, the maintainer's decision of 2026-12-21).
    */
-  pasteFigures?(text: string, copies: FigureCopy[]): void;
+  pasteFigures?(text: string, copies: FigureCopy[], knew: readonly string[]): void;
   /** The menu of a figure's or table's line, right-clicked: `nth` (from 0) of the lines that place it; `copy` copies the line. */
   objectMenu?(at: { x: number; y: number }, kind: 'figure' | 'table', id: string, nth: number, copy: () => void): void;
   /** Text and HTML put on the clipboard when the browser's own Copy can't. */
@@ -146,7 +149,7 @@ function render(box: HTMLElement, ps: Paragraph[], host: SiRichHost, multiline: 
 
 /**
  * A text node's text as stored. The browser writes a non-breaking space for a space at the
- * start or end of a line and next to another space, so those are spaces again; one between two
+ * start or end of a line (before Shift+Enter too) and next to another space, so those are spaces again; one between two
  * words ("400\u00a0MHz", typed or pasted) is the writer's own and is kept.
  */
 function spaces(t: string, first: boolean, last: boolean): string {
@@ -186,6 +189,15 @@ function splitObjectLine(box: HTMLElement): void {
   }
 }
 
+/**
+ * Whether an element with a data-ref is a link of the SI text: one whose id the text can hold, or an empty one that
+ * the text had already, as a box drew it. Any other was dropped in from another page: its words count, not its id.
+ */
+function isLink(el: HTMLElement): boolean {
+  const ref = el.dataset.ref!;
+  return isWritableRef(ref) || (/^(?:c|struct|cite):[ \t,]*$/.test(ref) && /^si-(?:mention|cite|inline-struct)$/.test(el.className));
+}
+
 /** The editor's HTML as paragraphs (`multiline` false: a line break is a space). */
 function read(box: HTMLElement, multiline = true): Paragraph[] {
   const out: Paragraph[] = [];
@@ -214,12 +226,12 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   const walk = (node: Node, f: { bold?: boolean; italic?: boolean; underline?: boolean; valign?: VAlign }): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       // (U+FFFC stands for a picture or an equation in the Live Preview's text: never kept in a field, however it got there)
-      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node));
+      const t = spaces((node.textContent ?? '').replace(/\uFFFC/g, ''), !cur?.runs.length || breaks > 0, !following(node, true));
       if (t) begin().runs.push({ text: t, ...f });
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    if (node.dataset.ref) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    if (node.dataset.ref && isLink(node)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -228,20 +240,18 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (k === 'sub') g.valign = 'sub';
     else if (k) (g as Record<string, unknown>)[k] = true;
     // a browser's own formatting (bold set with a style rather than a tag)
-    const st = node.style;
-    if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
-    if (st.fontStyle === 'italic') g.italic = true;
-    if (/underline/.test(st.textDecoration)) g.underline = true;
-    if (st.verticalAlign === 'super') g.valign = 'super';
-    else if (st.verticalAlign === 'sub') g.valign = 'sub';
+    const css = cssLook(node);
+    for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
+    if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
-  /** Whether anything shows after `node` in its paragraph (text or a link). */
-  const following = (node: Node): boolean => {
+  /** Whether anything shows after `node` in its paragraph (text or a link); `line`: before the next line break of it. */
+  const following = (node: Node, line = false): boolean => {
     for (let n: Node | null = node; n && n !== box; n = n.parentNode) {
       if (n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P') && n.parentNode === box) return false;
       for (let s = n.nextSibling; s; s = s.nextSibling) {
         if (s instanceof HTMLElement && (s.tagName === 'DIV' || s.tagName === 'P') && s.parentNode === box) return false;
+        if (line && s instanceof HTMLElement && s.tagName === 'BR') return false;
         if (s.nodeType === Node.TEXT_NODE ? !!s.textContent : s instanceof HTMLElement && (!!s.dataset.ref || !!s.textContent || !!s.querySelector('[data-ref]'))) return true;
       }
     }
@@ -338,6 +348,10 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 export class SiRichBox {
   readonly el: HTMLDivElement;
   private last: string | null;
+  /** The texts the box knows its file by: as it was read, and as saved from here since. */
+  knew: string[];
+  /** Saves the box's text with what a paste put in it (figures), until that is saved: the text alone would name figures that aren't there. */
+  withPasted: ((text: string, knew: readonly string[]) => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private menu: HTMLDivElement | null = null;
   /** A one-line box's stored paragraphs after its first (a value another program wrote on several lines): not shown, kept as they are when the first is saved. */
@@ -353,6 +367,7 @@ export class SiRichBox {
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
     if (multiline) el.setAttribute('aria-multiline', 'true');
+    this.knew = [text];
     this.show(text);
     // (as the box reads it back, so a file is only saved again when something is typed: leaving
     // a box untouched never rewrites a file another program wrote its own way)
@@ -363,7 +378,7 @@ export class SiRichBox {
     el.addEventListener('input', (e) => {
       // (a word just finished: its chemistry formatted, H2SO4 → H₂SO₄)
       const ie = e as InputEvent;
-      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el);
+      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el, ie.data);
       if (ie.inputType === 'insertParagraph') splitObjectLine(el);
       this.empty(); this.later(); this.offerMentions(); this.spellLater();
     });
@@ -371,10 +386,12 @@ export class SiRichBox {
     el.addEventListener('contextmenu', (e) => { if (!spellingMenu(el, e)) this.objectMenu(e); });
     if (multiline && host.objectTitle) for (const ev of ['copy', 'cut'] as const) el.addEventListener(ev, (e) => this.copyFigures(e));
     el.addEventListener('keydown', (e) => this.key(e));
-    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); }
+    if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); this.pickLine(); }
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
+      // (a box locked for now, still being read or that couldn't be read, or in a project open read-only: nothing goes in, as nothing can be typed)
+      if (el.contentEditable === 'false') return;
       // (a bare U+FFFC, copied from a document with a picture or equation in it, is left out)
       const raw = e.clipboardData?.getData('text/plain') ?? '';
       const plain = raw.replace(/\uFFFC/g, '');
@@ -399,14 +416,16 @@ export class SiRichBox {
       const left = { out: false };
       const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
       // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
-      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (clean && (hasFormatting(clean) || left.out)) { putHtml(el, clean); return; }
       if (left.out) return;
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
       if (!raw && !html && pasteLacksText(e.clipboardData)) {
         const sel = getSelection();
         const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
         void nativeText().catch(() => '').then((s) => {
-          if (!s || !el.contains(document.activeElement)) return;
+          if (!s || !el.isConnected) return;
+          // (into the box it was given for, also when another has the keys by now)
+          if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
           if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
           document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
         });
@@ -467,6 +486,31 @@ export class SiRichBox {
       addEventListener('pointerup', up);
       addEventListener('pointercancel', cancel);
       addEventListener('keydown', esc, true);
+    });
+  }
+
+  /**
+   * A triple-click takes its paragraph alone: the browser ends the selection at the start of the line
+   * after it, and with a figure's or table's tag there nothing could be typed over the paragraph.
+   */
+  private pickLine(): void {
+    this.el.addEventListener('mouseup', (e) => {
+      const sel = getSelection();
+      if (e.detail < 3 || !sel?.rangeCount || sel.isCollapsed) return;
+      const r = sel.getRangeAt(0), n = r.endContainer;
+      let tag = (n instanceof Element ? n : n.parentElement)?.closest('.si-object-line');
+      // (or at the start of the line after the tag, which can't be typed in: ends there in Chrome)
+      if (!tag) { let at: Element | null = n instanceof Element ? n : n.parentElement; while (at && at.parentElement !== this.el) at = at.parentElement; if (at?.previousElementSibling?.matches('.si-object-line')) tag = at.previousElementSibling; } // bounded: up to the box
+      const line = tag?.previousSibling;
+      if (!tag || !line || r.endOffset || !this.el.contains(tag)) return;
+      // (the first line of a box can stand in no paragraph of its own)
+      const own = line.nodeName === 'DIV';
+      if (own && !line.contains(r.startContainer)) return;
+      const to = document.createRange();
+      to.setStart(r.startContainer, r.startOffset);
+      if (own) to.setEnd(line, line.childNodes.length); else to.setEndBefore(tag);
+      sel.removeAllRanges();
+      sel.addRange(to);
     });
   }
 
@@ -699,7 +743,7 @@ export class SiRichBox {
     // (the host saves it: leaving the box doesn't save it again)
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.last = this.text;
-    host.pasteFigures(this.last, copies);
+    host.pasteFigures(this.last, copies, this.know(this.last));
     return true;
   }
 
@@ -732,7 +776,7 @@ export class SiRichBox {
     render(this.el, ps, this.host, this.multiline);
   }
 
-  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it). */
+  /** Show text still being read: the box can't be typed into until it is there (typing would be replaced by it); */
   load(text: Promise<string>): void {
     this.el.contentEditable = 'false';
     this.el.setAttribute('aria-busy', 'true');
@@ -745,7 +789,9 @@ export class SiRichBox {
   set(text: string): void {
     // (text read after all: the box can be typed into again)
     if (this.unread) { this.unread = false; this.el.contentEditable = this.editable(); this.el.removeAttribute('title'); }
-    if (text === this.last) return;
+    if (text === this.last) { this.know(text); return; }
+    this.knew = [text];
+    this.withPasted = null;
     this.show(text);
     this.last = this.text;
     this.empty();
@@ -760,7 +806,7 @@ export class SiRichBox {
 
   /** Mentions show their compounds' IDs as they are now. */
   relabel(): void {
-    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (!s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
+    for (const s of this.el.querySelectorAll<HTMLElement>('[data-ref]')) if (isLink(s) && !s.dataset.ref!.startsWith(STRUCT)) s.textContent = this.host.label(s.dataset.ref!);
   }
 
   /**
@@ -819,6 +865,7 @@ export class SiRichBox {
     this.empty();
     // (the host saves it: leaving the box doesn't save it again)
     this.last = this.text;
+    this.know(this.last);
     return this.last;
   }
 
@@ -828,6 +875,16 @@ export class SiRichBox {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.commit(), 700);
   }
+
+  /** `text` is given to be saved: the box knows its file by it too (the newest few are enough). */
+  private know(text: string): readonly string[] {
+    const was = [...this.knew];
+    this.knew = [was[0], ...was.slice(1).slice(-20), text];
+    return was;
+  }
+
+  /** What was typed is given up (the person chose the other version): nothing of it is saved. */
+  giveUp(): void { this.withPasted = null; if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
@@ -848,7 +905,7 @@ export class SiRichBox {
     this.last = t;
     // (once saved, it is a step of the project's Undo, and the box has nothing of its own to take back)
     savingField(this.el);
-    this.host.changed(t);
+    if (this.withPasted) this.withPasted(t, this.know(t)); else this.host.changed(t, this.know(t));
   }
 
   private key(e: KeyboardEvent): void {

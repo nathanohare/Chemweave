@@ -266,7 +266,9 @@ describe('an energy diagram species changed by hand: what is not its own stays, 
     redraw();
     expect(chain.every((x) => doc.atoms.has(x))).toBe(true);
     expect(chain.map((x) => doc.atoms.get(x)!.z)).toEqual([6, 6, 6, 7]);
-    expect(stored().atoms.map((a) => a.z).sort()).toEqual([6, 8]);
+    // (the species deleted stays deleted, coordinators #2237: only the chain is left, and the species doesn't hold it)
+    expect(doc.atoms.size).toBe(4);
+    expect(stored()).toBeUndefined();
   });
 
   it('a one-atom species changed by hand doesn\'t take a structure put on above it (water made S, ethanol above)', () => {
@@ -431,7 +433,8 @@ describe('an energy diagram species changed by hand: outside review of #1287', (
     s.doc.edit('del', () => { for (const x of drawnIds) s.doc.removeAtom(x); });
     s.redraw();
     expect(but.every((x) => s.doc.atoms.has(x))).toBe(true);
-    expect(s.stored().atoms.map((a) => a.z).sort()).toEqual([6, 6, 6, 7]);
+    expect(s.doc.atoms.size).toBe(but.length);
+    expect(s.stored()).toBeUndefined();
   });
 
   it('a species of two atoms with one moved a little: drawn once, where it was moved (ethane)', () => {

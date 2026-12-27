@@ -27,7 +27,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { plainMeasure } from '../chem/reaction';
 import { arialWidth } from '../text-metrics';
-import { ACS_1996, scaleOwnLabels, type DocStyle } from '../style';
+import { newArrowSizes, ACS_1996, scaleOwnLabels, type DocStyle } from '../style';
 import type { Json } from './project';
 import { maxOf, minOf, pushAll } from '../io/min-max';
 
@@ -286,7 +286,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
       const w = Math.max(lay.arrow_min_mm * MM, textW + (lay.arrow_before_mm + lay.arrow_after_mm) * MM);
       const arrow = doc.addArrow({
         tail: { x: 0, y: 0 }, head: { x: w, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
-        noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5,
+        noGo: false, equilibrium: false, sweep: 0, ...newArrowSizes(doc.style),
       }).id;
       segments.push([{ kind: 'arrow', w, top, bottom, topAlign, bottomAlign, arrow, above, below }, ...side(st.products)]);
     }

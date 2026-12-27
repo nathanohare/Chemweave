@@ -10,7 +10,7 @@ import { lostIn } from '../src/si/merge/check';
 import type { Files } from '../src/si/merge/items';
 import { isValue, regOf } from '../src/si/merge/registers';
 import { fixture } from './si-merge-fixture';
-import { apart, C, C2, dec, enc, ownCopy, Person, read, reopen, S, shared, trash } from './si-merge-helpers';
+import { apart, C, C2, dec, enc, inApp, ownCopy, Person, read, reopen, S, shared, trash } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json', OTHER = 's-d79a6040', FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
 const base = (): Files => { const f = fixture(); f.set(FLAGS, enc('{\n  "version": 1,\n  "threads": {},\n  "notes": {}\n}\n')); return f; };
@@ -37,7 +37,7 @@ it('a row’s name that moved goes back without the others being lost, whatever 
     expect([stuck.length > 0, s.open.length > 0]).toEqual([knew, !knew]);
   }
 });
-const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), f);
+const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), inApp(f));
 const rows = (f: Files) => read(f, TEXT, TABLE).rows as ({ text: string } | null)[][];
 const has = (f: Files, t: string) => JSON.stringify(rows(f)).includes(t);
 const undo = (p: Person, n = -1) => { const e = p.h.state.entries.filter((x) => x.who === p.who).at(n)!, u = undoing(p.h.state, p.who, e); addEntry(p.h.state, p.me, u); p.show(); return u; };

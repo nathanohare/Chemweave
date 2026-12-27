@@ -33,6 +33,7 @@ import { findIcons, iconsLoaded, isIconId, leadingIcon, ICON_PREFIX } from './ic
 import { earlierTaskLine, markedAxis, parseTaskLine, placeOnAxis, type TimeSpan } from './timescale';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
+import { isLoose } from '../editor/loose';
 
 // ---------------------------------------------------------------- the data
 
@@ -940,11 +941,13 @@ export function laneSplit(text: string): { lane: string; step: string } | null {
 /** A swimlane's lanes in the order they're first named, with the lines naming each, and its steps in the order written. */
 function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[][]; steps: { item: DiagramItem; words: string; lane: number }[] } {
   const names: string[] = [];
-  const lines: DiagramItem[][] = [];
+  const lines: DiagramItem[][] = [], at = new Map<string, number>();
   const laneNo = (name: string): number => {
-    const k = names.indexOf(name);
-    if (k >= 0) return k;
+    // (two names that differ in the spaces in them only are one lane)
+    const key = name.replace(/\s+/g, ' '), k = at.get(key);
+    if (k !== undefined) return k;
     lines.push([]);
+    at.set(key, names.length);
     return names.push(name) - 1;
   };
   const steps: { item: DiagramItem; words: string; lane: number }[] = [];
@@ -962,8 +965,10 @@ function swimLanes(items: DiagramItem[]): { names: string[]; lines: DiagramItem[
   return { names, lines, steps };
 }
 
+/** The most characters a lane's name has (laneSplit). */
+export const LANE_LETTERS = 40;
 /** Typed words as a lane's name: on one line, with no colon (which ends the name) and no longer than laneSplit reads. */
-const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).replace(/[\ud800-\udbff]$/, '').trim();
+export const laneName = (typed: string): string => typed.replace(/:/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LANE_LETTERS).replace(/[\ud800-\udbff]$/, '').trim();
 
 /**
  * The lines of a Gantt chart or a dated timeline whose shapes leave their dates out: those with a
@@ -1457,8 +1462,8 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The first line of a swimlane diagram's text that names lane `n` (from 1), or null: where its name is changed. */
-export const laneLine = (d: Pick<DiagramData, 'text'>, n: number): number | null => swimLanes(parseOutline(d.text, false)).lines[n - 1]?.[0]?.n ?? null;
+/** The first line of a swimlane diagram's text that names each lane, in the lanes' order: where its name is changed. */
+export const laneLines = (d: Pick<DiagramData, 'text'>): number[] => swimLanes(parseOutline(d.text, false)).lines.map((l) => l[0].n);
 
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
@@ -1697,7 +1702,8 @@ function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<
   if (frame) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame && isDataFrame(sh) && keeps(sh)) for (const a of sh.frame.atoms) elsewhere.add(a);
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const atoms of structures) {
-    if (!take(atoms)) continue;
+    // (one the diagram only lies over isn't its own)
+    if (isLoose(doc, atoms, 'diagram') || !take(atoms)) continue;
     if (elsewhere.size && [...atoms].some((a) => elsewhere.has(a)) && ![...atoms].some((a) => listed.has(a))) continue;
     const c = structureMiddle(doc, atoms);
     const away = (r: Rect) => Math.hypot(c.x - (r.x1 + r.x2) / 2, c.y - (r.y1 + r.y2) / 2);
@@ -1817,6 +1823,12 @@ function fragmentAnchors(doc: Doc, atoms: Set<number>): number[] {
     out.push(id);
   }
   return out;
+}
+
+/** Whether a point is in one of a diagram's items (`shapeOf` gives its shapes as they are now, or as they were). */
+export function overItems(frame: Shape, shapeOf: (id: number) => Shape | null | undefined): (p: Vec) => boolean {
+  const slots = [...itemSlots(frame, shapeOf).values()];
+  return (p) => slots.some(({ shape: r }) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2);
 }
 
 /** The atoms of the structures a diagram's items hold now (to move with it). */
@@ -2177,11 +2189,12 @@ function sameSpaces(a: DiagramData['figs'], b: NonNullable<DiagramData['figs']>)
 /**
  * After a change, inside the edit: each diagram's held structures worked out again, the space for
  * them updated (drawing the diagram again, larger if needed), and each centered in its space. A
- * structure the change moved goes by where it is now; one left alone, by where the diagram was.
+ * structure the change moved goes by where it is now; one left alone, by where the diagram was. Gives the atoms of those held.
  */
-export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
+export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): Set<number> {
   const frames = [...doc.shapes.values()].filter((s) => s.diagram && s.frame);
-  if (!frames.length) return;
+  const all = new Set<number>();
+  if (!frames.length) return all;
   const anyAtomChanged = [...before.keys()].some((k) => k.startsWith('a'));
   const margin = 0.15 * doc.style.bondLength;
   const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -2215,6 +2228,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       const first = moved.find((atoms) => [...atoms].some((a) => listedNow.has(a))) ?? moved[0];
       held.set(line, withCounterIons(doc, first, moved.filter((atoms) => atoms !== first)).atoms);
     }
+    for (const atoms of held.values()) for (const id of atoms) all.add(id);
     const spaces: NonNullable<DiagramData['figs']> = {};
     // (with the repeat brackets that go with them, which stand out past the atoms)
     bracketsOf ??= repeatBracketsOf(doc);
@@ -2252,6 +2266,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     }
   }
   if (shifted && hasPins(doc)) followPins(doc);
+  return all;
 }
 
 /** A drawing in a document as a Doc of its own (to redraw a diagram in it). */

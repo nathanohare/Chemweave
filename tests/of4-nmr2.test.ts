@@ -62,7 +62,7 @@ describe('Canvas: Copy as Molfile Text copies a selected text box read as chemis
     await runnable({
       editor: { hasSelection: () => true, sel: { atoms: new Set() } }, WHY, NOTHING_TO_COPY: canRun.NOTHING_TO_COPY, SELECT_STRUCTURE_TO_COPY: canRun.SELECT_STRUCTURE_TO_COPY,
       flash: (m: string) => said.push(m), doc: {}, selectionHoldsStructure: () => true, loneAtomStructure: () => null,
-      chemistryInSelection: () => ({ atoms: [], species }),
+      chemistryInSelection: () => ({ atoms: [], species }), chemistryFrom: () => ({}),
       molfileToSave: (_d: unknown, ids: number[], _n: string, o: unknown) => { asked.push([ids, o]); return { molblock: 'MOL' }; },
       molfileNote: () => 'Copied as molfile text', copyText: async (t: string) => { copied.push(t); },
     })();

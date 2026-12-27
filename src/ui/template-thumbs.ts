@@ -73,12 +73,13 @@ function offscreenView(): { host: HTMLDivElement; view: SheetView } {
   return shared;
 }
 
-/** How wide a sheet's contents are: its columns up to the last one used, and its charts. */
+/** How wide a sheet's contents are: its columns up to the last one used or with a sparkline, and its charts. */
 export function usedWidth(wb: Workbook, colWidth: (c: number) => number): number {
   const sh = wb.sheets[0];
   const left = (c: number) => { let x = 0; for (let i = 0; i < c; i++) x += colWidth(i); return x; };
   const used = sh.usedRange();
   let w = used ? left(used.c2 + 1) : 0;
+  for (const g of sh.sparklines) for (const it of g.items) w = Math.max(w, left(it.col + 1));
   for (const ch of sh.charts) w = Math.max(w, left(ch.at.col) + (ch.at.dx ?? 0) + ch.w);
   return w;
 }

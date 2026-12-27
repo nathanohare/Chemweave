@@ -3,7 +3,7 @@
 // them after the slide being edited, in this deck's look or each keeping its own.
 
 import { foldIntoInfo } from './info-tip';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
 import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
@@ -58,7 +58,7 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
       const label = document.createElement('span');
       label.className = 'muted tg-size';
       const title = [...from.docOf(i).captions.values()].find((x) => x.ph === 'title')?.runs.map((r) => r.text).join('').trim();
-      label.textContent = `${i + 1}${title ? `. ${title}` : ''}${from.slides[i].hidden ? ' (hidden)' : ''}`;
+      label.textContent = `${i + firstSlideNumber(from.settings)}${title ? `. ${title}` : ''}${from.slides[i].hidden ? ' (hidden)' : ''}`;
       b.append(c, label);
       b.addEventListener('click', (e) => {
         if (e.shiftKey) {

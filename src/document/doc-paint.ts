@@ -2,7 +2,7 @@
 // footer, page numbers, figures and pictures), recorded as shapes and text so the PDF keeps
 // lines and letters sharp and puts every character where it is on screen.
 
-import type { Item } from '../render/vector';
+import type { Item, Seg } from '../render/vector';
 import { VectorContext } from '../render/vector';
 import type { Picture } from '../render/picture';
 import type { Contents } from '../model';
@@ -24,9 +24,10 @@ import { drawMath } from './math';
 import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
 import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
 import { fillLeftOut } from '../render/fx-ready';
-import { drawParaBorders, drawParaShading } from './para-borders';
+import { drawBoxShading, drawParaBorders, drawParaShading } from './para-borders';
 import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
+import { flippedAsDrawn } from './shown-figure';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
@@ -110,6 +111,7 @@ export function drawHfBodies(ctx: CanvasRenderingContext2D, t: DocText, lay: Doc
   for (const h of lay.hfs) {
     if (h.page !== page) continue;
     for (const o of h.objects) if (o.wrap === 'behind') object(o);
+    drawBoxShading(ctx, h.whole, 0, 0);
     for (const l of h.texts) drawLayout(ctx, l, 0, 0);
     for (const { id, tb } of h.tables) {
       const o = t.objects[id];
@@ -194,6 +196,8 @@ const boxOf = (ps: { x: number; y: number }[]) => ({
 
 /** A figure's drawn items turned and flipped about its middle, as `turnAbout` turns a canvas. */
 export function turnItems(items: Item[], o: { x: number; y: number; w: number; h: number }, turn: { rot: number; flipH: boolean; flipV: boolean }): Item[] {
+  // (flipped both ways: turned half round, its words too)
+  if (turn.flipH && turn.flipV) turn = { rot: turn.rot + 180, flipH: false, flipV: false };
   const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   const a = (turn.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
   const sx = turn.flipH ? -1 : 1, sy = turn.flipV ? -1 : 1;
@@ -207,13 +211,14 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
     const c = one.clip;
     const it = c ? { ...one, clip: boxOf([at(c.x1, c.y1), at(c.x2, c.y1), at(c.x2, c.y2), at(c.x1, c.y2)]) } : one;
     if (it.kind === 'path') {
-      return { ...it, segs: it.segs.map((s) => {
+      const turned = (segs: Seg[]) => segs.map((s): Seg => {
         if (s.k === 'Z') return s;
         const p = at(s.x, s.y);
         if (s.k !== 'C') return { k: s.k, ...p };
         const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
         return { k: 'C', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...p };
-      }) };
+      });
+      return { ...it, segs: turned(it.segs), ...(it.whole ? { whole: { ...it.whole, segs: turned(it.whole.segs) } } : {}) };
     }
     if (it.kind === 'image') {
       const m = at(it.x + it.w / 2, it.y + it.h / 2);
@@ -425,6 +430,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (obj?.kind === 'note') {
         const n = lay.notes.get(o.id);
         if (n) {
+          drawBoxShading(c, n.lay, 0, 0);
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -469,6 +475,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         const bl = lay.boxes.get(o.id);
         if (bl) {
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
+          drawBoxShading(c, bl, bx, by);
           drawLayout(c, bl, bx, by);
           for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -488,14 +495,18 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (!src && obj.src) leftOut(o.id, 1);
         if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px, ...(crop ? { crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
-        const drawn = drawing(obj.contents, t.drawingStyle);
+        const kept = drawing(obj.contents, t.drawingStyle);
+        // (flipped one way: turned over with its labels the right way round, and then only turned)
+        const over = kept && flippedAsDrawn(obj, t.drawingStyle, () => ({ x: kept.box.x1, y: kept.box.y1, w: kept.box.x2 - kept.box.x1, h: kept.box.y2 - kept.box.y1 }));
+        const drawn = over ? drawing(over.contents, t.drawingStyle) : kept;
+        const by = !over ? turn : obj.rot ? { rot: obj.rot, flipH: false, flipV: false } : null;
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
-        const fr = obj.frame;
+        const fr = over?.frame ?? obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
         // (a figure of nothing but pictures left out has no picture at all: they are counted from the figure)
         const gone = drawn ? drawn.missed ?? 0 : obj.contents.shapes.filter((s) => (s.kind === 'picture' ? !s.hidden && !!s.src && showsFx(s) && hidesPart(s.fx) : fillLeftOut(s))).length;
         if (gone) leftOut(o.id, gone);
-        if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
+        if (pic) pushAll(ctx.items, by ? turnItems(placeItems(pic, o), o, by) : placeItems(pic, o));
       }
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';
@@ -555,13 +566,10 @@ export function placeItems(pic: Picture, at: { x: number; y: number; w: number; 
     const it = c ? { ...one, clip: { x1: X(c.x1), y1: Y(c.y1), x2: X(c.x2), y2: Y(c.y2) } } : one;
     if (it.kind === 'text') return { ...it, x: X(it.x), y: Y(it.y), size: it.size * k, widths: it.widths.map((w) => w * k), ...(it.stroke ? { stroke: it.stroke * k } : {}) };
     if (it.kind === 'image') return { ...it, x: X(it.x), y: Y(it.y), w: it.w * kx, h: it.h * ky };
-    return {
-      ...it,
-      ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}),
-      segs: it.segs.map((s) => (s.k === 'Z' ? s : s.k === 'C'
-        ? { k: 'C', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2), x: X(s.x), y: Y(s.y) }
-        : { k: s.k, x: X(s.x), y: Y(s.y) })),
-    };
+    const put = (segs: Seg[]) => segs.map((s): Seg => (s.k === 'Z' ? s : s.k === 'C'
+      ? { k: 'C', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2), x: X(s.x), y: Y(s.y) }
+      : { k: s.k, x: X(s.x), y: Y(s.y) }));
+    return { ...it, ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}), segs: put(it.segs), ...(it.whole ? { whole: { ...it.whole, segs: put(it.whole.segs) } } : {}) };
   });
 }
 
@@ -600,6 +608,7 @@ export function drawDocTable(ctx: CanvasRenderingContext2D, t: TableData, tb: Ta
         ctx.rect(x + tb.xs[c], y, tb.xs[c + spanOf(t, r, c)] - tb.xs[c], tb.hs.slice(r, r + down).reduce((a, b) => a + b, 0));
         ctx.clip();
       }
+      drawBoxShading(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       drawLayout(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       if (marks) drawMarks(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1, 0, cl.lines.length, true);
       if (cut) ctx.restore();

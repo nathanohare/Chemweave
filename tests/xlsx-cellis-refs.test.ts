@@ -58,7 +58,7 @@ describe('conditional formats compared with a cell', () => {
   it('turns "between" with a cell into a formula that takes the ends either way round', async () => {
     const { book } = await readXlsx(sheet('<cfRule type="cellIs" dxfId="0" priority="1" operator="between"><formula>$B$1</formula><formula>2*2</formula></cfRule>'));
     book.recalc();
-    expect(book.sheet.condFormats[0].rule).toMatchObject({ kind: 'formula', formula: '=AND(A1>=MIN($B$1,2*2),A1<=MAX($B$1,2*2))' });
+    expect(book.sheet.condFormats[0].rule).toMatchObject({ kind: 'formula', formula: '=OR(AND(A1>=($B$1),A1<=(2*2)),AND(A1>=(2*2),A1<=($B$1)))' });
     expect(hits(book)).toEqual([2]);
   });
 

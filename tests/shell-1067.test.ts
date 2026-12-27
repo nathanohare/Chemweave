@@ -67,6 +67,7 @@ import { choose } from '../src/ui/keep-ui';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
 import { followLink, setLinkHost } from '../src/ui/links-ui';
 import { atomsBox } from '../src/editor/arrange';
+import { newArrowSizes } from '../src/style';
 import { pastedReactionNote } from '../src/editor/can-run';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups } from '../src/model';
 import { newDocument } from '../src/document/document';
@@ -128,7 +129,7 @@ describe('What a drawn SMILES leaves out', () => {
     const doc = new Doc(), flashes: string[] = [];
     const pasteReaction = run<(t: string, c: { x: number; y: number }) => Promise<boolean>>('pasteReaction', fn('async function pasteReaction('), {
       askStereoGroups: async () => 'renumber',
-      ...reactionIo, ...chemFormats, atomsBox, pastedReactionNote, doc, sameDrawing: () => ({ left: () => false }),
+      ...reactionIo, ...chemFormats, atomsBox, newArrowSizes, pastedReactionNote, doc, sameDrawing: () => ({ left: () => false }),
       chem: { ready: true, smilesToMol: async () => ANY_BOND }, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups,
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {}, changed: () => {} },

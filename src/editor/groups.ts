@@ -3,7 +3,7 @@
 // a structure is grouped whole. Groups are one level deep: grouping things already in groups
 // makes one new group of everything.
 
-import { Doc } from '../model';
+import { Doc, type Atom } from '../model';
 import { orbitalIdSource } from '../chem/orbitals';
 import { groupNumberSource, groupsInUse, newGroupNumber } from '../group-numbers';
 import type { Selection } from './arrange';
@@ -28,6 +28,8 @@ export type MemberFilter = (kind: 'atom' | 'caption' | 'arrow' | 'shape', id: nu
 export function groupMembers(doc: Doc, grp: number, ok: MemberFilter = () => true): Selection {
   const sel = empty();
   for (const a of doc.atoms.values()) if (a.grp === grp && ok('atom', a.id)) sel.atoms.add(a.id);
+  // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, are in it too)
+  for (const id of sel.atoms) for (const n of doc.neighbors(id)) if (n.grp === undefined && ok('atom', n.id)) sel.atoms.add(n.id);
   for (const b of doc.bonds.values()) if (sel.atoms.has(b.a1) && sel.atoms.has(b.a2)) sel.bonds.add(b.id);
   for (const c of doc.captions.values()) if (c.grp === grp && ok('caption', c.id)) sel.captions.add(c.id);
   for (const r of doc.arrows.values()) if (r.grp === grp && ok('arrow', r.id)) sel.arrows.add(r.id);
@@ -39,7 +41,20 @@ export function groupMembers(doc: Doc, grp: number, ok: MemberFilter = () => tru
 export function selectedGroups(doc: Doc, sel: Selection): Set<number> {
   const out = new Set<number>();
   const add = (g: number | undefined) => { if (g !== undefined) out.add(g); };
-  for (const id of sel.atoms) add(doc.atoms.get(id)?.grp);
+  const seen = new Set<number>();
+  let grouped: boolean | undefined;
+  for (const id of sel.atoms) {
+    const own = doc.atoms.get(id)?.grp;
+    add(own);
+    if (own !== undefined || seen.has(id) || !(grouped ??= [...doc.atoms.values()].some((a) => a.grp !== undefined))) continue;
+    // (an atom with no group of its own is in its structure's: groupMembers)
+    const next = [id];
+    seen.add(id);
+    while (next.length) for (const n of doc.neighbors(next.pop()!)) {
+      if (n.grp !== undefined) add(n.grp);
+      else if (!seen.has(n.id)) { seen.add(n.id); next.push(n.id); }
+    }
+  }
   for (const id of sel.captions) add(doc.captions.get(id)?.grp);
   for (const id of sel.arrows) add(doc.arrows.get(id)?.grp);
   for (const id of sel.shapes) add(doc.shapes.get(id)?.grp);
@@ -56,10 +71,23 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
   return out;
 }
 
+/** Everything in the groups `goes`, and the atoms of no group in their structures, put in the group of `stay`. */
+function joinGroups(doc: Doc, stay: Atom, goes: ReadonlySet<number>): void {
+  const { grp, grpName, grpPath } = stay, to = { grp, grpName, grpPath }, all = new Set(goes).add(grp!);
+  const atoms = new Set([...doc.atoms.values()].filter((a) => a.grp !== undefined && all.has(a.grp)).map((a) => a.id));
+  // bounded: each atom is added once
+  for (const id of atoms) for (const n of doc.neighbors(id)) if (n.grp === undefined) atoms.add(n.id);
+  for (const id of atoms) if (doc.atoms.get(id)!.grp !== grp) doc.updateAtom(id, to);
+  for (const c of [...doc.captions.values()]) if (c.grp !== undefined && goes.has(c.grp)) doc.updateCaption(c.id, to);
+  for (const r of [...doc.arrows.values()]) if (r.grp !== undefined && goes.has(r.grp)) doc.updateArrow(r.id, to);
+  for (const x of [...doc.shapes.values()]) if (x.grp !== undefined && goes.has(x.grp)) doc.updateShape(x.id, to);
+}
+
 /**
  * A structure is grouped whole: atoms this change joined to a grouped structure (drawn on, a ring or a template put on, a
- * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A piece
- * that is in a group of its own stays in that. Runs inside the edit, before frames refit.
+ * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A bond
+ * drawn between two groups makes them one, the group of the bond's first atom (or the only one with a name): sizing or
+ * moving either alone would stretch the bond. Runs inside the edit, before frames refit.
  */
 export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>): void {
   for (const [key, was] of before) {
@@ -67,17 +95,25 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (key[0] !== 'b' || was) continue;
     const b = doc.bonds.get(Number(key.slice(1)));
     if (!b) continue;
-    for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) {
-      const a = doc.atoms.get(from), o = doc.atoms.get(to);
-      // (a structure pasted or read is as it came: its atoms are new too)
-      if (a?.grp === undefined || !o || o.grp !== undefined || before.get('a' + from) === null) continue;
-      const { grp, grpName, grpPath } = a, next = [to], seen = new Set([from, to]);
-      while (next.length) {
-        const id = next.pop()!;
-        doc.updateAtom(id, { grp, grpName, grpPath });
-        for (const n of doc.neighbors(id)) if (!seen.has(n.id) && n.grp === undefined) { seen.add(n.id); next.push(n.id); }
-      }
+    // (a structure pasted or read is as it came: its atoms are new too)
+    const ends = [b.a1, b.a2].map((id) => doc.atoms.get(id)!), old = ends.filter((a) => before.get('a' + a.id) !== null);
+    const met = new Map<number, Atom>();
+    for (const a of old) if (a.grp !== undefined && !met.has(a.grp)) met.set(a.grp, a);
+    if (!met.size && old.length < 2) continue;
+    if (ends.every((a) => a.grp !== undefined) && old.length < 2) continue;
+    // (every group reached through atoms of none, on either side of the bond, before any is joined)
+    const next = ends.filter((a) => a.grp === undefined).map((a) => a.id), seen = new Set(next), direct = met.size;
+    while (next.length) for (const n of doc.neighbors(next.pop()!)) { // bounded: each atom is taken once
+      if (seen.has(n.id)) continue;
+      seen.add(n.id);
+      if (n.grp === undefined) next.push(n.id); else if (!met.has(n.grp)) met.set(n.grp, n);
     }
+    if (!met.size || (!direct && met.size < 2) || (met.size === 1 && !seen.size)) continue;
+    // (a name given to only some of them is kept)
+    const all = [...met.values()], stay = all[0].grpName ? all[0] : all.find((a) => a.grpName) ?? all[0];
+    // (atoms of no group drawn on one group only: nothing else in the drawing changes, so it isn't looked through)
+    if (met.size === 1) { const { grp, grpName, grpPath } = stay; for (const id of seen) if (doc.atoms.get(id)!.grp === undefined) doc.updateAtom(id, { grp, grpName, grpPath }); }
+    else joinGroups(doc, stay, new Set([...met.keys()].filter((g) => g !== stay.grp)));
   }
 }
 
@@ -179,7 +215,8 @@ export function freshGroups(doc: Doc, added: Selection): void {
   for (const id of added.shapes) {
     const s = doc.shapes.get(id), o = s?.orb;
     if (!s || o?.id === undefined) continue;
-    const key = `${s.grp ?? ''}|${o.id}`;
+    // (a π system's lobes are one object whatever groups they are in)
+    const key = `${o.kind === 'pi' ? 'pi' : s.grp ?? ''}|${o.id}`;
     let n = orbs.get(key);
     if (n === undefined) orbs.set(key, (n = nextOrb()));
     doc.updateShape(id, { orb: { ...o, id: n } });

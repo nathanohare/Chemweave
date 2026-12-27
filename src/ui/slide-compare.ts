@@ -7,7 +7,7 @@ import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
 import { onStereoWorkedOut } from '../chem/off-screen-stereo';
-import type { Doc } from '../model';
+import type { Contents, Doc } from '../model';
 import { compareDecks, matchSlides, slideTitle, stable, type SlideChange, type SlideView } from '../deck/compare';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 import { shareHash } from '../long-hash';
@@ -100,6 +100,8 @@ export class SlideComparePane {
   private pairs = new Map<Slide, Slide>();
   /** Slides of the other version whose title this deck has on another slide than the one they are matched with by place (two swapped): that slide. */
   private titled = new Map<Slide, Slide>();
+  /** Where links to the other version's slides last went here (linksNow), also to a slide deleted since. */
+  private went = new Map<number, number>();
 
   constructor(private host: SlideCompareHost) {
     // pinned, it stands down the right side of the window, as PowerPoint's Revisions pane
@@ -150,6 +152,7 @@ export class SlideComparePane {
     this.replaced.clear();
     this.pairs.clear();
     this.titled.clear();
+    this.went.clear();
     this.seen = '';
     this.unwatch?.();
     this.unwatch = null;
@@ -200,6 +203,7 @@ export class SlideComparePane {
     this.theirs = theirs;
     this.original = mine.slides.slice();
     this.replaced.clear();
+    this.went.clear();
     this.rows.clear();
     const ours = viewsOf(mine), others = viewsOf(theirs);
     const changes = compareDecks(ours, others);
@@ -309,18 +313,27 @@ export class SlideComparePane {
   /**
    * After an Accept: links in the slides accepted before (`earlier`) that went to where a slide of the other version was
    * (`before`, from linksNow) go to where it is now, so accepting in stages links as accepting all at once does.
+   * Those let go, as the other version's slide had none here yet, come back once it has one.
    */
   private relinkEarlier(earlier: Slide[], before: ReadonlyMap<number, number>): void {
     const mine = this.mine!, now = this.linksNow();
     const to = new Map<number, number>(), unsure = new Set<number>();
-    for (const [t, k] of before) {
+    // (one that went to a slide deleted since goes on to the one put in for it)
+    for (const [t, k] of new Map([...this.went, ...before])) {
       const n = now.get(t) ?? k;
       if (to.has(k) && to.get(k) !== n) unsure.add(k);
       to.set(k, n);
     }
     // (two of theirs that both went to one slide here and now go to two: which a link meant isn't known, so it stays)
     for (const [k, n] of [...to]) if (unsure.has(k) || k === n) to.delete(k);
-    if (to.size) mine.relinkTo(earlier.filter((s) => mine.slides.includes(s)), to);
+    const still = new Set(earlier.filter((s) => mine.slides.includes(s)));
+    if (to.size) mine.relinkTo([...still], to);
+    const come = new Map([...now].filter(([t]) => !before.has(t)));
+    if (come.size && still.size) {
+      const theirs = this.theirs!;
+      mine.linksBack(new Map(this.items.flatMap((it): [Slide, Contents][] => (it.change.kind !== 'deleted' && it.made && still.has(it.made) ? [[it.made, theirs.docOf(it.change.theirs).contents()]] : []))), come);
+    }
+    for (const [t, k] of [...before, ...now]) this.went.set(t, k);
   }
 
   /** The slides accepted from the other version so far that are still in the deck. */
@@ -377,8 +390,11 @@ export class SlideComparePane {
     const fresh = coming.length ? this.mine!.reserveSlideIds(coming.length) : [];
     const ids = new Map(coming.map((id, k) => [id, fresh[k]]));
     const earlier = yes ? this.taken() : [], before = yes ? this.linksNow() : new Map<number, number>();
+    // (a References slide that lists them all goes in last: a reference stays in the list while a slide here still cites it)
+    const listsAll = (it: Item) => it.change.kind === 'changed' && this.theirs!.slides[it.change.theirs]?.refList?.which === 'all';
+    const order = [...this.items.filter((it) => !listsAll(it)), ...this.items.filter(listsAll)];
     const each = () => {
-      for (const it of this.items) {
+      for (const it of order) {
         if (this.stateOf(it) !== 'open') continue;
         if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it, ids, true)) n++;
       }

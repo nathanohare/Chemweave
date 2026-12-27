@@ -11,7 +11,7 @@ import { floatTop } from '../document/doc-layout';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf, wholeLines,
+  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, changeStyle, setParaStyle, styleOf, wholeLines,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
@@ -34,6 +34,8 @@ export interface DocPanelHost {
   editFigure(id: number): void;
   /** The cells of a table dragged across, whose text the paragraph settings change together (null: only where the caret is). */
   block?(): { id: number; cells: { r: number; c: number }[] } | null;
+  /** The settings of every paragraph the paragraph settings change (none: only the one the caret is in). */
+  pickedParas?(): ParaStyle[];
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -345,6 +347,7 @@ export class DocPanel {
     // Word's Paragraph settings, shared with the SI's Live Preview (para-rows.ts)
     this.updatePara = buildParaRows(s, this.kit, {
       para: () => this.host.file()?.textEd.currentPara() ?? null,
+      all: () => this.host.pickedParas?.() ?? [],
       apply: (patch, kind) => paras(patch, kind),
       indentsOk: (patch) => { const f = this.host.file(); return !f || this.indentsOk(f, patch); },
     }, { colBreak: true, linesId: 'dp-lines' });
@@ -354,13 +357,13 @@ export class DocPanel {
     const s = this.sections.style;
     const note = document.createElement('p');
     note.className = 'muted small dp-note';
-    note.textContent = 'Changes here update every paragraph using this style, except manually formatted text.';
+    note.textContent = 'Changes here update every paragraph using this style and the styles based on it, except manually formatted text.';
     addInfo(s.querySelector(':scope > h3 > span'), note.textContent);
     const set = (patch: Partial<NamedStyle>) => {
       const f = this.host.file();
       if (!f) return;
       const cur = styleOf(f.t, f.ed.currentPara());
-      this.change('Change Style', (t) => modifyStyle(t, { ...cur, ...patch }));
+      this.change('Change Style', (t) => changeStyle(t, { ...cur, ...patch }));
     };
     const indent = (patch: Pick<Partial<NamedStyle>, 'indent' | 'firstLine'>) => {
       const f = this.host.file();
@@ -396,7 +399,7 @@ export class DocPanel {
         if (!f) return;
         const cur = styleOf(f.t, f.ed.currentPara());
         const orig = defaultStyles()[cur.id];
-        if (orig) this.change('Reset Style', (t) => modifyStyle(t, orig));
+        if (orig) this.change('Reset Style', (t) => changeStyle(t, orig));
       }],
     ]);
   }
@@ -429,7 +432,7 @@ export class DocPanel {
       border: cleanBorders(p.border),
       shade: p.shade,
     };
-    this.change('Change Style', (t) => modifyStyle(t, next));
+    this.change('Change Style', (t) => changeStyle(t, next));
   }
 
   /** The section the caret is in (sections have their own page setup, header and footer). */
@@ -479,8 +482,8 @@ export class DocPanel {
   /** How wide a column is on a page set up so. */
   private columnRoom(p: PageSetup): number {
     const w = p.w - p.left - p.right;
-    // (columnsOf never gives less than it lays text out in)
-    const { n, gap } = columnsOf(p, w);
+    // (with the space as it is set: columnsOf narrows one that leaves no room, and never gives less than it lays text out in)
+    const { n } = columnsOf(p, w), gap = n > 1 ? Math.max(0, p.colGap ?? COL_GAP) : 0;
     return (w - gap * (n - 1)) / n;
   }
 

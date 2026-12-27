@@ -24,6 +24,8 @@ export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'a
         i++;
         continue;
       }
+      // (a line break in quotes is one line feed in the cell, as Excel keeps it, however the text ends its lines)
+      if (ch === '\r') { field += '\n'; i += text[i + 1] === '\n' ? 2 : 1; continue; }
       field += ch;
       i++;
       continue;

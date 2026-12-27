@@ -9,7 +9,7 @@ name: Main from staging
 # fires on one. Repository admins are on that ruleset's bypass list: to merge a small fix
 # straight into main on purpose, tick "Merge without waiting for requirements to be met (bypass
 # rules)". Deploy keys are on it too: GitHub Actions' own token can't be listed in a personal
-# repository, so desktop.yml pushes its CHANGELOG.md commit to main with the CHANGELOG_DEPLOY_KEY key.
+# repository, so desktop-publish.yml pushes its CHANGELOG.md commit to main with the CHANGELOG_DEPLOY_KEY key.
 #
 # Bypass also lets an admin's account merge through the API without ticking anything, and the
 # project's agents work through the maintainer's account. So when such a pull request is opened,
@@ -22,7 +22,7 @@ name: Main from staging
 #
 # The "deploy key" job tries the CHANGELOG_DEPLOY_KEY key on the pull request from staging, so a
 # missing, badly pasted, read-only or removed key shows here rather than in the release after the
-# merge (desktop.yml's "Update CHANGELOG.md" step is the key's only other use, and runs only on
+# merge (desktop-publish.yml's "Update CHANGELOG.md" step is the key's only other use, and runs only on
 # main). It reads main over SSH with the key and asks GitHub to take a push with it, without
 # sending one (git push --dry-run, of main's own commit to main, which would change nothing
 # anyway). What it can't try is the bypass list of main's ruleset, which GitHub reads only for a
@@ -84,7 +84,7 @@ jobs:
     timeout-minutes: 5
     # no checkout: the key is in this job, so nothing from the pull request's own files runs here
     steps:
-      # the key's setup is as in desktop.yml's "Update CHANGELOG.md" step (tests/ci-workflows.test.ts
+      # the key's setup is as in desktop-publish.yml's "Update CHANGELOG.md" step (tests/ci-workflows.test.ts
       # checks the two stay the same)
       - name: The CHANGELOG.md push to main can authenticate
         env:

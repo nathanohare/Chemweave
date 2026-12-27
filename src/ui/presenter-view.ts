@@ -7,7 +7,7 @@
 
 import { showNotesIn } from '../deck/notes-look';
 import { isTauri } from '@tauri-apps/api/core';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
 import { ShowLink, AUDIENCE, deckData, newLabels, clockText, type ShowMessage } from '../deck/show-link';
@@ -21,6 +21,7 @@ import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { modalWindowOpen } from './window-drop';
+import { wheelFactor } from '../editor/input-prefs';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -187,7 +188,7 @@ export class PresenterView {
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
       go: (i, pos) => this.go(i, false, pos), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out, at, id) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out, ...(id !== undefined ? { id } : {}) }),
+      zoomed: (i, rect, out, at, id, played) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out, ...(id !== undefined ? { id } : {}), ...(played ? { played } : {}) }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
       grid: () => this.openGrid(),
@@ -410,7 +411,7 @@ export class PresenterView {
       if (this.blank || !this.player?.lookingRound) return;
       e.preventDefault();
       const r = this.els.canvas.getBoundingClientRect();
-      this.player.zoomAt(Math.exp(-(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      this.player.zoomAt(wheelFactor(e), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
   }
 
@@ -435,7 +436,7 @@ export class PresenterView {
     if (this.ink?.key(e)) return;
     const k = e.key;
     if (/^[0-9]$/.test(k)) { this.typed += k; return; }
-    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - 1); this.typed = ''; return; }
+    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - firstSlideNumber(this.deck?.settings)); this.typed = ''; return; }
     this.typed = '';
     if (k === 'Escape') {
       // (looking round a canvas slide: back to the show first, as in the slide show; the audience's window glides back with this one)

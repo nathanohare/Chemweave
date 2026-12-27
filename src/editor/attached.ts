@@ -681,13 +681,17 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
     }
   }
   // (descriptors saved before a salt's were worked out for the whole salt carry the signature of the one ion they were tied to; taken as current
-  // when that ion is as it was, and set in place, as the others are, so the file is not marked changed: the maintainer)
+  // when that ion is as it was, and set in place, as the others are, so the file is not marked changed: the maintainer. Which ion it was is not saved: each is tried)
   if (a.role === 'descriptors' && a.sig !== undefined) {
-    const id = a.atoms.find((x) => doc.atoms.has(x));
-    const one = id === undefined ? null : doc.fragmentOf(id);
-    if (one && one.size !== atoms.size && descriptorSigNow(doc, { ...a }, one, m, groups).current) {
-      a.sig = sig;
-      return { sig, current: true };
+    const tried = new Set<number>();
+    for (const id of a.atoms) {
+      if (tried.has(id) || !doc.atoms.has(id)) continue;
+      const one = doc.fragmentOf(id);
+      for (const x of one) tried.add(x);
+      if (one.size !== atoms.size && descriptorSigNow(doc, { ...a, atoms: [...one] }, one, m, groups).current) {
+        a.sig = sig;
+        return { sig, current: true };
+      }
     }
   }
   return { sig, current: false };

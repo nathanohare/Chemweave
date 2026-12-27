@@ -9,7 +9,7 @@ import { pickedCells } from './picked-cells';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, contentsIn } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, inRange, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -586,14 +586,20 @@ export class SheetAnalysis {
 
   /** Write results on `R` (`go`), asking first when its cells hold something (`kept`: what the window says after Cancel). `blocked` says what stops them, looked at again after the question. */
   private overwrite(s: Sheet, R: Range, what: string, kept: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
-    const busy = calculatedIn(s, R) || s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
-    if (!busy) { go(); return null; }
+    // (typing still open goes in first: what the question is about is judged with it)
+    this.view.commitEdit();
+    const held = contentsIn(s, R);
+    if (!held && !calculatedIn(s, R)) { go(); return null; }
     return ask('Overwrite?', [], { ok: 'Overwrite', note: `${what} ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
       .then((ok) => {
         if (!ok) return kept;
+        this.view.commitEdit();
         const now = blocked();
-        if (!now) go();
-        return now;
+        if (now) return now;
+        // (asked again when the cells were changed meanwhile: what was agreed to is what they held then)
+        if (contentsIn(s, R) !== held) return this.overwrite(s, R, what, kept, blocked, go);
+        go();
+        return null;
       });
   }
 
@@ -856,9 +862,14 @@ export class SheetAnalysis {
     const precision = w.num('Constraint Precision:', m.precision ?? 0.000001, og);
     const intTol = w.num('Integer Optimality (%):', (m.intTolerance ?? 0.01) * 100, og);
     // a Max Time of 0 or less read from a file is shown as it is, with the window's message, not quietly made 30
-    // (Excel's own "no limit" of 2147483647, and any time of a million seconds or more, still shows as 30)
+    // (Excel's own "no limit" of 2147483647, and any time of a million seconds or more, shows as the 30 seconds it runs for,
+    // with a line that says so, and stays in the file until another time is typed)
     const badFileTime = m.maxTime !== undefined && Number.isFinite(m.maxTime) && m.maxTime <= 0;
     const maxTime = w.num('Max Time (seconds):', badFileTime ? m.maxTime! : m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
+    let timeTyped = false;
+    maxTime.addEventListener('input', () => { timeTyped = true; });
+    const longTime = m.maxTime !== undefined && m.maxTime >= 1e6 ? m.maxTime : undefined;
+    if (longTime !== undefined) og.append(w.note(longTime >= 2147483647 ? 'The saved model has no time limit. Solve stops after 30 seconds here.' : `The saved model has a Max Time of ${longTime.toLocaleString('en-US')} seconds. Solve stops after 30 seconds here.`));
     const seed = w.num('Random Seed (Evolutionary):', m.seed ?? 0, og);
     const ignoreInt = w.check('Ignore Integer Constraints', !!m.ignoreInt, og);
     const model = (): SolverModel => ({
@@ -867,7 +878,7 @@ export class SheetAnalysis {
       goal: goal.get(), value: Number(val.value) || 0,
       vars: vars.value.trim() ? `=${vars.value.trim().replace(/^=/, '')}` : '',
       constraints: constraints.slice(), nonNegative: nonNeg.checked, engine: engine.value as SolverEngine,
-      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: numberOr(maxTime.value, 30),
+      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: longTime !== undefined && !timeTyped && maxTime.value === '30' ? longTime : numberOr(maxTime.value, 30),
       seed: Number(seed.value) || 0, ignoreInt: ignoreInt.checked,
     });
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)

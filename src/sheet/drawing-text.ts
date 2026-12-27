@@ -2,6 +2,7 @@
 
 import type { Contents, TextRun as DrawnRun } from '../model';
 import { canHoldRuns, type RunLook, type TextRun } from './rich-text';
+import { readWithUnit } from './units';
 import type { Cell, CellBlock } from './workbook';
 
 /** What a cell keeps of a text box's look: bold, italic, underlined, struck out, lowered and raised (its size, font and color stay the cell's). */
@@ -12,11 +13,31 @@ function look(r: DrawnRun): RunLook {
   };
 }
 
-/** One line's runs as a cell (undefined for an empty line). */
-function lineCell(line: DrawnRun[]): Cell | undefined {
-  const input = line.map((r) => r.text).join('');
-  if (!input.trim()) return undefined;
+/** Does a raised or lowered digit or sign follow a digit that is not, as in 10⁵ (or 2e⁻³), which would read as another number without it? */
+export function splitsNumber(runs: readonly DrawnRun[]): boolean {
+  let last = '', at: string | undefined;
+  for (const r of runs) {
+    if (!r.text) continue;
+    const pos = r.sub ? 'sub' : r.sup ? 'sup' : '';
+    if (pos !== at && /\d[eE]?$/.test(last) && /^(?:[\d+\-−–]|[.,]\d)/.test(r.text)) return true;
+    last = r.text;
+    at = pos;
+  }
+  return false;
+}
+
+/**
+ * One line's runs as a cell (undefined for an empty line). The cell is text where typing the words would be something
+ * else: with a number partly raised or lowered, as 10⁵ is not the number 105 (nor 10⁵ mg one of 105 mg), and starting with =, as no words of a
+ * drawing are a formula. A raised part of the unit alone, as in 1.05 g/cm³, leaves the number one.
+ */
+export function lineCell(line: readonly DrawnRun[]): Cell | undefined {
+  const words = line.map((r) => r.text).join('');
+  if (!words.trim()) return undefined;
   const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
+  // (some of it, that is: a 5 raised as a whole is a 5)
+  const moved = new Set(runs.filter((r) => r.text.trim()).map((r) => r.pos)).size > 1;
+  const input = words.trimStart().startsWith('=') || words.startsWith("'") || (moved && (splitsNumber(line) || (!canHoldRuns(words) && !readWithUnit(words)))) ? `'${words}` : words;
   return { input, ...(canHoldRuns(input) && runs.some((r) => Object.keys(r).length > 1) ? { runs } : {}) };
 }
 

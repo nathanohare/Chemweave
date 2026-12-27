@@ -26,6 +26,8 @@ export interface PrintOptions {
   range: string;
   parity: 'all' | 'odd' | 'even';
   color: ColorMode;
+  /** Spreadsheet, in Pure Black and White: structures in cells in black and white too, not as gray pictures. */
+  structuresBw: boolean;
   /** The most dots per inch a picture is printed at (larger ones are made smaller to this). */
   pictureDpi: PictureDpi;
   /** Document: tracked changes marked as on screen; Presentation: a page of comments after each slide that has any. */
@@ -65,7 +67,7 @@ export function defaultOptions(mode: PrintMode): PrintOptions {
   return {
     copies: 1, collate: true, duplex: 'one',
     which: 'all', range: '', parity: 'all',
-    color: 'color', pictureDpi: 600, markup: true,
+    color: 'color', structuresBw: false, pictureDpi: 600, markup: true,
     paper: 'setup', orientation: 'auto',
     // a drawing has no margins of its own: half an inch round it, as printing it always had
     margins: canvas ? 'normal' : 'none', marginIn: { top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 },
@@ -98,6 +100,7 @@ export function cleanOptions(mode: PrintMode, raw: unknown): PrintOptions {
     duplex: pick(o.duplex, ['one', 'long', 'short'] as const, d.duplex),
     parity: 'all',
     color: pick(o.color, ['color', 'gray', 'bw'] as const, d.color),
+    structuresBw: typeof o.structuresBw === 'boolean' ? o.structuresBw : d.structuresBw,
     pictureDpi: (PICTURE_DPIS.includes(o.pictureDpi as number) ? o.pictureDpi : d.pictureDpi) as PictureDpi,
     markup: typeof o.markup === 'boolean' ? o.markup : d.markup,
     paper: o.paper === 'setup' || (typeof o.paper === 'string' && Object.hasOwn(PAPERS, o.paper)) ? (o.paper as PrintOptions['paper']) : d.paper,

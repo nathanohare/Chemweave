@@ -335,6 +335,22 @@ describe('structures saved as ChemDraw objects', () => {
     const got = await open(f);
     expect([got.at(1, 1, 0), got.at(1, 2, 2), ...got.said]).toEqual(['R1 R2', 'R2 R1']);
   });
+  it('are the ones their objects show in merged cells left out for lying over others, which a table can put back', async () => {
+    const f = await book([[ether(R1, R2), ether(R2, R1)]], objects);
+    copy(f, [1, 'A3'], [1, 'B3'], false);
+    edit(f, sheetFile(1), (t) => t.replace(cellOf(t, 'A3')!, '').replace('</sheetData>', '</sheetData><mergeCells count="2"><mergeCell ref="B3:B4"/><mergeCell ref="B3:C3"/></mergeCells>'));
+    // (centered over B3:C3, so it starts in C3)
+    move(f, (row) => (row === 2 ? { row, col: 2 } : { row }));
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(1, 2, 1), ...got.said]).toEqual(['R1 R2', 'R2 R1']);
+  });
+  it('are the ones their objects show in a cell of its own under merged cells left out', async () => {
+    const f = await book([[ether(R1, R2), ether(R2, R1)]], objects);
+    // (A2:B3 lies over B1:B3 and is left out: A3 is a cell of its own)
+    edit(f, sheetFile(1), (t) => t.replace('</sheetData>', '</sheetData><mergeCells count="2"><mergeCell ref="B1:B3"/><mergeCell ref="A2:B3"/></mergeCells>'));
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(1, 2, 0), ...got.said]).toEqual(['R1 R2', 'R2 R1']);
+  });
   it('stay as they are in a file nobody changed', async () => {
     const got = await open(await book([[ether(R1, R2), ether(R2, R1)]], objects));
     expect([got.at(1, 1, 0), got.at(1, 2, 0), ...got.said, ...got.objects]).toEqual(['R1 R2', 'R2 R1', 0]);
@@ -402,4 +418,46 @@ describe('different molecules with one SMILES', () => {
       expect([!!got.cell(1, 1, 2)?.structure, got.said], name).toEqual([true, []]);
     }
   });
+});
+
+describe('a copy whose picture Excel gave a name of its own', () => {
+  it('is the structure, with no second picture over it', async () => {
+    const f = await book([[ether(R1, R2)]]);
+    copy(f, [1, 'A2'], [1, 'A5']);
+    const rename = (t: string, to: string) => { const at = t.lastIndexOf('name="Structure A2"'); return t.slice(0, at) + `name="${to}"` + t.slice(at + 19); };
+    edit(f, drawingFile(1), (t) => rename(t, 'Picture 17'));
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(1, 4, 0), got.objects]).toEqual(['R1 R2', 'R1 R2', [0]]);
+    // (one of the same image that is bigger than the cell, or beside the structure's own picture, is a picture of the person's)
+    const big = await book([[ether(R1, R2)]]);
+    copy(big, [1, 'A2'], [1, 'A5']);
+    edit(big, drawingFile(1), (t) => { const x = rename(t, 'Scheme'), at = x.lastIndexOf('<xdr:to>'); return x.slice(0, at) + x.slice(at).replace('<xdr:row>4<', '<xdr:row>16<'); });
+    expect((await open(big)).objects).toEqual([1]);
+    // (one that ends right on the cell's edges is in it; one with its size said instead of its end is measured)
+    const placed = async (change: (anchor: string) => string) => {
+      const h = await book([[ether(R1, R2)]]);
+      copy(h, [1, 'A2'], [1, 'A5']);
+      edit(h, drawingFile(1), (t) => { const x = rename(t, 'Picture 17'), last = anchors(x).at(-1)!; return x.replace(last, change(last)); });
+      return (await open(h)).objects;
+    };
+    expect(await placed((x) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, '<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'))).toEqual([0]);
+    // (a hair past the edge, as another program's rounding leaves it; further is over the next cell)
+    const past = (emu: number) => (x: string) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, `<xdr:to><xdr:col>1</xdr:col><xdr:colOff>${emu}</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>${emu}</xdr:rowOff></xdr:to>`);
+    expect(await placed(past(3175))).toEqual([0]);
+    expect(await placed(past(38100))).toEqual([1]);
+    const sized = (cx: number, cy: number) => (x: string) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, `<xdr:ext cx="${cx}" cy="${cy}"/>`).replace(/<xdr:twoCellAnchor[^>]*>/, '<xdr:oneCellAnchor>').replace('</xdr:twoCellAnchor>', '</xdr:oneCellAnchor>');
+    expect(await placed(sized(95250, 47625))).toEqual([0]);
+    expect(await placed(sized(9525000, 47625))).toEqual([1]);
+    expect(await placed(sized(95250, 9525000))).toEqual([1]);
+    expect(await placed((x) => sized(9525000, 9525000)(x).replaceAll('xdr:oneCellAnchor', 'xdr:absoluteAnchor').replace(/<xdr:from>.*?<\/xdr:from>/s, '<xdr:pos x="9525" y="1000000"/>'))).toEqual([1]);
+    const twice = await book([[ether(R1, R2)]]);
+    edit(twice, drawingFile(1), (t) => { const own = anchors(t)[0]; return t.replace(own, own + own.replace('name="Structure A2"', 'name="Picture 17"')); });
+    expect((await open(twice)).objects).toEqual([1]);
+    // (and so is one over a cell with no structure)
+    const g = await book([[ether(R1, R2)]]);
+    copy(g, [1, 'A2'], [1, 'A5']);
+    edit(g, drawingFile(1), (t) => rename(t, 'Picture 17'));
+    edit(g, sheetFile(1), (t) => t.replace(cellOf(t, 'A5')!, ''));
+    expect((await open(g)).objects).toEqual([1]);
+  }, 30_000);
 });

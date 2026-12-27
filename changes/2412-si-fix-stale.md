@@ -1,0 +1,2 @@
+Fixed: SI Project: a formatting Fix selected right after typing, or after another Fix, in the same paragraph changes the formula it names. It could put other characters down as subscripts.
+Fixed: Canvas: the right-click menu on a misspelled word or an unformatted formula in text being typed closes when text is entered by an input method, an emoji picker, dictation or a menu's Paste, so its fixes can't change other characters.

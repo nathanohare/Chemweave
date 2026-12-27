@@ -88,6 +88,13 @@ export function ruleHome(ranges: Range[]): { row: number; col: number } {
   return ranges.reduce((h, r) => ({ row: Math.min(h.row, r.r1), col: Math.min(h.col, r.c1) }), { row: Infinity, col: Infinity });
 }
 
+/**
+ * A rule that a cell (`x`) is between two others, or isn't, as a formula: either of them the lower one. Plain
+ * comparisons, which take text and count an empty cell as 0: MIN and MAX leave both out.
+ */
+export const betweenFormula = (op: 'between' | 'notBetween', x: string, a: string, b: string): string =>
+  (op === 'between' ? `=OR(AND(${x}>=${a},${x}<=${b}),AND(${x}>=${b},${x}<=${a}))` : `=AND(OR(${x}<${a},${x}>${b}),OR(${x}<${b},${x}>${a}))`);
+
 let nextId = 1;
 export function newCondFormat(ranges: Range[], rule: CfRule, stop?: boolean): CondFormat {
   return { id: nextId++, ranges: ranges.map((r) => ({ ...r })), rule, ...(stop ? { stop } : {}) };
@@ -95,7 +102,8 @@ export function newCondFormat(ranges: Range[], rule: CfRule, stop?: boolean): Co
 
 /** Keep new ids clear of ones read from a file. */
 export function seenCondFormatId(id: number): void {
-  if (id >= nextId) nextId = id + 1;
+  // (a damaged file's 1e308 would leave every new rule with the same id)
+  if (id >= nextId && Number.isSafeInteger(id + 1)) nextId = id + 1;
 }
 
 /** A new id for a rule (one read from a file whose id another rule has). */
@@ -168,9 +176,10 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
   // text and numbers; still to be confirmed in real Excel for conditional formatting)
   if (isError(value)) return false;
   const v: Value = value === null ? 0 : value;
-  const cmp = (x: number | string) => {
-    // (TRUE or FALSE typed as a limit is that value, as in Excel, for a cell holding one)
-    if (typeof v === 'boolean' && typeof x === 'string' && isTrueFalse(x)) return compareValues(v, /^true$/i.test(x.trim()));
+  // (TRUE or FALSE typed as a limit is that value, as in Excel: the text "TRUE" isn't equal to it, and sorts before it)
+  const limit = (x: number | string): number | string | boolean => (typeof x === 'string' && isTrueFalse(x) ? /^true$/i.test(x.trim()) : x);
+  const cmp = (typed: number | string) => {
+    const x = limit(typed);
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
     return compareValues(v, x);
@@ -183,8 +192,8 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
     case 'eq': return cmp(a) === 0;
     case 'ne': return cmp(a) !== 0;
     case 'between': case 'notBetween': {
-      const lo = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.min(a, b) : a);
-      const hi = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : b);
+      // (either of the two can be the lower one, text too)
+      const turned = b !== undefined && compareValues(limit(a), limit(b)) > 0, lo = turned ? b! : a, hi = turned ? a : b ?? a;
       const inside = cmp(lo) >= 0 && cmp(hi) <= 0;
       return op === 'between' ? inside : !inside;
     }

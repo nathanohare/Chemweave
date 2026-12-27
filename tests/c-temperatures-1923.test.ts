@@ -33,7 +33,9 @@ describe('what happens at a temperature', () => {
     expect(readMeltingPoint(['160-161 °C; decomposes slowly at melting point'])).toEqual({ c: 160, how: 'decomposes' });
   });
   it('makes no mark of a change that is denied, has its own temperature or names a hazard', () => {
-    for (const t of ['Does not decompose below 300 °C', 'Melts without appreciable decomposition at 300 °C', '300 °C, decomposes when heated above 350 °C', '300 °C (decomposes at 200-250 °C)',
+    // (it is not said to melt or boil there either)
+    expect([readMeltingPoint(['Does not decompose below 300 °C']), readBoilingPoint(['Does not decompose below 300 °C'])]).toEqual([null, null]);
+    for (const t of ['Melts without appreciable decomposition at 300 °C', '300 °C, decomposes when heated above 350 °C', '300 °C (decomposes at 200-250 °C)',
       '300 °C (decomposition temperature 350 °C)', '300 °C, sublimes readily at room temperature', '300 °C (sublimes in vacuo)', '300 °C (explosive)', '300 °C, decomposes at higher temperatures']) {
       expect(readMeltingPoint([t]), t).toEqual({ c: 300 });
       if (/^Melts|vacuo/.test(t)) continue; // (not said to boil there, or under vacuum)

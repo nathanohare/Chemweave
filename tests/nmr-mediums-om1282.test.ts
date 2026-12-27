@@ -40,10 +40,10 @@ describe('NMR: a carbon shift labeled with a bare C is a shift, not a temperatur
     expect(siShifts(listed)).toEqual(ETHYL_ACETATE);
     expect(checkShifts(listed)).toEqual(ETHYL_ACETATE);
   });
-  it('reads whole-number shifts labeled C in a list, and still reads "25 C" as a temperature', () => {
+  it('reads whole-number shifts labeled C in a list, "25 C" too, and one in the header as a temperature', () => {
     expect(siShifts('13C NMR (CDCl3, δ 171 C, 60 CH2)')).toEqual([171, 60]);
     expect(siShifts('13C NMR (101 MHz, CDCl3, 25 C) δ 171.36, 60.49, 21.04, 14.19')).toEqual(ETHYL_ACETATE);
-    expect(siShifts('13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 C')).toEqual(ETHYL_ACETATE);
+    expect(siShifts('13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 C')).toEqual([...ETHYL_ACETATE, 25]);
   });
   it('reads a whole-number "N C" as a shift anywhere in a list with carbon labels: last, after a line break, beside a Cq', () => {
     // (whole numbers, the ethyl acetate shifts of Fulmer et al. rounded: 171 C, 60 CH2, 21 CH3, 14 CH3)
@@ -72,10 +72,10 @@ describe('Check NMR Data: conditions after a carbon peak list are no shifts', ()
       expect([t, siShifts(t)]).toEqual([t, ETHYL_ACETATE]);
     }
   });
-  it('reads "25 C" before a time, a concentration or a frequency as a temperature, in both readers', () => {
+  it('reads "25 C" before a frequency in the header, and "25 °C" before a time or a concentration, as a temperature, in both readers', () => {
     for (const t of [
-      '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 C, 3.5 h',
-      '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 C, 0.1 M',
+      '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 °C, 3.5 h',
+      '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25 °C, 0.1 M',
       '13C NMR (25 C, 100.61 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19',
     ]) {
       expect([t, checkShifts(t)]).toEqual([t, ETHYL_ACETATE]);
@@ -240,13 +240,13 @@ describe('NMR readers: the outside review of the fix (PR #1290)', () => {
     expect(siShifts('13C NMR (101 MHz, CDCl₃) δ 60 CH₂, 21 CH₃, 14 C')).toEqual([60, 21, 14]);
     expect(siShifts('13C NMR (CDCl₃, δ 60 CH₂, 171 C)')).toEqual([60, 171]);
   });
-  it('reads a temperature with a bare C after a list as no shift: "14.19 CH3; 25 C", "…, 25.0 C"', () => {
+  it('reads a number with a bare C after a list as a shift, "14.19 CH3; 25 C", "…, 25.0 C" (the maintainer, 2026-12-24), but none after a late header', () => {
     const labelled = '13C NMR (101 MHz, CDCl3) δ 171.36 C, 60.49 CH2, 21.04 CH3, 14.19 CH3; 25 C';
-    expect(checkShifts(labelled)).toEqual(ETHYL_ACETATE);
-    expect(siShifts(labelled)).toEqual(ETHYL_ACETATE);
+    expect(checkShifts(labelled)).toEqual([...ETHYL_ACETATE, 25]);
+    expect(siShifts(labelled)).toEqual([...ETHYL_ACETATE, 25]);
     const decimal = '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25.0 C';
-    expect(checkShifts(decimal)).toEqual(ETHYL_ACETATE);
-    expect(siShifts(decimal)).toEqual(ETHYL_ACETATE);
+    expect(checkShifts(decimal)).toEqual([...ETHYL_ACETATE, 25]);
+    expect(siShifts(decimal)).toEqual([...ETHYL_ACETATE, 25]);
     expect(siShifts('13C NMR δ 7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25.0 C')).toEqual([7, 2]);
   });
   it('reads a count of signals after a carbon list as no shift', () => {

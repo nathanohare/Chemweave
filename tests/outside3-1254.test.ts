@@ -366,7 +366,7 @@ describe('Canvas, Slides and Design: Copy as SMILES, Copy as Molfile Text and Co
     const deps = {
       editor: { hasSelection: () => o.selected, sel: { atoms: new Set(o.holds ? [1, 2] : []) } },
       WHY, NOTHING_TO_COPY: canRun.NOTHING_TO_COPY, SELECT_STRUCTURE_TO_COPY: canRun.SELECT_STRUCTURE_TO_COPY, NO_STRUCTURE_TO_COPY: canRun.NO_STRUCTURE_TO_COPY,
-      flash: (m: string) => said.push(m), chem: { ready: true }, engineDownText: () => '', doc: {}, selectionHoldsStructure: () => o.holds, loneAtomStructure: () => null, chemistryInSelection: () => ({ atoms: o.holds ? [1, 2] : [], species: [] }),
+      flash: (m: string) => said.push(m), chem: { ready: true }, engineDownText: () => '', doc: {}, selectionHoldsStructure: () => o.holds, loneAtomStructure: () => null, chemistryInSelection: () => ({ atoms: o.holds ? [1, 2] : [], species: [] }), chemistryFrom: () => ({}),
       molfileToSave: () => ({ molblock: 'MOL' }), molfileNote: () => 'Copied as molfile text', copyText: async (t: string) => { copied.push(t); },
       pickedStep: () => null,
     };

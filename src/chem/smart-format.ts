@@ -4,6 +4,7 @@
 // scheme's frame, so species and conditions added later take the same look, and the scheme is
 // laid out with its own spacing each time. Anything not set follows the drawing style.
 
+import { newArrowSizes } from '../style';
 import type { Arrow, Doc, TextRun } from '../model';
 import type { SchemePrefs } from './scheme-layout';
 import { prefsOf, SPACING } from './scheme-layout';
@@ -139,7 +140,7 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     resultsSize: st.resultsTextSize ?? st.arrowTextSize ?? p.textSize ?? st.captionSize,
     arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
-    headLength: Math.round((st.arrowHeadLength ?? st.lineWidth * 10) * 10) / 10,
+    headLength: Math.round(newArrowSizes(st).headLength * 10) / 10,
     arrowLength: Math.round((p.arrowLength ?? SPACING.minArrow * L) * 10) / 10,
     structGap: Math.round((p.structGap ?? SPACING.gap * L) * 10) / 10,
     textGap: Math.round((p.textGap ?? SPACING.conditions * L) * 10) / 10,

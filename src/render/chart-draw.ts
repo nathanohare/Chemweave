@@ -3,11 +3,11 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
-import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitPoints, fitAt, polyTurns, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
 import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
@@ -79,41 +79,13 @@ export function picksEqual(a: CategoryPick | undefined, b: CategoryPick | undefi
   if (!a || !b || a.length !== b.length) return false;
   return a.every((p, i) => p.level === b[i].level && p.value === b[i].value);
 }
-const TEXT = '#404040', AXIS = '#bfbfbf', GRID = '#e3e3e3';
+const TEXT = CHART_TEXT, AXIS = '#bfbfbf', GRID = '#e3e3e3';
 export const CHART_FONT = 'Arial';
 
 // ---------------------------------------------------------------- text with sub- and superscripts
 
-interface Run { t: string; pos: 'base' | 'sub' | 'sup' }
-
-/** Split "k_{obs} (s^{-1})" into runs; a single character may follow _ or ^ without braces; \_, \^ and \\ are a plain _, ^ and \. */
-export function textRuns(text: string): Run[] {
-  const out: Run[] = [];
-  let buf = '';
-  const flush = () => { if (buf) { out.push({ t: buf, pos: 'base' }); buf = ''; } };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '\\' && (text[i + 1] === '_' || text[i + 1] === '^' || text[i + 1] === '\\')) { buf += text[++i]; continue; }
-    if ((ch === '_' || ch === '^') && i + 1 < text.length) {
-      let t: string;
-      if (text[i + 1] === '{') {
-        const end = text.indexOf('}', i + 2);
-        if (end < 0) { buf += ch; continue; }
-        t = text.slice(i + 2, end);
-        i = end;
-      } else {
-        t = text[i + 1];
-        i++;
-      }
-      flush();
-      if (t) out.push({ t, pos: ch === '_' ? 'sub' : 'sup' });
-      continue;
-    }
-    buf += ch;
-  }
-  flush();
-  return out;
-}
+type Run = MarkupRun;
+export { textRuns };
 
 /**
  * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
@@ -156,10 +128,14 @@ interface TextOpts {
   plain?: boolean;
   /** Plain text that a cell shows with something lowered or raised, as the cell shows it (labelLook). */
   looks?: LabelLooks;
+  /** The whole label a text cut short is of: it is drawn as that one is, not as another that starts the same. */
+  of?: string;
+  /** What is written after that label, its number: ' (42)'. */
+  tail?: string;
 }
 
-/** How the cells show a drawing's labels, and what labels cut short or in brackets were found to be (kept apart: `cells` is searched). */
-interface LabelLooks { cells: Map<string, Piece[]>; cut: Map<string, Piece[] | null> }
+/** How the cells show a drawing's labels, and what labels in brackets were found to be. */
+interface LabelLooks { cells: Map<string, Piece[]>; inBrackets: Map<string, Piece[] | null> }
 
 /** A title typed as markup (k_{obs}) as title runs. */
 export function markupRuns(markup: string): TitleRun[] {
@@ -183,36 +159,45 @@ export function titleLines(runs: readonly TitleRun[] | null): TitleRun[][] | nul
 
 const fontOf = (size: number, bold: boolean | undefined, family: string, italic?: boolean) => `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${family}`;
 
+/** How a label's first letters are drawn, with the ellipsis they are cut short with; null for one drawn as it is. */
+function cutLook(whole: Piece[] | null, letters: number): Piece[] | null {
+  if (!whole) return null;
+  let left = letters;
+  const got = whole.flatMap((p) => { const t = p.text.slice(0, left); left -= t.length; return t ? [{ ...p, text: t }] : []; });
+  return [...got, { text: '…', pos: 'base' }];
+}
+
 /**
- * How a label is drawn, as its cell shows it (KMnO₄): the label itself, one cut short to fit (KMn…),
- * or one in brackets after other words (a fitted line's in the legend); null for text as it is.
+ * How a label is drawn, as its cell shows it (KMnO₄): the label itself, or one in brackets after other words (a fitted line's in the legend); null for text as it is.
  */
-function labelLook(s: string, { cells, cut }: LabelLooks): Piece[] | null {
+function labelLook(s: string, { cells, inBrackets }: LabelLooks): Piece[] | null {
   const own = cells.get(s);
-  if (own || !/[…)]$/.test(s)) return own ?? null;
-  const known = cut.get(s);
+  if (own || !s.endsWith(')')) return own ?? null;
+  const known = inBrackets.get(s);
   if (known !== undefined) return known;
-  let got: Piece[] | null = null;
-  if (s.endsWith('…')) {
-    const start = s.slice(0, -1);
-    let left = start.length;
-    const whole = start ? [...cells].find(([t]) => t.startsWith(start))?.[1] : null;
-    if (whole) {
-      got = whole.flatMap((p) => { const t = p.text.slice(0, left); left -= t.length; return t ? [{ ...p, text: t }] : []; });
-      got.push({ text: '…', pos: 'base' });
-    }
-  } else {
-    const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
-    if (inner) got = [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }];
-  }
-  cut.set(s, got);
+  const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
+  const got: Piece[] | null = inner ? [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }] : null;
+  inBrackets.set(s, got);
   return got;
+}
+
+/** How plain text is drawn, as its cell shows it: a label, one cut short, or either with its number after it. */
+function plainLook(text: string, { looks, of, tail = '' }: TextOpts): Piece[] | null {
+  if (!looks?.cells.size) return null;
+  const cut = text.endsWith('…'), after = tail !== '' && text.endsWith(tail);
+  if (of === undefined || of === text || (!cut && !after)) return labelLook(text, looks);
+  const whole = labelLook(of, looks);
+  if (!whole) return null;
+  const end: Piece = { text: tail, pos: 'base' };
+  if (text === tail) return [end];
+  if (!after) return cutLook(tail ? [...whole, end] : whole, text.length - 1);
+  return [...(text === of + tail ? whole : cutLook(whole, text.length - tail.length - 1)!), end];
 }
 
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
   if (o.plain) {
-    const look = o.looks?.cells.size ? labelLook(text, o.looks) : null;
+    const look = plainLook(text, o);
     return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
   }
   if (!o.rich) return textRuns(text);
@@ -258,7 +243,7 @@ function fitText(ctx: Ctx, s: string, room: number, o: TextOpts): string {
   let fits = 0, over = s.length;
   while (over - fits > 1) {
     const n = (fits + over) >> 1;
-    if (measure(ctx, s.slice(0, n) + '…', o) <= room) fits = n; else over = n;
+    if (measure(ctx, s.slice(0, n) + '…', { ...o, of: s }) <= room) fits = n; else over = n;
   }
   return fits ? s.slice(0, fits) + '…' : '';
 }
@@ -394,8 +379,14 @@ const VECTOR_STEPS = 10;
  * screen's (or picture's) pixels, the first, the lowest, the highest and the last, in their order, cover what the
  * whole run covers. A gap (NaN) stays a gap. Only a canvas's own pixels count, so a line zoomed in on has more points.
  */
-function thinned(ctx: Ctx, pts: [number, number][]): [number, number][] {
+function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, number][] {
   return byColumn(ctx, pts, 4, (i, end) => {
+    // (a dashed line's dashes go by its length: only a run that goes one way throughout keeps that)
+    if (dashed) for (const at of [0, 1]) {
+      let up = false, down = false;
+      for (let j = i + 1; j <= end; j++) { if (pts[j][at] > pts[j - 1][at]) up = true; else if (pts[j][at] < pts[j - 1][at]) down = true; }
+      if (up && down) return null;
+    }
     let low = i, high = i;
     for (let j = i + 1; j <= end; j++) { if (pts[j][1] < pts[low][1]) low = j; if (pts[j][1] > pts[high][1]) high = j; }
     return [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
@@ -415,12 +406,17 @@ function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
   });
 }
 
-/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places); a gap (NaN) stays one gap. */
-function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][]): [number, number][] {
-  if (pts.length < THIN_FROM) return pts;
+/** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
+function stepsOf(ctx: Ctx): number {
   const m = 'items' in ctx ? null : ctx.getTransform?.();
   // (turned, the columns would not be the screen's: thinned as finely as a vector picture)
-  const k = m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+  return m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+}
+
+/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places; null: kept as it is); a gap (NaN) stays one gap. */
+function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][] | null): [number, number][] {
+  if (pts.length < THIN_FROM) return pts;
+  const k = stepsOf(ctx);
   const out: [number, number][] = [];
   for (let i = 0; i < pts.length;) {
     const col = Math.floor(pts[i][0] * k);
@@ -431,8 +427,8 @@ function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: 
     }
     let end = i;
     while (end + 1 < pts.length && Math.floor(pts[end + 1][0] * k) === col && Number.isFinite(pts[end + 1][1])) end++;
-    if (end - i < most) for (let j = i; j <= end; j++) out.push(pts[j]);
-    else for (const p of few(i, end)) out.push(p);
+    const kept = end - i < most ? null : few(i, end);
+    if (kept) for (const p of kept) out.push(p); else for (let j = i; j <= end; j++) out.push(pts[j]);
     i = end + 1;
   }
   return out;
@@ -440,8 +436,7 @@ function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: 
 
 /** A line through points (NaN points leave a gap), cut off at the edge of the box. */
 function polyline(ctx: Ctx, all: [number, number][], box: Box, dashed = false): void {
-  // (the dashes of a dashed line go by its whole length)
-  const pts = dashed ? all : thinned(ctx, all);
+  const pts = thinned(ctx, all, dashed);
   ctx.beginPath();
   let penX = NaN, penY = NaN;
   for (let i = 1; i < pts.length; i++) {
@@ -488,6 +483,65 @@ export function drawMarker(ctx: Ctx, shape: MarkerShape, x: number, y: number, s
   }
   ctx.fillStyle = color;
   (ctx as CanvasRenderingContext2D).fill();
+}
+
+/**
+ * Whether a series' next marker is to be drawn: all of a series of few points, and of a great many one for each half
+ * pixel (or step of a vector picture), since one of the same color and size there hides the others (not of markers of a
+ * pixel or two, which only together fill one).
+ */
+function markersApart(ctx: Ctx, points: number, size: number): (x: number, y: number) => boolean {
+  if (points < THIN_FROM || size * stepsOf(ctx) < 3) return () => true;
+  const k = stepsOf(ctx) * ('items' in ctx ? 1 : 2), had = new Set<number>();
+  return (x, y) => {
+    const at = Math.floor(x * k) * 1e7 + Math.floor(y * k);
+    if (had.has(at)) return false;
+    had.add(at);
+    return true;
+  };
+}
+
+/**
+ * Upright and level strokes drawn together: as they are, or of a great many, those that lie over one another in one column
+ * or row of pixels as one, which fills it as they do together (however thin each is).
+ */
+function strokes(ctx: Ctx, points: number): { up: (x: number, y0: number, y1: number) => void; along: (y: number, x0: number, x1: number) => void; done: () => void } {
+  const up = (x: number, a: number, b: number) => { ctx.moveTo(x, a); ctx.lineTo(x, b); };
+  const along = (y: number, a: number, b: number) => { ctx.moveTo(a, y); ctx.lineTo(b, y); };
+  ctx.beginPath();
+  if (points < THIN_FROM) return { up, along, done: () => ctx.stroke() };
+  const k = stepsOf(ctx), width = ctx.lineWidth;
+  type Lines = Map<number, { at: number; spans: [number, number][] }>;
+  const ups: Lines = new Map(), alongs: Lines = new Map();
+  const into = (lines: Lines) => (at: number, a: number, b: number) => {
+    const n = Math.floor(at * k), had = lines.get(n);
+    if (had) had.spans.push([a, b]); else lines.set(n, { at, spans: [[a, b]] });
+  };
+  const draw = (lines: Lines, line: typeof up, alone: boolean) => {
+    for (const [n, { at, spans }] of lines) {
+      if ((spans.length === 1) !== alone) continue;
+      if (alone) { line(at, ...spans[0]); continue; }
+      // (from the lower end of each to its upper, those that meet joined)
+      const sorted = spans.map(([a, b]): [number, number] => (a < b ? [a, b] : [b, a])).sort((p, q) => p[0] - q[0]), mid = (n + 0.5) / k;
+      let [a, b] = sorted[0];
+      for (const [c, d] of sorted) {
+        if (c > b + 1 / k) { line(mid, a, b); a = c; b = d; } else if (d > b) b = d;
+      }
+      line(mid, a, b);
+    }
+  };
+  return {
+    up: into(ups), along: into(alongs),
+    done: () => {
+      draw(ups, up, true); draw(alongs, along, true);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(width, 1 / k);
+      ctx.beginPath();
+      draw(ups, up, false); draw(alongs, along, false);
+      ctx.stroke();
+      ctx.lineWidth = width;
+    },
+  };
 }
 
 const dashOf = (d: string | undefined): number[] => (d === 'dash' ? [6, 4] : d === 'dot' ? [1.5, 3] : []);
@@ -651,8 +705,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
-  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
-  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, ...more });
+  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), inBrackets: new Map() };
+  const ink = chartInk(chart);
+  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, color: ink, ...more });
   const kind = chart.kind;
   const fits = chartFits(chart, shares);
 
@@ -695,7 +750,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       legend.push({ name: d.name, color: d.color, kind: lineLike ? 'line' : 'box', marker: lineLike ? kind === 'bubble' ? 'circle' : s.marker ?? (kind === 'scatter' && !sticks ? 'circle' : 'none') : undefined, dash: dashOf(s.dash), line: kind === 'bubble' ? false : joined ? s.line !== false : !!s.line || sticks });
     });
     chart.series.forEach((s, i) => {
-      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? data[i].color, kind: 'fit' });
+      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? s.fit.themeColor ?? data[i].color, kind: 'fit' });
     });
   }
   const sw = 22; // legend key width
@@ -703,14 +758,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (an entry takes no more than the room the legend has, its name cut short to fit: a long one ran off the chart)
     const entryRoom = chart.legend === 'right' ? w * 0.4 : Math.max(sw + 6, right - left);
     const names = legend.map((l) => fitText(ctx, l.name, entryRoom - sw - 6, opt(fs, { plain: true })));
-    const widths = names.map((n) => measure(ctx, n, opt(fs, { plain: true })) + sw + 6);
+    const widths = names.map((n, i) => measure(ctx, n, opt(fs, { plain: true, of: legend[i].name })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
       const lw = most(widths);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
-      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; });
+      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true, of: l.name })); ly += rowH; });
       right = lx - 10;
     } else {
       // rows of entries, centred
@@ -724,7 +779,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       let ly = chart.legend === 'top' ? top : bottom - lh;
       for (const r of rows) {
         let lx = (left + right) / 2 - r.w / 2;
-        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
+        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true, of: legend[i].name })); lx += widths[i] + 12; }
         ly += rowH;
       }
       if (chart.legend === 'top') top += lh + 4; else bottom -= lh + 4;
@@ -748,7 +803,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const horizontal = kind === 'bar';
   const xy = isXY(kind);
   const combo = kind === 'combo';
-  const boxes = kind === 'box' ? boxGroups(data.map((d) => (d.levels?.length ? { cats: oneLineCats(d.cats, d.levels), ys: d.ys } : d)), chart.series.some((s) => !!s.x), chart.boxes) : null;
+  const boxes = kind === 'box' ? boxGroups(data.map((d) => (d.levels?.length ? { cats: labelPaths(d.cats, d.levels).map(pathKey), ys: d.ys } : d)), chart.series.some((s) => !!s.x), chart.boxes) : null;
   /** Series drawn as columns (or bars), and which of them each is. */
   const isBar = (i: number) => kind === 'column' || kind === 'bar' || kind === 'histogram' || (combo && comboAs(chart.series[i], i) === 'column');
   const barNo = data.map((_, i) => data.slice(0, i).filter((__, k) => isBar(k)).length);
@@ -771,6 +826,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
+  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
@@ -796,15 +853,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
-      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+      d.ys.forEach((v, j) => { if (!placed(d, j)) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
     });
     // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
     // bins and a combo chart's columns, on whichever value axis they are measured)
     if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
     else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
-  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
+  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (placed(d, j)) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
@@ -826,13 +882,24 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     }
   }
   // fitted lines reach beyond the data when asked
+  // (where no number has a place on a log axis, the curves are all there is)
+  const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
+    const side = onRight(i) ? 'r' : 'l';
+    // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
+    // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
+    // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
+    const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
+    let peak = 0;
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -886,7 +953,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
   // (as their cells or the axis's number format show them: a date, not its number)
   const own = data[0] ? catTexts(data[0]) : [];
-  const cats = boxes ? boxTexts(boxes.cats, data) : chart.oneLevel && !xy ? oneLineCats(own, data[0]?.levels) : own;
+  const cats = boxes ? boxTexts(boxes.cats, data, looks) : chart.oneLevel && !xy ? oneLineCats(own, data[0]?.levels, looks) : own;
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
   const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
@@ -1111,14 +1178,26 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       ctx.lineWidth = s.lineWidth ?? 1.5;
       ctx.lineCap = 'butt';
       ctx.setLineDash(dashOf(s.dash));
+      // (of a great many, the longest each way in each column of pixels stands for them, as wide as the column: a stick starts at zero, and so do its dashes)
+      const many = d.ys.length >= THIN_FROM, k = many ? stepsOf(ctx) : 0, longest = new Map<number, { x: number; y: number; more: boolean }>();
       ctx.beginPath();
       d.ys.forEach((v, j) => {
         const x = ptX(d, j);
         if (!Number.isFinite(v) || !Number.isFinite(x) || x < plot.x || x > plot.x + plot.w) return;
-        ctx.moveTo(x, zeroY);
-        ctx.lineTo(x, vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot));
+        const y = vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot);
+        if (!many) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); return; }
+        const col = Math.floor(x * k) * 2 + (y > zeroY ? 1 : 0), had = longest.get(col);
+        if (!had) longest.set(col, { x, y, more: false });
+        else { had.more = true; had.x = (Math.floor(x * k) + 0.5) / k; if (Math.abs(y - zeroY) > Math.abs(had.y - zeroY)) had.y = y; }
       });
+      for (const { x, y, more } of longest.values()) if (!more) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); }
       ctx.stroke();
+      if (many) {
+        ctx.lineWidth = Math.max(ctx.lineWidth, 1 / k);
+        ctx.beginPath();
+        for (const { x, y, more } of longest.values()) if (more) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
     });
     // the zero line, when it isn't the bottom of the plot (calculated peaks drawn downwards)
@@ -1150,11 +1229,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const s = chart.series[i];
     const bars = isBar(i);
     if (d.plus && !boxes) {
-      ctx.strokeStyle = '#404040'; ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.setLineDash([]);
       // a cap at each end the bars run to (only the top or the bottom for bars one way)
       const dir = s.errors?.dir;
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
-      ctx.beginPath();
+      const lines = strokes(ctx, d.ys.length);
       d.ys.forEach((v, j) => {
         if (!Number.isFinite(v)) return;
         const c = bars ? barMid(i, j) : ptX(d, j);
@@ -1167,25 +1246,25 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         if (horizontal) {
           const seg = clipSegment(errAt(lo), c, errAt(hi), c, plot);
           if (!seg) return;
-          ctx.moveTo(seg[0], c); ctx.lineTo(seg[2], c);
-          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
+          lines.along(c, seg[0], seg[2]);
+          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) lines.up(x, c - 3, c + 3);
         } else {
           if (!Number.isFinite(c)) return;
           const seg = clipSegment(c, errAt(hi, i), c, errAt(lo, i), plot);
           if (!seg) return;
-          ctx.moveTo(c, seg[1]); ctx.lineTo(c, seg[3]);
-          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
+          lines.up(c, seg[1], seg[3]);
+          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) lines.along(y, c - 3, c + 3);
         }
       });
-      ctx.stroke();
+      lines.done();
     }
     if (noLine(i)) return;
     const a = axisOf(i);
     const marker = s.marker ?? (kind === 'scatter' && !s.sticks ? 'circle' : 'none');
-    const size = s.markerSize ?? 7;
-    d.ys.forEach((v, j) => {
+    const size = s.markerSize ?? 7, apart = markersApart(ctx, d.ys.length, size);
+    if (marker !== 'none') d.ys.forEach((v, j) => {
       const x = ptX(d, j), y = Number.isFinite(v) && (!a.log || v > 0) ? Y(a.frac(v)) : NaN;
-      if (Number.isFinite(x) && Number.isFinite(y) && inside(x, y)) drawMarker(ctx, marker, x, y, size, d.color);
+      if (Number.isFinite(x) && Number.isFinite(y) && inside(x, y) && apart(x, y)) drawMarker(ctx, marker, x, y, size, d.color);
     });
   });
 
@@ -1219,12 +1298,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
     const steps = Array.from({ length: n + 1 }, (_, k) => (along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n));
-    const more = turns(i, a, b);
+    const more = [...turns(i, a, b), ...polyTurns(f, a, b)];
     for (const x of more.length ? [...new Set([...steps, ...more])].sort((p, q) => p - q) : steps) {
       const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
-    const color = s.fit.color ?? d.color;
+    const color = s.fit.color ?? s.fit.themeColor ?? d.color;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
     ctx.setLineDash([5, 3]);
     polyline(ctx, pts, plot);
@@ -1299,10 +1378,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tick = opt(tickFs, { plain: true });
   if (horizontal) {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
-    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
+    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right', of: l }));
     let at = plot.x - 6 - leftRoom;
     // (each in its own column, cut short to its width: a long label would run off the chart's left edge)
-    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
+    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right', of: t })); at -= outerW[k]; });
   } else {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), plot.x - 6, valAt(t) + tickFs * 0.35, { ...tick, align: 'right' });
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
@@ -1310,13 +1389,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       // (a label is centered on its category and cut short where it would run off the chart's side)
       const widest = widestOf(ctx, cats.slice(0, ncat), tick, 1);
-      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
+      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center', of: l }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
       const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
-      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), tick) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
-      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), tick) + 8,
-        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' }), inside));
+      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), { ...tick, of: t }) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), { ...tick, of: t }) + 8,
+        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center', of: t }), inside));
     }
   }
 
@@ -1330,22 +1409,37 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   return { plot, fitLabels, fits, parts: clickable };
 }
 
-/**
- * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
- * (the labels of an axis set to show one level, c:noMultiLvlLbl, and those of a box and whisker chart, so equal labels
- * in different groups make a box each). A group's label, given where the group starts, is
- * carried over the categories it covers; a level with no label there adds nothing.
- */
-function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
-  if (!levels?.length) return cats;
-  const carried = levels.map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
-  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
+/** Each category's outer groups' labels and its own, the outermost first. A group's label, given where the group starts, is carried over the categories it covers; a level with no label there has ''. */
+function labelPaths(cats: string[], levels: string[][] | undefined): string[][] {
+  const carried = (levels ?? []).map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c]);
 }
 
-/** A box and whisker chart's categories as they are drawn: each by the first series that has it. */
-function boxTexts(cats: string[], data: SeriesData[]): string[] {
-  const text = labelTexts(data);
-  return cats.map((c) => data.reduce((t, d, i) => (t === c && d.texts ? text(i, c) : t), c));
+/** What tells a box and whisker chart's group from the others: all its labels, each by itself ('Run', 'A 1' is not 'Run A', '1', nor is 'Run A', '' the '', 'Run A' that a series with one level has as 'Run A'). */
+const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t)).join('\u0001');
+
+/** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
+function oneLine(labels: string[], looks: LabelLooks): string {
+  const path = labels.filter(Boolean), line = path.join(' ');
+  if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
+    looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
+  }
+  return line;
+}
+
+/** Category labels with their outer levels' labels in front of them on one line (the labels of an axis set to show one level, c:noMultiLvlLbl). */
+const oneLineCats = (cats: string[], levels: string[][] | undefined, looks: LabelLooks): string[] => (levels?.length ? labelPaths(cats, levels).map((p) => oneLine(p, looks)) : cats);
+
+/** A box and whisker chart's groups (by pathKey) as they are drawn: each as the first series that has it shows it. */
+function boxTexts(keys: string[], data: SeriesData[], looks: LabelLooks): string[] {
+  const shown = new Map<string, string>();
+  for (const d of data) {
+    const texts = catTexts(d);
+    if (!d.levels?.length) { d.cats.forEach((c, j) => { if (!shown.has(c)) shown.set(c, texts[j] ?? c); }); continue; }
+    const paths = labelPaths(d.cats, d.levels), drawn = d.texts ? labelPaths(texts, d.levels) : paths;
+    paths.forEach((p, j) => { const k = pathKey(p); if (!shown.has(k)) shown.set(k, oneLine(drawn[j], looks)); });
+  }
+  return keys.map((k) => shown.get(k) ?? k);
 }
 
 /**
@@ -1368,7 +1462,7 @@ function labelGroups(labels: string[], at: (j: number) => number, size: (label: 
 
 /** Label categories, skipping some when they would overlap. */
 function labelCats(_ctx: Ctx, cats: string[], at: (j: number) => number, band: number, need: number, draw: (label: string, pos: number) => void): void {
-  const every = Math.max(1, Math.ceil(need / Math.max(1, band)));
+  const every = Math.max(1, Math.ceil(need / Math.max(1e-6, band)));
   cats.forEach((c, j) => { if (j % every === 0) draw(c, at(j)); });
 }
 
@@ -1427,28 +1521,37 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     const f = Math.max(0, Math.min(1, a.frac(v)));
     return [cx + Math.cos(ang(j)) * R * f, cy + Math.sin(ang(j)) * R * f];
   };
-  // the web: a ring at each tick, and the spokes
+  // the web: a ring at each tick, and the spokes (of a great many categories, no more than make the ring round, and none closer than two pixels)
+  const ringStep = Math.max(1, Math.ceil(n / 720)), spokeStep = Math.max(1, Math.ceil(n / (Math.PI * R)));
   ctx.lineWidth = 1; ctx.setLineDash([]);
   if (chart.y.grid !== false) {
     ctx.strokeStyle = GRID;
     for (const t of a.ticks) {
       ctx.beginPath();
-      for (let j = 0; j <= n; j++) { const [x, y] = at(j % n, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      for (let j = 0; j < n + ringStep; j += ringStep) { // bounded: a whole step of 1 or more, up to the number of categories
+        const [x, y] = at(j < n ? j : 0, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
       ctx.stroke();
     }
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
   // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
-  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
+  for (let j = 0; j < n; j += spokeStep) { // bounded: a whole step of 1 or more, up to the number of categories
+    ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {
     const s = chart.series[i];
     const pts = d.ys.map((v, j) => (Number.isFinite(v) ? at(j, v) : at(j, a.min)));
     if (!pts.length) return;
+    // (a great many are thinned as a line's or an area's are, by their distance along the outer ring and out from the middle)
+    let outline = pts;
+    if (pts.length >= THIN_FROM) {
+      const round = d.ys.map((v, j): [number, number] => [(2 * Math.PI * R * j) / n, R * Math.max(0, Math.min(1, a.frac(Number.isFinite(v) ? v : a.min)))]);
+      outline = (chart.filled ? thinnedEdge(ctx, round) : thinned(ctx, round, dashOf(s.dash).length > 0)).map(([l, r]) => { const t = l / R - Math.PI / 2; return [cx + Math.cos(t) * r, cy + Math.sin(t) * r]; });
+    }
     ctx.beginPath();
-    pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    outline.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.closePath();
     if (chart.filled) {
       ctx.fillStyle = withAlpha(d.color, 0.6);
@@ -1460,8 +1563,8 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
       ctx.strokeStyle = d.color; ctx.lineWidth = s.lineWidth ?? 2; ctx.lineJoin = 'round';
       ctx.setLineDash(dashOf(s.dash)); ctx.stroke(); ctx.setLineDash([]);
     }
-    const marker = s.marker ?? 'none';
-    for (const [x, y] of pts) drawMarker(ctx, marker, x, y, s.markerSize ?? 7, d.color);
+    const marker = s.marker ?? 'none', apart = markersApart(ctx, pts.length, s.markerSize ?? 7);
+    if (marker !== 'none') for (const [x, y] of pts) if (apart(x, y)) drawMarker(ctx, marker, x, y, s.markerSize ?? 7, d.color);
   });
   // values shown
   data.forEach((d, i) => {
@@ -1474,13 +1577,24 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   });
   // the scale up the first spoke, and the categories round the outside
   for (const t of a.ticks) { const [x, y] = at(0, t); text(ctx, a.label(t), x + 4, y + tickFs * 0.35, opt(tickFs * 0.9, { plain: true })); }
+  // (one that would lie over much of the one before it, or of the first, is left off; of a great many, only one for each line of text round the ring is tried)
+  const labelStep = Math.max(1, Math.floor((n * tickFs) / (2 * Math.PI * (R + 6)))), placed: Box[] = [];
+  // (of a great many, with a space between them too: two numbers side by side read as one)
+  const [side, above] = labelStep > 1 ? [-0.4, 0.15] : [0.3, 0.4];
+  const over = (a: Box, b: Box) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > tickFs * side && tickFs - Math.abs(a.y - b.y) > tickFs * above;
   cats.forEach((c, j) => {
+    if (j % labelStep) return;
     const cos = Math.cos(ang(j)), sin = Math.sin(ang(j));
     const x = cx + cos * (R + 6), y = cy + sin * (R + 6) + tickFs * 0.35 + sin * tickFs * 0.5;
     // (cut short where it would run off its side of the chart)
     const align = Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right', toRight = area.x + area.w - x, toLeft = x - area.x;
     const room = align === 'center' ? 2 * Math.min(toRight, toLeft) : align === 'left' ? toRight : toLeft;
-    text(ctx, fitText(ctx, c, room, opt(tickFs, { plain: true })), x, y, opt(tickFs, { plain: true, align }));
+    const name = fitText(ctx, c, room, opt(tickFs, { plain: true })), wide = measure(ctx, name, opt(tickFs, { plain: true, of: c }));
+    if (!wide) return;
+    const box = { x: align === 'center' ? x - wide / 2 : align === 'left' ? x : x - wide, y, w: wide, h: tickFs };
+    if (placed.length && (over(box, placed[placed.length - 1]) || over(box, placed[0]))) return;
+    placed.push(box);
+    text(ctx, name, x, y, opt(tickFs, { plain: true, align, of: c }));
   });
   return { plot, fitLabels: [], fits: [] };
 }
@@ -1495,11 +1609,11 @@ function labelFormat(s: Series, d: SeriesData, j: number): string | undefined {
 function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
   const value = () => formatValue(d.ys[j], labelFormat(s, d, j)).text;
   if (s.pieLabels === 'value') return value();
-  // (a format with a percent sign is the share's; any other would show it as a fraction)
-  // (not one typed as text beside the number, 0"%" or 0\%)
-  if (!s.pieLabels && s.labelFmt?.replace(/"[^"]*"|\\./g, '').includes('%')) return formatValue(share, s.labelFmt).text;
+  const shareFmt = !s.pieLabels ? pieShareFormat(s.labelFmt) : undefined;
+  if (shareFmt) return formatValue(share, shareFmt).text;
   const pct = `${Math.round(share * 1000) / 10}%`;
-  return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
+  // (a number its format hides leaves nothing to set apart)
+  return s.pieLabels === 'both' && value().trim() ? `${value()}; ${pct}` : pct;
 }
 
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {

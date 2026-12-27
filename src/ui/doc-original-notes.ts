@@ -68,7 +68,8 @@ export class OriginalNotes {
       const z = this.h.zoom();
       // (turned as the page shows it: Arrange > Rotate)
       const shown = turnedSize(fp.at.w, fp.at.h, fp.picture.rot);
-      const w = Math.max(24, Math.round(shown.w * at.pageK * z)), hgt = Math.max(24, Math.round(shown.h * at.pageK * z));
+      const wide = (zoom: number) => Math.max(24, Math.round(shown.w * at.pageK * zoom));
+      const w = wide(z), hgt = Math.max(24, Math.round(shown.h * at.pageK * z));
       const t = traceOf(fp);
       const key = `${keptHash(fp.picture, 'src', fp.picture.src)}|${fp.picture.rot ?? 0}|${!!fp.picture.flipH}|${!!fp.picture.flipV}|${w}x${hgt}|${t.on}|${t.opacity}|${t.tint}`;
       let n = this.notes.get(id);
@@ -78,7 +79,7 @@ export class OriginalNotes {
         n = { el, key };
         this.notes.set(id, n);
       }
-      out.push({ el: n.el, y: at.y, width: w + 22 });
+      out.push({ el: n.el, y: at.y, width: w + 22, widthAt: (zoom) => wide(zoom) + 22 });
     }
     return out;
   }

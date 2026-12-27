@@ -3,7 +3,9 @@
 // is saved back and read again, and no picture's type can change another part's (coordinators #701).
 
 import { pictureMime } from '../render/images';
-export { dibAsBmp } from '../render/image-header';
+import { dibAsBmp } from '../render/image-header';
+
+export { dibAsBmp };
 
 /** Picture types Office's usual list has, each with the extension Office saves it with (no prototype: types come from files). */
 export const PICTURE_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
@@ -58,6 +60,14 @@ export function canonicalPicture(mime: string): string {
   return ALIAS[m] ?? m;
 }
 
+/** A picture's bytes as a file of its type holds them: a packed DIB (image/dib) with the file header a .bmp has. */
+export const asPictureFile = (mime: string, b: Uint8Array): Uint8Array =>
+  (canonicalPicture(mime) === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d) ? dibAsBmp(b) ?? b : b);
+
+/** Whether a picture said to be a Windows bitmap can't be read as one, nor as another kind of picture: no program could show it. */
+export const brokenBitmap = (mime: string, b: Uint8Array): boolean =>
+  canonicalPicture(mime) === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d) && !dibAsBmp(b) && !sniffPicture(b);
+
 /**
  * Where a picture goes in a package: its extension and content type, and whether that type is the
  * extension's default for the whole file (Office's usual kinds) or the part's own (an Override: any
@@ -96,8 +106,8 @@ export function sniffPicture(b: Uint8Array): string | null {
   const known = pictureMime('', b);
   if (known) return known;
   const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
-  // TIFF, little- or big-endian (TIFF 6.0, section 2: "II" 42 or "MM" 42)
-  if (at(0, 0x49, 0x49, 0x2a, 0x00) || at(0, 0x4d, 0x4d, 0x00, 0x2a)) return 'image/tiff';
+  // TIFF, little- or big-endian (TIFF 6.0, section 2: "II" 42 or "MM" 42; 43 in a BigTIFF, https://www.awaresystems.be/imaging/tiff/bigtiff.html)
+  if ([0x2a, 0x2b].some((n) => at(0, 0x49, 0x49, n, 0x00) || at(0, 0x4d, 0x4d, 0x00, n))) return 'image/tiff';
   // a placeable Windows metafile (its key, 9AC6CDD7, MS-WMF 2.3.2.3)
   if (at(0, 0xd7, 0xcd, 0xc6, 0x9a)) return 'image/x-wmf';
   // HEIF and HEIC: an ISO media file whose ftyp box names a HEIF brand (ISO/IEC 23008-12, annex B)

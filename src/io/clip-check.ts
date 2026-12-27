@@ -19,6 +19,7 @@ import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
+import { soundOrbitalTag } from './orbital-tag';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
 import type { CrystalSpec, XAtom, XView } from '../design/xray';
@@ -123,9 +124,11 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
   keepLines: true, clear: true, frame: { w: 0, align: oneOf('left', 'center', 'right'), wrap: oneOf('square', 'topBottom'), gap: 0 }, noWidow: true, rtl: true, indentRight: 0, linePt: 0, lineRule: oneOf('exact', 'atLeast'), section: null, noLineNumbers: true,
   noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
   border: null, shade: '', xe: [null], ta: [null], cc: '', leftOut: () => false } satisfies Record<keyof ParaStyle, Spec>;
-const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt } satisfies Record<keyof Pin, Spec>;
+// (a direction in space: three finite numbers)
+const axis3: Spec = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt, dir3: axis3, right3: axis3 } satisfies Record<keyof Pin, Spec>;
 const frame = { atoms: ids, speciesAtoms: [ids], captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true, empty: true } satisfies Record<keyof Frame, Spec>;
-const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
+const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, auto: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
 const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 } satisfies Record<keyof NonNullable<Atom['numberLabel']>, Spec>;
 const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft: true, smooth: true, centre: true, softAmount: 0, softSide: '',
   transparency: 0, fill: '', colour2: '', gradAngle: 0, pattern: '', patternColour: '', patternSize: 0, line: '', lineColour: '', lineWidth: 0,
@@ -137,7 +140,7 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const borderLine = { style: str, w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
+const borderLine = { style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: { top: borderLine, bottom: borderLine, left: borderLine, right: borderLine } satisfies Record<BorderSide, Spec>, pad: { top: 0, bottom: 0, left: 0, right: 0 } satisfies Record<keyof CellMargins, Spec> } satisfies Record<keyof TableCell, Spec>;
 const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '',
   align: [orNull(str)], style: '', look: { header: true, total: true, bandRows: true, firstCol: true, lastCol: true, bandCols: true }, pad: { top: 0, bottom: 0, left: 0, right: 0 }, rowH: [orNull((v) => obj(v) && num(v.h))],
@@ -149,7 +152,7 @@ const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof B
 const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v) } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', style: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v), up: () => true, right: () => true, fixed: true, front: true, behind: true, face: true, gap: 0, pi: () => true } satisfies Record<keyof OrbitalTag, Spec>;
 // (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
@@ -162,7 +165,7 @@ const atom = {
   ...common, x: 0, y: 0, z: (v: unknown) => num(v) && (v as number) >= 0 && (v as number) < 200, label: orNull(str), charge: 0, isotope: 0,
   just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
   cdxInner: { label: '', type: '', nick: '', xml: '', charge: 0, x: 0, y: 0, isotope: 0, radical: oneOf('singlet', 'doublet', 'triplet') }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
-  supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, fixedDir: true,
+  supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, loose: oneOf('table', 'diagram', 'both'), fixedDir: true,
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
   attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
@@ -173,7 +176,7 @@ const bond = {
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
-  spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+  sigma: true, spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
@@ -206,16 +209,18 @@ function energySpec(): Spec {
 const titleRuns = [{ text: str, bold: true, italic: true, underline: true, sub: true, sup: true } satisfies Record<keyof TitleRun, Spec>];
 const amount: Check = (v) => typeof v === 'number' && Number.isFinite(v);
 const axis = { title: '', titleRuns, min: amount, max: amount, step: amount, log: true, grid: true, numFmt: '', reverse: true } satisfies Record<keyof ChartAxis, Spec>;
-const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount } } satisfies Record<keyof SeriesFit, Spec>;
+/** A color of the workbook's theme, as the element an .xlsx file gives it in (written back as it is), with what is done to it. */
+const themeColour: Check = (v) => typeof v === 'string' && /^<a:schemeClr val="\w{1,20}"(?:\/>|>(?:<a:\w{1,20}(?: val="-?[\d.]{1,12}%?")?\/>){1,20}<\/a:schemeClr>)$/.test(v);
+const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount }, scheme: themeColour, themeColor: '' } satisfies Record<keyof SeriesFit, Spec>;
 const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
-const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: '', markerSize: 0, line: true, smooth: true, dash: '', lineWidth: 0, fit, errors, labels: true, labelX: true,
-  labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: '', themeColor: '' } satisfies Record<keyof Series, Spec>;
+const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: oneOf('circle', 'square', 'diamond', 'triangle', 'cross', 'none'), markerSize: 0, line: true, smooth: true, dash: oneOf('solid', 'dash', 'dot'), lineWidth: 0, fit, errors, labels: true, labelX: true,
+  labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
-  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', border: true, showHidden: true, oneLevel: true,
+  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
-  boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: '' } satisfies Record<keyof BoxOptions, Spec>,
-  hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: '', w: length, h: length, file: null,
+  boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: oneOf('exclusive', 'inclusive') } satisfies Record<keyof BoxOptions, Spec>,
+  hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: oneOf('oneCell', 'absolute'), w: length, h: length, file: null,
 } satisfies Record<keyof Chart, Spec>;
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
@@ -259,11 +264,11 @@ const crystal: Check = (v) => {
     && needs(v.view, ['rotation', 'zoom', 'style', 'labelOffsets', 'hiddenMolecules', 'hiddenParts']);
 };
 const shape = {
-  ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
+  ...common, ppt: true, pen: oneOf('pen', 'highlighter'), kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
   textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
   x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: str,
-  fill2: '', gradAngle: 0, gradRadial: true, pattern: str,
+  fill2: '', gradAngle: 0, gradRadial: true, shadeSteps: 0, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true,
@@ -366,16 +371,26 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   return out;
 }
 
+/** A plate whose crystal's fading and label size are kept to what its window takes (a fade of 100 would write colors that are none). */
+export function soundCrystalLook<T extends object>(plate: T): T {
+  const c = (plate as Obj).crystal;
+  if (!obj(c) || !obj(c.view)) return plate;
+  const v = c.view, within = (k: string, lo: number, hi: number) => (typeof v[k] === 'number' ? { [k]: Math.min(hi, Math.max(lo, v[k])) } : {});
+  return { ...plate, crystal: { ...c, view: { ...v, ...within('fade', 0, 1), ...within('labelSize', 4, 30) } } };
+}
+
 /** A shape whose fields fit, with the settings that are put right rather than refused. */
 function madeSound(shape: Obj): Obj {
   let s = shape;
-  // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
-  if (obj(s.orb) && s.orb.id !== undefined && !(typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) {
-    const { id: _id, ...orb } = s.orb;
-    s = { ...s, orb };
+  // an orbital's tag as reading a file has it: a number that is no whole number within the size ids have is left off (the parts are told
+  // apart by their order), as is anything else in it that isn't sound
+  if (obj(s.orb)) {
+    const { orb, ...rest } = s, sound = soundOrbitalTag(orb);
+    s = sound ? { ...rest, orb: sound } : rest;
   }
   // a d-orbital splitting diagram's choices (a label that isn't text would stop it drawing)
   if (obj(s.plate)) s = { ...s, plate: soundPlateDSplit(s.plate) };
+  if (obj(s.plate)) s = { ...s, plate: soundCrystalLook(s.plate) };
   // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
   if (obj(s.energy) && (s.energy.barrierX !== undefined || s.energy.overallX !== undefined)) {
     const e = s.energy, clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
@@ -469,7 +484,9 @@ export function soundTable(t: unknown): boolean {
 }
 
 /** A chart with what it can't be drawn without: its kind, its axes, and its series, each with the cells it charts. */
-const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
+/** Whether the looks of a title, where it has them, each have their words. */
+const wordedTitle = (t: unknown): boolean => !obj(t) || t.titleRuns === undefined || (Array.isArray(t.titleRuns) && t.titleRuns.every((r) => obj(r) && typeof r.text === 'string'));
+const wholeChart = (c: unknown): boolean => obj(c) && [c, c.x, c.y, c.y2].every(wordedTitle) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
 
 /** Whether a dashboard stored in a workbook saved here is sound: its grid, and each tile with what its kind can't be shown without, every value of the kind a new one's is. */
 export function soundDashboard(v: unknown): v is Dashboard {

@@ -58,7 +58,7 @@ describe('Reuse Slides, Drawing Style, the Lab Calculator and the Problems box',
   it('Skip blank pages counts what curved arrows and tall text boxes reach', () => {
     const b = fn('function pagesInUse(');
     // (each object's painted box: tests/painted-things.test.ts)
-    expect(b).toContain('paintedObjects(doc)');
+    expect(b).toContain('paintedObjects(doc, true)');
   });
 });
 
@@ -79,8 +79,9 @@ describe('losing nothing across an await', () => {
   });
   it('the R-group table, the descriptors names, the analysis repeat loop and the fragment tool look again after waiting', () => {
     const r = fn('async function rGroupTable(');
-    expect(r.indexOf('here.left()')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
-    expect(r.indexOf('gone()')).toBeLessThan(r.indexOf('rowMolfiles('));
+    expect(r.indexOf('if (!got || here.left()) return;')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
+    expect(r.indexOf('if (gone())')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
+    expect(r.indexOf('if (gone())')).toBeLessThan(r.indexOf('massesOf(rows'));
     const d = fn('async function attachDescriptors(');
     expect(d.indexOf('here.left()')).toBeLessThan(d.indexOf('descriptorName('));
     const a = fn('async function runAnalysis(');

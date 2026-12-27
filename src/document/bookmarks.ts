@@ -6,7 +6,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cleanPara, fitParas, marksOf, paraCount, withoutMarks } from '../text/paragraphs';
-import { isCutCell, stillCut, noteCopied, ownHeads } from './revisions';
+import { allTexts, innerMapped, isCutCell, movedBetween, stillCut, noteCopied, ownHeads } from './revisions';
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
@@ -80,13 +80,66 @@ function cellFirst(found: Bookmark[]): Map<string, number> {
   return m;
 }
 
-/** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph, one in a header or footer at the start of its section). */
+/** Every bookmark, in the order of the text, each name once, where a link to it goes: it can be on two places, as cells pasted whose cut was rejected (one on a paragraph in a table's cell is at the table's paragraph, one in a header or footer at the start of its section). */
 export function bookmarksOf(t: Marked): Bookmark[] {
   const out: Bookmark[] = [];
-  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) out.push({ name, para: i }); });
-  const inCells = [...cellBookmarks(t), ...hfBookmarks(t)];
+  const met = new Set<string>();
+  const first = (b: Bookmark): boolean => !met.has(b.name) && !!met.add(b.name);
+  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) { const b = { name, para: i }; if (first(b)) out.push(b); } });
+  const inCells = [...cellBookmarks(t), ...hfBookmarks(t)].filter(first);
   if (!inCells.length) return out;
   return [...out, ...inCells].map((b, k) => ({ b, k })).sort((x, y) => x.b.para - y.b.para || x.k - y.k).map((x) => x.b);
+}
+
+/**
+ * The document with each bookmark on one paragraph only, where a link to it goes (bookmarksOf), for a file, which holds a name once.
+ * One of text moved with Track Changes on stays at both places, as either can be the one left.
+ */
+export function marksOnce(t: DocText): DocText {
+  const names = (p: ParaStyle | undefined): Set<string> => new Set((p?.marks ?? []).map((m) => m.toLowerCase()));
+  const count = new Map<string, number>(), waits = movedBetween(t);
+  for (const { paras } of allTexts(t)) for (const p of paras ?? []) for (const k of names(p)) { count.set(k, (count.get(k) ?? 0) + 1); if (isCutCell(p)) waits.add(k); }
+  const twice = new Set([...count].filter(([k, n]) => n > 1 && !waits.has(k)).map(([k]) => k));
+  if (!twice.size) return t;
+  /** The text and the paragraph in it that each keeps its name on. */
+  const stays = new Map<string, { of: unknown; para: number }>();
+  const placeOf = (at: InnerPlace) => {
+    const o = t.objects[at.id];
+    return o ? { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o as unknown, para: at.para } : undefined;
+  };
+  for (const k of twice) {
+    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerMarks(t).find((m) => m.name.toLowerCase() === k)?.at : undefined;
+    const own = at && placeOf(at);
+    if (para !== undefined) stays.set(k, { of: t, para });
+    else if (own) stays.set(k, own);
+  }
+  // (one in headers and footers only: the first there, a paragraph's own before those in the tables and text boxes of its text, as hfBookmarks has them)
+  const seed = (name: string, at: { of: unknown; para: number } | undefined) => { const k = name.toLowerCase(); if (at && twice.has(k) && !stays.has(k)) stays.set(k, at); };
+  for (const hf of [t.hf, ...t.paras.map((p) => p?.section?.hf)]) {
+    if (stays.size === twice.size) break;
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      b.paras?.forEach((p, para) => { for (const name of p?.marks ?? []) seed(name, { of: b, para }); });
+      for (const m of innerMarks({ runs: b.runs, objects: t.objects })) seed(m.name, placeOf(m.at));
+    }
+  }
+  const once = (of: unknown, paras: ParaStyle[]): ParaStyle[] => {
+    const ps = paras.map((p, i) => {
+      const drop = new Set<string>();
+      for (const k of names(p)) {
+        if (!twice.has(k)) continue;
+        // (one in no text a reader comes to: the first found)
+        if (!stays.has(k)) stays.set(k, { of, para: i });
+        const at = stays.get(k)!;
+        if (at.of !== of || at.para !== i) drop.add(k);
+      }
+      return drop.size ? withoutMarks(p, { names: drop, entries: new Set() }) : p;
+    });
+    return ps.some((p, i) => p !== paras[i]) ? ps : paras;
+  };
+  const out = innerMapped(t, (x) => { const paras = x.paras && once(x, x.paras); return paras === x.paras ? x : { ...x, paras }; });
+  // (the sections' headers are already changed on the paragraphs, so those are told by their place)
+  return { ...out, paras: once(t, out.paras) };
 }
 
 /** Each paragraph's bookmark names (lower case) and the first paragraph each is on, as last found for these paragraphs (a text's paragraphs are replaced, not changed, by an edit; a link is looked up often). */
@@ -225,8 +278,13 @@ export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
   const known = new Map<TextRun[], ReturnType<typeof ownHeads>>();
   const heads = (runs: TextRun[]) => { let h = known.get(runs); if (!h) known.set(runs, (h = ownHeads(runs))); return h; };
   const f = (p: ParaStyle, i: number, runs: TextRun[]): ParaStyle => { const left = p ? withoutMarks(p, held) : p; return left !== p && heads(runs)[i] === 'del' ? p : left; };
-  const paras = t.paras.map((p, i) => f(p, i, t.runs)), objects = innerParas(t.objects, f);
-  return paras.some((p, i) => p !== t.paras[i]) || objects !== t.objects ? { ...t, paras, objects } : t;
+  // (the headers and footers too: text moved from one into the other)
+  const { hf, paras: own } = innerMapped({ ...t, objects: {} }, (x) => {
+    const ps = x.paras?.map((p, i) => f(p, i, x.runs));
+    return ps?.some((p, i) => p !== x.paras![i]) ? { ...x, paras: ps } : x;
+  });
+  const paras = own.map((p, i) => f(p, i, t.runs)), objects = innerParas(t.objects, f);
+  return hf !== t.hf || paras.some((p, i) => p !== t.paras[i]) || objects !== t.objects ? { ...t, hf, paras, objects } : t;
 }
 
 /**
@@ -240,7 +298,7 @@ export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
 export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRun[]; paras?: ParaStyle[] }, start: number, end: number): ParaStyle[] {
   if (!paras.some((p) => p?.marks || p?.xe || p?.ta)) return paras;
   const have = new Set<string>();
-  if (into.paras !== t.paras) for (const p of t.paras) for (const m of p?.marks ?? []) have.add(m.toLowerCase());
+  if (into.paras !== t.paras) { const live = liveParas(t.runs); t.paras.forEach((p, i) => { if (live.has(i)) for (const m of p?.marks ?? []) have.add(m.toLowerCase()); }); }
   const own = new Set((into.paras ?? []).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()));
   for (const b of [...cellBookmarks({ ...t, objects: withoutCut(t.objects) }), ...hfBookmarks(t)]) if (into.paras === t.paras || !own.has(b.name.toLowerCase())) have.add(b.name.toLowerCase());
   const live = liveParas(into.runs);
@@ -255,8 +313,12 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
   return t.track ? noteCopied(copied) : copied;
 }
 
-/** The document's objects without the bookmarks of cells cut with Track Changes on. */
-const withoutCut = (objects: DocText['objects']): DocText['objects'] => innerParas(objects, (p) => (isCutCell(p) ? bareMarks(p) : p));
+/** The document's objects without the bookmarks of cells, and of paragraphs in them, cut with Track Changes on. */
+function withoutCut(objects: DocText['objects']): DocText['objects'] {
+  const known = new Map<TextRun[], ReadonlySet<number>>();
+  const live = (runs: TextRun[]) => { let l = known.get(runs); if (!l) known.set(runs, (l = liveParas(runs))); return l; };
+  return innerParas(objects, (p, i, runs) => (p?.marks && (isCutCell(p) || !live(runs).has(i)) ? bareMarks(p) : p));
+}
 
 /** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. A bookmark in an object that the paste replaces (in `over`, the text it goes over) doesn't count. */
 export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: ReadonlySet<number>, over: TextRun[] = []): DocText['objects'] {

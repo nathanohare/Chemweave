@@ -206,7 +206,7 @@ describe('R-Group Table with repeat brackets', () => {
       return f.type === 'fragments' ? f.results : null;
     }) : undefined));
   }
-  const text = (rows: string[][], m: RowMass[]) => rGroupCells(['R1', 'R2'], rows.map((values, i) => ({ number: String(i + 1), values })), m, { formula: true, mw: true, exact: true, extra: [] })
+  const text = (rows: string[][], m: RowMass[]) => rGroupCells(['R1', 'R2'], rows.map((values, i) => ({ number: String(i + 1), values })), m, [{ kind: 'formula', on: true }, { kind: 'mw', on: true }, { kind: 'exact', on: true }])
     .slice(1).map((r) => r.slice(3).map((c) => c.runs.map((x) => x.text).join('')));
 
   it('gives a polymer\'s formula as its end groups and unit, (C2H4O)n, and no mass', async () => {
@@ -215,7 +215,7 @@ describe('R-Group Table with repeat brackets', () => {
     const rows = [['H', 'H'], ['Me', 'H']];
     const m = await masses(glycol('n').doc, rows);
     expect(text(rows, m)).toEqual([['H2O(C2H4O)n', '?', '?'], ['CH4O(C2H4O)n', '?', '?']]);
-    const cell = rGroupCells(['R1', 'R2'], [{ number: '1', values: rows[0] }], m, { formula: true, mw: false, exact: false, extra: [] })[1][3];
+    const cell = rGroupCells(['R1', 'R2'], [{ number: '1', values: rows[0] }], m, [{ kind: 'formula', on: true }])[1][3];
     expect(cell.runs.at(-1)).toEqual({ text: 'n', sub: true, italic: true });
   }, 30000);
 

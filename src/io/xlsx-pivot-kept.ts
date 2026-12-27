@@ -6,11 +6,13 @@
 
 import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
+import { hashLong } from '../long-hash';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { parseRange, rangeName, type Range } from '../sheet/refs';
+import { isError, type Value } from '../sheet/values';
+import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
-import { sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
 
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -27,7 +29,9 @@ const bare = (d: Document) => new XMLSerializer().serializeToString(d.documentEl
  * a field's items, a calculated field, or a field with calculated items. (A date column whose
  * groups are fields of their own has a fieldGroup with only `par`: its own items are the column's.)
  */
-function madeInExcel(cache: Element): Set<number> {
+function madeInExcel(cache: Element): ReadonlySet<number> {
+  const had = madeRead.get(cache);
+  if (had) return had;
   const made = new Set<number>();
   const fields = kids(kid(cache, 'cacheFields'), 'cacheField');
   fields.forEach((f, i) => {
@@ -38,8 +42,11 @@ function madeInExcel(cache: Element): Set<number> {
     // (one that doesn't say whose it is may be any field's)
     for (const i of of.length ? of : fields.keys()) made.add(i);
   }
+  madeRead.set(cache, made);
   return made;
 }
+/** Those of the caches read already: many PivotTables may share one. */
+const madeRead = new WeakMap<Element, ReadonlySet<number>>();
 
 /** The numbers of the fields a PivotTable shows: on its rows, columns and filters, and its values. */
 function shownFields(t: Element): Set<number> {
@@ -69,7 +76,7 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
   }
   const t = table.documentElement;
   const numFmts: Record<string, string> = {}, dxfs: Record<string, string> = {};
-  for (const el of [...every(t, 'pivotField'), ...every(t, 'dataField'), ...every(cache.documentElement, 'cacheField')]) {
+  for (const el of [...every(t, 'pivotField'), ...every(t, 'dataField'), ...kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')]) {
     const id = el.getAttribute('numFmtId');
     const code = id && Number(id) >= 164 ? formats.numFmts.get(Number(id)) : undefined;
     if (id && code !== undefined) numFmts[id] = code;
@@ -86,18 +93,54 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
   };
 }
 
+/** The caches whose records the file doesn't have, or that can't be read. */
+const noRecords = new WeakSet<KeptPivotCache>();
+
 /** Keep a PivotTable's parts with it, now that it is known to need them (with its records, which can be large, only now). */
-export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>): void {
+export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>, typed: () => number | null = () => null): void {
   const part = [...caches].find(([, c]) => c === file.cache)?.[0];
-  if (part && file.cache.records === undefined) {
+  // (looked for once: records that couldn't be read aren't read again for every PivotTable of theirs)
+  if (part && file.cache.records === undefined && !noRecords.has(file.cache)) {
     const records = [...pkg.rels(part).values()].find((r) => r.type === PIVOT_REL.records && !r.external)?.target;
     // (records that can't be read are left out: Excel makes them again from the source)
     let read: Document | null = null;
     try { read = records ? pkg.xml(records) : null; } catch { /* damaged */ }
     if (read) file.cache.records = HEAD + bare(read);
+    else noRecords.add(file.cache);
   }
+  // (once for all the PivotTables of these records)
+  if (file.cache.typed === undefined) file.cache.typed = typed();
   const L = pt.last;
   pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: reportSize(pt, L) } : {}), toJSON: asPrint };
+}
+
+/**
+ * A number for what the cells of a PivotTable's source hold, to tell whether that changed since (null where it isn't a block of this
+ * workbook). `known`: those made in this reading or saving, by block, as many PivotTables may have one source. `excel`: Excel's own
+ * value for a formula this program can't work out, while that still holds (fileValues).
+ */
+export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<string, number>, excel: (s: Sheet, k: number) => Value | undefined): number | null {
+  const at = sourceRange(wb, pt.source, s);
+  if (typeof at === 'string') return null;
+  const { r1, c1, r2, c2 } = at.range, { cells, values } = at.sheet, block = `${rangeName(at.range)} ${at.sheet.name}`, had = known.get(block);
+  if (had !== undefined) return had;
+  let sum = Math.imul(r2 - r1, 31) + (c2 - c1);
+  // (its rows and columns counted from its corner, as moved whole it is the same; added up, whatever order the cells were typed in)
+  const put = (r: number, c: number) => {
+    const cell = cells.get(keyOf(r, c)), value = excel(at.sheet, keyOf(r, c)) ?? at.sheet.value(r, c);
+    // (what was typed by its text; a structure by its drawing; a formula, an array's cell or a property column's by its value, which cells elsewhere can change)
+    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input && !cell.input.startsWith('=') ? `typed ${cell.input}` : value === null ? undefined : isError(value) ? `error ${value.code} ${cell?.input ?? ''}` : `${typeof value} ${String(value)}`;
+    if (holds) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${holds}`).split(':')[1], 36)) | 0;
+  };
+  if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size + values.size) {
+    for (const k of cells.keys()) if (inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k));
+    // (cells with a value and nothing of their own: an array's past its first, a property column's)
+    for (const k of values.keys()) if (!cells.has(k) && inRange(at.range, rowOf(k), colOf(k))) put(rowOf(k), colOf(k));
+  }
+  // budget: no more cells than the sheet has
+  else for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) put(r, c);
+  known.set(block, sum);
+  return sum;
 }
 
 /** How big a report is, and how far into it the PivotTable's own corner is (below its filters). */
@@ -139,7 +182,8 @@ function renumber(el: Element, attr: string, known: Record<string, string>, numb
 /** Write a kept PivotTable's parts: the workbook's entry for its cache when that is new, or null when the parts can't be written. */
 export function writeKeptPivot(
   pkg: Package, wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, sheetPath: string, no: number,
-  written: Map<KeptPivotCache, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
+  written: Map<KeptPivotCache, number>, prints: Map<string, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
+  excel: (s: Sheet, k: number) => Value | undefined,
 ): { cache?: string } | null {
   const parse = (text: string) => new DOMParser().parseFromString(text, 'application/xml');
   const table = parse(file.table), t = table.documentElement;
@@ -164,6 +208,9 @@ export function writeKeptPivot(
     followSource(wb, s, pt, file, kid(c, 'cacheSource', 'worksheetSource'));
     const path = `xl/pivotCache/pivotCacheDefinition${cacheNo}.xml`;
     for (const l of file.cache.links) pkg.relate(path, l.type, l.target, true, l.id);
+    // (records changed here: Excel calculates its report again when it opens the file)
+    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt, prints, excel);
+    if (now !== null && now !== was) c.setAttribute('refreshOnLoad', '1');
     c.removeAttributeNS(RNS, 'id');
     if (file.cache.records) {
       c.setAttributeNS(RNS, 'r:id', pkg.relate(path, PIVOT_REL.records, `pivotCacheRecords${cacheNo}.xml`));
@@ -222,8 +269,11 @@ function goneName(wb: Workbook, was: string): string {
 
 /** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
 function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
-  if (!ws || pt.source === file.source || ws.getAttributeNS(RNS, 'id')) return;
+  if (!ws || ws.getAttributeNS(RNS, 'id')) return;
   const text = pt.source.trim().replace(/^=/, '');
+  // (a table's name has no sheet: one that the file gave it is left out, as the table may be on another sheet since)
+  if (ws.getAttribute('name') && !nameTarget(text) && !text.includes('!')) ws.removeAttribute('sheet');
+  if (pt.source === file.source) return;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') {
     // the records are gone: their old place is not named, where another sheet of that name, or the
@@ -238,8 +288,10 @@ function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, w
     ws.setAttribute('ref', rangeName(at.range));
     ws.setAttribute('sheet', at.sheet.name);
   } else {
+    const own = sheetName(text);
     ws.removeAttribute('ref');
-    ws.setAttribute('name', text);
+    ws.setAttribute('name', own?.name ?? text);
+    if (own && !isTableOnSheet(wb, own)) ws.setAttribute('sheet', own.sheet); else ws.removeAttribute('sheet');
   }
 }
 

@@ -3,7 +3,7 @@
 // Setup window and the Header and Footer window.
 
 import { popupMenu } from './sheet-view';
-import type { SheetView } from './sheet-view';
+import type { SheetPlace, SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import { inchesRead, inchesShown, inchesText, lengthUnit } from './length-unit';
 import type { Sheet } from '../sheet/workbook';
@@ -17,7 +17,8 @@ import { defaultPaper } from '../print-layout';
 
 export interface PageHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
+  edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -47,9 +48,9 @@ export class SheetPage {
   private get sheet(): Sheet { return this.view.sheet!; }
   get setup(): PageSetup | null { return this.sheet.pageSetup; }
 
-  /** Change part of the page setup (one undo step). */
-  set(label: string, patch: Partial<PageSetup>): void {
-    this.host.edit(label, (s) => s.setPageSetup(withSetup(s.pageSetup, patch)));
+  /** Change part of the page setup (one undo step). `on`: where a window was opened, whichever sheet is showing now. */
+  set(label: string, patch: Partial<PageSetup>, on?: SheetPlace): void {
+    this.host.edit(label, (s) => s.setPageSetup(withSetup(s.pageSetup, patch)), on);
   }
 
   marginsMenu(x: number, y: number): void {
@@ -119,13 +120,14 @@ export class SheetPage {
 
   /** The selected cells become the print area (or another block of it, printed on pages of its own). */
   setPrintArea(add: boolean): void {
-    const R = this.view.sel.range;
     // whole rows or columns: only as far as the sheet is in use
     const s = this.sheet;
-    const block: Range = { r1: R.r1, c1: R.c1, r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, s.lastRow) : R.r2, c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, s.lastCol) : R.c2 };
+    const printed = (R: Range): Range => ({ r1: R.r1, c1: R.c1, r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, s.lastRow) : R.r2, c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, s.lastCol) : R.c2 });
     const now = this.setup?.printArea ?? [];
-    const list = add ? withPrintBlock(now, block) : [block];
-    if (add && list === now) { this.host.flash(`${rangeName(block)} is in the print area already.`); return; }
+    // (every block selected with Ctrl prints on pages of its own, in the order selected, as in Excel)
+    const v = this.view, blocks = [...(v.sel.more ?? []), v.sel.range].map(printed);
+    const list = (add ? blocks : blocks.slice(1)).reduce(withPrintBlock, add ? now : [blocks[0]]);
+    if (add && list === now) { this.host.flash(`${blocks.map(rangeName).join(', ')} ${blocks.length > 1 ? 'are' : 'is'} in the print area already.`); return; }
     this.set(add ? 'Add to Print Area' : 'Set Print Area', { printArea: list });
     this.view.showPageBreaks = true;
     this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each range prints on its own pages.' : 'Only these cells will print.'}`, 5000);
@@ -178,11 +180,11 @@ export class SheetPage {
   }
 
   async scaleWindow(): Promise<void> {
-    const got = await ask('Scale', [{ name: 'scale', label: 'Print at', value: String(this.setup?.scale ?? 100), type: 'number', unit: '% of its size' }], { ok: 'Set', note: 'From 10% to 400%. This turns off Fit to pages.' });
+    const on = this.view.place(), got = await ask('Scale', [{ name: 'scale', label: 'Print at', value: String(this.setup?.scale ?? 100), type: 'number', unit: '% of its size' }], { ok: 'Set', note: 'From 10% to 400%. This turns off Fit to pages.' });
     if (!got) return;
     const n = Math.round(Number(got.scale));
     if (!Number.isFinite(n) || n < 10 || n > 400) { this.host.flash('The scale is a percentage from 10 to 400.'); return; }
-    this.set('Scale', { scale: n === 100 ? undefined : n, fit: undefined });
+    this.set('Scale', { scale: n === 100 ? undefined : n, fit: undefined }, on);
   }
 
   toggle(which: 'gridlines' | 'headings'): void {
@@ -194,7 +196,7 @@ export class SheetPage {
   }
 
   async printTitles(): Promise<void> {
-    const ps = this.setup;
+    const on = this.view.place(), ps = this.setup;
     const got = await ask('Print Titles', [
       { name: 'rows', label: 'Rows to repeat at top', value: rowsText(ps?.titleRows), placeholder: '$1:$1', help: 'Rows printed at the top of every page, such as a table\'s header row.' },
       { name: 'cols', label: 'Columns to repeat at left', value: colsText(ps?.titleCols), placeholder: '$A:$A', help: 'Columns printed at the left of every page, such as compound numbers.' },
@@ -206,12 +208,12 @@ export class SheetPage {
     this.set('Print Titles', {
       titleRows: rows[0] ? [rows[0].r1, rows[0].r2] : undefined,
       titleCols: cols[0] ? [cols[0].c1, cols[0].c2] : undefined,
-    });
+    }, on);
   }
 
   /** The Page Setup window, with everything on it. */
   async pageSetupWindow(focus?: 'margins'): Promise<void> {
-    const ps = this.setup ?? {};
+    const on = this.view.place(), ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
     const unit = lengthUnit();
     const fields: Field[] = [
@@ -274,12 +276,12 @@ export class SheetPage {
       titleCols: cols[0] ? [cols[0].c1, cols[0].c2] : undefined,
       gridlines: got.gridlines === 'true' || undefined, headings: got.headings === 'true' || undefined,
       order: got.order === 'over' ? 'over' : undefined,
-    });
+    }, on);
   }
 
   /** The Header and Footer window: three parts each, codes typed as &[Page], &[Pages], &[Date]… */
   async headerFooter(): Promise<void> {
-    const ps = this.setup ?? {};
+    const on = this.view.place(), ps = this.setup ?? {};
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
     const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
@@ -304,7 +306,7 @@ export class SheetPage {
       header: read('h'), footer: read('f'),
       differentFirst: first || undefined,
       firstHeader: first ? read('fh') : undefined, firstFooter: first ? read('ff') : undefined,
-    });
+    }, on);
   }
 }
 

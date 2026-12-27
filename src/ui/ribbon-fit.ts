@@ -11,6 +11,7 @@
 import { GROUP_ICONS } from './icon-picks';
 import { closeRibbonFlyout } from './ribbon-flyout';
 import { modalWindowOpen } from './window-drop';
+import { wheelBy } from '../editor/input-prefs';
 
 /** The rows of groups: a tabbed ribbon's panels, or a plain ribbon itself. */
 function rows(): HTMLElement[] {
@@ -381,7 +382,8 @@ export function watchRibbons(collapseChanged: (on: boolean) => void = () => {}):
   document.addEventListener('wheel', (e) => {
     const row = (e.target as HTMLElement).closest?.<HTMLElement>('.rb-panel');
     if (!row || !overflows(row) || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-    row.scrollLeft += e.deltaY;
+    const [x, y] = wheelBy(e, row);
+    row.scrollLeft += y || x;
     e.preventDefault();
   }, { passive: false });
   fitRibbons();

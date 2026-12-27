@@ -4,6 +4,7 @@
 // where it lies below or right of the data.
 
 import { MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
+import { openShownGroups } from '../sheet/outline';
 import type { Sheet } from '../sheet/workbook';
 
 /** The most rows or columns one command sets a size on, hides or shows. */
@@ -35,6 +36,19 @@ export function cutShort(r: Range, kind: 'row' | 'col', used: number): boolean {
 export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number {
   const lo = kind === 'row' ? r.r1 : r.c1, hi = kind === 'row' ? r.r2 : r.c2;
   return (reaches(r, kind) ? Math.min(hi, Math.max(lo, used)) : hi) - lo + 1;
+}
+
+/**
+ * The rows (columns) of every block selected with Ctrl, for Insert, Delete and Group: where each run begins and how many it has
+ * (as `count` takes of a block), last first, so that changing one doesn't move those still to do. Blocks over the same rows (columns) count once.
+ */
+export function selectedLines(areas: readonly Range[], kind: 'row' | 'col', count: (r: Range) => number): { at: number; n: number }[] {
+  const out: { at: number; n: number }[] = [];
+  for (const { at, n } of areas.map((r) => ({ at: kind === 'row' ? r.r1 : r.c1, n: count(r) })).sort((a, b) => a.at - b.at)) {
+    const last = out[out.length - 1];
+    if (last && at < last.at + last.n) last.n = Math.max(last.n, at + n - last.at); else out.push({ at, n });
+  }
+  return out.reverse();
 }
 
 /**
@@ -72,4 +86,6 @@ export function sizeLines(s: Sheet, kind: 'col' | 'row', lines: [number, number]
       if (s.hiddenRows.has(i) !== shut && !out?.(i)) s.setRowHidden(i, shut);
     }
   }
+  // (a folded group whose rows show now isn't folded any more)
+  if (!shut) openShownGroups(s, kind);
 }

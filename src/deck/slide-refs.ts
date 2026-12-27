@@ -400,6 +400,12 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
 
 // ---------------------------------------------------------------- copying between files
 
+/** Whether two references with no title or DOI (one id in two versions of a file) are one work, a detail of it corrected: by the same authors in the same journal, with at most one of year, volume and pages changed. */
+function untitledKin(x: Reference, r: Reference): boolean {
+  const key = (t: string) => t.trim().toLowerCase(), who = (y: Reference) => key(y.authors.join('; '));
+  return !!who(x) && !!key(x.journal) && who(x) === who(r) && key(x.journal) === key(r.journal) && (['year', 'volume', 'pages'] as const).filter((k) => key(x[k]) !== key(r[k])).length <= 1;
+}
+
 /**
  * References copied into a list (independent copies): those already in it (the same DOI, or the
  * same title and year) are not added again, and each new one gets an id the list doesn't use.
@@ -423,8 +429,11 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     // is the same one, its year or DOI corrected)
     const sameId = update ? list.find((x) => x.id === r.id) : undefined;
     const kin = (x: Reference) => (!!x.doi && !!r.doi && normaliseDoi(x.doi).toLowerCase() === normaliseDoi(r.doi).toLowerCase())
-      || (!!r.title.trim() && x.title.trim().toLowerCase() === r.title.trim().toLowerCase());
-    const same = findDuplicate(list, r) ?? (sameId && (kin(sameId) || details(cleanRef(structuredClone(sameId))) === details(r)) ? sameId : null);
+      || (!!r.title.trim() && x.title.trim().toLowerCase() === r.title.trim().toLowerCase())
+      || (!x.doi && !r.doi && !x.title.trim() && !r.title.trim() && untitledKin(x, r));
+    const same = findDuplicate(list, r) ?? (sameId && (kin(sameId) || details(cleanRef(structuredClone(sameId))) === details(r)) ? sameId : null)
+      // (one with no title or DOI that an earlier slide of that version brought in under another id)
+      ?? (update && !r.doi && !r.title.trim() ? list.find((x) => !x.doi && !x.title.trim() && details(cleanRef(structuredClone(x))) === details(r)) ?? null : null);
     if (same) {
       ids.set(raw.id, same.id);
       // (two of the other version's that are one reference here: the one under its own id corrects it, else the first)

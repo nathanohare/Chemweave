@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMolfiles } from '../src/chem/rgroup';
+import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMolfiles, DEFAULT_RGROUP_COLUMNS } from '../src/chem/rgroup';
 import { formulaFromJson } from '../src/chem/formula';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -97,7 +97,7 @@ describe('R-group tables', () => {
 
   it('builds the table cells, with ? where a mass couldn\'t be worked out', () => {
     const cells = rGroupCells(['R1'], [{ number: '2a', values: ['Me'] }, { number: '2b', values: ['Zork'] }],
-      [{ formula: 'C7H8', mw: 92.1384, exact: 92.0626 }, null], { formula: true, mw: true, exact: false, extra: ['Yield (%)'] });
+      [{ formula: 'C7H8', mw: 92.1384, exact: 92.0626 }, null], DEFAULT_RGROUP_COLUMNS);
     expect(cells[0].map((c) => c.runs.map((r) => r.text).join(''))).toEqual(['Compound', 'R1', 'Formula', 'MW', 'Yield (%)']);
     expect(cells[1].map((c) => c.runs.map((r) => r.text).join(''))).toEqual(['2a', 'Me', 'C7H8', '92.14', '']);
     expect(cells[1][0].runs[0].bold).toBe(true);

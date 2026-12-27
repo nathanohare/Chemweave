@@ -1,0 +1,1 @@
+Under the hood: SI Project: merging two people's changes to a table (not in use yet) takes a row or column saved by another program for the one there was only when it says exactly the same. A value typed for one compound waits to be reviewed instead of going to a similar one.

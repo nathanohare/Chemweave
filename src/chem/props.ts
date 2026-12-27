@@ -5,6 +5,8 @@
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
+import { leftOutStereo } from './left-out-stereo';
+import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
@@ -40,7 +42,7 @@ function sheetSmiles(RDKit: any, mol: any, input: string): string {
 export function molProps(RDKit: any, input: string): MolProps | { error: string } {
   let mol: any = null;
   try {
-    mol = RDKit.get_mol(input);
+    mol = RDKit.get_mol(cxForEngine(input));
   } catch {
     mol = null;
   }
@@ -67,8 +69,10 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
     // (logP and ESOL are for one compound, as Joback is: none for a salt, a mixture or a lone ion)
     const one = oneCompound(parsed);
+    let isomer = '';
+    try { isomer = input.includes('M  END') ? leftOutStereo(input) : ''; } catch { isomer = ''; }
     return {
-      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: sheetSmiles(RDKit, mol, input), inchikey,
+      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: sheetSmiles(RDKit, mol, input), inchikey, ...(isomer ? { isomer } : {}),
       clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: (one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null) ?? undefined,
       bp: jb ? jobackTb(jb) : null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,

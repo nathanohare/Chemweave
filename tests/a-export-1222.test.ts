@@ -136,7 +136,7 @@ describe('pictures left out of a PDF or printout', () => {
   const tab = { name: 'Figure 1', mode: 'draw' };
   const pic = { items: [], box: { x1: 0, y1: 0, x2: 10, y2: 10 }, missed: 1 };
   const common = {
-    ws: { active: tab }, focusTab: () => tab, docActive: () => false, tabPictures: () => [], fxPicturesReady: async () => {}, drawnLabelsReady: async () => true, stereoReady: async () => true,
+    ws: { active: tab }, focusTab: () => tab, docActive: () => false, tabPictures: () => [], fxPicturesReady: async () => {}, zoomPicturesReady: async () => true, drawnLabelsReady: async () => true, stereoReady: async () => true,
     saveCopy: async (n: string, _t: unknown, write: (t: unknown) => unknown) => write({ ref: null, name: n }), withExtension: (n: string, e: string) => `${n}.${e}`, writeFile: async () => {}, leftOutOfPages,
     PDF: { extension: 'pdf' }, SVG: { extension: 'svg' }, EMF: { extension: 'emf' }, EPS: { extension: 'eps' }, TIFF: { extension: 'tiff' }, PICTURE: { extension: 'png' },
     takeForExport: () => ({ pic, snap: {}, inside: null, note: '' }), recordPicture: () => ({ ...pic, missed: 0 }),
@@ -160,7 +160,7 @@ describe('pictures left out of a PDF or printout', () => {
   it.each([['emf', 'one picture'], ['eps', 'one picture']])('are said after Export Picture as %s', async (format, what) => {
     const said = await runMain('async function exportPicture(', 'exportPicture', {
       ...common, preflightPane: { now: () => null }, ask: async () => ({ format, dpi: '300', bg: 'white', keep: 'false' }), exportSizes: {}, exportBgPref: 'white', keepDrawingInPictures: false,
-      dropUnreadFx: () => 1, itemsToEmfWithPictures: async () => new Uint8Array(), cropPicturesForSvg: async (items: Item[]) => ({ items, missed: 0 }), itemsToEps: async () => '',
+      dropUnreadFx: () => 1, itemsToEmfWithPictures: async () => new Uint8Array(), cropPagesForSvg: async () => 0, printCutProgress: () => {}, endPrintCutProgress: () => {}, itemsToEps: async () => '',
       takeForExport: () => ({ pic: { ...pic, missed: 0 }, snap: {}, inside: null, note: '' }),
     });
     expect(said).toHaveLength(1);

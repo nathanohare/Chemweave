@@ -9,7 +9,12 @@ const PUG = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
 const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
+import { readMeltingPoint } from './bench';
+import { meltsNot, plainDegrees } from './source-values';
+import { normalBoilingText } from './boiling-point';
+import { trimEndChars } from '../text/space-runs';
 import type { CompoundCard } from '../sheet/compound';
+import { cxFields, cxSmiles, smilesAtoms } from './reaction-io';
 
 export type Fetch = typeof fetch;
 
@@ -86,14 +91,60 @@ export async function pubchemName(name: string, fetchFn: Fetch = fetch, timeoutM
   return { cid: p.CID, smiles, title: typeof p.Title === 'string' ? p.Title : q };
 }
 
+/** How a racemate or a relative configuration was found: as the compound without the configuration, or as the enantiomer drawn. */
+export type FoundAs = 'without' | 'drawn';
+
+/**
+ * What to ask PubChem for a structure, best first. PubChem's search reads a CXSMILES as the SMILES
+ * before its |…| extras, so a racemate (alanine with |&1:1|) would come back as the enantiomer drawn
+ * (L-alanine, CID 5950) and not as the racemate (DL-alanine, CID 602: a record with no
+ * configuration). With "and" groups of one stereocenter each, it is asked for without those centers'
+ * configuration, then as drawn. With a group of several, or an "or" group, it is asked for as drawn:
+ * the centers' configuration to each other (or the one enantiomer it is) would be lost.
+ */
+export function askedAs(smiles: string): { smiles: string; as?: FoundAs }[] {
+  const cx = cxSmiles(smiles);
+  if (!cx) return [{ smiles }];
+  const atoms = smilesAtoms(cx.smiles), groups = new Map<string, number[]>();
+  for (const f of cxFields(cx.extras)) {
+    const g = /^([&o]\d+):(\d+(?:,\d+)*)$/.exec(f);
+    // (an atom with no configuration drawn says nothing in a group)
+    const at = g?.[2].split(',').map(Number).filter((k) => atoms[k]?.includes('@')) ?? [];
+    if (g && at.length) groups.set(g[1], [...(groups.get(g[1]) ?? []), ...at]);
+  }
+  if (!groups.size) return [{ smiles: cx.smiles }];
+  const drawn = { smiles: cx.smiles, as: 'drawn' as const };
+  if ([...groups].some(([name, at]) => name[0] !== '&' || at.length > 1)) return [drawn];
+  const flat = new Set([...groups.values()].flat());
+  let without = '', from = 0;
+  atoms.forEach((atom, i) => {
+    const at = cx.smiles.indexOf(atom, from);
+    without += cx.smiles.slice(from, at) + (flat.has(i) ? atom.replace(/@+(?:(?:TH|AL|SP|TB|OH)\d+)?/, '') : atom);
+    from = at + atom.length;
+  });
+  without += cx.smiles.slice(from);
+  return [{ smiles: without, as: 'without' }, drawn];
+}
+
+/** Why the record found for a racemate or a relative configuration may not be of it (empty when it is). */
+export const foundAsText = (as?: FoundAs): string => (as === 'drawn' ? 'The structure is a racemate or has a relative configuration. This record is of the enantiomer drawn, so its name, CAS number and measured values may differ.' : '');
+
+/** PubChem's compound number for a structure, and how a racemate was found; null when it isn't in PubChem. */
+export async function pubchemFind(smiles: string, fetchFn: Fetch = fetch): Promise<{ cid: number; as?: FoundAs } | null> {
+  for (const q of askedAs(smiles)) {
+    // sent in the body: SMILES has characters (#, /, \) that don't travel well in an address
+    const data = (await get(`${PUG}/compound/smiles/cids/JSON`, fetchFn, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ smiles: q.smiles }).toString(),
+    })) as { IdentifierList?: { CID?: number[] } } | null;
+    const cid = data?.IdentifierList?.CID?.[0];
+    if (cid && cid > 0) return q.as ? { cid, as: q.as } : { cid };
+  }
+  return null;
+}
+
 /** PubChem's compound number for a structure, or null when it isn't in PubChem. */
 export async function pubchemCid(smiles: string, fetchFn: Fetch = fetch): Promise<number | null> {
-  // sent in the body: SMILES has characters (#, /, \) that don't travel well in an address
-  const data = (await get(`${PUG}/compound/smiles/cids/JSON`, fetchFn, {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ smiles }).toString(),
-  })) as { IdentifierList?: { CID?: number[] } } | null;
-  const cid = data?.IdentifierList?.CID?.[0];
-  return cid && cid > 0 ? cid : null;
+  return (await pubchemFind(smiles, fetchFn))?.cid ?? null;
 }
 
 /** Is this a CAS Registry Number with the right check digit? ("50-78-2" for aspirin.) */
@@ -195,6 +246,25 @@ export interface Compound {
   refractiveIndex?: string[];
 }
 
+/** The first boiling points as written, with the one at normal pressure among them when a later source gives it. */
+function boilingTexts(view: unknown): string[] {
+  const all = readValues(view, 20), first = all.slice(0, 3), normal = normalBoilingText(all);
+  return normal === undefined || first.includes(normal) ? first : [normal, ...first.slice(0, 2)];
+}
+
+/** Whether a source's text gives only the temperature the compound loses its water at, or a glass transition. */
+function noMelting(t: string): boolean {
+  // ("deg C", "degrees Celsius", "120 C" and "393 K" too)
+  const p = plainDegrees(t), all = [...p.matchAll(/\d(?:\s?[-–]\s?\d{1,4})?\s?(?:°|deg(?:rees?)?\.?)?\s?(?:Celsius|Fahrenheit|kelvin|[CFK])(?![A-Za-z])/gi)];
+  return all.some((m) => meltsNot(trimEndChars(p.slice(0, m.index), '0123456789.'), p.slice(m.index + m[0].length))) && readMeltingPoint([t]) === null;
+}
+
+/** The first melting points as written, those that are none last: not "loses 2H2O at 120 °C" first while another source gives one. */
+function meltingTexts(view: unknown): string[] {
+  const all = readValues(view, 20);
+  return [...all.filter((t) => !noMelting(t)), ...all.filter(noMelting)].slice(0, 3);
+}
+
 /** Everything the Analysis panel shows for a compound, by its PubChem number. */
 export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Promise<Compound> {
   const props = (await get(`${PUG}/compound/cid/${cid}/property/Title,IUPACName/JSON`, fetchFn)) as { PropertyTable?: { Properties?: Record<string, unknown>[] } } | null;
@@ -211,8 +281,8 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Prom
     iupac: typeof p.IUPACName === 'string' ? p.IUPACName : '',
     cas: casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? []),
     hazards: readHazards(ghs),
-    meltingPoint: readValues(mp),
-    boilingPoint: readValues(bp),
+    meltingPoint: meltingTexts(mp),
+    boilingPoint: boilingTexts(bp),
     density: readValues(density),
     vaporPressure: readValues(vp),
     flashPoint: readValues(flash),
@@ -228,9 +298,15 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : typ
 /**
  * A compound's card for the Compound data type (sheets): looked up by name, SMILES or CID.
  * With `measured`, also its melting and boiling points, density and GHS hazards (four more
- * requests, so slower). Null when PubChem doesn't know it.
+ * requests, so slower). Null when PubChem doesn't know it. `said` is told how a racemate was found.
  */
-export async function pubchemCard(q: { name: string } | { smiles: string } | { cid: number }, measured: boolean, fetchFn: Fetch = fetch): Promise<CompoundCard | null> {
+export async function pubchemCard(q: { name: string } | { smiles: string } | { cid: number }, measured: boolean, fetchFn: Fetch = fetch, said?: (as: FoundAs) => void): Promise<CompoundCard | null> {
+  if ('smiles' in q && cxSmiles(q.smiles)) {
+    const found = await pubchemFind(q.smiles, fetchFn);
+    if (!found) return null;
+    if (found.as) said?.(found.as);
+    q = { cid: found.cid };
+  }
   let data: { PropertyTable?: { Properties?: Record<string, unknown>[] } } | null;
   if ('smiles' in q) {
     data = (await get(`${PUG}/compound/smiles/property/${CARD_PROPS}/JSON`, fetchFn, {
@@ -268,8 +344,8 @@ export async function pubchemCard(q: { name: string } | { smiles: string } | { c
   put('CAS', casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? [])[0]);
   if (measured) {
     const view = (heading: string) => get(`${VIEW}/${cid}/JSON?heading=${encodeURIComponent(heading)}`, fetchFn);
-    put('Melting point', readValues(await view('Melting Point'), 1)[0]);
-    put('Boiling point', readValues(await view('Boiling Point'), 1)[0]);
+    put('Melting point', meltingTexts(await view('Melting Point'))[0]);
+    put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'), 20)));
     put('Density', readValues(await view('Density'), 1)[0]);
     const hz = readHazards(await view('GHS Classification'));
     put('GHS signal', hz.signal ?? undefined);
@@ -306,11 +382,12 @@ export async function pubchemByCas(cas: string, fetchFn: Fetch = fetch): Promise
  * A drawn structure's CAS RNs on PubChem (main one first), with its PubChem name and number;
  * null when PubChem has no record of the structure. Two requests.
  */
-export async function pubchemCasOf(smiles: string, fetchFn: Fetch = fetch): Promise<{ cid: number; title: string; cas: string[] } | null> {
-  const cid = await pubchemCid(smiles, fetchFn);
-  if (!cid) return null;
+export async function pubchemCasOf(smiles: string, fetchFn: Fetch = fetch): Promise<{ cid: number; title: string; cas: string[]; as?: FoundAs } | null> {
+  const found = await pubchemFind(smiles, fetchFn);
+  if (!found) return null;
+  const { cid, as } = found;
   const syn = (await get(`${PUG}/compound/cid/${cid}/synonyms/JSON`, fetchFn)) as { InformationList?: { Information?: { Synonym?: string[] }[] } } | null;
   const names = syn?.InformationList?.Information?.[0]?.Synonym ?? [];
   // the first synonym is PubChem's title for it
-  return { cid, title: names[0] ?? '', cas: casNumbers(names) };
+  return { cid, title: names[0] ?? '', cas: casNumbers(names), ...(as && { as }) };
 }

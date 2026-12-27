@@ -139,7 +139,7 @@ describe('a manuscript file added again', () => {
     await addManuscriptFile(p, 'ms.txt', bytes('first'));
     await j.step('Add File', () => addManuscriptFile(p, 'ms.txt', bytes('second'), true));
     await f.writeBytes(`${MANUSCRIPT_DIR}/ms.txt`, bytes('edited elsewhere'));
-    await expect(j.undo()).rejects.toThrow(/changes made outside Chemweave/);
+    await expect(j.undo()).rejects.toThrow(/changes made since by someone else or another program/);
     expect(new TextDecoder().decode((await f.readBytes(`${MANUSCRIPT_DIR}/ms.txt`))!)).toBe('edited elsewhere');
   });
 

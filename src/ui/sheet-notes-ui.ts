@@ -311,10 +311,10 @@ export class SheetNotes {
   remove(): void {
     const s = this.view.sheet;
     if (!s) return;
-    const R = this.view.sel.range;
-    if (![...s.notes.keys()].some((k) => inRange(R, rowOf(k), colOf(k)))) { this.host.flash('There are no notes or comments in the selected cells.'); return; }
+    const areas = this.view.areas();
+    if (![...s.notes.keys()].some((k) => areas.some((R) => inRange(R, rowOf(k), colOf(k))))) { this.host.flash('There are no notes or comments in the selected cells.'); return; }
     this.close();
-    this.host.edit('Delete Notes', (sh) => sh.clear(R, 'notes'));
+    this.host.edit('Delete Notes', (sh) => { for (const R of areas) sh.clear(R, 'notes'); });
   }
 
   /** Show/Hide Note: the active cell's note shown all the time, or only when pointed at. */

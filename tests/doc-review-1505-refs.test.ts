@@ -354,9 +354,9 @@ describe('fields in a heading, in the table of contents', () => {
     } });
     return { ...t, paras: [{}, { style: 'Heading1' }, { style: 'Heading2' }, {}] };
   };
-  const NAMES = ['Aldehyde (1a)', 'Reduction of 1a to 3, Table S1'];
+  const NAMES = ['Aldehyde (1a)x', 'Reduction of 1a to 3, Table S1'];
 
-  it('are listed as they show in the text, without figures, note marks and deleted text', () => {
+  it('are listed as they show in the text (an equation too), without figures, note marks and deleted text', () => {
     expect(tocEntries(withToc()).map((e) => e.text)).toEqual(NAMES);
     const t = doc([{ text: OBJECT_CHAR, obj: 1 }], { objects: { 1: { kind: 'seq', name: 'Figure', hidden: true } }, paras: [{ style: 'Heading1' }] });
     expect(tocEntries({ ...t, paras: [{ style: 'Heading1' }] })).toEqual([]);

@@ -6,7 +6,7 @@
 // of is drawn faded, so what was picked stands out.
 
 import type { Chart, SeriesData } from '../sheet/chart';
-import { chartPalette, labelTexts } from '../sheet/chart';
+import { chartInk, CHART_TEXT, chartPalette, labelTexts } from '../sheet/chart';
 import { findNode, levelFlows, levelRows, levelTree, reachablePath, squarify, type LevelNode } from '../sheet/levels';
 import { generalNumber } from '../sheet/numfmt';
 import type { VectorContext } from './vector';
@@ -14,7 +14,7 @@ import type { Box, ClickPart } from './chart-draw';
 
 type Ctx = CanvasRenderingContext2D | VectorContext;
 
-export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right' }
+export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right'; /** The whole label a text cut short is of (TextOpts.of). */ of?: string; /** What follows that label (TextOpts.tail). */ tail?: string }
 
 /** Writing the chart's text in its font. */
 export interface Pen {
@@ -24,7 +24,12 @@ export interface Pen {
   width(s: string, size: number, style?: PenStyle): number;
 }
 
-const INK = '#404040', MUTED = '#a6a6a6', LINK = '#2f5597';
+const MUTED = '#a6a6a6';
+/** The text, column headings and links of a chart, as they show on its background. */
+const inksOf = (chart: Chart): { ink: string; heading: string; link: string } => {
+  const ink = chartInk(chart);
+  return ink === CHART_TEXT ? { ink, heading: '#595959', link: '#2f5597' } : { ink, heading: ink, link: '#bdd7ee' };
+};
 
 const paletteOf = (chart: Chart): string[] => chartPalette(chart);
 
@@ -60,7 +65,7 @@ function shorten(pen: Pen, s: string, room: number, size: number, style?: PenSty
   let fits = 0, over = s.length;
   while (over - fits > 1) {
     const n = (fits + over) >> 1;
-    if (pen.width(s.slice(0, n) + '…', size, style) <= room) fits = n; else over = n;
+    if (pen.width(s.slice(0, n) + '…', size, { ...style, of: style?.of ?? s }) <= room) fits = n; else over = n;
   }
   return fits ? s.slice(0, fits) + '…' : '';
 }
@@ -204,8 +209,9 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const amount = ` (${generalNumber(n.total)})`, name = textOf(level, n.label);
       const room = roomBeside(level), space = room - pen.width(amount, size);
       // (the number goes only where there is no room for it beside the first letters of the name)
-      const words = pen.width(name + amount, size) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
-      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left' });
+      const label = { of: name, tail: amount };
+      const words = pen.width(name + amount, size, label) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
+      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left', ...label });
     }
   });
   return parts;
@@ -239,11 +245,12 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
 
   let top = area.y;
   if (path.length) {
+    const { ink, link } = inksOf(chart);
     const steps = ['All', ...path.map((c, level) => textOf(level, c))];
     let x = area.x;
     steps.forEach((step, i) => {
       const current = i === steps.length - 1;
-      const w = pen.write(step, x, top + size, size, { bold: current, color: current ? INK : LINK });
+      const w = pen.write(step, x, top + size, size, { bold: current, color: current ? ink : link });
       if (current) return;
       parts.push({ shape: 'rect', x, y: top, w, h: size * 1.4, pick: [], drill: path.slice(0, i) });
       x += w + pen.write(' › ', x + w, top + size, size, { color: '#8c8c8c' });
@@ -258,7 +265,7 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
     if (r.w < size * 1.5 || r.h < size * 1.3) return;
     const label = shorten(pen, nameOf(n), r.w - 8, size, { color: '#ffffff' });
     if (!label) return;
-    pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff' });
+    pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff', of: nameOf(n) });
     // (a number is never cut short, which would make it another number: it is left out where it doesn't fit)
     const total = generalNumber(n.total);
     if (r.h >= size * 2.7 && pen.width(total, size * 0.9) <= r.w - 8) pen.write(total, r.x + 4, r.y + size * 2.2 + 2, size * 0.9, { color: '#ffffff' });
@@ -281,8 +288,8 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
       parts.push({ shape: 'rect', ...r, pick: pickOfPath(n.path), ...(canDrill ? { drill: n.path } : {}) });
       return;
     }
-    const style = { color: '#ffffff', bold: true };
-    const head = shorten(pen, `${nameOf(n)} (${generalNumber(n.total)})`, r.w - 8, size, style) || shorten(pen, nameOf(n), r.w - 8, size, style);
+    const tail = ` (${generalNumber(n.total)})`, style = { color: '#ffffff', bold: true, of: nameOf(n), tail };
+    const head = shorten(pen, nameOf(n) + tail, r.w - 8, size, style);
     if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, style);
     const inner = { x: r.x + 2, y: r.y + band, w: r.w - 4, h: r.h - band - 2 };
     const small = squarify(n.kids.map((c) => c.total), inner);
@@ -316,6 +323,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const path = reachablePath(tree, chart.path).slice(0, levels - 1);
   const shownTree = shown ? levelTree(levelRows(shown)) : null;
   const color = paletteOf(chart)[0];
+  const inks = inksOf(chart);
   const textOf = labelTexts(data);
 
   // column 0 is the total; column i + 1 holds what the node expanded at level i - 1 splits into
@@ -327,8 +335,8 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const named = hasNames(data);
   columns.forEach((_, i) => {
     const title = i === 0 ? 'Total' : named ? data[i - 1].name : `Level ${i}`;
-    const style = { bold: true, color: '#595959' };
-    pen.write(shorten(pen, title, colW - 6, size, style), area.x + i * colW, area.y + size, size, style);
+    const style = { bold: true, color: inks.heading };
+    pen.write(shorten(pen, title, colW - 6, size, style), area.x + i * colW, area.y + size, size, { ...style, of: title });
   });
   const top = area.y + size * 1.8;
   const height = Math.max(rowH, area.y + area.h - top);
@@ -369,10 +377,11 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const fill = i === 0 || expanded ? tint(color, -0.4) : color;
       ctx.fillStyle = on ? fill : seeThrough(fill, FADED);
       ctx.fillRect(x, barY, Math.max(1, (barW * n.total) / (whole || 1)), barH);
-      const ink = on ? INK : MUTED;
+      const ink = on ? inks.ink : MUTED;
       const amountW = pen.write(amountIn(pen, n.total, barW, size), x + barW, y + size * 1.05, size, { align: 'right', color: ink });
       const labelStyle = { bold: i === 0 || expanded, color: ink };
-      pen.write(shorten(pen, i === 0 ? 'Total' : textOf(i - 1, n.label), barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
+      const named = i === 0 ? 'Total' : textOf(i - 1, n.label);
+      pen.write(shorten(pen, named, barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, { ...labelStyle, of: named });
       if (i === 0 || expanded) nextFrom = { x: x + barW, y: barMid };
       // (a node with nothing under it has nothing to expand to)
       const drill = i === 0 ? [] : expanded ? path.slice(0, i - 1) : i < levels && n.kids.length ? n.path : undefined;

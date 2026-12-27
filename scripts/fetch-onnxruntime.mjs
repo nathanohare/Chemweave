@@ -1,6 +1,6 @@
 // Puts native ONNX Runtime beside the desktop app, for the structure reader's picture encoder
 // (src-tauri/src/recognise_native.rs loads it from ort/ when first needed). Run by
-// .github/workflows/desktop.yml before the build, which then bundles ort/ through
+// .github/workflows/desktop-build.yml before the build, which then bundles ort/ through
 // src-tauri/tauri.ort.conf.json. A build without it still works: the reader keeps its
 // WebAssembly encoder.
 //

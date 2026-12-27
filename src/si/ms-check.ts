@@ -21,7 +21,7 @@
 import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
-import { eeWithUnit, partText } from './fields';
+import { eeWithUnit, partText, percentText } from './fields';
 import { plainMarkup } from './markup';
 import * as P from './ms-parse';
 import { READER_VERSION, newSource, readFile, type Progress, type Source } from './ms-read';
@@ -140,7 +140,8 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
-  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
+  // (a file whose name starts with a dot or ~$ is a hidden one, which the list leaves out: ".draft.docx" is kept as "draft.docx", ".docx" as "file.docx")
+  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim().replace(/^\.(?=[a-z]{1,5}$)/i, 'file.').replace(/^(?:[. ]|~\$){1,200}/, '');
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
   return avoidDeviceName(n || 'file');
 };
@@ -502,8 +503,21 @@ export function sameYield(a: string, b: string): boolean {
   return sameTuple(numberOf(a), numberOf(b));
 }
 
-/** A yield as it is shown: "92%", but "quant." without a % sign. */
-const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
+/** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
+const pct = (value: string): string => percentText(String(value));
+
+const DR = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i;
+/** A value's text without its diastereomers' ratio: the brackets that name it, "(dr ca. 10:1)", the part between commas that does, "10:1:1 dr", or only the ratio. */
+const withoutDr = (text: string): string => {
+  const t = text.replace(/[([][^()[\]]{0,80}(?:\([^()]{0,40}\)[^()[\]]{0,80})?[)\]]/g, (part) => (DR.test(part) && /\d/.test(part) ? ' ' : part));
+  if (!DR.test(t)) return t.trim();
+  const parts = t.split(/[,;](?!\d)/), kept = parts.filter((part) => !DR.test(part));
+  return (kept.length ? kept.join(', ') : t
+    // ("97:3 dr = 10:1", "97:3 dr >20:1": the dr is the one after its sign)
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?(?:[=:]\s?[<>≤≥~≈]?|[<>≤≥~≈]=?)\s?\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')
+    .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?\(?d\.?\s?r\.?(?![A-Za-z])\)?/gi, ' ')
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?[^\d]{0,24}\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')).trim();
+};
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
@@ -512,16 +526,20 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
-  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
-  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : text)));
+  const named = DR.test(text), beside = named ? P.parseValues(text) : {};
+  // (with neither named, "94 (dr 10:1)", the value is what is there without the dr)
+  const bare = named && !beside.er && !beside.ee ? slashErs(withoutDr(text), true) : text;
+  if (bare !== text && P.isRacemic(bare)) return ['', 0, false];
+  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : bare)));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const n = numberOf(str(beside.ee ?? text));
+  // (the number that is the ee's, with its sign: "ee = −94%")
+  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? bare), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
-  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
+  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
@@ -1018,7 +1036,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         const [status, f, aF, bF] = await compareStructures(facts, smiles, molblock);
         const key = `structure:${P.idKey(label)}:${where}`;
         if (status === 'same') add('structure', `${label}: the structure agrees (${bF}).`, OK, aF, bF, where);
-        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
+        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the piece ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
         else if (status === 'isotope') add('structure', `${label}: ${where} and the SI have the same compound with different isotope labels (such as D for H, or ¹³C).`, PROBLEM, `${aF}, other isotopes`, bF, where, key, f);
@@ -1112,7 +1130,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     if (!missing.length) add('conditions', `${label}: footnote ${marker} (“${text}”) agrees with its SI procedure.`, OK, text, 'found', where, key);
     else {
       const listed = [...new Set(missing.map((q) => q.text))].join(', ');
-      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${missing.length === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
+      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${new Set(missing.map((q) => q.text)).size === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
     }
   }
   const gp = p.compoundGp(c);

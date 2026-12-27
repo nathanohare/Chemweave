@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
+import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG, keepSome } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -29,13 +29,13 @@ import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, P
 import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
-import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
+import { attachBeadSize, attachDiamondSize, attachStarSize, attachWaveSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, shadeStops, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -44,6 +44,7 @@ import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
+import { isOrbitalPart } from '../chem/orbitals';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath, shapeMathPicture } from '../deck/equation';
 import { wholeSize } from './crop';
@@ -80,6 +81,9 @@ export interface View {
   ox: number;
   oy: number;
 }
+
+/** The gap a bond keeps from the label at one of its ends: the atom's own setting, else the bond's own, else the drawing's. */
+const labelMargin = (info: AtomCache, a: Atom, b: Bond | undefined): number => (a.marginWidth === undefined && b?.marginWidth !== undefined ? b.marginWidth : info.margin);
 
 interface AtomCache {
   layout: LabelLayout | null;
@@ -198,12 +202,12 @@ const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path
 const geoFx = new WeakMap<Shape, { width: number; fx: ShapeFxPaints }>();
 
 /** A canvas's own gradient for a fill that shades from one colour to another, over the shape's box (`ink`: each colour as it is to be painted). */
-function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
+function shadeGradient(ctx: CanvasRenderingContext2D, shade: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
+  const { shaded, radial, angle, light } = shade;
   let g: CanvasGradient;
-  if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+  if (radial) { const r = radialSpan(box, shaded, light); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
   else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
-  g.addColorStop(0, ink(from));
-  g.addColorStop(1, ink(to));
+  for (const s of shadeStops(shade)) g.addColorStop(s.at, ink(s.color));
   return g;
 }
 
@@ -211,8 +215,16 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
 
 /** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
-function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
-  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+function markBands(ctx: CanvasRenderingContext2D, on: boolean, /** The gradient's two colors. */ shades: string | null = null): void {
+  if ('band' in ctx) Object.assign(ctx, { band: on, shades });
+}
+
+/** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
+function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('edge' in ctx)) return false;
+  const c = ctx as { edge: boolean }, was = c.edge;
+  c.edge = on;
+  return was;
 }
 
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
@@ -535,8 +547,9 @@ export class Renderer {
       if (weight) layout.bold = true;
       const m = margin;
       const sign = layout.charge ?? layout.typedCharge;
-      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
-      for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
+      const inks = labelInk(layout);
+      inks.forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
+      for (const r of ownInk(layout, m, inks)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
     // a star point of attachment: the bond stops short of its asterisk, as at a label
@@ -569,6 +582,8 @@ export class Renderer {
 
   /** The lines a bond draws, for the gap it leaves in a bond behind it. */
   private frontLines(doc: Doc, o: Bond): FrontLine[] {
+    // (a ligand's lines to each of its atoms are drawn in place of the one to its middle: bondOrSpokes)
+    if (o.spokes && (doc.atoms.get(o.a1)!.multi || doc.atoms.get(o.a2)!.multi)) return [];
     o = asDrawn(o);
     const ds = doc.style, w = bondWidths(ds, o);
     const p = doc.atoms.get(o.a1)!, q = doc.atoms.get(o.a2)!;
@@ -1203,7 +1218,9 @@ export class Renderer {
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
       if (ink) markInk(ctx, true);
+      markEdge(ctx, isOrbitalPart(s));
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      markEdge(ctx, false);
       if (ink) markInk(ctx, false);
       if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
@@ -1463,10 +1480,10 @@ export class Renderer {
     // (the corners of a bold bond's or a wedge's wide end clear the letters too)
     const wide = (a: Atom) => (b ? bondEndHalf(doc.style, b, a.id) : doc.style.lineWidth / 2);
     // (from a letter off the atom it may cross the rest of the label on its way out)
-    let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge, wide(p) - doc.style.lineWidth * (p.s ?? 1) / 2));
-    let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge, wide(q) - doc.style.lineWidth * (q.s ?? 1) / 2));
-    if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
-    const d = sub(qs, ps);
+    const mp = labelMargin(ip, p, b), mq = labelMargin(iq, q, b);
+    const c1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, mp, Math.max(mp, wide(p))), chargeCut(ps, qs, ip.charge, wide(p) - doc.style.lineWidth * (p.s ?? 1) / 2));
+    const c2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, mq, Math.max(mq, wide(q))), chargeCut(qs, ps, iq.charge, wide(q) - doc.style.lineWidth * (q.s ?? 1) / 2));
+    const [t1, t2] = keepSome(c1, c2), d = sub(qs, ps);
     return [add(ps, mul(d, t1)), sub(qs, mul(d, t2))];
   }
 
@@ -1484,8 +1501,7 @@ export class Renderer {
   private clearCharges(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec, extra = 0): [Vec, Vec] {
     const cp = this.atomInfo(doc, p).charge, cq = this.atomInfo(doc, q).charge;
     if (!cp && !cq) return [a, c];
-    const t1 = chargeCut(a, c, cp, extra), t2 = chargeCut(c, a, cq, extra);
-    if (t1 + t2 >= 0.95) return [a, c];
+    const [t1, t2] = keepSome(chargeCut(a, c, cp, extra), chargeCut(c, a, cq, extra));
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];
   }
@@ -2008,9 +2024,8 @@ export class Renderer {
   private cutAtLabels(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec): [Vec, Vec] {
     const ip = this.atomInfo(doc, p), iq = this.atomInfo(doc, q);
     // (bondEnds has cleared the letters beside the bond's middle; here only what this line itself would touch)
-    const half = doc.style.lineWidth * (doc.bondBetween(p.id, q.id)?.s ?? 1) / 2;
-    const t1 = inkCut(a, c, ip.allInk, ip.margin, half), t2 = inkCut(c, a, iq.allInk, iq.margin, half);
-    if (t1 + t2 >= 0.95) return [a, c];
+    const b = doc.bondBetween(p.id, q.id), half = doc.style.lineWidth * (b?.s ?? 1) / 2;
+    const [t1, t2] = keepSome(inkCut(a, c, ip.allInk, labelMargin(ip, p, b), half), inkCut(c, a, iq.allInk, labelMargin(iq, q, b), half));
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];
   }
@@ -2146,10 +2161,12 @@ export class Renderer {
         if (s.shadow) {
           // as a box's: the oval moved down and to the right, showing only where it sticks out
           ctx.save();
+          const edge = markEdge(ctx, false);
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
           ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
+          markEdge(ctx, edge);
           ctx.restore();
           ctx.beginPath();
         }
@@ -2331,8 +2348,8 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
-        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it; picture effects don't show on one, as on screen)
+        const whole = s.math ? wholeSize(s) : null;
         const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;
@@ -3140,7 +3157,7 @@ export class Renderer {
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
       const shade = fillShade(s);
       if (shade) {
-        const { shaded, from, to, radial, angle } = shade;
+        const { shaded, from, to, radial, angle, via, light, steps } = shade;
         // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
         const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
@@ -3149,9 +3166,9 @@ export class Renderer {
         } else {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
-          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
+          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, steps ?? 32, clear > 0, radialSpan(box, shaded, light), via) : gradientBands(outline(), angle, from, to, steps ?? 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
-          markBands(ctx, true);
+          markBands(ctx, true, `${from};${to}`);
           for (let i = 0; i < bands.length;) {
             const { step, color } = bands[i], p = this.makePath();
             // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
@@ -3316,6 +3333,8 @@ export class Renderer {
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
     const width = geoLineWidth(s, lw);
+    // (an orbital's shadow and effects are not its phase)
+    const edge = markEdge(ctx, false);
     if (s.shadow) {
       const d = s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h));
       const look = shadowLook(s, d);
@@ -3353,6 +3372,7 @@ export class Renderer {
       this.paintRegions(ctx, fx.under);
       ctx.beginPath();
     }
+    if (!fx?.fill) markEdge(ctx, edge);
     traceSteps(ctx, body);
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
@@ -3375,6 +3395,7 @@ export class Renderer {
       else { ctx.fillStyle = clear ? withAlpha(c, 1 - clear) : c; ctx.fill(); }
     }
     if (s.pattern) this.paintFill(ctx, { ...s, filled: false }, x, y, w, h, undefined, s);
+    markEdge(ctx, false);
     if (fx?.over.length) {
       this.paintRegions(ctx, fx.over);
       ctx.beginPath();
@@ -3476,8 +3497,16 @@ export class Renderer {
     return c.ph ? this.textStyles?.[c.ph] : this.capBase;
   }
 
+  /** The drawing the labels and bonds kept are of. */
+  private laidOut: Doc | null = null;
+
   /** Take the caption size and placeholder formatting from the document being drawn. */
   useStyle(doc: Doc): void {
+    // (labels are kept by their atoms' numbers, which another drawing, or a copy made after an edit, has too)
+    if (doc !== this.laidOut) {
+      this.atomCache.clear(); this.bondCache.clear();
+      this.laidOut = doc;
+    }
     if (doc.style.labelFont !== this.labelFont) {
       this.labelFont = doc.style.labelFont;
       this.labelStack = /^arial$/i.test(this.labelFont.trim()) || !this.labelFont.trim() ? FONT_STACK : withStack(this.labelFont);
@@ -3737,8 +3766,7 @@ export function attachWave(path: Path2D, at: Vec, across: Vec, labelSize: number
   // (measured from ChemDraw 25's pictures: the waves are a quarter of the bold width high and
   // half of it long, and the line runs about 1.5 label sizes plus 3 points)
   const amp = boldWidth / 4, pitch = boldWidth / 2;
-  const waves = Math.max(2, Math.min(60, Math.round((1.5 * labelSize + 3) / pitch)));
-  const step = pitch, half = (waves * step) / 2;
+  const { waves, half } = attachWaveSize(labelSize, boldWidth), step = pitch;
   const dir = { x: -across.y, y: across.x };
   const s = { x: at.x - across.x * half, y: at.y - across.y * half };
   path.moveTo(s.x, s.y);

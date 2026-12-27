@@ -34,11 +34,18 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
   putFolded(s, axis, g.button, on ? was | bit(g.level) : was & ~bit(g.level));
 }
 
-/** The hidden rows the filter's conditions leave out: they stay hidden when the outline shows its rows, as only the filter has a way back for them. (Asked before any row goes: the values shown are worked out again only after the whole edit.) */
+/**
+ * The hidden rows a filter leaves out: they stay hidden when the outline shows its rows, as only the filter has a way back for
+ * them. Rows a filter hid here are marked so; for a file's, which says only that a row is hidden, its conditions are asked.
+ * (Asked before any row goes: the values shown are worked out again only after the whole edit.)
+ */
 function leftOut(s: Sheet, axis: Axis): (i: number) => boolean {
-  const list = axis === 'row' && s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
-  if (!list || !conds.length) return () => false;
-  return (r) => r >= list.r1 && r <= list.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false);
+  if (axis === 'col') return () => false;
+  const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
+  // (as typed, not as far as the last row in use: another list can be below)
+  let marked = !list || !conds.length;
+  if (!marked) for (const [r, by] of s.hiddenRows) if (by === 'filter' && r >= list!.r1 && r <= s.filter!.range.r2) { marked = true; break; }
+  return (r) => s.hiddenRows.get(r) === 'filter' || (!marked && r >= list!.r1 && r <= list!.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false));
 }
 
 /** A summary row (column) marked collapsed in a file, before it is known which of its groups that is (see settleFolded). */
@@ -57,6 +64,35 @@ function tidyFolded(s: Sheet, axis: Axis): void {
     const keep = bits === FOLDED_ANY ? bits : bits & (levels.get(i) ?? 0);
     if (keep !== bits) putFolded(s, axis, i, keep);
   }
+}
+
+/** The groups marked folded, by the rows (columns) in them: for a change that moves those. */
+export function foldedSpans(s: Sheet, axis: Axis): OutlineGroup[] {
+  return foldedOf(s, axis).size ? outlineGroups(s, axis).filter((g) => isFolded(s, axis, g)) : [];
+}
+
+/** Put the folded marks back on the groups' summaries after their rows (columns) moved to where `to` says (null: gone): a row put in or taken out beside a group can make another its summary. */
+export function putFoldedSpans(s: Sheet, axis: Axis, was: readonly OutlineGroup[], to: (i: number) => number | null): void {
+  for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
+  if (!was.length) return;
+  const now = outlineGroups(s, axis);
+  // (both lists go level by level, and along the sheet in each: one pass over the two)
+  let n = 0;
+  for (const g of was) {
+    let from = to(g.from), end = to(g.to);
+    // bounded: from one end of the group to the other
+    for (let i = g.from + 1; from === null && i <= g.to; i++) from = to(i);
+    for (let i = g.to - 1; end === null && i >= g.from; i--) end = to(i);
+    if (from === null || end === null) continue;
+    while (n < now.length && (now[n].level < g.level || (now[n].level === g.level && now[n].to < from))) n++;
+    // (each part of one that a new row splits; not one that has taken in rows that show)
+    for (let i = n; i < now.length && now[i].level === g.level && now[i].from <= end; i++) if (now[i].collapsed) setFolded(s, axis, now[i], true);
+  }
+}
+
+/** Take the folded mark off groups with a row (column) that shows, as a filter or a custom view can leave them. */
+export function openShownGroups(s: Sheet, axis: Axis): void {
+  for (const g of foldedSpans(s, axis)) if (!g.collapsed) setFolded(s, axis, g, false);
 }
 
 /** Outline Settings: summary rows above or below, columns left or right; the folded marks move to the groups' new summaries. */
@@ -194,9 +230,20 @@ export function setCollapsed(s: Sheet, axis: Axis, g: OutlineGroup, collapse: bo
   }
 }
 
-/** The group whose button is at a row or column at a level, if any. */
-export function groupAtButton(s: Sheet, axis: Axis, at: number, level: number): OutlineGroup | undefined {
-  return outlineGroups(s, axis).find((g) => g.level === level && g.button === at);
+/**
+ * The group whose button is at a row or column at a level, if any (`groups`: the outline, where it is known). A group from the
+ * very first row or column with its summary before it has its button there, inside itself: folded away, it is drawn at the
+ * first row or column that shows, and found there (unless an open group has its button there: that one is folded first).
+ */
+export function groupAtButton(s: Sheet, axis: Axis, at: number, level: number, groups: OutlineGroup[] = outlineGroups(s, axis)): OutlineGroup | undefined {
+  const own = groups.find((g) => g.level === level && g.button === at);
+  const top = groups.find((g) => g.level === level && g.button === 0 && g.from === 0 && g.collapsed);
+  if (top && !(own && !own.collapsed) && at > top.to) {
+    let first = top.to + 1;
+    while (first < at && isHidden(s, axis, first)) first++; // bounded: up to `at`
+    if (first === at) return top;
+  }
+  return own;
 }
 
 /** The 1 2 3 buttons: show rows (or columns) above a level, hide the deeper ones. */
@@ -418,6 +465,8 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
   return out;
 }
 
+const NO_DATA = 'There are no rows of data to add up.';
+
 /**
  * Data > Subtotal: a row after (or before) each run of the same value in a column, with SUBTOTAL
  * of the chosen columns, and a Grand Total; the rows are grouped in an outline so the details
@@ -451,6 +500,8 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
   // with the cells (#371); the rows left are these, in this order
   const kept: string[] = [];
   if (o.replace) for (let r = R.r1 + 1; r <= R.r2; r++) if (!old.has(r)) kept.push(s.shownText(r, o.by));
+  // (nothing but old totals: said before they are taken away)
+  if (o.replace && !kept.length) return NO_DATA;
   let T = o.replace ? removeSubtotals(s, R) : { ...R };
   const key = (r: number) => (o.replace ? kept[r - T.r1 - 1] ?? '' : s.shownText(r, o.by));
   const fnName = SUBTOTAL_FUNCTIONS.find(([, n]) => n === o.fn)?.[0] ?? 'Total';
@@ -466,7 +517,7 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
     if (start >= 0 && end) { groups.push([start, r - 1]); start = -1; }
     if (r <= T.r2 && !still.has(r) && start < 0) start = r;
   }
-  if (!groups.length) return 'There are no rows of data to add up.';
+  if (!groups.length) return NO_DATA;
   const subtotalRow = (row: number, from: number, to: number, text: string) => {
     s.setInput(row, labelCol, text);
     s.patchStyle({ r1: row, c1: labelCol, r2: row, c2: labelCol }, { bold: true });

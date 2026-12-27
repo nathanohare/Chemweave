@@ -31,9 +31,10 @@ import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
-import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
+import { ionCharge, ionOfOneMass } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
@@ -242,7 +243,8 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
     const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && stereo !== 'W' && stereo !== 'H';
-    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}) });
+    const meets = (['beginAttach', 'endAttach'] as const).flatMap((k) => { const at = Number(b.getAttributeNS(C4W_NS, k) ?? b.getAttribute(`c4w:${k}`)); return Number.isInteger(at) && at > 0 && at < MAX_CML_LABEL ? [[k, at]] : []; });
+    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}), ...Object.fromEntries(meets) });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
   const stats = bondStats(atoms, bonds);
@@ -459,6 +461,8 @@ function cmlOrder(b: Element): string {
   const own = b.getAttributeNS(C4W_NS, 'order') ?? b.getAttribute('c4w:order');
   return own === '4' && (o === 'T' || o === '3') ? '4' : o;
 }
+/** What a Word file with a hapto complex or a variable attachment in a Chem4Word structure is said to lose. */
+export const C4W_MULTICENTER_NOTE = 'Chem4Word has no bond to several atoms at once: hapto (η) and variable attachment bonds are left out of Chem4Word structures, a complex of Cp, allyl or another ligand bound by an odd number of atoms written as ions (Cp⁻, Fe²⁺) instead.';
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
 /** A CML bond's order as the number it is read as, for File ▸ Open of a CML file (cmlMolecule in chem-formats.ts): 0.5 for a partial bond, 4 for a quadruple one. */
@@ -503,6 +507,20 @@ function cmlElementType(a: Atom): string {
   if (!own) return label || 'R';
   if (!label) return own;
   return labelHydrogens(labelWithoutCharge(label, a.z), a.z) !== null ? own : label;
+}
+
+/**
+ * An atom labeled as one element with its charge typed in the label (Cl−, NH4+ or Ca²⁺ alone, NH3+ or O− on a carbon) as
+ * that element with the charge beside it, which CML has a place for (formalCharge); any other atom as it is.
+ */
+function chargeBeside(a: Atom, bonds: number): Atom {
+  if (!a.label || a.charge || a.group || !/[+\-−–⁺⁻]/.test(a.label)) return a;
+  const only = ionOfOneMass(a.label, bonds);
+  if (!only) return a;
+  const typed = only.hCount ?? 0;
+  // (an OH, NH2 or SH joined to the rest with a −: one hydrogen fewer, as the molfile and ChemDraw writers have it)
+  const h = only.charge === -1 && bonds && [7, 8, 15, 16, 33, 34].includes(only.z) ? Math.min(typed, ruleHydrogens(only.z, bonds, -1)) : typed;
+  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge, ...(only.iso ? { isotope: only.iso } : {}) };
 }
 
 /**
@@ -869,7 +887,12 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
+  const multi = new Set(c.atoms.filter((a) => a.multi).map((a) => a.id));
+  if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
   c = ionicHapto(c);
+  const joined = new Map<number, number>();
+  for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
+  c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.get(a.id) ?? 0)) };
   const shapeWedges = chairWedges(c);
   const shapeWedgeOf = (b: Bond) => (b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined);
   const names = keptNames(old);
@@ -931,7 +954,10 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const guessed = b.faceGuessed && stereo !== 'W' && stereo !== 'H' ? ' c4w:faceGuessed="true"' : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      // (the letter of a label the bond meets, the N of OCH2NMe2, which CML has no place for: noted for this program)
+      const [from, to] = p === b.a1 ? [b.beginAttach, b.endAttach] : [b.endAttach, b.beginAttach];
+      const meets = `${from ? ` c4w:beginAttach="${from}"` : ''}${to ? ` c4w:endAttach="${to}"` : ''}`;
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${meets}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
@@ -1013,15 +1039,21 @@ function chairWedges(c: Contents): Map<number, ShapeWedge> {
 function ionicHapto(c: Contents): Contents {
   const byId = new Map(c.atoms.map((a) => [a.id, a]));
   const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
-  if (!hapto.length) return c;
+  // (or lines from a metal to each atom of a ring, a ferrocene after Split Hapto Bond on both its rings)
+  if (!hapto.length && !c.atoms.some((a) => isMetalAtom(a) && c.bonds.reduce((n, b) => n + (b.a1 === a.id || b.a2 === a.id ? 1 : 0), 0) > 2)) return c;
   const d = new Doc();
   d.restoreContents(c);
   const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
   // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
   // Split Hapto Bond, whose charge the metal's counts too)
-  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
+  // (and a ferrocene drawn so beside another hapto complex)
+  const metals = new Set(c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
   const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
+  if (!hapto.length && !onLines.length) return c;
+  // (only the metals of those ligands and of the hapto bonds)
+  const ofLigands = new Set([...onLines.map((l) => l.metal), ...hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1)))]);
+  const typed = (a: Atom) => (a.label && metals.has(a.id) ? ionCharge({ ...a, charge: 0 }) : 0);
   const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
   for (const b of c.bonds) for (const k of [b.a1, b.a2]) { const l = adj.get(k); if (l) l.push(b); else adj.set(k, [b]); }
@@ -1034,6 +1066,10 @@ function ionicHapto(c: Contents): Contents {
     }
   }
   const charge = new Map<number, number>();
+  // (the charge of every atom its label stands for together, the Fe and the Cl of FeCl-)
+  const whole = new Map<number, number>();
+  // (atoms whose label isn't read, Fe(EDTA)-: the charge there is without the one typed)
+  const unread = new Set<number>();
   const order = new Map<string, number>();
   const key = (p: number, q: number) => (p < q ? `${p},${q}` : `${q},${p}`);
   let part = '';
@@ -1044,19 +1080,25 @@ function ionicHapto(c: Contents): Contents {
     const f = line.startsWith('M  V30 ') ? line.slice(7).trim().split(/\s+/) : [];
     if (part === 'ATOM' && f.length >= 6) {
       const id = ex.map[+f[0] - 1];
-      const chg = f.slice(6).find((x) => x.startsWith('CHG='));
-      if (id !== undefined && id >= 0) charge.set(id, chg ? +chg.slice(4) : 0);
+      const chg = f.slice(6).find((x) => x.startsWith('CHG=')), q = chg ? +chg.slice(4) : 0;
+      if (id !== undefined && id >= 0) charge.set(id, q);
+      const of = ex.owners[+f[0] - 1];
+      if (f[1] === '*' && id !== undefined) unread.add(id);
+      if (of >= 0) whole.set(of, (whole.get(of) ?? 0) + q);
     } else if (part === 'BOND' && f.length >= 4) {
       const p = ex.map[+f[2] - 1], q = ex.map[+f[3] - 1];
       if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
     }
   }
+  const atomQ = (a: Atom): number => (a.label && metals.has(a.id) ? whole : charge).get(a.id)! + (unread.has(a.id) && !a.charge ? typed(a) : 0);
   return {
     ...c,
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
     atoms: c.atoms.map((a) => {
       let out = a;
-      if ((system.has(a.id) || metals.has(a.id)) && charge.has(a.id) && charge.get(a.id) !== a.charge) out = { ...out, charge: charge.get(a.id)! };
+      // (a charge written in a metal's label, Fe+ or ZrCl+, is part of the one written, so no longer in the label too: also where that is 0, CpFe(CO)2-)
+      if ((system.has(a.id) || ofLigands.has(a.id)) && charge.has(a.id) && (atomQ(a) !== a.charge || typed(a))) out = { ...out, charge: atomQ(a) };
+      if (out !== a && typed(a)) out = { ...out, label: labelWithoutCharge(a.label!, a.z) };
       if (system.has(a.id) && a.label && a.label === SYMBOLS[a.z] && !isMetalAtom(a)) out = { ...out, label: null };
       return out;
     }),

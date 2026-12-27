@@ -2,6 +2,7 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
+import { shapeRect } from '../objects';
 import { Doc, DATA_FRAME_KINDS, carryStereo, mapSpeciesAtoms, type Shape } from '../model';
 import { plainText } from '../richtext';
 import { figureHeld } from '../editor/frames';
@@ -87,7 +88,7 @@ function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number
   // told by the label's words or its place)
   if (!f && s.madeLabels?.some((m) => words.has(m.text))) touched = true;
   if (!f && data && !touched) {
-    const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
+    const { x1, y1, x2, y2 } = shapeRect(s);
     touched = hiddenCaptions.some((c) => c.x >= x1 && c.x <= x2 && c.y >= y1 && c.y <= y2);
   }
   // (such a frame is left as the plain frame it draws: no data to draw it again from, and no labels to remember)

@@ -12,8 +12,8 @@ import type { CopiedDrawing, PastedRows } from '../io/table-clip';
 import { fitPasted, typicalBondLength } from '../io/fit-drawing';
 import { insertDrawing } from '../io/clipboard';
 import { structureDoc } from '../sheet/structure-doc';
-import { selectionBox, type Measure } from '../editor/arrange';
-import { figureRoom } from '../editor/table-figs';
+import type { Measure } from '../editor/arrange';
+import { figureBox, figureRoom } from '../editor/table-figs';
 import { repeatBracketsOf } from '../chem/move-structure';
 
 /** A copied structure drawn in the style `to`, with bonds `bond` long when that is given. */
@@ -44,7 +44,7 @@ export function tableWithStructures(rows: PastedRows, to: DocStyle, o: {
   const found: { r: number; c: number; d: CopiedDrawing; bond: number }[] = [];
   const plain = rows.map((row, r) => row.map((cell, c) => {
     if (!cell.drawing) return cell;
-    const { drawing, ...rest } = cell;
+    const { drawing, paras: _, ...rest } = cell;
     const d = fitted(drawing, to, o.bond);
     // (a scheme with arrows keeps its text where it is, round the arrows)
     const text = d.arrows.size ? [] : captionLines(d);
@@ -57,7 +57,7 @@ export function tableWithStructures(rows: PastedRows, to: DocStyle, o: {
     const figs = found.map((f) => {
       const d = fitted(f.d, to, f.bond * k);
       if (!d.arrows.size) d.edit('Paste', () => { for (const id of [...d.captions.keys()]) d.removeCaption(id); });
-      const box = selectionBox(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(repeatBracketsOf(d)(new Set(d.atoms.keys()))) }, o.measure(d))!;
+      const all = new Set(d.atoms.keys()), box = figureBox(d, all, repeatBracketsOf(d)(all), o.measure(d))!;
       return { ...f, drawn: d, box, room: figureRoom(box, to.bondLength) };
     });
     const cols = [...base.cols];

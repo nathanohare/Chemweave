@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -130,8 +130,29 @@ function cslAuthors(item: Json, suffixes = true): string[] {
   return authors;
 }
 
+/** A title, journal and publisher as their manager has them, tags and all. */
+type Marked = Pick<Reference, 'title' | 'journal' | 'publisher'>;
+const cslMarked = (item: Json): Marked => ({
+  title: str(item.title),
+  journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
+  // (a thesis's university can be its authority)
+  publisher: untagged(str(item.publisher)) ? str(item.publisher) : (CSL_TYPES[str(item.type)] === 'thesis' ? str(item.authority) : ''),
+});
+
+/**
+ * A reference's texts without their tags, where its manager's (`had`) have some: a file saved when they were not taken out
+ * keeps them. Where the manager's have none, tags in a text were typed here, and are a change.
+ */
+function withoutKeptTags(r: Reference, had: Marked): Reference {
+  // (spaces at its ends or two together are no tags, nor is a character's code, as &amp;, in a text that was changed here)
+  const plain = (s: string) => untagged(s) === s.replace(/\s+/g, ' ').trim();
+  const bare = (k: keyof Marked) => (plain(had[k]) || (r[k] !== had[k] && plain(had[k].replace(/&(?:amp|quot|apos|nbsp);/g, ' '))) ? r[k] : untagged(r[k]));
+  return { ...r, title: bare('title'), journal: bare('journal'), publisher: bare('publisher') };
+}
+
 /** A reference from CSL-JSON itemData (the journal's abbreviation when it has one). */
 export function refFromCsl(item: Json, id = newRefId()): Reference {
+  const had = cslMarked(item);
   const authors = cslAuthors(item);
   const issued = item.issued as Json | undefined;
   const parts = Array.isArray(issued?.['date-parts']) ? (issued!['date-parts'] as unknown[][])[0] : undefined;
@@ -139,10 +160,10 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   const type = CSL_TYPES[str(item.type)] ?? 'misc';
   return cleanRef({
     id, type, authors,
-    title: plainTitle(str(item.title)),
-    journal: plainTitle(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
+    title: untagged(had.title),
+    journal: untagged(had.journal),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
-    doi: str(item.DOI), url: str(item.URL), publisher: type === 'thesis' ? str(item.publisher) || str(item.authority) : str(item.publisher),
+    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher),
     note: str(item.note),
   });
 }
@@ -159,6 +180,19 @@ function cslName(a: string): Json {
 }
 
 /**
+ * A reference as edited here from `was`. A group whose braces were taken off is a person now: the authors go into
+ * its manager's item, or the name would be taken for one a file saved before braces were read holds without them
+ * (cslFromRef). EndNote's record is read against the names as they are (endNoteRecord).
+ */
+export function withPeople(was: Reference, now: Reference): Reference {
+  if (!now.live?.item || now.live.app === 'endnote') return now;
+  if (!was.authors.some((a) => groupName(a)?.includes(',') && !now.authors.includes(a) && now.authors.includes(authorShown(a)))) return now;
+  // (the others as the manager has them, with what is not kept here, such as a particle)
+  const had = new Map((Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).map((a) => [cslAuthors({ author: [a] })[0], a]));
+  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map((a) => had.get(a) ?? cslName(a)) } } };
+}
+
+/**
  * A reference as CSL-JSON itemData: what its manager gave (so fields we don't keep, such as
  * the abstract or ISSN, go back as they came), with what was changed here put over it.
  */
@@ -167,8 +201,9 @@ export function cslFromRef(r: Reference): Json {
   const was = stored ? refFromCsl(stored, r.id) : null;
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
   // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
-  const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
-  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
+  const now = stored ? withoutKeptTags(r, cslMarked(stored)) : r;
+  // (as it was read, or so once its tags are out: one whose own words have the look of a tag or an entity is not changed by reading it twice)
+  const changed = (k: keyof Reference) => (k !== 'publisher' || !r.publisher || r.publisher !== str(stored?.publisher)) && (!was || ![now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)
@@ -186,7 +221,13 @@ export function cslFromRef(r: Reference): Json {
   if (changed('pages')) set('page', r.pages.replace(/–/g, '-'));
   if (changed('doi')) set('DOI', r.doi);
   if (changed('url')) set('URL', r.url);
-  if (changed('publisher')) set('publisher', r.publisher);
+  // (a thesis whose university is only its authority has it as the publisher here: a new one takes its place, and one deleted doesn't come back)
+  const byAuthority = was?.type === 'thesis' && !!was.publisher && !untagged(str(stored?.publisher));
+  if (changed('publisher') || (byAuthority && changed('type'))) {
+    // (one kept with its tags, where only the type is new, is the university still)
+    set('publisher', changed('publisher') ? r.publisher : was!.publisher);
+    if (byAuthority || (r.type === 'thesis' && !r.publisher)) delete out.authority;
+  }
   if (changed('note')) set('note', r.note);
   return out;
 }
@@ -237,18 +278,26 @@ const endNoteAuthors = (rec: Element): string[] => Array.from(el(rec, 'contribut
 const isGroupInEndNote = (a: string): boolean => a.includes(',,') || /^[^,]+,$/.test(a);
 const authorOfEndNote = (a: string): string => (!isGroupInEndNote(a) ? a : groupAuthor(a.includes(',,') ? a.replace(',,', ',') : a.slice(0, -1)));
 
+const endNoteMarked = (rec: Element): Marked => {
+  const titles = el(rec, 'titles');
+  return {
+    title: text(el(titles, 'title')),
+    journal: text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title')),
+    publisher: text(el(rec, 'publisher')),
+  };
+};
+
 /** A reference from an EndNote record (the XML export format's <record>). */
 export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const type = EN_TYPES[(el(rec, 'ref-type')?.getAttribute('name') ?? '').toLowerCase()] ?? 'misc';
   const authors = endNoteAuthors(rec).map(authorOfEndNote);
-  const titles = el(rec, 'titles');
-  const journal = text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title'));
+  const had = endNoteMarked(rec);
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
   return cleanRef({
     id, type, authors,
-    title: plainTitle(text(el(titles, 'title'))), journal: plainTitle(journal),
+    title: untagged(had.title), journal: untagged(had.journal),
     year: text(el(rec, 'dates', 'year')), volume: text(el(rec, 'volume')), issue: text(el(rec, 'number')), pages: text(el(rec, 'pages')),
-    doi: text(el(rec, 'electronic-resource-num')), url, publisher: text(el(rec, 'publisher')), note: '',
+    doi: text(el(rec, 'electronic-resource-num')), url, publisher: untagged(had.publisher), note: '',
   });
 }
 
@@ -281,12 +330,17 @@ function endNoteName(a: string): string {
   const group = groupName(a);
   // (a group's name ends with a comma, or has two for its first: how EndNote tells it from a person's)
   if (group !== null) return group.includes(',') ? group.replace(',', ',,') : `${group},`;
+  // (one typed or imported with no braces, by its words: Institut d'Example, Example Chemical Society; a single one in capitals can be a person's, LEE)
+  if (/^[^,]*\S\s[^,]*$/.test(a.trim()) && groupLike(a) && surname(a) === a.trim()) return `${a.trim()},`;
   const n = nameParts(a);
   return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
 }
 
 /** Words of a group's name that say nothing of which group it is. */
-const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die', 'den', 'das', 'dei', 'dal', 'dos', 'degli', 'della']);
+
+/** The small words of a family name (van, de la): a person's name may have them among its capitals. */
+const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'dos', 'du', 'la', 'le', 'ten', 'ter', 'zu', 'zur', 'al', 'el', 'bin', 'ibn', 'das', 'do', 'dei', 'degli', 'dal', 'des', 'y', "'t", '’t', 'af', 'av']);
 
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
@@ -304,13 +358,22 @@ export function endNoteRecord(r: Reference): string {
     // (one whose braces are taken off is still there, as a person)
     const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
-    renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || words(a).some((w) => gone.has(w)));
+    // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
+    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
+    /** Whether all the words of a group taken out are among these. */
+    const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
+    /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
+    const institution = /^(?:Instit|Univers|Ban(?:co|ca|k|que)$|Mus[eé](?:um|o|e|u)$|Hospital|H[oô]pital|Soci(?:et|ét|ed)|Laborat|Fund(?:a|ação)|Fondation$|Fondazione$|Cent(?:er|re|ro|rum)$|Gesellschaft|Asso[cz]ia|Stichting|Ord(?:re|en)$|A[ck]ad[eé]mi|Coll(?:ege|[eè]ge|egio|egium)$|Comi(?:t|ssi)|Commi(?:ttee|ssion)|Conse(?:jo|il|lho)$|Consor|Consiglio$|Minist|Agen(?:cy|ce|zia|cia|cija|tur)$|Escuela$|[EÉ]cole$|Verein|Verband|Casa$|Club$|Depart|Team$|Grup+o$|Facul|Comiss|Clube$|[EÉ]quip|Escola$|Groupe?$|Bureau$|Office$)/i;
+    /** A name's words without a family name's small ones, which aren't first or last: Jane van Example → Jane Example. */
+    const capitals = (all: string[]) => (institution.test(all[0]) ? all : all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x.toLowerCase())));
+    const personal = (a: string) => { const w = words(a), all = a.trim().replace(/^[Ll]['’](?=\p{Lu}\p{Ll}+\s)/u, (l) => (institution.test(a.trim().slice(2).split(/\s+/)[0]) ? '' : l)).split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (!institution.test(all[0]) || (!groupLike(a) && /^(?:\p{Lu}\.?[ -]?){1,4}$/u.test(all.slice(1).join(' ')))) && (/^\p{Lu}\.$/u.test(all[0]) || (capitals(all).length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && capitals(all).every((x) => /^(?:[dDlL]['’])?\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
+    renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
     // (one without its braces is a person's now: taken off here)
-    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: r.authors.map(authorOfEndNote) };
-    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
+    const now = { ...withoutKeptTags(r, endNoteMarked(rec)), authors: r.authors.map(authorOfEndNote) };
+    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || [now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
     if (same) return link.record;
   }
   const num = link?.id ?? '';

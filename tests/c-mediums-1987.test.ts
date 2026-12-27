@@ -142,6 +142,21 @@ describe('Contract Label on aluminums bridged by a ligand', () => {
   it('is refused where a bridge gives an aluminum or boron its lone pair', () => {
     for (const x of [[17], [17, 'Cl'], [8, 'OMe']] as [number, string?][]) for (const metal of ['AlMe2', 'BMe2']) expect(said(ring(metal, x)), `${metal} ${x}`).toEqual({ error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' });
   });
+  it('is made of a Lewis acid on a donor left outside the group, but not of an aluminate', () => {
+    // no source needed: which bond gives a pair, drawn or typed (OEt2, NMe3), and none does in AlCl3 on a carbon
+    const on = (rest: [number, string?], more: number) => {
+      const d = new Doc(), ids: number[] = [];
+      d.edit('p', () => {
+        const o = d.addAtom(0, 0, rest[0], rest[1] ? { label: rest[1] } : {}).id, al = d.addAtom(14, 0, 13).id;
+        d.addBond(o, al, 1); ids.push(al);
+        for (const [x, y] of [[28, 0], [14, 14], [14, -14]]) { const cl = d.addAtom(x, y, 17).id; d.addBond(al, cl, 1); ids.push(cl); }
+        for (let k = 0; k < more; k++) d.addBond(o, d.addAtom(-14, 20 * k - 10, 6).id, 1);
+      });
+      return 'error' in selectedGroup(d, ids);
+    };
+    expect([on([8], 2), on([7], 3), on([8, 'OEt2'], 0), on([7, 'NMe3'], 0)]).toEqual([false, false, false, false]);
+    expect([on([6], 3), on([6, 'Me'], 0), on([8], 1)]).toEqual([true, true, true]);
+  });
   it('is made where the charges are drawn, and for a metal with room, by a SMILES the engine reads', () => {
     for (const d of [ring('AlMe2', [17], true), ring('ZnMe', [17]), labeled('AlMe2', true)]) {
       const g = said(d);

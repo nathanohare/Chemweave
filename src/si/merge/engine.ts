@@ -47,8 +47,8 @@ export interface Change {
   /** A structure: the versions of the data it was drawn with; data: the structure's. */
   on?: string[];
 }
-/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. `decided`: knowing what others changed in them; `waits`: what they deleted before, and that waits for a decision (it still does). */
-export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true; waits?: true }
+/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. `decided`: knowing what others changed in them; `waits`: what they deleted before, and that waits for a decision (it still does); `about`: what a row was read as being about besides what it says itself now (cells as texts: a name above it, or in a column that went too), to be said when it waits; `names`: rows that went with it and are known by it (a name written once above them, or the column that says their names): it stays as long as what someone else typed in one does. */
+export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true; waits?: true; about?: string[]; names?: string[] }
 export type Put = [key: string, entry: string | null, text?: string | null];
 export interface Decision { conflict: string; choice: 'accept' | 'reject'; note?: string; was: Omit<Conflict, 'state' | 'decisions'> }
 export interface Entry {
@@ -70,6 +70,10 @@ export interface Entry {
   decisions?: Decision[];
   /** The project was put back to what it was after this entry ('' for the start). */
   restored?: string;
+  /** The entry (its ID) that it takes back, or some of it. */
+  undid?: string;
+  /** What its author says about it, or about someone else's change (`about`: the registers it is of). */
+  note?: { text: string; about: string[] };
 }
 
 export interface Conflict {
@@ -109,12 +113,12 @@ export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry
 interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; letGo: ReadonlySet<string>; kind: 'folder' | 'file' | 'row' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
-const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
+export const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
 /** Whether `e` was made by someone who had `was` already. */
 export const hasSeen = (e: Entry, was: Entry): boolean => e.who === was.who || (e.saw[was.who] ?? 0) >= seqOf(was);
 const apart = (a: Entry | null, b: Entry | null): boolean => !!a && !!b && !hasSeen(a, b) && !hasSeen(b, a);
 /** Whether `b` is one of the versions `a` replaced, directly or by way of others. */
-function replaces(a: Ver, b: Ver): boolean {
+export function replaces(a: Ver, b: Ver): boolean {
   if (a.over.includes(b)) return true;
   const seen = new Set<Ver>(), left = [...a.over];
   for (let v = left.pop(); v; v = left.pop()) {
@@ -128,7 +132,10 @@ function replaces(a: Ver, b: Ver): boolean {
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */
-const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield'];
+// duplicate-ok: the results a new structure puts in doubt, not the fields of an imported page in their printing order (FIELD_ORDER)
+const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield', 'rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
+/** Those a history written before 2026-12-26 says nothing of: which structure each went with was not noted. */
+const TOLD_LATER = ['rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
 const REFS = ':references.json#';
 const structureOf = (id: string): string => `${id}:structure.*@file`;
 
@@ -427,7 +434,8 @@ export class State {
     const { undo } = v;
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
-    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+    // (that it was flagged again counts no more once it was taken back)
+    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!) && !this.versions(at).some((y) => y.undo === x && y.entry && hasSeen(v.entry!, y.entry)));
   }
   /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
   #waitingFor(e: Entry, key: string): Ver[] {
@@ -478,11 +486,19 @@ export class State {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
       if (g.kind === 'row') {
         look(v.key, (x) => x.value !== null);
-        for (const k of this.#cellsOf(p.cell ?? [], reg)) look(k, (x) => !isBlank(x.value));
+        for (const r of [reg, ...(g.d.names ?? []).flatMap((k) => regOf(k) ?? [])]) for (const k of this.#cellsOf(p.cell ?? [], r)) look(k, (x) => !isBlank(x.value));
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
-        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) { const at = flagOf(reg.item); if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null); }
+        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) {
+          const at = flagOf(reg.item);
+          // (both put the same comment there again: nothing to decide)
+          const put = (x: Ver | undefined): string | null => (x?.undo ? (x.undo.over.find((o) => o.value !== null)?.value ?? null) : (x?.value ?? null)), own = put(this.version(at, g.entry.id));
+          const isSame = (x: Ver): boolean => own !== null && put(x) === own;
+          if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) { const had = new Set(out); look(at, (x) => x.value !== null); for (const x of out) if (!had.has(x) && isSame(x)) out.delete(x); }
+          // (or that it was resolved was taken back, which puts its comment in the field again)
+          for (const x of this.versions(at)) if (x.entry && x.undo?.value === null && x.undo.entry && unseen(x.entry) && hasSeen(g.entry, x.undo.entry) && puts(x) && !isSame(x) && x.undo.over.some((o) => o.value !== null)) out.add(x);
+        }
         const inside = (k: string): boolean => reg.type === 'file' || k.startsWith(`${reg.item}/`) || k.startsWith(`${reg.item}@`);
         for (const l of [f.paras, f.values, ...[...f.parts.values()].flatMap((x) => Object.values(x))]) for (const k of l) if (k !== v.key && inside(k)) { const t = regOf(k)!.type; look(k, t === 'row' || t === 'col' ? (x) => x.value !== null : undefined); }
       }
@@ -509,7 +525,9 @@ export class State {
       // (or by taking back that it was taken out)
       const text = v.undo ? (v.undo.value === null ? v.undo.over.find((o) => o.value?.startsWith('{'))?.value : null) : v.over.every((o) => isOut(o, v)) ? v.value : null;
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
-      if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
+      // (one with only "doi:" or a space has none)
+      const own = typeof doi === 'string' ? normaliseDoi(doi).toLowerCase() : '';
+      if (own) add(byDoi, own, v);
     }
     // (one whose DOI was put right before its people knew of the other is another paper, unless someone made them one)
     const idIn = (v: Ver): string => dec(v.key.slice(REFS.length + 1)), points = (v: Ver, to: Ver): boolean => this.versions(v.key).some((u) => u.value === `=${idIn(to)}`);
@@ -623,8 +641,8 @@ export class View {
   isHidden(v: Ver): boolean { return this.#out.has(v); }
   /** Whether someone went back on it. */
   isTakenBack(v: Ver): boolean { return this.#back.has(v); }
-  /** A deletion that waits, of something that isn't there anyway: nothing to decide. */
-  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg)); }
+  /** A deletion that waits, of something that isn't there anyway: nothing to decide (but whether what someone put in a file's place is there still is). */
+  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg) || (v.reg.type === 'file' && v.value !== null && (!v.reg.owner || this.where(v.reg.owner) === 'live'))); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
   has(r: Reg): boolean {
     if (r.owner && this.where(r.owner) !== 'live') return false;
@@ -959,7 +977,7 @@ export const newState = (items: Items): State => new State(items);
 export const viewOf = (s: State, who: string): Items => s.view(who).items;
 
 /** A version as text, to show: a file's or holder's contents, a folder's whole path. */
-function shownText(s: State, v: Ver | undefined): string | null {
+export function shownText(s: State, v: Ver | undefined): string | null {
   const t = v?.value ?? null;
   if (!v || t === null) return null;
   const view = s.view(v.entry?.who ?? null), r = v.reg;
@@ -1042,8 +1060,8 @@ function conflictsOf(s: State): Conflict[] {
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
-      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who)); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
-      else push({ ...c, ...origin(d), base: lineText(all, d.reg, g.touches), other: null, accept: [put(d)], reject: [stay] }, g.ord);
+      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who), g.d.about); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
+      else push({ ...c, ...origin(d), base: lineText(all, d.reg, g.touches, g.d.about), other: null, accept: [put(d)], reject: [stay] }, g.ord);
       continue;
     }
     const mine = s.view(g.entry.who);
@@ -1113,15 +1131,16 @@ function commentText(s: State, view: View, key: string): string | null {
   return JSON.stringify([...new Map(l.filter((x) => x !== null).map((x) => [JSON.stringify(x), x])).values()]);
 }
 /** A row's or column's cells as text, with what waits in one of them. */
-function lineText(view: View, r: Reg, typed: readonly Ver[] = []): string {
+function lineText(view: View, r: Reg, typed: readonly Ver[] = [], about: readonly string[] = []): string {
   const g = view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).findIndex((k) => regOf(k)!.part === r.part);
   // (`typed`: also what they typed where they deleted the other way since, which is there for others while that waits)
   const more = typed.filter((v) => v.reg.type === 'cell' && view.val(v.key) === v.value && !(r.type === 'row' ? g.cols.includes(`${r.item}@c/${v.reg.col}`) : g.rows.includes(`${r.item}@r/${v.reg.part}`))).map((v) => v.value!);
   const others = (key: string): string[] => view.heads(key).filter((v) => !isBlank(v.value) && v.value !== view.val(key)).map((v) => v.value!);
   const waits = (r.type === 'row' ? g.cols : g.rows).flatMap((k) => { const at = regOf(k)!.part!; return others(r.type === 'row' ? `${r.item}@x/${r.part}/${at}` : `${r.item}@x/${at}/${r.part}`); });
-  if (i >= 0) return JSON.stringify(listFrom([...(r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i])), ...more, ...waits].filter((x) => x !== '-')));
+  const own = i < 0 ? [] : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+  if (i >= 0) return JSON.stringify(listFrom([...about, ...own, ...more, ...waits].filter((x) => x !== '-')));
   const p = view.s.file(r.file)?.parts.get(r.item)?.cell ?? [];
-  return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })));
+  return JSON.stringify(listFrom([...about, ...p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })]));
 }
 /** What lists and texts call something that was deleted: a folder's ID, or a file's name without its ending. */
 function namesOf(v: Ver): string[] {
@@ -1226,6 +1245,8 @@ export function toldBy(s: State, id: string): string[] {
 /** Whether data was entered with this structure there, or the structure drawn with that data there. */
 function matches(s: State, m: Ver, d: Ver): boolean {
   if (m.entry === d.entry) return true;
+  // (but not one entered apart from the structure, by an older version of Chemweave that doesn't note it)
+  if (!d.on && TOLD_LATER.includes(pathOf(d.key)[1]) && !apart(m.entry, d.entry)) return true;
   const same = (id: string, key: string, v: Ver): boolean => { const x = s.version(key, id); return x === v || (!!x && x.value === v.value); };
   if (d.on ? d.on.some((id) => same(id, m.key, m)) : !d.entry && !m.entry) return true;
   return (m.on ?? []).some((x) => { const i = x.lastIndexOf(' '); return x.slice(0, i) === d.key && same(x.slice(i + 1), d.key, d); });

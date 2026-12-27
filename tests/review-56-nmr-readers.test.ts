@@ -76,16 +76,14 @@ describe('NMR: a decimal with a bare C after a labeled shift', () => {
     expect(shifts('21.46 (CH3), 125.33 (CH), 137.89 C')).toEqual([21.46, 125.33, 137.89]);
     expect(shifts('21.46 ArCH3, 137.89 C')).toEqual([21.46, 137.89]);
   });
-  it('still is a temperature at 20 to 30, after any label but C, CH, CH2 and CH3', () => {
-    for (const list of ['60.49 OCH2, 25.0 C', '60.49 OCH2, 22.5 C.', '60.49 (CH2), 25.0 C', '60.49 OCH2 and 25.0 C']) expect([list, shifts(list)]).toEqual([list, [60.49]]);
-    expect(shifts('14.19 CH3, 171.36 C=O, 25.0 C')).toEqual([14.19, 171.36]);
-    expect(shifts('30.1 Cs2CO3, 25.0 C')).toEqual([30.1]);
-    // (these four labels are read as before)
+  it('is one at 20 to 30 too, after any label (the maintainer, 2026-12-24)', () => {
+    for (const list of ['60.49 OCH2, 25.0 C', '60.49 OCH2, 22.5 C.', '60.49 (CH2), 25.0 C', '60.49 OCH2 and 25.0 C']) expect([list, shifts(list)]).toEqual([list, [60.49, Number(/2\d\.\d(?= C)/.exec(list)![0])]]);
+    expect(shifts('14.19 CH3, 171.36 C=O, 25.0 C')).toEqual([14.19, 171.36, 25]);
     expect(shifts('60.49 CH2, 25.0 C')).toEqual([60.49, 25]);
   });
-  it('is read by the list\'s own way of labeling between the two', () => {
+  it('is one between the two, whichever way the list writes its labels', () => {
     expect(shifts('60.49 OCH2, 80.0 C')).toEqual([60.49, 80]);
-    expect(shifts('60.49 (CH2), 80.0 C')).toEqual([60.49]);
+    expect(shifts('60.49 (CH2), 80.0 C')).toEqual([60.49, 80]);
     expect(shifts('60.49 OCH2, 25.0 C, 14.19 CH3')).toEqual([60.49, 25, 14.19]);
   });
 });

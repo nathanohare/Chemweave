@@ -13,9 +13,10 @@ import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
 import {
-  compoundText, compoundTitle, newId, formatTags, parseTags, tagsOf,
+  compoundText, compoundTitle, keptIsomers, sameIsomer, newId, formatTags, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
+import { leftOutNotes, type LeftOut } from '../library/left-out';
 import type { Library } from '../library/library-store';
 import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
 import type { ImportProgress } from './si-import-dialog';
@@ -64,14 +65,14 @@ export interface StructureIn {
 
 export interface CompoundLibraryHost {
   flash(msg: string, ms?: number): void;
-  /** The structures selected in the file showing; a string says why there are none. */
-  selected(): Promise<StructureIn[] | string>;
+  /** The structures selected in the file showing; a string says why there are none, and `said` takes how many were left out, and why. */
+  selected(said?: LeftOut): Promise<StructureIn[] | string>;
   /** Every structure with a compound number in the file showing; a string says why there are none. */
-  numbered(): Promise<StructureIn[] | string>;
+  numbered(said?: LeftOut): Promise<StructureIn[] | string>;
   /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
   fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
-  /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
-  fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
+  /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed), and into `said` what the chemistry engine said when it stopped, and on how many. */
+  fromMolfiles(molfiles: string[], notes?: string[], said?: { stopped: string; missed?: number }): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
   insert(c: LibCompound): string;
   /** What Insert puts it in ("the drawing", "the cell B4"), or null when it can't (nothing that takes a structure is showing). */
@@ -115,7 +116,7 @@ export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.
 }
 
 /**
- * Add structures to the library: one already there (the same structure) is left as it is, but
+ * Add structures to the library: one already there (the same structure: the same SMILES, and not surely another isomer) is left as it is, but
  * takes the number or name given when it had none. Gives what was added and what was there.
  */
 export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[]; addedFrom: StructureIn[] } {
@@ -125,13 +126,16 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   const addedFrom: StructureIn[] = [];
   let filled = false;
   // (looked up by SMILES and id once for the whole list: an SD file of thousands of records is not
-  // read once for each record; the first compound with a SMILES, as compoundBySmiles finds it)
-  const at = new Map<string, number>();
-  compounds.forEach((c, i) => { if (c.smiles && !at.has(c.smiles)) at.set(c.smiles, i); });
+  // read once for each record, and as compoundBySmiles finds it)
+  const at = new Map<string, number[]>();
+  compounds.forEach((c, i) => { const l = at.get(c.smiles); if (l) l.push(i); else if (c.smiles) at.set(c.smiles, [i]); });
+  // (what the SMILES leaves out, cis or trans at a metal or which way round an allene is, looked at only for one with the same SMILES)
+  const isomer = keptIsomers();
+  const place = (s: StructureIn): number | undefined => { const l = at.get(s.smiles); return l?.[sameIsomer(l.map((i) => compounds[i].molfile), s.molfile, isomer)]; };
   const taken = new Set(compounds.map((c) => c.id));
   for (const s of list) {
     if (!s.smiles) continue;
-    const i = at.get(s.smiles);
+    const i = place(s);
     if (i !== undefined) {
       const had = compounds[i];
       const fill = (!had.label && s.label) || (!had.name && s.name);
@@ -143,7 +147,8 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
     const c = newCompound(s, taken, now);
     taken.add(c.id);
     if (from) c.files = [{ path: from, seen: now, ...(s.label ? { label: s.label } : {}) }];
-    at.set(s.smiles, compounds.length);
+    const l = at.get(s.smiles);
+    if (l) l.push(compounds.length); else at.set(s.smiles, [compounds.length]);
     compounds.push(c);
     added.push(c);
     addedFrom.push(s);
@@ -194,8 +199,8 @@ export function compoundSdfNotes(list: LibCompound[]): string[] {
   return molNoteSentences(list.flatMap((c) => {
     if (!c.drawing?.atoms.length) return [];
     const d = structureDoc(c.drawing, ACS_1996);
-    const { quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped } = molfileToSave(d, [...d.atoms.keys()]);
-    return [{ quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped }];
+    const { quadrupleAsSingle, ionicLeft, partialLeft, wedgesUnsaid, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped } = molfileToSave(d, [...d.atoms.keys()]);
+    return [{ quadrupleAsSingle, ionicLeft, partialLeft, wedgesUnsaid, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped }];
   }));
 }
 
@@ -531,17 +536,17 @@ export class CompoundLibraryWindow {
 
   private async addSelected(): Promise<void> {
     // (the file the structures are read from: another tab may be showing once they are)
-    const from = this.host.fileName();
-    const got = await this.host.selected();
+    const from = this.host.fileName(), said: LeftOut = { stopped: '' };
+    const got = await this.host.selected(said);
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, from);
+    this.keep(got, from, leftOutNotes(said));
   }
 
   private async addNumbered(): Promise<void> {
-    const from = this.host.fileName();
-    const got = await this.host.numbered();
+    const from = this.host.fileName(), said: LeftOut = { stopped: '' };
+    const got = await this.host.numbered(said);
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, from);
+    this.keep(got, from, leftOutNotes(said));
   }
 
   private async addByText(): Promise<void> {
@@ -587,8 +592,8 @@ export class CompoundLibraryWindow {
     const { records: recs, truncated } = readSdRecords(f.text);
     if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.${truncated ? ` ${truncatedNote(truncated)}` : ''}`, truncated ? 9000 : undefined); return; }
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
-    const flatNotes: string[] = [];
-    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
+    const flatNotes: string[] = [], said: { stopped: string; missed?: number } = { stopped: '' };
+    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes, said);
     // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
     const list: StructureIn[] = [];
@@ -604,9 +609,11 @@ export class CompoundLibraryWindow {
       if (before) before.push(here); else given.set(s.smiles, [here]);
     });
     const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
-    const bad = made.filter((m) => !m).length;
+    // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
+    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed;
     const notes = [
-      ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
+      ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: the chemistry engine stopped or took too long on them. It was restarted and works for everything else.`] : []),
+      ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),
     ];

@@ -1,5 +1,6 @@
 // Document mode running in jsdom for tests: the app's page (index.html) with canvases that draw
 // nothing, and a DocumentMode showing a document. Import this before anything from src/.
+import { vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DocumentMode } from '../src/ui/doc-mode';
@@ -41,7 +42,11 @@ export async function docMode(t: Partial<DocText>, calls: Record<string, unknown
 
 /** Type text into the document as the keyboard does. */
 export function type(ta: HTMLTextAreaElement, text: string): void {
-  for (const ch of text) ta.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ch, cancelable: true, bubbles: true }));
+  // (all at one moment, one step of Undo: on a busy machine two letters can be seconds apart)
+  const now = performance.now(), clock = vi.spyOn(performance, 'now').mockReturnValue(now);
+  try {
+    for (const ch of text) ta.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ch, cancelable: true, bubbles: true }));
+  } finally { clock.mockRestore(); }
 }
 
 /** Press a key in the document. */

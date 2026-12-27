@@ -8,7 +8,7 @@ import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, r
 import { printedIds } from '../src/si/merge/id-changes';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
-import { apart, C, C2, clone, dec, emptyTrash, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared, trash } from './si-merge-helpers';
+import { apart, C, C2, clone, dec, emptyTrash, enc, GP, inApp, ownCopy, Person, read, reopen, S, sameItems, shared, trash } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json';
 const y = (v: string, id = C) => (p: Person) => p.compound(id, (o) => { o.values.yield.percent = v; });
@@ -18,7 +18,7 @@ const textIn = (f: Files) => dec([...f].find(([k]) => k.includes(`/${TEXT}_`) &&
 const written = (t: string): Files => { const f = fixture(); f.set([...f.keys()].find((k) => k.endsWith('content.txt'))!, enc(t)); return f; };
 const T = (from: string, to: string) => (p: Person) => p.text(content(p), (t) => t.replace(from, to));
 const all = (to: string) => (p: Person) => p.text(content(p), () => to);
-const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), f);
+const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), inApp(f));
 const cell = (f: Files, r: number, c: number) => read(f, TEXT, TABLE).rows[r][c]?.text;
 const live = (f: Files, id = C) => [...f.keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`));
 const order = (f: Files) => read(f, S, 'section.json').compound_order as string[];

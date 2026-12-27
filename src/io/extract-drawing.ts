@@ -1,6 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
+import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -10,14 +11,52 @@ import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
-import { repeatBracketsOf } from '../chem/move-structure';
+import { flagEachPart } from '../chem/chiral-flag';
+import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
   const out = extractDrawing(doc, sel, without);
   if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
+  return out;
+}
+
+/** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
+export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
+  // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
+  const ids = sel.leftOut?.size ? copiedIds(doc, sel) : null;
+  // (nor one of a molecule nothing is selected of any more: ethane's only bond clicked out of a reaction)
+  const leftOut = new Set([...(ids?.leftOut ?? [])].filter((id) => { const b = doc.bonds.get(id); return !!b && (ids!.atoms.has(b.a1) || ids!.atoms.has(b.a2)); }));
+  if (!leftOut.size) return doc;
+  const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
+  out.bulk(() => flagEachPart(doc, out));
+  return out;
+}
+
+/**
+ * Structures of `doc` as withoutLeftOut's drawing `from` has them: one that a left-out bond cuts in two is two, and a part
+ * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none.
+ */
+export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
+  if (from === doc) return [...structures];
+  const out: Set<number>[] = [];
+  for (const whole of structures) {
+    const parts: Set<number>[] = [], seen = new Set<number>();
+    let cut = false;
+    for (const id of whole) {
+      if (seen.has(id)) continue;
+      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(x)));
+      for (const x of part) seen.add(x);
+      // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
+      const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
+      cut ||= isCut;
+      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+    }
+    pushAll(out, cut ? parts : [whole]);
+  }
   return out;
 }
 
@@ -108,6 +147,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
       out.addShape(copy);
       seen(id);
     }
+    // (copied without the orbitals on it, a molecule has all its bonds drawn)
+    sigmaBonds(out);
   });
   out.reserveIds(maxId);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
@@ -158,17 +199,20 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   let leftOut = sel?.leftOut;
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
-  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
+  // (nor by a frame round them, which brings all it holds)
+  const bonds = new Set<number>(sel ? [...sel.bonds].filter((id) => !leftOut?.has(id)) : doc.bonds.keys());
   // a selected bond brings its atoms, and selected atoms bring the bonds between them
   for (const id of bonds) {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
   }
   // a stereocentre brings the hydrogen it is read by, picked or not (its bond Shift+clicked out too): without it the copy
-  // would lose the configuration (as Hide Hydrogens keeps it)
+  // would lose the configuration (as Hide Hydrogens keeps it). So does a repeat group the plain hydrogens inside it: without
+  // them it isn't whole, and its brackets would stay behind
   if (sel) {
     const hs = hydrogensReadBy(doc, atoms, leftOut);
     for (const h of hs) atoms.add(h);
+    for (const h of hydrogensOfHeld(doc, atoms)) { atoms.add(h); hs.push(h); }
     if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
   }
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too

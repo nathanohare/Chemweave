@@ -12,7 +12,6 @@ import { alkylPrefs } from '../src/chem/labels';
 import { units, POINTS, type Selection } from '../src/editor/arrange';
 import { bondHapto } from '../src/chem/hapto';
 import { rGroupGrid } from '../src/ui/rgroup-grid';
-import { rowNumbers } from '../src/chem/rgroup';
 import { templateIcon } from '../src/ui/template-icons';
 import type { Template } from '../src/chem/templates';
 import { parseOwnTemplates, templateFromAtoms } from '../src/chem/templates';
@@ -172,11 +171,11 @@ describe('Arrange and hapto ligands', () => {
 
 describe('R-group grid numbers', () => {
   it('numbers a row as the table will: blank rows before it do not count', () => {
-    const g = rGroupGrid(['R1'], [{ values: [''] }, { values: ['Me'] }, { values: ['Et'] }], (i) => rowNumbers(i + 1, '2')[i]);
+    const g = rGroupGrid(['R1'], [{ number: '2a', values: [''] }, { values: ['Me'] }, { values: ['Et'] }]);
     document.body.append(g.el);
     const hint = (n: number) => g.el.querySelector<HTMLInputElement>(`input[aria-label="Compound ${n} number"]`)!.placeholder;
-    expect(hint(2)).toBe('2a');
-    expect(hint(3)).toBe('2b');
+    expect(hint(2)).toBe('1');
+    expect(hint(3)).toBe('2');
     expect(g.read().map((r) => r.values[0])).toEqual(['Me', 'Et']);
   });
 });

@@ -21,8 +21,8 @@ const failing = (base: Times, head: Times, typical = TYPICAL): string[] =>
 const withNew = (list: { k: string; typical: number }[]): Times => ({ ...TYPICAL, ...Object.fromEntries(list.map((x) => [x.k, x.typical])) });
 
 describe('six speed measures made twice as fast', () => {
-  it('has six CDXML measures of the 19 the machine factor is read from', () => {
-    expect([cdxml.length, big.length]).toEqual([6, 19]);
+  it('has six CDXML measures of the 20 the machine factor is read from', () => {
+    expect([cdxml.length, big.length]).toEqual([6, 20]);
   });
 
   it('asks that pull request for their new typical times, on a machine of any speed', () => {

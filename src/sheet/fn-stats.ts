@@ -4,17 +4,11 @@
 // results as the new ones, as in Excel.
 
 import { Arg, Block, FnDef, array, asBlock, at, numArg, numbers, omitted, optBool, optNumber, meanOf, pairs, scalar } from './args';
-import { leastSquares, normCdf, normInv, normPdf, percentile, tCdf, tInv, tPdf, tTail } from './stats';
+import { devSq, leastSquares, normCdf, normInv, normPdf, percentile, tCdf, tInv, tPdf, tTail } from './stats';
 import { CellError, ERR, Value, isError, sigFigs15, toBool } from './values';
 
 const sum = (xs: number[]): number => xs.reduce((s, x) => s + x, 0);
 const mean = (xs: number[]): number => sum(xs) / xs.length;
-
-/** Sum of squared differences from the mean. */
-function devSq(xs: number[]): number {
-  const m = mean(xs);
-  return xs.reduce((s, x) => s + (x - m) ** 2, 0);
-}
 
 /** Variance of a sample (n − 1) or of a whole population (n). */
 const variance = (sample: boolean) => (xs: number[]): Value => {
@@ -279,7 +273,9 @@ const rankFn = (avg: boolean): FnDef => ({
     const order = optNumber(args, 2, 0);
     if (isError(order)) return order;
     const asc = order !== 0;
-    const same = (v: number) => sigFigs15(v) === sigFigs15(x);
+    // (numbers equal to 15 digits differ by no more than 1 in the 15th: the others needn't be rounded to tell, which takes long over thousands of cells)
+    const x15 = sigFigs15(x), near = Math.abs(x) * 2e-14;
+    const same = (v: number) => v === x || (Math.abs(v - x) <= near && sigFigs15(v) === x15);
     const ties = xs.filter(same).length;
     if (!ties) return ERR.na('The number is not in the list');
     const before = xs.filter((v) => !same(v) && (asc ? v < x : v > x)).length;

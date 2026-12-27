@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { formulaFromJson } from '../chem/formula';
 import { smilesMolblock } from '../chem/smiles-molfile';
-import { groupsAsInMolblock } from '../chem/reaction-io';
+import { cxForEngine, groupsAsInMolblock } from '../chem/reaction-io';
 import { readCtab, stereoTags } from '../chem/stereo';
 import { withAxes } from '../chem/axis-3d';
 import { molProps, substructureMatches, structureLibrary, libraryMatches, panelProps, massFragments, type PanelProps, type StructureLibrary } from '../chem/props';
@@ -188,7 +188,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
     return answer;
   } else if (m.type === 'canonical') {
     if (deep(m.smiles)) return { type: 'canonical', id: m.id, smiles: null };
-    const mol = RDKit.get_mol(m.smiles);
+    const mol = RDKit.get_mol(cxForEngine(m.smiles));
     const answer: ChemResponse = { type: 'canonical', id: m.id, smiles: mol && mol.is_valid() ? mol.get_smiles() : null };
     mol?.delete();
     return answer;

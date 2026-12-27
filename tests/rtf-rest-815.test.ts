@@ -212,7 +212,8 @@ describe('RTF headers and footers', () => {
     const d = readRtf(bytes('{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\paperw100000\\margl-1440\\margr99999999\\sectd\\headery-720\\footery99999999\\pard Body.\\par}')).doc;
     expect(d.page.left).toBe(72);
     expect(d.page.header).toBe(36);
-    expect(d.page.footer).toBe(1584);
+    // (off the paper: the usual distance)
+    expect(d.page.footer).toBe(36);
     // (on paper wide enough for it: where margins leave no room, the usual ones are taken)
     expect(d.page.right).toBe(1584);
     const z = doc();

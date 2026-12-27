@@ -5,7 +5,7 @@
 // reader and reads the tokens itself (src/worker/recognise-worker.ts).
 //
 // ONNX Runtime is loaded when first needed from the copy the desktop build puts beside the app
-// (ort/, fetched and checked by .github/workflows/desktop.yml), not linked into it, so a build
+// (ort/, fetched and checked by .github/workflows/desktop-build.yml), not linked into it, so a build
 // without that copy, a copy that won't load, or a phone only means the page keeps reading in
 // WebAssembly: recognise_native_ready says why, and nothing else changes.
 

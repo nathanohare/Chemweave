@@ -34,6 +34,22 @@ const post = (report: unknown, headers: Record<string, string> = { 'X-Chemweave'
 const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=' };
 
 describe('the relay', () => {
+  it('rejects a browser origin outside the Chemweave sites', async () => {
+    const res = await post({ title: 'x' }, { 'X-Chemweave': '1', Origin: 'https://malicious.example' });
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+  it('accepts the desktop and browser app origins', async () => {
+    const res = await post({ title: 'x' }, { 'X-Chemweave': '1', Origin: 'tauri://localhost' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('tauri://localhost');
+  });
+  it('answers the question a browser asks first, for its own addresses and those in APP_ORIGINS only', async () => {
+    env.APP_ORIGINS = 'https://Chemweave.example.org/, https://other.example.org';
+    const ask = async (origin: string) => (await worker.fetch(new Request('https://relay.example/feedback', { method: 'OPTIONS', headers: { Origin: origin } }), env)).headers.get('Access-Control-Allow-Origin');
+    for (const o of ['http://tauri.localhost', 'tauri://localhost', 'https://nathanohare.github.io', 'http://localhost:5173', 'https://chemweave.example.org', 'https://other.example.org']) expect(await ask(o)).toBe(o);
+    for (const o of ['https://malicious.example', 'null', 'https://nathanohare.github.io.malicious.example']) expect(await ask(o)).toBeNull();
+  });
   it('files a private report in the private repo, with the email and the picture committed there', async () => {
     const res = await post({ kind: 'problem', visibility: 'private', title: '[Bug] Wedge', body: 'Flips.', email: 'me@lab.edu', picture: png });
     expect(res.status).toBe(200);

@@ -4,8 +4,8 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, groupAuthor, newRefId, plainTitle, type RefType } from '../document/references';
-import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
+import { cleanRef, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
+import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
@@ -23,23 +23,56 @@ export const PUBMED_SUMMARY = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esu
 /** What marks the PubMed ids after it: a link, "PMID:", "PMIDs", MEDLINE's "PMID- " or "PubMed ID". */
 const PMID_MARK = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|ncbi\.nlm\.nih\.gov\/pubmed\/|[?&]pmid=|\b(?:PMIDs?|PubMed\s+IDs?)\b(?:\s*[-:#])?)\s*(?=\d|$)/gi;
 
+/**
+ * Text without its list's own numbers where it starts with one, "1) 123 2) 456", and without the next one at its end. They count
+ * up, any other is left ("(2020)"); one alone is a list's when it is 1, or on a line that goes on with a list (`goesOn`).
+ */
+function unnumbered(text: string, goesOn = false): string {
+  const first = /^\s*\(?(\d{1,4})\)/.exec(text);
+  if (!first) return text;
+  let next = Number(first[1]);
+  const start = next;
+  const ids = text.replace(/(^|[\s,;])\(?(\d{1,4})\)/g, (all, before: string, n: string) => { if (Number(n) !== next) return all; next++; return `${before} `; });
+  if (next === start + 1 && start !== 1 && !goesOn) return text;
+  const words = ids.split(/[\s,;]+/).filter(Boolean);
+  return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
+}
+
+/** A list's number alone before a mark: only spaces, marks or "and" before it. */
+const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
+
 /** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
-function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
+function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
+  const plain = unnumbered(line.slice(at), goesOn);
+  if (plain !== line.slice(at)) return idsFrom(plain, 0);
   const ids: string[] = [];
+  let long = false;
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
   const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
   next.lastIndex = at;
   for (let m = next.exec(line); m; m = next.exec(line)) {
     // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
-    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
-    // (and one with a full stop that ends the line, only a space before it: "PMID: 31234567 2.")
-    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && /^\.\s*$/.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && LONE_NUMBER.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
+    // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
+    // (and one with a colon and more text after it: "31234567 2: Doe J")
+    if (long && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
+    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    long = m[1].length > 4 && (long || !ids.length);
     ids.push(m[1]);
     at = next.lastIndex;
   }
   const rest = /(?:[\s,;&.]|\band\b)*$/iy;
   rest.lastIndex = at;
   return { ids, whole: rest.test(line) };
+}
+
+/** A list whose lines are each only its own number, [1], 1.) or #1, and an id, without those numbers when they count up; any other text as it is. */
+function listed(text: string): string {
+  const lines = text.split(/\r\n?|\n/).filter((l) => l.trim());
+  const rows = lines.map((l) => /^\s*(?:\[(\d{1,4})\]|(\d{1,4})\.\)|#(\d{1,4})[.:)]?)\s{1,8}(\d{1,9})\s{0,8}[.,;]?\s*$/.exec(l));
+  const number = (r: RegExpExecArray | null) => Number(r?.[1] ?? r?.[2] ?? r?.[3]);
+  return lines.length > 1 && rows.every((r, i) => r && number(r) === number(rows[0]) + i) ? rows.map((r) => r![4]).join('\n') : text;
 }
 
 /**
@@ -50,16 +83,17 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
  * ids, nor the number of the next record in a list. Unmarked text gives a list of bare
  * numbers, or else only the numbers long enough to be a PMID (7 to 9 digits).
  */
-export function parsePmids(text: string): string[] {
+export function parsePmids(textIn: string): string[] {
+  const text = listed(textIn);
   const out = new Set<string>();
   const add = (id: string) => out.add(id);
   /** Whether the ids after a mark can go on in the next line. */
   let open = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
-      const { ids, whole } = idsFrom(line, 0);
+      const { ids, whole } = idsFrom(line, 0, true);
       // (a list number alone on its line, its record on the next, ends them)
-      open = whole && !/^\s*\d{1,4}\.\s*$/.test(line);
+      open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {
@@ -71,7 +105,7 @@ export function parsePmids(text: string): string[] {
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
+  const parts = unnumbered(text).split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
   // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
   const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));
@@ -80,6 +114,12 @@ export function parsePmids(text: string): string[] {
     const n = marks.size, first = parseInt(parts[0], 10);
     for (let i = 2 * n; i < parts.length && /^\d{1,4}[.:]$/.test(parts[i]) && parseInt(parts[i], 10) === first + i - n; i++) marks.add(i);
   }
+  // (numbers that count up, one before each id, are a list's own too when its ids are short, "1. 123 2. 456")
+  const counted = parts.length > 2 && /^\d{1,4}[.:]$/.test(parts[0]) && parts.every((p, i) => (i % 2 ? /^\d+[.:]*$/.test(p) : (i === parts.length - 1 ? /^\d{1,4}[.:]?$/ : /^\d{1,4}[.:]$/).test(p) && parseInt(p, 10) === parseInt(parts[0], 10) + i / 2)) && parseInt(parts[1], 10) !== parseInt(parts[0], 10) + 1;
+  if (counted) parts.forEach((_p, i) => { if (i % 2 === 0) marks.add(i); });
+  // (and the next one at the very end, copied without its full stop: "1. 31234567 2")
+  const last = parts.length - 1;
+  if (marks.has(0) && !marks.has(last) && last === 2 * marks.size && /^\d{1,4}$/.test(parts[last]) && parseInt(parts[last], 10) === parseInt(parts[0], 10) + marks.size) marks.add(last);
   if (alone.length === parts.length) alone.forEach((p, i) => { if (!marks.has(0) || !marks.has(i)) add(p); });
   else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];
@@ -98,6 +138,16 @@ export function pubmedAuthor(name: string): string {
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 
+/**
+ * An online-only article's number where PubMed gives no pages: its elocationid holds it as the
+ * publisher's item id ("pii: 154078. doi: 10.1016/…"). Only a plain number (with a letter or two before it), and only
+ * with a volume: other publishers put a manuscript's or file's id there, and so do articles not in an issue yet.
+ */
+function articleNumber(d: Json): string {
+  if (!str(d.volume)) return '';
+  return /\bpii:\s*([a-z]{0,2}\d{2,10})(?:\.?\s|\.?$)/i.exec(str(d.elocationid))?.[1] ?? '';
+}
+
 /** A reference from PubMed's summary of an article. */
 export function fromPubmed(uid: string, d: Json): LibReference {
   const ids = arr(d.articleids) as Json[];
@@ -105,8 +155,8 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   const year = /\b(\d{4})\b/.exec(str(d.pubdate) || str(d.epubdate))?.[1] ?? '';
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
   const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
-  const title = plainTitle(str(d.title)).replace(/\.$/, '');
-  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: plainTitle(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi }), pmid: uid });
+  const title = untagged(str(d.title)).replace(/\.$/, '');
+  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: untagged(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages) || articleNumber(d), doi }), pmid: uid });
   return r;
 }
 
@@ -173,9 +223,9 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
     : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle)
       || str(d.forumTitle) || str(d.programTitle) || str(d.code) || str(d.reporter);
   const base = cleanRef({
-    id: known?.id, type, authors, title: plainTitle(str(d.title)), journal: plainTitle(journal), year,
+    id: known?.id, type, authors, title: untagged(str(d.title)), journal: untagged(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
-    url: str(d.url), publisher: type === 'thesis' ? str(d.university) : str(d.publisher),
+    url: str(d.url), publisher: untagged(str(type === 'thesis' ? d.university : d.publisher)),
     // (a note is typed here: Zotero's own notes are items of their own, not brought in)
     note: known?.note,
   });
@@ -204,7 +254,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
 function collectionIds(list: Json[], had: LibCollection[], library?: string): Map<string, string> {
   const byId = new Map(had.map((c) => [c.id, c]));
   return new Map(list.map((c) => {
-    const key = str(c.key), short = `z-${key}`, long = `z-${library}-${key}`;
+    const key = str(c.key), short = `z-${key}`, long = zoteroLongId(library ?? '', short);
     const owner = byId.get(short)?.zotero;
     const taken = !!library && (byId.has(long) || (!!owner && owner !== library && owner !== UNKNOWN_LIBRARY));
     return [key, taken ? long : short];
@@ -261,6 +311,8 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+export { UNKNOWN_LIBRARY };
+
 /** The Zotero link kept on this computer can be opened but not read as one: trying again won't help, connecting again does. */
 export class DamagedZoteroLinkError extends Error {}
 
@@ -274,9 +326,6 @@ export function parseZoteroLink(text: string | null): ZoteroLink | null {
   if (typeof library !== 'string' || typeof key !== 'string') throw new DamagedZoteroLinkError('damaged');
   return { library, key, version: typeof version === 'number' && Number.isFinite(version) ? version : 0 };
 }
-
-/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
-export const UNKNOWN_LIBRARY = 'unknown';
 
 /**
  * Bring what was read from Zotero into the library as it is now (call it at the moment of the
@@ -351,7 +400,11 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };
-  for (const c of gone) deleted[c.id] = Math.max(now, c.modified);
+  // (under both its ids: the short one may be another library's collection on another computer, which this mark is not of)
+  for (const c of gone) {
+    deleted[c.id] = Math.max(now, c.modified);
+    if (!c.id.startsWith(`z-${link.library}-`)) deleted[zoteroLongId(link.library, c.id)] = deleted[c.id];
+  }
   return { lib: { ...lib, references: refs, collections, deleted }, added, updated, version };
 }
 

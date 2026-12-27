@@ -14,8 +14,10 @@ import { labelSpec, type GlyphRun } from '../chem/labels';
 import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
+import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from '../render/depth-shade';
 import { circledRingsThroughBond } from '../chem/aromatic';
-import { asDrawn } from '../chem/hybrid';
+import { lineOffsets } from '../chem/double-bond-side';
+import { asHybrid } from '../chem/hybrid';
 import type { Rect, Vec } from '../geom';
 import { carbonCharge } from '../render/carbon-charge';
 import { piLooksOf, type PiLook } from '../chem/hapto';
@@ -84,6 +86,8 @@ export interface MNode {
   el: string;
   /** For a group label, the element and mass of the atom its bonds meet ("8^18" for an ¹⁸OMe), so an isotope on a label is held to as on an atom. */
   at?: string;
+  /** The atoms that a multicenter point (the middle of a ring on a metal) stands for. */
+  multi?: string[];
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
@@ -101,6 +105,9 @@ export interface BondLook {
   wedge: number;
   /** The bond length its waves are sized by. */
   len: number;
+  /** The gap it keeps from the letters at its ends, and how far each end goes by that rather than by the label's own (0 to 1). */
+  margin?: number;
+  ownMargin?: [number, number];
 }
 
 /**
@@ -178,6 +185,8 @@ export class MScene {
    * atom outside it (a pairing naming an atom of the other structure) names it by its number too.
    */
   shown?: Map<number, string>;
+  /** Atoms of structures that stand beside the ones the step uses (Plan.aside): they fade out, and are paired with nothing unless a pair chosen by hand names one. */
+  aside?: Set<string>;
 
   constructor(public style: MStyle) {}
 
@@ -299,17 +308,33 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   if (nums) sc.shown = nums;
   const ids = new Set(atoms);
   const frags = fragmentsOf(doc, ids);
+  const back = depthShadePrefs.on ? depthFractions(doc) : null;
   for (const id of ids) {
     const a = doc.atoms.get(id);
     if (!a) continue;
     const n = nodeOf(doc, a, r, frags.get(id) ?? String(id), nums?.get(id));
     const an = anums?.get(id);
     if (an) n.anum = an;
+    const deep = a.color ? undefined : back?.get(id);
+    // (its letters, as the renderer shades them: the sign of its charge too; a bare carbon's charge, dots and H mark stay black)
+    if (deep !== undefined && n.label) {
+      n.label.color = hexRgb(shadeLook(shadeStep(deep)).color);
+      // (not one circled beside it, which is a shape of its own)
+      if (n.charge && !a.hideCharge) n.charge.color = n.label.color;
+    }
     sc.nodes.set(String(id), n);
   }
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
-    sc.bonds.set(String(b.id), bondOf(doc, b, r));
+    const m = bondOf(doc, b, r), p = back?.get(b.a1), q = back?.get(b.a2);
+    // (as the renderer shades them: not one with a color or a bold width of its own)
+    if (p !== undefined && q !== undefined && !b.color && b.boldWidth === undefined) {
+      const shade = shadeLook(shadeStep((p + q) / 2));
+      m.color = hexRgb(shade.color);
+      m.w *= shade.width;
+      if (m.look) m.look = { ...m.look, line: m.look.line * shade.width, bold: m.look.bold * shade.width };
+    }
+    sc.bonds.set(String(b.id), m);
   }
   // rings drawn with a circle
   const seen = new Set<string>();
@@ -423,7 +448,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
-  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
+  const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key, ...(a.multi ? { multi: a.multi.map(String) } : {}) };
   // a radical's dots where the still drawing puts them (a dot drawn by hand is a symbol, which the
   // animation doesn't draw, so the dots go in anyway; a radical-ion sign's dot is on its charge)
   if (a.radical && !(circled && a.radical === 'doublet' && charge)) {
@@ -476,7 +501,9 @@ export function marksAlong(main: MainLook, L: number, k: BondLook, bare: readonl
 }
 
 function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
-  b = asDrawn(b);
+  // (an orbital's lobes aren't animated: the π bonds they stood for are drawn)
+  const hidden = !!b.sigma;
+  b = asHybrid(b);
   const st = doc.style, w = bondWidths(st, b);
   const own = { ...st, boldWidth: w.boldWidth, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
   const look: BondLook = { line: w.lineWidth, bold: w.boldWidth, hash: w.hashSpacing, gap: doubleBondGap(own), wedge: wedgeWidth(own), len: w.bondLength };
@@ -485,9 +512,12 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const one = b.display === 'dative' || ringed || (b.order === 1.5 && (!!b.circle || !!b.plain));
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
-  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
+  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? (hidden ? Math.sign(lineOffsets(doc, { ...b, sigma: undefined }, doc.atoms.get(b.a1)!, 1)?.reduce((t, v) => t + v, 0) ?? 1) : r.doubleSide(doc, b)) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
   const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+  // (as the drawing has it: an atom's own margin comes first)
+  // (and a line to each atom of a ligand goes by the labels' own)
+  if (b.marginWidth !== undefined && !b.spokes && (p.marginWidth === undefined || q.marginWidth === undefined)) Object.assign(look, { margin: b.marginWidth, ownMargin: [p, q].map((a) => (a.marginWidth === undefined ? 1 : 0)) });
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
   const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];
   const farLabel = label(q);

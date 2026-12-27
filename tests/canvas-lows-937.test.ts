@@ -17,6 +17,7 @@ import { chemRuns } from '../src/text/chemtext';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import type { Selection } from '../src/editor/arrange';
+import { polymersInOneUnit } from '../src/chem/polymer-smiles';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -329,6 +330,7 @@ describe('Small texts in main.ts', () => {
     const asked: { note?: string; name?: string }[] = [];
     const run = (answer: unknown) => runnable<(last: number) => Promise<number | null>>(src, 'askChainLength', {
       ask: async (_t: string, fields: { name: string }[], o: { note: string }) => { asked.push({ note: o.note, name: fields[0].name }); return answer; },
+      sameDrawing: () => ({ left: () => false }),
     });
     expect(await run({ n: '7' })(5)).toBe(7);
     expect(asked[0]).toEqual({ name: 'n', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
@@ -456,7 +458,7 @@ describe('Settings that change how labels are drawn', () => {
     const answer: Record<string, string> = {};
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
-      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
       parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
@@ -484,6 +486,20 @@ describe('Settings that change how labels are drawn', () => {
     await run();
     expect(mapLookPrefs.look).toBe('boxed');
     expect(doc.allDirty).toBe(false);
+  });
+
+  it.each([[false], [true]])('Settings that change how labels are drawn ▸ the methyls of a drawing that came up under the Settings window are left as they are (another drawing: %s)', async (another) => {
+    let doc = new Doc();
+    const first = doc, second = new Doc(), chosen: unknown[] = [];
+    const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
+      doc: new Proxy({}, { get: (_t, k) => Reflect.get(doc, k, doc) as unknown, set: (_t, k, v) => Reflect.set(doc, k, v) }), haptoLook: { delocalized: false }, mapLookPrefs: { look: 'plain' }, MAP_LOOKS: looks,
+      ask: async () => { if (another) doc = second; return { methyl: 'CH3', haptoDeloc: 'false', mapLook: 'plain' }; }, chooseMethylStyle: (...a: unknown[]) => { chosen.push(a); },
+      renderer: { invalidate: () => {} }, editor: new Proxy({ options: { methylStyle: 'Me' }, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+    }, PREF_STAND_INS);
+    await run();
+    expect(chosen).toEqual([['CH3', another ? [] : undefined]]);
+    doc = first;
   });
 
   it('Settings that change how labels are drawn ▸ the stand-ins refuse a name of the app that is not listed', () => {
@@ -678,12 +694,12 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     const copied: string[] = [];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
       doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); },
-      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
+      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, polymerForm: () => null, hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
-    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
-      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
+    const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
+      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
@@ -756,7 +772,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
-      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
+      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, newArrowSizes: (await later('style')).newArrowSizes, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
       moveStructure: (await later('chem/move-structure')).moveStructure,
     });

@@ -25,7 +25,9 @@ import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
+import { placesOf } from '../io/far-places';
+import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
@@ -481,27 +483,106 @@ function tableNoteCells(tbl: Element): string[][] {
   return out;
 }
 
+/** The fields of a table that are a reaction's results. */
+const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
+
+/** A group over a table's columns whose results are not the product's own. */
+const EARLIER = /\b(?:crude|before|initial)\b/i;
+/** A cell that gives a result, or says there is none: "80%", "trace", "n.d.", "–". */
+const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?\/? ?[dradi]\.?$|none?\b|no (?:reaction|product|conversion)|s\.?m\.?$|failed|not |complex mix|decomp|mess)|^\W*$/i;
+/** A number with a footnote's letter after a space, "80 a"; not "24 h", "25 C" or "5 A". */
+const SPACED_NOTE = /^\W*\d+(?:[.,]\d+)?\s[abc]$/;
+/** The row under a header that names the groups of its columns ("Isolated" and "NMR" under two Yields), with nothing for an entry or product; null when it is a row of results. */
+function groupsUnder(header: string[], row: string[] | undefined): string[] | null {
+  if (!row) return null;
+  // (a cell merged down repeats its title)
+  const own = header.map((t, k) => (row[k]?.trim() === t.trim() ? '' : row[k]?.trim() ?? ''));
+  const named = own.flatMap((c, k) => (c ? [k] : []));
+  const twice = (k: number): boolean => RESULTS.includes(P.headerField(header[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1;
+  // (another column can have a note of its own there: "(HPLC)" under ee)
+  const names = named.filter(twice);
+  // (a title merged down is the one with no group beside one that has: "Yield" over nothing beside Yield over "NMR")
+  const merged = names.length > 0 && header.some((t, k) => twice(k) && !!t.trim() && row[k]?.trim() === t.trim()) ? 1 : 0;
+  return row.length <= header.length && new Set(names.map((k) => own[k])).size + merged > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k]) && !SPACED_NOTE.test(own[k])) ? own : null;
+}
+
+/** A header with the title of a cell across several columns over each of them, where the row under it names them: Yield over "Isolated" and "NMR". */
+function spannedTitles(header: string[], under: string[] | undefined): string[] {
+  const out = [...header];
+  for (let k = 1; k < out.length; k++) if (!out[k].trim() && under?.[k]?.trim() && RESULTS.includes(P.headerField(out[k - 1]))) out[k] = out[k - 1];
+  return groupsUnder(out, under) ? out : header;
+}
+
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
-    const header = rows[h];
+    const header = spannedTitles(rows[h], rows[h + 1]);
     const fields = header.map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
-    for (const above of rows.slice(0, h)) {
-      if (new Set(above.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+    // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
+    const grouped = new Set<number>();
+    const under = groupsUnder(header, rows[h + 1]);
+    // (a title merged down beside one with a group: in no group, but one of them)
+    const merged = new Set(under ? header.flatMap((t, k) => (t.trim() && rows[h + 1][k]?.trim() === t.trim() && header.filter((x) => x.trim() === t.trim()).length > 1 ? [k] : [])) : []);
+    for (const k of merged) grouped.add(k);
+    for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
+      if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      // (a row shorter than the columns has nothing over the last ones)
+      const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
+      for (let k = 1; k < above.length; k++) {
+        const own = header[k]?.trim();
+        if (above[k].trim() || !own || (aboveIn === under && merged.has(k)) || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
+        above[k] = above[k - 1];
+      }
+      for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
       for (let k = 0; k < Math.min(above.length, titles.length); k++) {
         const extra = above[k].trim();
-        if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
+        // ("NMR yield" under Yield says all of it)
+        if (extra && aboveIn === under && RESULTS.includes(P.headerField(extra))) titles[k] = extra;
+        else if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
       }
     }
     const outRows: P.TableRow[] = [];
     // (each half of a table set in two halves side by side has rows of its own)
-    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + 1)) {
+    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + (under ? 2 : 1))) {
       if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
       for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
-      outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
+      const fields = P.rowFields(cells);
+      // (two groups' results that differ: which is the row's isn't known)
+      for (const f of RESULTS) {
+        let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
+        const last = own.filter((k) => !EARLIER.test(titles[k]));
+        // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
+        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])(?:\)|\s?[,;]\s)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
+        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
+        const narrowed = last.length > 0 && last.length < own.length;
+        if (narrowed) own = last;
+        if (new Set(own.map(said)).size < 2) {
+          // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known)
+          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; continue; }
+          if (!narrowed) continue;
+        }
+        if (new Set(own.map(said)).size > 1) {
+          // ("ee / er" over an er: the er is as unknown)
+          if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
+          delete fields[f];
+          continue;
+        }
+        const one = P.rowFields({ [titles[own[0]]]: row[own[0]] });
+        if (one[f] !== undefined) fields[f] = one[f];
+        if (f === 'ee' && one.er !== undefined) { fields.er = one.er; if (one.ee === undefined) delete fields.ee; }
+        if ((f === 'er' || (f === 'ee' && one.er !== undefined)) && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
+      }
+      // (beside an ee or er of "After", none of "Before" is kept: the er 90:10 before it, the ee 97% after it)
+      if (cols.some((k) => EARLIER.test(titles[k]))) {
+        const now = P.rowFields(Object.fromEntries(Object.entries(cells).filter(([t]) => !EARLIER.test(t))));
+        // (one that is given: "—" or "n.d." after it says nothing)
+        const given = (v: unknown): boolean => /\d/.test(String(v ?? '')) || P.isRacemic(v);
+        if (given(now.ee) || given(now.er)) for (const f of ['ee', 'er']) if (now[f] === undefined) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
+      }
+      outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
   }
@@ -569,6 +650,8 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(dec.decode(z['word/document.xml']));
+    withoutGuides(doc);
+    withOverlaidText(doc);
   } catch (e) {
     src.error = docxProblem(name, e, 'It may be damaged; save it again from Word.');
     return src;
@@ -763,8 +846,8 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
   }
   const all = iter(root);
   const bbox = (el: Element): Box | null => {
-    const v = (el.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
-    if (v.length !== 4 || v.some((x) => !Number.isFinite(x))) return null;
+    const v = placesOf(el.getAttribute('BoundingBox'));
+    if (v.length !== 4) return null;
     return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
   };
   const insideNode = (el: Element): boolean => { for (let q = el.parentElement; q; q = q.parentElement) if (q.tagName === 'n') return true; return false; };
@@ -774,8 +857,8 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
     let b = bbox(f);
     const nodes = kids(f).filter((c) => c.tagName === 'n');
     if (!b) {
-      const pts = nodes.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).slice(0, 2).map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
-      if (pts.length) b = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+      const pts = nodes.map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
+      if (pts.length) b = [minOf(pts.map((p) => p[0])), minOf(pts.map((p) => p[1])), maxOf(pts.map((p) => p[0])), maxOf(pts.map((p) => p[1]))];
     }
     if (b && nodes.length) frags.push({ id: String(f.getAttribute('id')), box: b, el: f });
   }
@@ -876,9 +959,8 @@ function cdxmlArrows(all: Element[], bbox: (el: Element) => Box | null): number[
   const out: number[][] = [];
   for (const el of all) {
     if (el.tagName === 'arrow') {
-      const head = (el.getAttribute('Head3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      const tail = (el.getAttribute('Tail3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      if (head.length === 2 && tail.length === 2 && [...head, ...tail].every(Number.isFinite)) { out.push([...tail, ...head]); continue; }
+      const head = placesOf(el.getAttribute('Head3D')).slice(0, 2), tail = placesOf(el.getAttribute('Tail3D')).slice(0, 2);
+      if (head.length === 2 && tail.length === 2) { out.push([...tail, ...head]); continue; }
     } else if (!(el.tagName === 'graphic' && el.getAttribute('GraphicType') === 'Line' && !['', 'NoHead'].includes(el.getAttribute('ArrowType') ?? ''))) continue;
     const b = bbox(el);
     if (b) out.push(b);
@@ -907,7 +989,7 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   }
   if (!toSmiles || !cdxmlMol) return out;
   const ser = new XMLSerializer();
-  let listed = 0;
+  let listed = 0, quadruple = 0, higher = false;
   for (const f of frags) {
     try {
       // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
@@ -915,10 +997,11 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
       if (got.elementLists) listed++;
       if (!got.engine) continue;
       const smi = await toSmiles(got.engine);
-      if (smi) out.set(f.id, smi);
+      if (smi) { out.set(f.id, smi); if (got.quadruple) quadruple++; if (got.higher) higher = true; }
     } catch { /* this structure can't be read: labels and values still are */ }
   }
   if (listed) src.notes.push(`“${name}”: ${listed === 1 ? 'a structure has an element list' : `${listed} structures have element lists`} (such as [N,O]), which ${listed === 1 ? 'has' : 'have'} no formula, so ${listed === 1 ? 'it was' : 'they were'} not read (labels and values were still read).`);
+  if (quadruple) src.notes.push(`“${name}”: ${higher ? 'bonds of order 4 or higher' : 'quadruple bonds'} were read as single bonds in ${quadruple === 1 ? 'a structure' : `${quadruple} structures`} (labels and values are not changed by it).`);
   return out;
 }
 
@@ -929,24 +1012,26 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
  * keeps a list with no label text as a plain atom (carbon unless it names an element), which would
  * give a formula the list never said.
  */
-let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number }) | null = null;
+let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number; quadruple?: number; higher?: boolean }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
   const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc, stats } = read(cdxml);
     const elementLists = stats.elementLists ?? 0;
+    // (one of ChemDraw's of order 5 or 6 is drawn as a quadruple one here)
+    const higher = [...doc.bonds.values()].some((x) => x.order === 4 && x.fileOrder !== undefined);
     if (!doc.atoms.size || elementLists) return { molblock: null, engine: null, elementLists };
     // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
     // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
     // and never the propane its drawn atoms alone are)
     if (repeatGroups(doc).length) {
       const kept = drawingMolfileToKeep(doc);
-      const known = !toMolfile(doc, doc.atoms.keys()).unknownLabels.length;
-      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists };
+      const m = toMolfile(doc, doc.atoms.keys()), known = !m.unknownLabels.length;
+      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists, quadruple: m.quadrupleAsSingle, higher };
     }
     const m = toMolfile(doc, doc.atoms.keys());
-    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists };
+    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists, quadruple: m.quadrupleAsSingle, higher };
   };
 }
 

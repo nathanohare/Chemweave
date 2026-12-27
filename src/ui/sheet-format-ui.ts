@@ -2,21 +2,24 @@
 // ready-made rules and looks, a window for any rule, a list to reorder and change the rules,
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
+import { whyAway } from './sheet-away';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
-import type { SheetView } from './sheet-view';
+import type { SheetPlace, SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import type { Cell, CellStyle, Sheet } from '../sheet/workbook';
+import type { Cell, CellStyle, Sheet, Workbook } from '../sheet/workbook';
 import { calculatedAt, cellHoldsContent } from '../sheet/cell-holds';
 import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
 import { Range, typedRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { nameFormulaAt } from '../sheet/formula';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
-  PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
+  PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome, betweenFormula,
+  isTrueFalse,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
 import { textInput } from '../io/xlsx';
@@ -25,9 +28,11 @@ import { safeColor } from '../render/css-string';
 
 export interface FormatHost {
   readonly view: SheetView;
-  /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** One undoable change to the sheet showing, or to the one a window was opened on (`on`: SheetView.place then), which may no longer be the one showing. */
+  edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const LOOK_OPTIONS = [...PRESET_LOOKS.map((p, i) => ({ value: String(i), label: p.name })), { value: 'custom', label: 'Custom Format…' }];
@@ -59,14 +64,11 @@ function compareRule(op: CfOp, typed: string[], look: CfLook, ranges: Range[]): 
   const operand = (t: string) => {
     if (t.trim().startsWith('=')) return t.trim().slice(1);
     const v = numOrText(t);
-    return typeof v === 'number' ? String(v) : `"${v.replace(/"/g, '""')}"`;
+    return typeof v === 'number' ? String(v) : isTrueFalse(v) ? v.trim().toUpperCase() : `"${v.replace(/"/g, '""')}"`;
   };
   const home = ruleHome(ranges), x = cellName(home.row, home.col);
   const [a, b] = given.map((t) => `(${operand(t)})`);
-  // (between takes its two either way round; plain comparisons, unlike MIN and MAX, take text, and an empty cell as 0)
-  const formula = op === 'between' ? `=OR(AND(${x}>=${a},${x}<=${b}),AND(${x}>=${b},${x}<=${a}))`
-    : op === 'notBetween' ? `=AND(OR(${x}<${a},${x}>${b}),OR(${x}<${b},${x}>${a}))`
-      : `=${x}${OP_SIGNS[op]}${a}`;
+  const formula = op === 'between' || op === 'notBetween' ? betweenFormula(op, x, a, b) : `=${x}${OP_SIGNS[op]}${a}`;
   return { kind: 'formula', formula, look };
 }
 
@@ -124,8 +126,7 @@ export class SheetFormatting {
   private previewSheet: Sheet | null = null;
 
   /** Show a rule on the cells for now, without changing the sheet (null: back as they were). `instead` is a rule being changed, left out meanwhile. */
-  private tryOut(rule: CfRule | null, ranges: Range[] | null = this.targets(), instead?: number): void {
-    const s = this.host.view.sheet;
+  private tryOut(rule: CfRule | null, ranges: Range[] | null = this.targets(), instead?: number, s = this.host.view.sheet): void {
     if (!rule || !ranges) {
       if (!this.previewSheet) return;
       this.previewSheet.setCondFormatPreview(null);
@@ -152,9 +153,9 @@ export class SheetFormatting {
     new MutationObserver((_, o) => { if (!m.isConnected) { o.disconnect(); this.tryOut(null); } }).observe(document.body, { childList: true });
   }
 
-  private add(rule: CfRule, label: string, ranges = this.targets()): void {
+  private add(rule: CfRule, label: string, ranges = this.targets(), on?: SheetPlace): void {
     this.tryOut(null);
-    this.host.edit(label, (s) => s.setCondFormats([newCondFormat(ranges, rule), ...s.condFormats]));
+    this.host.edit(label, (s) => s.setCondFormats([newCondFormat(ranges, rule), ...s.condFormats]), on);
     this.host.view.focus();
   }
 
@@ -203,8 +204,18 @@ export class SheetFormatting {
     ]);
   }
 
-  private async pickLook(values: Record<string, string>): Promise<CfLook | null> {
+  /** Whether the sheet a rule is for was deleted or closed since its first window (which says so), so no second one is asked. */
+  private gone(s: Sheet, label: string): boolean {
+    // (as SheetMode's editOn, which puts the rule there also while another workbook is showing)
+    const why = whyAway(this.host, s);
+    if (!why || !/deleted|closed/.test(why)) return false;
+    this.host.flash(`${label} was not done: ${why}.`, 6000);
+    return true;
+  }
+
+  private async pickLook(values: Record<string, string>, s: Sheet, label: string): Promise<CfLook | null> {
     if (values.look !== 'custom') return { ...PRESET_LOOKS[Number(values.look)].look };
+    if (this.gone(s, label)) return null;
     const got = await ask('Custom Format', [
       { name: 'fill', label: 'Fill', type: 'color', value: '#ffeb9c' },
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
@@ -217,6 +228,7 @@ export class SheetFormatting {
   }
 
   private async highlight(kind: CfOp | 'text' | 'duplicates' | 'blank'): Promise<void> {
+    const home = this.host.view.place(), sheet = this.sheet;
     const look: Field = { name: 'look', label: 'With', value: '0', options: LOOK_OPTIONS };
     const range: Field = { name: 'range', label: 'Applies to', value: rangesText(this.targets()) };
     const titles: Record<string, string> = { gt: 'Greater Than', lt: 'Less Than', between: 'Between', eq: 'Equal To', text: 'Text that Contains', duplicates: 'Duplicate Values', blank: 'Empty Cells' };
@@ -235,29 +247,30 @@ export class SheetFormatting {
       onInput: (g) => {
         const on = parseRanges(g.range);
         const rule = !on || g.look === 'custom' || (g.a ?? '') === '' ? null : ruleOf(g, PRESET_LOOKS[Number(g.look)].look, on);
-        this.tryOut(rule && this.problem(rule) ? null : rule, on);
+        this.tryOut(rule && this.problem(rule, undefined, sheet) ? null : rule, on, undefined, sheet);
       },
-      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(ruleOf(g, {}, on)) : NOT_A_RANGE; },
+      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(ruleOf(g, {}, on), undefined, sheet) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet, 'Highlight Cells');
     if (!l) return;
-    this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges);
+    this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges, home);
   }
 
   /** What is wrong with a rule's formula: it can't be read, or names something the workbook hasn't got (`was`: the rule being changed, whose own formula may, as one from a file can). */
-  private problem(rule: CfRule, was?: CfRule): string | null {
+  private problem(rule: CfRule, was?: CfRule, s = this.sheet): string | null {
     if (rule.kind !== 'formula') return null;
-    const s = this.sheet, p = s.wb.formulaProblem(rule.formula);
+    const p = s.wb.formulaProblem(rule.formula);
     if (p !== null) return `The formula can't be read: ${p}`;
     const unknown = was?.kind === 'formula' && was.formula === rule.formula ? null : s.wb.formulaUnknown(rule.formula, s);
     return unknown && `The formula can't be calculated: ${unknown}.`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
+    const home = this.host.view.place(), sheet = this.sheet;
     const got = await ask(`${bottom ? 'Bottom' : 'Top'} ${percent ? '10%' : '10 Items'}`, [
       { name: 'n', label: percent ? 'Percent' : 'How many', type: 'number', value: '10' },
       { name: 'look', label: 'With', value: '0', options: LOOK_OPTIONS },
@@ -266,12 +279,13 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet, `${bottom ? 'Bottom' : 'Top'} Values`);
     if (!l) return;
-    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges);
+    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges, home);
   }
 
   private async average(below: boolean): Promise<void> {
+    const home = this.host.view.place(), sheet = this.sheet;
     const got = await ask(`${below ? 'Below' : 'Above'} Average`, [
       { name: 'look', label: 'With', value: '0', options: LOOK_OPTIONS },
       { name: 'range', label: 'Applies to', value: rangesText(this.targets()) },
@@ -279,9 +293,9 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got);
+    const l = await this.pickLook(got, sheet, `${below ? 'Below' : 'Above'} Average`);
     if (!l) return;
-    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges);
+    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges, home);
   }
 
   private clear(where: 'selection' | 'sheet'): void {
@@ -297,6 +311,8 @@ export class SheetFormatting {
 
   /** The window for a new rule (or changing one): what kind, its settings, its look. */
   async ruleDialog(start: CfRule | null, existing?: CondFormat): Promise<void> {
+    // (what is showing and selected now, not once the window is answered)
+    const place = this.host.view.place(), sheet = this.sheet, targets = this.targets();
     const kinds = [
       { value: 'scale', label: 'Color scale' },
       { value: 'bar', label: 'Data bar' },
@@ -313,10 +329,11 @@ export class SheetFormatting {
     if (!kind) {
       const k = await ask('New Formatting Rule', [{ name: 'kind', label: 'Format', value: 'cells', options: kinds }]);
       if (!k) return;
+      if (this.gone(sheet, 'New Rule')) return;
       kind = k.kind as CfRule['kind'];
     }
     const r = start;
-    const rangeField: Field = { name: 'range', label: 'Applies to', value: rangesText(existing?.ranges ?? this.targets()) };
+    const rangeField: Field = { name: 'range', label: 'Applies to', value: rangesText(existing?.ranges ?? targets) };
     const stopField: Field = { name: 'stop', label: 'Stop If True', type: 'checkbox', value: String(!!existing?.stop) };
     const pointOpts = [{ value: 'min', label: 'Lowest value' }, { value: 'max', label: 'Highest value' }, { value: 'num', label: 'Number' }, { value: 'percent', label: 'Percent' }, { value: 'percentile', label: 'Percentile' }, { value: 'auto', label: 'Automatic' }];
     const pt = (t: string, v: string): CfValue => (t === 'min' || t === 'max' || t === 'auto' ? { type: t } : { type: t as CfValue['type'], value: pointValue(t, v) });
@@ -437,20 +454,27 @@ export class SheetFormatting {
       }
       default: {
         const f = r?.kind === 'formula' ? r : null;
-        const home = ruleHome(existing?.ranges ?? this.targets()), first = cellName(home.row, home.col);
+        const home = ruleHome(existing?.ranges ?? targets), first = cellName(home.row, home.col);
         fields = [{ name: 'formula', label: `Formula for ${first}`, value: f?.formula ?? `=${first}>0`, placeholder: '=B2>0.5' }, ...lookFields(f?.look)];
-        build = (g) => ({ kind: 'formula', formula: g.formula.startsWith('=') ? g.formula : '=' + g.formula, look: lookOf(g) });
+        build = (g, on) => {
+          const typed = g.formula.startsWith('=') ? g.formula : '=' + g.formula, now = ruleHome(on);
+          // (the rule put on other cells, its formula left as it was: each cell goes on reading what it did)
+          const same = !!existing && !!f && g.formula === f.formula;
+          return { kind: 'formula', formula: same ? nameFormulaAt(typed, now.row - home.row, now.col - home.col) : typed, look: lookOf(g) };
+        };
       }
     }
+    // (a formula left as it was may name what the workbook hasn't got, on other cells too)
+    const problem = (rule: CfRule, g: Record<string, string>) => this.problem(rule, g.formula !== undefined && r?.kind === 'formula' && g.formula === r.formula && existing ? rule : existing?.rule, sheet);
     const got = await ask(existing ? 'Change Formatting Rule' : 'New Formatting Rule', [...fields, rangeField, stopField], {
-      note: kind === 'formula' ? 'Write the formula for the top-left cell of the range; it moves to each other cell the way a copied formula does.' : 'The cells show the rule as you set it.',
+      note: kind === 'formula' ? existing ? 'The formula is written for the top-left cell of all the cells in Applies to, and moves to each other cell the way a copied formula does. Change only Applies to, and it is kept right for the new cells.' : 'Write the formula for the top-left cell of all the cells in Applies to; it moves to each other cell the way a copied formula does.' : 'The cells show the rule as you set it.',
       onInput: (g) => {
         const on = parseRanges(g.range);
         let rule: CfRule | null = null;
         try { rule = on && build(g, on); } catch { rule = null; }
-        this.tryOut(rule && this.problem(rule, existing?.rule) ? null : rule, on, existing?.id);
+        this.tryOut(rule && problem(rule, g) ? null : rule, on, existing?.id, sheet);
       },
-      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(build(g, on), existing?.rule) : NOT_A_RANGE; },
+      check: (g) => { const on = parseRanges(g.range); return on ? problem(build(g, on), g) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
@@ -461,12 +485,15 @@ export class SheetFormatting {
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {
       if (existing) s.setCondFormats(s.condFormats.map((cf) => (cf.id === existing.id ? { ...cf, rule, ranges, stop: stop || undefined } : cf)));
       else s.setCondFormats([newCondFormat(ranges, rule, stop), ...s.condFormats]);
-    });
+    }, place);
   }
 
   // ---------------------------------------------------------------- Manage Rules
 
   manage(): void {
+    const home = this.host.view.sheet;
+    // (after a rule's own window: on the sheet the list was for, not on another that came up meanwhile)
+    const again = () => { if (home && this.host.view.sheet === home) this.manage(); };
     const d = document.createElement('dialog');
     d.className = 'ask cf-manage';
     const h = document.createElement('h2');
@@ -488,12 +515,21 @@ export class SheetFormatting {
       return b;
     };
     let picked: number | null = null;
+    /** Whether the sheet the list is for is still the one showing; the window closes, and says why, when it isn't. */
+    const showing = (): boolean => {
+      const why = home && whyAway(this.host, home);
+      if (!why) return true;
+      this.host.flash(`Manage Rules was closed: ${why}.`, 6000);
+      if (d.isConnected) d.close();
+      return false;
+    };
     const rules = () => {
       const all = this.sheet.condFormats;
       const areas = this.host.view.areas();
       return show.value === 'all' ? all : all.filter((cf) => cf.ranges.some((r) => areas.some((R) => rangesOverlap(r, R))));
     };
     const render = () => {
+      if (!showing()) return;
       list.replaceChildren();
       const rs = rules();
       const selectedIndex = rs.findIndex((cf) => cf.id === picked);
@@ -524,7 +560,7 @@ export class SheetFormatting {
       }
     };
     const move = (step: number) => {
-      if (picked === null) return;
+      if (picked === null || !showing()) return;
       // next to the rule shown above (below) it, whatever rules for other cells lie between them in the sheet's list
       const shown = rules();
       const k = shown.findIndex((x) => x.id === picked);
@@ -537,14 +573,15 @@ export class SheetFormatting {
       render();
     };
     const change = async () => {
+      if (!showing()) return;
       const cf = this.sheet.condFormats.find((x) => x.id === picked);
       if (!cf) return;
       d.close();
       await this.ruleDialog(cf.rule, cf);
-      this.manage();
+      again();
     };
     const remove = () => {
-      if (picked === null) return;
+      if (picked === null || !showing()) return;
       const id = picked;
       this.host.edit('Delete Rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
       picked = null;
@@ -558,7 +595,7 @@ export class SheetFormatting {
     const upButton = btn('▲', () => move(-1));
     const downButton = btn('▼', () => move(1));
     buttons.append(
-      btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(() => this.manage()); }),
+      btn('New Rule…', () => { if (!showing()) return; d.close(); void this.ruleDialog(null).then(again); }),
       editButton,
       deleteButton,
       upButton,
@@ -619,7 +656,7 @@ export class SheetFormatting {
   /** Format the selection (or the table around the cell) as a table; a cell already in one changes its look. */
   async formatAsTable(style: string): Promise<void> {
     const v = this.host.view;
-    const s = this.sheet;
+    const s = this.sheet, on = v.place();
     const { r, c } = v.sel.active;
     const already = s.tableAt(r, c);
     if (already) { this.setTable(already, { style }, 'Table Style'); return; }
@@ -632,7 +669,9 @@ export class SheetFormatting {
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
-    const range = typedRange(got.range);
+    const typed = typedRange(got.range);
+    // (whole rows: as far as the columns in use, not a header in all 16,384; Excel's tables take them all)
+    const wide = typed && typed.c1 === 0 && typed.c2 === MAX_COLS - 1, range = wide ? { ...typed, c2: Math.max(0, s.clipToValues(typed)?.c2 ?? 0) } : typed;
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';
@@ -668,7 +707,7 @@ export class SheetFormatting {
       sh.unmerge(tr);
       sh.setTables([...sh.tables, { ...t, range: tr, header: true }]);
       if (!sh.filter) sh.setFilter({ range: tr, conditions: {} });
-    }) === false) return;
+    }, on) === false) return;
     this.host.flash(`Formatted as a table. Its settings are on the Table Design tab.${merged ? ' The merged cells in it were unmerged.' : ''}`);
   }
 
@@ -697,14 +736,39 @@ export class SheetFormatting {
       return;
     }
     if (!free && s.insertLosesData('row', R.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    // (a filter from its first record on, over the same columns: its buttons go up to the new header row, its conditions kept)
+    const F = s.filter?.range, own = !!F && F.r1 === R.r1 && F.c1 === R.c1 && F.c2 === R.c2;
     this.host.edit('Header Row', (sh) => {
       const row = free ? above : R.r1;
       if (!free) sh.insertRows(row, 1);
       const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
       const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
-      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      // (as text, one like "5 g" too, which a column in mg would take for 5000)
+      names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
-      if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+      // (the rows moved down, or a formula reading the new header, first: the conditions are tried on the values as they are now)
+      if (own && sh.filter) this.host.view.wb?.recalc();
+      if (own && sh.filter) sh.setFilter({ ...sh.filter, range: { ...sh.filter.range, r1: row } });
+      else if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+    });
+  }
+
+  /**
+   * Header Row turned off, as in Excel: the header row's cells are cleared (nothing moves), and the table begins at its first record. It keeps
+   * its columns' names, for formulas that use them and for Header Row turned on again, and has no filter buttons meanwhile.
+   */
+  removeHeaderRow(t: TableDef): void {
+    const s = this.host.view.sheet, was = s?.tables.find((x) => x.id === t.id);
+    if (!s || !was?.header) return;
+    const R = was.range;
+    if (R.r2 - R.r1 < (was.totals ? 2 : 1)) { this.host.flash('A table without a header row needs at least one row of data.'); return; }
+    const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => s.shownText(R.r1, R.c1 + i)));
+    this.host.edit('Header Row', (sh) => {
+      const F = sh.filter?.range;
+      if (F && F.r1 === R.r1 && rangesOverlap(F, R)) sh.setFilter(null);
+      sh.clear({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c2 }, 'contents');
+      const calc = (n: string) => was.columns?.find((x) => x.name.toLowerCase() === n.toLowerCase());
+      sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: false, columns: names.map((name) => ({ ...calc(name), name })), range: { ...R, r1: R.r1 + 1 } } : x)));
     });
   }
 

@@ -179,6 +179,24 @@ describe('the editor itself', () => {
     expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], START[1], ['Benzene', '70'], ['Anisole', '93']]);
   });
 
+  it('puts plain text pasted in a cell in that cell, when another box has the keys once the clipboard is read', async () => {
+    let give = (_: unknown): void => {};
+    const { box } = await shown(START, { readClipboard: () => new Promise((ok) => { give = ok; }), stopPainting: () => {} });
+    const into: (Element | null)[] = [], had = document.execCommand;
+    document.execCommand = () => { into.push(document.activeElement); return true; };
+    try {
+      box(2, 1).focus();
+      // (text that may be a drawing: read before it is known to be plain)
+      const paste = new Event('paste', { bubbles: true, cancelable: true });
+      Object.assign(paste, { clipboardData: { getData: (t: string) => (t === 'text/plain' ? '<?xml is how it starts' : ''), files: [], types: ['text/plain'] } });
+      box(2, 1).dispatchEvent(paste);
+      box(1, 0).focus();
+      give({ kind: 'text', text: '' });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(into).toEqual([box(2, 1)]);
+    } finally { document.execCommand = had; }
+  });
+
   it('keeps a label and footnotes that were typed there', async () => {
     const { e, other, typeIn, raw } = await shown();
     await other('in Chemweave', (t) => { t.label = 'S9'; t.footnotes = ['a) Theirs']; });

@@ -18,9 +18,13 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
-/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field or citation shows; nothing for any other. */
+/** The longest a paragraph's words get before what its objects show is left out of them: thousands of fields that each show a long text would make more than fits in memory. */
+export const MOST_WORDS = 100_000;
+/** The objects whose shown text is part of the words of the paragraph they are in. */
+const IN_WORDS: ReadonlySet<string | undefined> = new Set<DocObject['kind']>(['seq', 'ref', 'form', 'cite', 'si', 'field']);
+/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field, citation, SI number or other field shows; nothing for any other. */
 export function shownInText(o: DocObject | undefined, shown: string | undefined): string {
-  if (!shown || (o?.kind !== 'seq' && o?.kind !== 'ref' && o?.kind !== 'form' && o?.kind !== 'cite')) return '';
+  if (!shown || !IN_WORDS.has(o?.kind)) return '';
   // (a caption number shown as nothing is one invisible character, which is no word)
   return shown.split('\u200b').join('');
 }
@@ -29,18 +33,35 @@ export function shownInText(o: DocObject | undefined, shown: string | undefined)
 export interface InnerMark { name: string; para: number; text: string; at: InnerPlace }
 
 /** Where inside an object a paragraph is: the object holding it (a table inside a cell is the inner table), its cell in a table, and which of the paragraphs there it is. */
-export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number; /** For an object inside another, the outermost one and its cell: the one laid out on the pages. */ outer?: InnerPlace }
+export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number; /** For an object inside another, the outermost one and its cell: the one laid out on the pages. */ outer?: InnerPlace; /** The endnote it is in, for an object in one: it is on the note's page, not where the note's mark is. */ note?: number }
 
 /** The page a paragraph of the text is on, or (`at`) the place inside an object in it: a table's row or a text box can be on a later page than its paragraph starts on. */
-export type PageOf = (para: number, at?: InnerPlace) => string;
+export interface PageOf {
+  (para: number, at?: InnerPlace): string;
+  /** Which page of the document that is, counted from its first (a page number can start again or be a Roman one); undefined when not known. */
+  sheet?(para: number, at?: InnerPlace): number | undefined;
+}
 /** The page of each row of the tables and of each text box as laid out, by innerPageKey. */
-export type InnerPages = ReadonlyMap<string, string>;
+export interface InnerPages extends ReadonlyMap<string, string> {
+  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text. */
+  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[] };
+}
+/** The same pages for a text with other paragraph numbers, `f` giving a list by the old ones as one by the new. */
+export const withParas = (inner: InnerPages, f: (paras: readonly number[]) => number[]): InnerPages =>
+  (inner.sheets ? Object.assign(new Map(inner), { sheets: { inner: inner.sheets.inner, paras: f(inner.sheets.paras) } }) : inner);
 export const innerPageKey = (id: number, row?: number): string => (row === undefined ? String(id) : `${id}:${row}`);
+/** An endnote's own page, at the end of the text: its key among them (one of its own, as a table in the note has its rows' pages). */
+export const endnotePageKey = (id: number): string => `end:${id}`;
 /** PageOf from each paragraph's page and the pages inside objects. */
-export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => (p, at) => {
-  const of = (on?: InnerPlace) => on && inner?.get(innerPageKey(on.id, on.cell?.r));
-  // (a note has no page there: a table in one has its own)
-  return of(at?.outer) ?? of(at) ?? pages[p] ?? '';
+export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => {
+  // (a footnote has no page there: a table in one has its own; an endnote's is not that of the table its mark is in)
+  const of = <T>(known: ReadonlyMap<string, T> | undefined, at?: InnerPlace): T | undefined => {
+    const on = (x?: InnerPlace) => x && known?.get(innerPageKey(x.id, x.cell?.r));
+    if (at?.note !== undefined) return on(at) ?? known?.get(endnotePageKey(at.note));
+    return (at && !at.cell ? known?.get(endnotePageKey(at.id)) : undefined) ?? on(at?.outer) ?? on(at);
+  };
+  const sheets = inner?.sheets;
+  return Object.assign((p: number, at?: InnerPlace) => of(inner, at) ?? pages[p] ?? '', { sheet: (p: number, at?: InnerPlace) => of(sheets?.inner, at) ?? sheets?.paras[p] });
 };
 
 /** The paragraph of a table's cell or a text box that an object is in (the innermost), or null for one in the text itself or a note. */
@@ -62,15 +83,15 @@ export function placeInside(objects: Record<number, DocObject>, id: number): Inn
 export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];
   const seen = new Set<number>();
-  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, cell?: { r: number; c: number }) => {
-    const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}) };
+  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, note: number | undefined, cell?: { r: number; c: number }) => {
+    const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}), ...(note !== undefined && note !== id ? { note } : {}) };
     // (each paragraph's words, worked out only for a cell with marks; its marks as the walk reaches each paragraph, with any object in it after them)
     let texts: string[] | undefined;
     const words = (): string[] => {
       if (texts) return texts;
       texts = [''];
       for (const r of runs) {
-        if (r.obj !== undefined) { if (!gone?.(r)) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
+        if (r.obj !== undefined) { if (!gone?.(r) && texts[texts.length - 1].length < MOST_WORDS) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
         const parts = r.text.split('\n');
         // (text a markup view leaves out, as deleted text in No Markup, is not part of the words; its paragraph breaks still count)
         texts[texts.length - 1] += gone?.(r) ? '' : parts[0];
@@ -82,17 +103,17 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
     let k = 0;
     marks(0);
     for (const r of runs) {
-      if (r.obj !== undefined) { visit(r.obj, at, outer ?? { ...here, para: k }); continue; }
+      if (r.obj !== undefined) { visit(r.obj, at, outer ?? { ...here, para: k }, note); continue; }
       for (const ch of r.text) if (ch === '\n') marks(++k);
     }
     for (let i = k + 1; i < (paras?.length ?? 0); i++) marks(i);
   };
-  const visit = (id: number, at: number, outer?: InnerPlace) => {
+  const visit = (id: number, at: number, outer?: InnerPlace, note?: number) => {
     const o = t.objects[id];
     if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) return;
     seen.add(id);
-    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, { r, c })));
-    else body(o.runs, o.paras, at, id, outer);
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, note, { r, c })));
+    else body(o.runs, o.paras, at, id, outer, o.kind === 'note' && o.end ? id : note);
   };
   let para = 0;
   for (const r of t.runs) {

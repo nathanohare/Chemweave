@@ -13,6 +13,7 @@ import { Doc, type Caption } from '../src/model';
 import { Deck, pageFills, firstSlideNumber } from '../src/deck/deck';
 import { splitCanvas } from '../src/deck/canvas-export';
 import * as slideView from '../src/deck/slide-view';
+import * as checks from '../src/deck/deck-checks';
 import { Renderer } from '../src/render/renderer';
 import { SlideList } from '../src/ui/slide-list';
 import { checkDrawing, repeatedTitles, type Issue } from '../src/accessibility';
@@ -447,7 +448,7 @@ describe('Check Accessibility in Slide Master view', () => {
     const screen = new Renderer(nothing, nothing);
     const check = runnable<() => Issue[]>(mainBody('function accessibilityIssues('), 'accessibilityIssues', {
       siActive: () => false, NO_SI_ACCESSIBILITY: '', pageFills, sheetActive: () => false, docActive: () => false, deckNow: () => d, ws: { active: { mode: 'slides' } }, doc: d.host,
-      checkDrawing, repeatedTitles, firstSlideNumber, renderer: { captionBox: (c: Caption) => { screen.useStyle(d.host); return screen.captionBox(c); } }, captionBoxesOn,
+      checkDrawing, repeatedTitles, firstSlideNumber, renderer: { captionBox: (c: Caption) => { screen.useStyle(d.host); return screen.captionBox(c); } }, captionBoxesOn, deckIssues: checks.deckIssues,
     });
     return () => check().map((x) => [x.rule, x.where, x.detail]);
   }

@@ -45,7 +45,8 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { turnedSvgImage } from '../render/upright';
 import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
-import type { Item } from '../render/vector';
+import { itemBounds, mitersInside, type Item } from '../render/vector';
+import { turnItems } from '../document/doc-paint';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
@@ -59,6 +60,7 @@ import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io'
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
+import { hasStereoGroups, smilesOfPolymer } from '../chem/polymer-smiles';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
 import { maxOf } from './min-max';
@@ -270,6 +272,8 @@ function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>
   const lists = [[doc.atoms, new Set(ids.a.values())], [doc.captions, new Set(ids.c.values())], [doc.arrows, new Set(ids.r.values())], [doc.shapes, new Set(ids.s.values())]] as const;
   const pasted = new Set<number>(), here = new Set<number>();
   for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
+  // (and an object deleted here, whose records stay in case of Undo: a pasted one with its number would take them on)
+  for (const k of doc.kept) if (k.ole !== undefined && !Object.keys(k.refs).length) here.add(k.ole);
   // (past any number a file's objects get, so not another slide's object either)
   let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
   for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
@@ -343,14 +347,17 @@ function textSelected(at: EventTarget | null): boolean {
   }
   return !!window.getSelection()?.toString();
 }
+/** Whether something else may have been copied since the last drawing was copied here: other text here, or anything in another window the person has been in. */
+let copiedSince = false;
 if (typeof window !== 'undefined') {
+  window.addEventListener('blur', () => { copiedSince = true; });
   // (text copied or cut with the keyboard, or by the browser's own menu, is a newer copy than a drawing still waiting for its picture)
   for (const ev of ['copy', 'cut']) window.addEventListener(ev, (e) => {
     writeRefused = false;
-    if (textSelected(e.target)) copyTurn++;
+    if (textSelected(e.target)) { copyTurn++; copiedSince = true; }
   }, true);
   // (text the app itself shows as selected, in a caption or a document: its own listener has put it on the clipboard by now. A copy with nothing selected puts nothing there)
-  for (const ev of ['copy', 'cut'] as const) window.addEventListener(ev, (e) => { if (e.defaultPrevented && e.clipboardData?.types?.length) copyTurn++; });
+  for (const ev of ['copy', 'cut'] as const) window.addEventListener(ev, (e) => { if (e.defaultPrevented && e.clipboardData?.types?.length) { copyTurn++; copiedSince = true; } });
   // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
   // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
   window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
@@ -361,6 +368,8 @@ if (typeof window !== 'undefined') {
  * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal or wait.
  */
 let watchedClipboard: object | null = null;
+/** Copies by other commands that the browser refused, counted while a later one still waited for its answer: taken back once that is refused too. */
+const refusedTurns = new Set<number>();
 /** copyDrawing is asking the clipboard to take the drawing itself (not a write by another command, while that one waits). */
 let ownWriting = false;
 /** Asks a browser's clipboard to take a drawing copied here. */
@@ -399,9 +408,15 @@ function watchLaterWrites(): void {
       const own = ownWriting;
       // (a drawing still waiting for its pictures isn't put over it)
       if (!own) copyTurn++;
+      const mine = copyTurn;
       // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
       return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
-        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
+        .then((r) => { if (!own) { writeRefused = false; copiedSince = true; lastText = null; lastTableText = null; } return r; }, (e) => {
+          // (refused, so the clipboard is as it was: a drawing still being made hasn't been copied over)
+          if (!own) refusedTurns.add(mine);
+          while (refusedTurns.delete(copyTurn)) copyTurn--;
+          throw e;
+        });
     };
     try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
   }
@@ -409,7 +424,7 @@ function watchLaterWrites(): void {
 /** The drawing to paste in place of the clipboard's older content, after a refused copy. */
 const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
 /** Something else was put on the clipboard where the listeners above don't hear it: a copy whose own listener stops the event on its way down. A drawing or picture still being made isn't put over it. */
-export function countCopy(): void { copyTurn++; }
+export function countCopy(): void { copyTurn++; copiedSince = true; }
 /** What a text box says of a paste after such a copy: the text on the clipboard is older than the drawing, so it is not pasted. */
 export const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 /** Whether Paste gives the last drawing copied here, which the browser would not put on the clipboard (see writeRefused). */
@@ -665,8 +680,13 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length || ex.repeatLeft) return null;
+      const polymer = await smilesOfPolymer(part, w.atoms, w.species, smilesMaker!, true).catch(() => null);
+      if (polymer === null) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
-      let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      let sm = polymer?.trim();
+      // (its and/or groups are numbered as its own)
+      if (sm && hasStereoGroups(sm)) shared = false;
+      sm ??= (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
       if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
       if (!sm) return null;
@@ -693,7 +713,10 @@ export async function structureSmiles(part: Doc, picked = false): Promise<string
     const m = plainMeasure(part);
     const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
     const ex = smilesMolfile(part, part.atoms.keys(), species);
-    return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
+    if (ex.generic.length || ex.repeatLeft) return null;
+    // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
+    const polymer = await smilesOfPolymer(part, part.atoms.keys(), species, smilesMaker, true);
+    return (polymer === undefined ? await smilesMaker(ex.molblock) : polymer)?.trim() || null;
   } catch {
     return null;
   }
@@ -837,8 +860,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (in a browser the picture is promised, below, and made once the pictures in it are there)
   const later = !nativeClipboard && fxDrawingLoading(part, true);
   let pic = nativeClipboard ? null : recordPicture(part);
-  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what holds no structure is asked, as the picture is made again below)
-  if (nativeClipboard ? !part.atoms.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
+  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what has no bond is asked, as the picture is made again below: a bare carbon alone draws nothing)
+  if (nativeClipboard ? !part.bonds.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   const turn = ++copyTurn;
   // (text another command copies while this waits counts on the desktop app too)
   watchLaterWrites();
@@ -869,6 +892,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const shownOwn = holdsCroppedPicture(shownPart) ? null : shownPart === part ? own : writeCdxml(shownPart, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   const cdxml = hasPictures(part) ? writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, cdx: true }) : own;
   lastCopy = own;
+  copiedSince = false;
   lastPart = part;
   const native = nativeDrawingText(part);
   lastNative = native;
@@ -1060,11 +1084,20 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
   return partSvg(copiedDrawing(doc, sel), margin);
 }
 
+/** A drawing's picture turned about its middle (degrees clockwise), as a Document's page shows it. */
+function turnedPicture(pic: Picture | null, turn: number, margin: number): Picture | null {
+  if (!pic || !(turn % 360)) return pic;
+  const { x1, y1, x2, y2 } = pic.box;
+  const items = turnItems(pic.items, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, { rot: turn, flipH: false, flipV: false });
+  const b = itemBounds(items);
+  return b ? { ...pic, items, box: mitersInside(items, { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin }) } : pic;
+}
+
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn = 0): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !turn && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)
@@ -1077,7 +1110,7 @@ function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out
       return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   if (pic && told) told.missed = pic.missed ?? 0;
   return pic ? pictureSvg(pic) : null;
 }
@@ -1090,7 +1123,7 @@ interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?:
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<SharedSvg | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2, /** A Document's figure turned on its page (degrees clockwise): drawn so. */ turn = 0): Promise<SharedSvg | null> {
   const part = copiedDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
@@ -1101,7 +1134,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   if (!holdsCroppedPicture(part)) {
     // (a shape's picture fill that couldn't be worked in was left out: said too)
     const told = { missed: 0 };
-    const svg = partSvg(part, margin, told);
+    const svg = partSvg(part, margin, told, turn);
     if (svg) return { svg, cropped: false, missed: told.missed, ...unlabeled };
     const unread = unreadFills(part);
     return unread ? { svg: '', cropped: false, missed: unread } : null;
@@ -1110,7 +1143,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
   if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const { svg, missed, empty } = await pictureSvgToShare(pic);
@@ -1270,7 +1303,12 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
 }
 
 /** Is this the table last copied here (so the copy with its title and column widths can be pasted)? */
-const ownTable = (text: string) => !!lastCopy && lastTableText !== null && text.replace(/\r\n/g, '\n').trim() === lastTableText.replace(/\r\n/g, '\n').trim();
+const ownTable = (text: string) => {
+  if (!lastCopy || lastTableText === null) return false;
+  const own = text.replace(/\r\n/g, '\n'), last = lastTableText.replace(/\r\n/g, '\n');
+  // (a table of empty cells is only the tabs and line ends between them)
+  return own.trim() ? own.trim() === last.trim() : /\t/.test(own) && own === last;
+};
 /**
  * Is this the SMILES put on the clipboard with the last drawing copied here (so the drawing itself
  * is pasted)? Our copy always puts its picture beside the text: the same SMILES copied as text from
@@ -1657,6 +1695,8 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
     return picturePasted(bytes, file.type);
   }
   if (text.trim()) return fromText(text, e.clipboardData?.getData('text/html'));
+  // (HTML with no text beside it, a line across a page say, is something else copied since)
+  if (listHtml?.trim()) return { kind: 'nothing', html: listHtml };
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }
 
@@ -1664,29 +1704,74 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
  * Whether this text, read from the clipboard, could have a drawing of ours beside it: the SMILES of
  * the last drawing copied here, structure text (another window's copy puts its SMILES there), or
  * SVG markup (a drawing copied here as SVG text has its drawing inside). Plain text and a
- * table's cells do not, so a paste of those need not ask the browser for the clipboard's other
- * formats (Firefox and Safari ask the person each time).
+ * table's cells do not, so a paste of those need not look through the clipboard's other formats.
  */
 export function mayHoldOwnDrawing(text: string): boolean {
   return ownSmiles(text, true) || looksLikeChemistry(text) || looksLikeSvgText(text);
+}
+
+/** What one reading of the clipboard gave: its text, its HTML when asked for, and all it holds, where the browser shows that. */
+export interface MenuClipboard {
+  text: string;
+  html: () => Promise<string | null>;
+  items: ClipboardItems;
+  /** What was copied here last may not be what it holds: it has a text that the browser named and then did not give, or the browser would not show it and something else may have been copied since. */
+  unread?: boolean;
+}
+
+const notAllowed = (err: unknown): boolean => (err as Error | null)?.name === 'NotAllowedError';
+
+/**
+ * The clipboard's text, and its HTML when asked for, for a Paste from a menu, in one reading: Firefox and Safari put
+ * their own question to the person at each. No HTML there is '', and HTML the browser would not show is null.
+ */
+export async function readMenuClipboard(): Promise<MenuClipboard> {
+  const board = navigator.clipboard;
+  // (as it is before the browser asks: a click on its question can take the person out of the window for a moment, which is no copy)
+  const since = copiedSince;
+  if (typeof board?.read === 'function') {
+    try {
+      const items = await board.read();
+      copiedSince = since;
+      const get = async (type: string) => {
+        const item = items.find((it) => it.types.includes(type));
+        return item ? (await item.getType(type)).text() : '';
+      };
+      // (text it names and then doesn't give is no reason to ask the person again)
+      const text = await get('text/plain').catch(() => null);
+      return { text: text ?? '', html: () => get('text/html').catch(() => null), items, ...(text === null ? { unread: true } : {}) };
+    } catch (err) {
+      copiedSince = since;
+      // (the person said no: not asked again)
+      if (notAllowed(err)) return { text: '', html: async () => null, items: [], ...(since ? { unread: true } : {}) };
+    }
+  }
+  let unread = false;
+  const text = (await board?.readText?.().catch(() => { unread = since; return ''; })) ?? '';
+  copiedSince = since;
+  return { text, html: async () => null, items: [], ...(unread ? { unread } : {}) };
 }
 
 /**
  * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
  * is pasting, which takes a table copied here as its cells rather than as a drawing. `seen` is
  * given the clipboard's HTML whatever is pasted ('' where there is none, left unset where the
- * browser doesn't say), to know this window's own copy by the mark in it.
+ * browser doesn't say), to know this window's own copy by the mark in it. `menu`: the clipboard
+ * as it was just read (readMenuClipboard), so the person is not asked about it a second time.
  */
-export async function readWebClipboard(cells = false, seen?: { html?: string }): Promise<Pasted> {
+export async function readWebClipboard(cells = false, seen?: { html?: string }, menu?: MenuClipboard): Promise<Pasted> {
   const refused = refusedCopy();
   if (refused) return refused;
-  const text = await navigator.clipboard.readText().catch(() => '');
+  // (as it is before the browser asks: see readMenuClipboard)
+  const since = copiedSince;
+  const text = menu ? menu.text : await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
   // where the browser keeps formats of the page's own (Chrome, Edge), a copy in another window.
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
   const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk() || !!seen;
-  const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
+  const items = menu ? menu.items : (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
+  copiedSince = since;
   // (where the browser won't show the page what else is there, the text is taken as ours as before;
   // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
   if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) {
@@ -1708,21 +1793,31 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   const svgDrawing = svgTextPasted(text);
   if (svgDrawing) return svgDrawing;
   const htmlItem = items.find((it) => it.types.includes('text/html'));
-  const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
-  if (seen && items.length) seen.html = html ?? '';
+  // (HTML or a picture that the browser names and then doesn't give is passed over, and the rest pasted)
+  const html = htmlItem ? await htmlItem.getType('text/html').then((b) => b.text()).catch(() => null) : null;
+  if (seen && items.length && !(htmlItem && html === null)) seen.html = html ?? '';
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
-    const type = it.types.find((t) => t.startsWith('image/'));
-    if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);
+    for (const type of it.types.filter((t) => t.startsWith('image/'))) {
+      const bytes = await it.getType(type).then((b) => b.arrayBuffer()).catch(() => null);
+      if (bytes?.byteLength) return picturePasted(new Uint8Array(bytes), type);
+    }
   }
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
+  // (nor when the clipboard was seen to hold something else: HTML alone, say. Our own formats and a picture that can't be read, or an
+  // empty clipboard, are that drawing's while nothing else can have been copied)
+  const likeOurs = (t: string) => t === WEB_FORMAT || t === WEB_NATIVE_FORMAT || t.startsWith('image/');
+  const other = items.some((it) => it.types.some((t) => t !== 'text/plain' && !likeOurs(t)));
+  return lastCopy && !menu?.unread && !copiedSince && !other ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
+
+/** What Paste from a menu on a drawing takes in a browser, read in one go, so the person is asked about it once. */
+export const readWebMenu = async (): Promise<Pasted> => refusedCopy() ?? readWebClipboard(false, undefined, await readMenuClipboard());
 
 /**
  * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole

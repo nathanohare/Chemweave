@@ -33,6 +33,8 @@ export const ENGINE_BROKE = 'The chemistry engine stopped on this structure, so 
 export const ENGINE_SLOW = 'The chemistry engine took too long on this structure and was stopped (it was restarted). Try again; if it happens again, the structure is left out.';
 /** What a structure that broke the engine before is told when it is asked again (it is not sent). */
 export const ENGINE_SKIPPED = 'The chemistry engine stopped on this structure before, so it is not calculated again.';
+/** Whether an error is the engine's own word that it stopped, is stopped or didn't load (the messages here), not another failure's. */
+export const isEngineMessage = (text: string): boolean => text.startsWith('The chemistry engine ');
 /** What waits when the engine doesn't load in time. */
 /** Why the engine didn't load, when what failed gave no words of its own. */
 export const ENGINE_LOAD_FAILED = 'The chemistry engine could not load, so formulas, names and other chemistry are not available. Restart Chemweave to try again.';

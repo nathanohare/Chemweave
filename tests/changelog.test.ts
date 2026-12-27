@@ -92,12 +92,12 @@ describe('notes and CHANGELOG.md', () => {
 describe('the changelog is part of releases and pull requests', () => {
   const wf = (f: string) => readFileSync(`.github/workflows/${f}`, 'utf8');
   it('the release notes come from change files, not the merge commit', () => {
-    expect(wf('desktop.yml')).toContain('node scripts/changelog.mjs notes');
-    expect(wf('desktop.yml')).not.toContain('head_commit.message');
-    expect(wf('desktop.yml')).toContain('node scripts/retry.mjs -- node scripts/changelog.mjs push');
+    expect(wf('desktop-publish.yml')).toContain('node scripts/changelog.mjs notes');
+    expect(wf('desktop-publish.yml')).not.toContain('head_commit.message');
+    expect(wf('desktop-publish.yml')).toContain('node scripts/retry.mjs -- node scripts/changelog.mjs push');
   });
   it('the changelog commit reaches main with the deploy key main\'s ruleset lets through, and starts no build', () => {
-    const step = wf('desktop.yml').split('- name: Update CHANGELOG.md')[1];
+    const step = wf('desktop-publish.yml').split('- name: Update CHANGELOG.md')[1];
     expect(step).toContain('secrets.CHANGELOG_DEPLOY_KEY');
     // GitHub's published host key (docs.github.com, GitHub's SSH key fingerprints), never trust-on-first-use
     expect(step).toContain('github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl');

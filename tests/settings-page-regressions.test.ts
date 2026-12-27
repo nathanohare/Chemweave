@@ -64,7 +64,7 @@ it('Reset Page restores all AI and Online settings, including Live Link approval
     ai: { ...ai.DEFAULT_AI, provider: 'openai' as const, assistant: !ai.DEFAULT_AI.assistant }, live: { on: true, allowed: ['Example Assistant'] } };
   const applied = vi.fn();
   shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('aiAndOnlineSettings'), {
-    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
+    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, settingsSet: () => {}, storeSettings: () => {},
   })();
   // (the Assistant is switched on in Edit ▸ Assistant, not on this page)
   expect(applied).toHaveBeenCalledWith({ ...DEFAULT_SETTINGS, ai: { ...DEFAULT_SETTINGS.ai, assistant: before.ai.assistant } });
@@ -317,11 +317,25 @@ it('Reset Page on Structure Drawing keeps the depth shading colors and the Distr
     focal: { ...DEFAULT_SETTINGS.focal, look: 'dot' as const, distribute: 'focal' as const, tipShown: true } };
   const applied = vi.fn();
   shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('drawingPreferences'), {
-    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
+    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, settingsSet: () => {}, storeSettings: () => {},
   })();
   const s = applied.mock.calls[0][0] as typeof DEFAULT_SETTINGS;
   expect(s.depthShade).toEqual({ ...before.depthShade, on: DEFAULT_SETTINGS.depthShade.on });
   expect(s.focal).toEqual({ ...before.focal, look: DEFAULT_SETTINGS.focal.look });
+});
+
+it('Reset Page writes the fields it resets over another tab\'s, and leaves the rest of their group alone', () => {
+  const set: { keys: string[]; parts: Record<string, readonly string[]> }[] = [];
+  shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('drawingPreferences'), {
+    DEFAULT_SETTINGS, currentSettings: () => DEFAULT_SETTINGS, applySettings: () => {}, storeSettings: () => {},
+    settingsSet: (keys: string[], parts: Record<string, readonly string[]> = {}) => set.push({ keys, parts }),
+  })();
+  // (the Structure Drawing page resets only some fields of these two: those fields are saved over another tab's, the others are not)
+  expect(set[0].keys).not.toContain('depthShade');
+  expect(set[0].keys).not.toContain('focal');
+  expect(set[0].parts.depthShade).toContain('on');
+  expect(set[0].parts.focal).toContain('look');
+  expect(set[0].parts.focal).not.toContain('distribute');
 });
 
 /** Run a main.ts function with `vars` as its globals and a harmless stand-in for every other name it uses. */
@@ -365,7 +379,7 @@ it('Reset Page on Documents, Sheets and Export keeps the SI Live Preview ruler, 
   const before = { ...DEFAULT_SETTINGS, siPreview: { ...DEFAULT_SETTINGS.siPreview, dim: !DEFAULT_SETTINGS.siPreview.dim, ruler: !DEFAULT_SETTINGS.siPreview.ruler } };
   const applied = vi.fn();
   shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('officeExportPreferences'), {
-    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, storeSettings: () => {},
+    DEFAULT_SETTINGS, currentSettings: () => before, applySettings: applied, settingsSet: () => {}, storeSettings: () => {},
   })();
   expect(applied.mock.calls[0][0].siPreview).toEqual({ ...DEFAULT_SETTINGS.siPreview, ruler: before.siPreview.ruler });
 });

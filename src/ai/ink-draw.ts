@@ -10,8 +10,9 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from '../text/charge-digits';
+import { dimerUnit, ionsAsTyped, leftNote, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
+import { newArrowSizes, type DocStyle } from '../style';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
@@ -27,7 +28,7 @@ const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
-  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => { chargeDigitEdits(t, () => false); return chargeNote.text; }).filter(Boolean).join(' ');
+  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => leftNote(ionsAsTyped(t).map((i) => i.text))).filter(Boolean).join(' ');
 }
 
 /** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
@@ -56,18 +57,27 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   }
   // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
   for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
+  // (the digits and sign of one the review says it can't read stay as written: NO31-, VO2+)
+  for (const i of ionsAsTyped(text)) how.fill(undefined, i.start, i.end);
   const out: TextRun[] = [];
   for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
 };
 
-/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
+/** A locant or stereo prefix before a comma, and another after it: the comma of N1,N2-dimethyl and cis,trans-farnesol, which no line breaks at. */
+const PREFIX_END = /(?:^|[^A-Za-z0-9])(?:[NOSCP]\d{1,2}|cis|trans|syn|anti|exo|endo|a?[RS]|[a-zαβ]{2})$/, PREFIX_START = /^(?:[NOSCP]\d{1,2}|cis|trans|syn|anti|exo|endo|a?[RS]|[a-z]{2})[-,)]/;
+
+/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces (or, with none, after a comma), after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
 function lineBreaks(text: string, most: number): number[] {
   const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !/^[1-9][+\-−](?![A-Za-z0-9])/.test(text.slice(i + 1, i + 4)) && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
+  const commas = [...text.matchAll(/[A-Za-z0-9)\]%][A-Za-z0-9)\]%+\-−][,;](?=[A-Za-z([][A-Za-z0-9+])/g)].map((m) => m.index! + 2).filter((i) => !(PREFIX_END.test(text.slice(Math.max(0, i - 6), i)) && PREFIX_START.test(text.slice(i + 1, i + 7))));
   for (let from = 0, k = 0; text.length - from > most;) {
     let last = -1, mark = -1;
     for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }
-    const at = mark >= 0 ? mark : last >= 0 ? last : spaces[k];
+    // (with no space near enough, after a comma between two names, NaOH,H2O,THF, but not in N,N-dimethyl, N1,N2-dimethyl or 1,4-dioxane)
+    let comma = -1;
+    if (last < 0) for (const c of commas) if (c > from && (c - from < most || comma < 0) && !(comma >= 0 && c - from >= most)) comma = c;
+    const at = mark >= 0 ? mark : last >= 0 ? last : comma >= 0 && comma < (spaces[k] ?? Infinity) ? comma : spaces[k];
     if (at === undefined) break;
     out.push(at);
     from = at + 1;
@@ -77,10 +87,18 @@ function lineBreaks(text: string, most: number): number[] {
   return out;
 }
 
-/** Runs with a new line in place of the character at each of these places. */
+/** Whether anything is drawn of a thing: one of which nothing is (a structure with no atoms, text that is all spaces) keeps its ink. */
+export function drawsSomething(thing: InkThing, style: DocStyle): boolean {
+  const doc = new Doc();
+  doc.style = { ...style };
+  doc.edit('Read', () => { drawThings(doc, [thing]); });
+  return doc.atoms.size + doc.arrows.size + doc.shapes.size > 0 || [...doc.captions.values()].some((c) => c.runs.some((r) => r.text.trim()));
+}
+
+/** Runs with a new line in place of the space, or after the comma, at each of these places. */
 function brokenAt(runs: TextRun[], places: ReadonlySet<number>): TextRun[] {
   let at = 0;
-  return runs.map((r) => ({ ...r, text: r.text.replace(/[\s\S]/g, (c) => (places.has(at++) ? '\n' : c)) }));
+  return runs.map((r) => ({ ...r, text: r.text.replace(/[\s\S]/g, (c) => (places.has(at++) ? (/[,;]/.test(c) ? c + '\n' : '\n') : c)) }));
 }
 
 interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean; /** Has atoms, for a curved arrow to run between. */ atoms?: boolean }
@@ -95,7 +113,7 @@ const middle = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }
  */
 export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> = {}): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() },
-     m = plainMeasure(doc), { bondLength: L, lineWidth: lw } = doc.style;
+     m = plainMeasure(doc), { bondLength: L } = doc.style, aw = doc.style.arrowWidth ?? doc.style.lineWidth;
   const all = things.map((t) => t.box);
   const from = middle({ x1: Math.min(...all.map((b) => b.x1)), y1: Math.min(...all.map((b) => b.y1)), x2: Math.max(...all.map((b) => b.x2)), y2: Math.max(...all.map((b) => b.y2)) });
   const box = (id: number) => m.captionBox(doc.captions.get(id)!);
@@ -164,19 +182,18 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
       const arc = item.arrow === 'curved' || item.arrow === 'fishhook', d = { x: line.head.x - line.tail.x, y: line.head.y - line.tail.y }, long = Math.hypot(d.x, d.y) || 1;
       const level = !arc && Math.abs(d.x) >= Math.abs(d.y);
       // (as long as its text needs, and never so short that it is only a head)
-      const half = Math.max(long, arc ? 0 : lw * 25, level ? wide + L * 0.6 : 0) / 2, way = { x: (d.x / long) * half, y: (d.y / long) * half };
+      const half = Math.max(long, arc ? 0 : aw * 25, level ? wide + L * 0.6 : 0) / 2, way = { x: (d.x / long) * half, y: (d.y / long) * half };
       const retro = item.arrow === 'retro', both = item.arrow === 'resonance';
       const { id } = doc.addArrow({
         tail: { x: -way.x, y: -way.y }, head: way, headStyle: item.arrow === 'equilibrium' || (item.arrow === 'fishhook' && line.sweep > 0) ? 'halfLeft' : item.arrow === 'fishhook' ? 'halfRight' : 'full',
         tailStyle: item.arrow === 'equilibrium' ? 'halfLeft' : both ? 'full' : 'none',
-        headType: retro ? 'angle' : 'solid', line: 'solid', noGo: false, equilibrium: item.arrow === 'equilibrium', sweep: line.sweep,
-        ...(retro ? { shaftSpacing: lw * 6, headLength: lw * 6, headWidth: lw * 1.5 } : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 }),
-        ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
+        ...newArrowSizes(doc.style), headType: retro ? 'angle' : 'solid', line: 'solid', noGo: false, equilibrium: item.arrow === 'equilibrium', sweep: line.sweep,
+        ...(retro ? { shaftSpacing: aw * 6, headLength: aw * 6, headWidth: aw * 1.5 } : {}),
       });
       sel.arrows.add(id);
       // (further off at a sloping arrow, so that no corner of the text is on it)
       const high = Math.max(0, ...[above, below].map(tall));
-      const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? lw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
+      const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? aw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
       // (text at an upright arrow goes beside it: what is "over" it at its left)
       const side = (arc ? Math.abs(way.x) : 0) + off + wide / 2;
       const span = level ? { x: half, up: Math.max(Math.abs(way.y) + 2, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + 2, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + 2, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };

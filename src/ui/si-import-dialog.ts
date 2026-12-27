@@ -7,6 +7,7 @@
 
 import { markAdductTyped, ALL_FIELDS, SPECTRUM_TYPES, nucleusLabel, type FieldDef } from '../si/fields';
 import { parseMarkup } from '../si/markup';
+import { formulaCharacters } from '../chem/formula';
 import { fetchDoi } from '../document/references';
 import type { ImportedCompound, ImportedGP, ImportPlan } from '../si/si-import';
 import type { ReadResult, Para } from '../si/si-import-read';
@@ -401,7 +402,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
         if (c.structure) {
           const svg = host.pictureOf(c.structure);
           if (svg) pic.innerHTML = svg; else pic.textContent = '(can’t be drawn)';
-          void host.analyze(c.structure).then((a) => { if (a?.formula) note.textContent = `${a.formula}, ${note.textContent}`; });
+          void host.analyze(c.structure).then((a) => { if (a?.formula) note.textContent = `${formulaCharacters(a.formula)}, ${note.textContent}`; });
         } else if (c.picture_pdf) void drawPicture(pic, c.picture_pdf, c.picture_ext || '.pdf', urls);
         else { void drawPicture(pic, c.structure_picture!, '.emf', urls); note.textContent = 'only its picture'; }
         if (c.structure && c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';

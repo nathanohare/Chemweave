@@ -154,3 +154,14 @@ describe('paragraph alignment active state with non-text selections', () => {
     }
   });
 });
+
+describe('the space before and after paragraphs of what is picked', () => {
+  it('is that of every text box and shape picked, null where they differ', () => {
+    const { doc, ed } = setup();
+    const add = (y: number, spaceBefore: number) => doc.edit('Text', () => doc.addCaption({ x: 100, y, runs: [{ text: 'one\ntwo' }], justify: 'left', paras: [{ spaceBefore }, { spaceBefore }] }).id);
+    const a = add(100, 6), b = add(200, 6), c = add(300, 2);
+    const shape = doc.edit('Shape', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 200, y1: 100, x2: 300, y2: 150, text: { runs: [{ text: 'one\ntwo' }], paras: [{ spaceBefore: 6 }, {}] } } as Parameters<Doc['addShape']>[0]).id);
+    const look = (caps: number[], shapes: number[] = []) => { ed.sel.captions = new Set(caps); ed.sel.shapes = new Set(shapes); return ed.textLook()?.before; };
+    expect([look([a, b]), look([a, c]), look([], [shape]), look([a], [shape])]).toEqual([6, null, null, null]);
+  });
+});

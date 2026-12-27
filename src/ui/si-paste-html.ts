@@ -3,7 +3,9 @@
 // nothing else: fonts, colors, sizes, links and the like are left behind. Text copied from
 // another SI text box keeps its mentions and citations (@2b, [3]) as the links they are.
 
-import { CITE, MENTION, STRUCT } from '../si/markup';
+import { cssLook } from './si-look';
+import { CITE, MENTION, STRUCT, isWritableRef } from '../si/markup';
+import { NOT_TEXT, dropHidden } from '../text/html';
 
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -17,8 +19,6 @@ const BLOCKS = new Set(['P', 'DIV', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H
 const CELLS = new Set(['TD', 'TH']);
 /** Elements that start on a line of their own (or a cell of their own): white space beside one is only the markup's. */
 const APART = new Set([...BLOCKS, ...CELLS, 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'BR', 'HR', 'BLOCKQUOTE', 'PRE']);
-/** Elements whose text is never pasted: styles, scripts, the page's head and title, and an SVG's description, metadata and definitions. */
-const NOT_TEXT = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'DESC', 'METADATA', 'DEFS']);
 
 /** What pasted HTML holds, in order: words in a look, line breaks, cell breaks, and SI links. */
 type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; cell?: true } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
@@ -30,6 +30,7 @@ type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; ce
  */
 function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true, left?: { out: boolean }): Piece[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  dropHidden(doc);
   const out: Piece[] = [];
   let startedAt = -1;
   let startedIn: Element | null = null;
@@ -54,27 +55,23 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
     if (tabs) { for (let n = Math.max(1, Math.min(Number(tabs[1]), 50)); n > 0; n--) out.push({ k: 'tab' }); return; }
     // a mention, citation or inline structure copied from an SI text box: the link itself (its label is drawn again)
     const ref = (node as HTMLElement).dataset?.ref;
-    if (ref && (ref.startsWith(MENTION) || ref.startsWith(CITE) || ref.startsWith(STRUCT))) {
+    // (an id no SI text can hold is another page's: its words are pasted, not the link)
+    if (ref && isWritableRef(ref) && (ref.startsWith(MENTION) || ref.startsWith(CITE) || ref.startsWith(STRUCT))) {
       // (one the box pasted into can't show, a structure kept in another scheme's folder, is left out:
       // it would show as "?" there and be dropped from the SI without a word)
       if (!keep(ref)) { if (left) left.out = true; return; }
       out.push({ k: 'ref', ref, cls: ref.startsWith(CITE) ? 'si-cite' : ref.startsWith(STRUCT) ? 'si-inline-struct' : 'si-mention', label: (node.textContent ?? '').trim() || '?', look });
       return;
     }
-    const st = (node as HTMLElement).style;
+    const css = cssLook(node as HTMLElement);
     const next: Look = { ...look };
-    if (tag === 'B' || tag === 'STRONG' || /^(bold|[6-9]00)$/.test(st?.fontWeight ?? '')) next.b = true;
-    if (st?.fontWeight === 'normal' || st?.fontWeight === '400') next.b = false;
-    if (tag === 'I' || tag === 'EM' || st?.fontStyle === 'italic') next.i = true;
-    if (st?.fontStyle === 'normal') next.i = false;
-    // (a link's own underline is its look, not the text's)
-    const deco = `${st?.textDecoration ?? ''} ${st?.textDecorationLine ?? ''}`;
-    if (tag === 'U' || (tag !== 'A' && /underline/.test(deco))) next.u = true;
-    else if (/\bnone\b/.test(deco)) next.u = false;
-    const va = st?.verticalAlign ?? '';
-    if (tag === 'SUB' || va === 'sub') next.pos = 'sub';
-    else if (tag === 'SUP' || va === 'super') next.pos = 'sup';
-    else if (va === 'baseline') next.pos = '';
+    if (tag === 'B' || tag === 'STRONG') next.b = true;
+    if (tag === 'I' || tag === 'EM') next.i = true;
+    if (tag === 'U') next.u = true;
+    if (tag === 'SUB' || tag === 'SUP') next.pos = tag === 'SUB' ? 'sub' : 'sup';
+    // (what its style says goes before what the tag is)
+    next.b = css.bold ?? next.b; next.i = css.italic ?? next.i; next.u = css.underline ?? next.u;
+    if (css.valign) next.pos = css.valign === 'super' ? 'sup' : 'sub';
     // (one break between blocks, not one for each that starts: a list item holding a paragraph is one line;
     // the cells of a table row are kept apart by a tab with `cells`, else by a space)
     // (a block that starts right inside the one that just started adds none: <li><p>, or Word's <td><p>;
@@ -113,7 +110,15 @@ export function cleanPastedHtml(html: string, multiline: boolean, keep?: (ref: s
       default: return multiline ? '<br>' : ' ';
     }
   });
-  return out.join('').replace(/^(\s|<br>)+|(\s|<br>)+$/g, '');
+  // (no blank lines or spaces at the ends; from the ends in, so a long run of them inside costs nothing)
+  const isBlank = (x: string): boolean => x === '<br>' || !x.trim();
+  let from = 0, to = out.length;
+  while (from < to && isBlank(out[from])) from++;
+  while (to > from && isBlank(out[to - 1])) to--;
+  if (from === to) return '';
+  out[from] = out[from].trimStart();
+  out[to - 1] = out[to - 1].trimEnd();
+  return out.slice(from, to).join('');
 }
 
 /** One stretch of pasted text with the looks it keeps (Keep Source Formatting in the Live Preview). */
@@ -131,8 +136,12 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[]; 
   /** Spaces before a break go (and what they formatted). */
   const trimEnd = (): void => {
     while (text.endsWith(' ')) text = text.slice(0, -1);
-    for (const l of looks) l.b = Math.min(l.b, text.length);
-    while (looks.length && looks[looks.length - 1].b <= looks[looks.length - 1].a) looks.pop();
+    // (the looks are in order: only those at the end can reach past the text)
+    for (let l = looks.at(-1); l && l.b > text.length; l = looks.at(-1)) { // bounded: each turn takes a look off or stops
+      l.b = text.length;
+      if (l.b > l.a) break;
+      looks.pop();
+    }
   };
   const add = (t: string, look: Look): void => {
     // (spaces after a break, or at the start, go)

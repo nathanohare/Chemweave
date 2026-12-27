@@ -17,6 +17,8 @@
 
 import { kid, kids, NS, bytesHash, sameBytes, type PackageReader, type Package } from './ooxml';
 import { elementXml } from './kept-parts';
+import { vmlElements } from './xlsx-notes';
+import { MAX_COLS, MAX_ROWS } from '../sheet/refs';
 
 const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 const REL_NS = NS.r;
@@ -60,11 +62,11 @@ function placeholders(texts: (string | undefined)[], at: [number, number, number
   let ok = true;
   const out = texts.map((t) => {
     if (t === undefined) return t;
-    // DrawingML anchors (xdr:from / xdr:to with col and row, 20.5.2.15)
-    let s = t.replace(/(<((?:\w+:)?)(from|to)\b[^>]*>)([\s\S]*?)(<\/\2\3>)/g, (_all, open: string, _p: string, which: string, inner: string, close: string) => {
+    // DrawingML anchors (xdr:from / xdr:to with col and row, 20.5.2.15: a few short elements, so the end of one isn't looked for further, nor past the next one, and a tag ends before the next <)
+    let s = t.replace(/(<((?:\w+:)?)(from|to)\b[^<>]*>)((?:[^<]|<(?!(?:\w+:)?(?:from|to)\b)){0,1000}?)(<\/\2\3>)/g, (_all, open: string, _p: string, which: string, inner: string, close: string) => {
       const k = which === 'from' ? 0 : 2;
-      const got = inner.replace(/(<((?:\w+:)?)col\b[^>]*>)(\d+)(<\/\2col>)/, (m, o: string, _q: string, v: string, c: string) => (Number(v) === at[k] ? `${o}@@${names[k]}@@${c}` : m))
-        .replace(/(<((?:\w+:)?)row\b[^>]*>)(\d+)(<\/\2row>)/, (m, o: string, _q: string, v: string, c: string) => (Number(v) === at[k + 1] ? `${o}@@${names[k + 1]}@@${c}` : m));
+      const got = inner.replace(/(<((?:\w+:)?)col\b[^<>]*>)(\d+)(<\/\2col>)/, (m, o: string, _q: string, v: string, c: string) => (Number(v) === at[k] ? `${o}@@${names[k]}@@${c}` : m))
+        .replace(/(<((?:\w+:)?)row\b[^<>]*>)(\d+)(<\/\2row>)/, (m, o: string, _q: string, v: string, c: string) => (Number(v) === at[k + 1] ? `${o}@@${names[k + 1]}@@${c}` : m));
       return `${open}${got}${close}`;
     });
     // VML's x:Anchor: from column, offset, from row, offset, to column, offset, to row, offset
@@ -101,11 +103,27 @@ function declareRequired(copy: Element, from: Element): void {
   }
 }
 
+/** The columns and rows an anchor's from and to name, in the order from's column, its row, to's column, its row; null when one is missing. Each is looked for after the one before, once. */
+function anchorCells(xml: string): [number, number, number, number] | null {
+  const steps = [/<(?:\w+:)?from\b/g, /<(?:\w+:)?col\b[^<>]*>(\d+)</g, /<(?:\w+:)?row\b[^<>]*>(\d+)</g, /<(?:\w+:)?to\b/g, /<(?:\w+:)?col\b[^<>]*>(\d+)</g, /<(?:\w+:)?row\b[^<>]*>(\d+)</g];
+  const out: number[] = [];
+  let at = 0;
+  for (const re of steps) {
+    re.lastIndex = at;
+    const m = re.exec(xml);
+    if (!m) return null;
+    at = re.lastIndex - 1;
+    if (m[1] !== undefined) out.push(Number(m[1]));
+  }
+  return out as [number, number, number, number];
+}
+
 /**
  * The embedded objects of a worksheet (`ws`, at `path`), with their VML shapes (`vmlPath`) and
- * Excel 2010's twin shapes in the DrawingML drawing (`drawing`).
+ * Excel 2010's twin shapes in the DrawingML drawing (`drawing`). Excel gives each object a shape of
+ * its own; `mayUse` says whether one that several name may be used by one more (the shape, the object's place, its size).
  */
-export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = []): KeptSheetOle[] {
+export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = [], mayUse: (part: string, place: number, size: () => number) => boolean = () => true): KeptSheetOle[] {
   const list = kid(ws, 'oleObjects');
   if (!list) return [];
   const rels = pkg.rels(path);
@@ -117,13 +135,12 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
   const vmlShapes = new Map<string, string>(), vmlTypes = new Map<string, string>();
   if (vmlText) {
     // (a self-closing shape is one on its own, not the start of the next shape's text)
-    for (const m of vmlText.matchAll(/<v:shape\b[^>]*?\/>|<v:shape\b[^>]*>[\s\S]*?<\/v:shape>/g)) {
-      const open = m[0].slice(0, m[0].indexOf('>'));
-      for (const a of open.matchAll(/(?:o:spid|\bid)="([^"]*)"/g)) if (!vmlShapes.has(a[1])) vmlShapes.set(a[1], m[0]);
+    for (const { all, open } of vmlElements(vmlText, 'v:shape')) {
+      for (const a of open.matchAll(/(?:o:spid|\bid)="([^"]*)"/g)) if (!vmlShapes.has(a[1])) vmlShapes.set(a[1], all);
     }
-    for (const m of vmlText.matchAll(/<v:shapetype\b[^>]*?\/>|<v:shapetype\b[^>]*>[\s\S]*?<\/v:shapetype>/g)) {
-      const id = /\bid="([^"]*)"/.exec(m[0].slice(0, m[0].indexOf('>')))?.[1];
-      if (id && !vmlTypes.has(id)) vmlTypes.set(id, m[0]);
+    for (const { all, open } of vmlElements(vmlText, 'v:shapetype')) {
+      const id = /\bid="([^"]*)"/.exec(open)?.[1];
+      if (id && !vmlTypes.has(id)) vmlTypes.set(id, all);
     }
   }
   const twins = new Map<string, Element>();
@@ -135,7 +152,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       }
     }
   }
-  for (const item of kids(list)) {
+  for (const [place, item] of kids(list).entries()) {
     const ole = item.localName === 'oleObject' ? item : item.localName === 'AlternateContent' ? Array.from(item.getElementsByTagName('*')).find((x) => x.localName === 'oleObject') : undefined;
     if (!ole) { lost.push(''); continue; }
     const shapeId = ole.getAttribute('shapeId') ?? '';
@@ -166,7 +183,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
     // its VML shape, found by its shape id
     const spid = `_x0000_s${shapeId}`;
     const shape = shapeId && vmlText ? vmlShapes.get(spid) : undefined;
-    if (shape && vmlRels) {
+    if (shape && vmlRels && mayUse(`${vmlPath} ${spid}`, place, () => shape.length)) {
       const vparts: KeptOlePart[] = [];
       const vseen = new Map<string, number>();
       const text = shape.split(spid).join('_x0000_s@@spid@@').replace(/(o:relid|r:id)="([^"]*)"/g, (all, attr: string, id: string) => {
@@ -185,7 +202,8 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       kept.vml = { shape: text, shapeType, parts: vparts };
     }
     // Excel 2010's twin in the drawing: an AlternateContent whose compatExt names the shape
-    const ac = shapeId ? twins.get(spid) : undefined;
+    const twinOf = shapeId ? twins.get(spid) : undefined;
+    const ac = twinOf && mayUse(`${path} twin ${spid}`, place, () => twinOf.textContent!.length + 50 * twinOf.getElementsByTagName('*').length) ? twinOf : undefined;
     // (it must lead to no parts of its own to be kept as text)
     if (ac && !Array.from(ac.getElementsByTagName('*')).some((x) => Array.from(x.attributes).some((a) => a.namespaceURI === REL_NS))) {
       const twin = ac.cloneNode(true) as Element;
@@ -197,10 +215,11 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       kept.drawing = elementXml(twin);
     }
     // the cells it is over, from its anchor (x14 objectPr, else the twin's, else VML's)
-    const a = /<(?:\w+:)?from\b[^>]*>[\s\S]*?<(?:\w+:)?col\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?row\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?to\b[^>]*>[\s\S]*?<(?:\w+:)?col\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?row\b[^>]*>(\d+)</.exec(kept.xml + (kept.drawing ?? ''));
+    const a = anchorCells(kept.xml + (kept.drawing ?? ''));
     const v = kept.vml && /<x:Anchor>([^<]*)<\/x:Anchor>/.exec(kept.vml.shape)?.[1].split(',').map((x) => Number(x.trim()));
-    const at: [number, number, number, number] | null = a ? [+a[1], +a[2], +a[3], +a[4]] : v && v.length === 8 ? [v[0], v[2], v[4], v[6]] : null;
-    if (at) {
+    const at: [number, number, number, number] | null = a ?? (v && v.length === 8 ? [v[0], v[2], v[4], v[6]] : null);
+    // (one off the sheet, in a damaged file, is over no cell; its far corner can be past the edge, where columns put in before it moved it)
+    if (at && at.every((x) => Number.isInteger(x) && x >= 0) && at[0] < MAX_COLS && at[1] < MAX_ROWS) {
       const done = placeholders([kept.xml, kept.vml?.shape, kept.drawing], at);
       if (done) {
         kept.xml = done[0]!;
@@ -249,6 +268,8 @@ export interface OleWriteState {
   mediaNo: number;
   /** The pictures written so far, by type and print: written once and related from each part that shows them. */
   media?: Map<string, { name: string; bytes: Uint8Array }[]>;
+  /** The parts written so far, by their data as read: one that several objects of the file read share is written once. */
+  parts?: Map<Uint8Array, string>;
 }
 
 /**
@@ -262,6 +283,8 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
   const items: string[] = [], shapes: string[] = [], anchors: string[] = [];
   const types = new Map<string, string>();
   const partOf = (from: string, p: KeptOlePart): string => {
+    const had = (state.parts ??= new Map()).get(p.bytes);
+    if (had) return pkg.relate(from, p.rel, `../${had.slice(3)}`);
     const media = /^(emf|wmf|png|jpe?g|gif|bmp|tiff?)$/.test(p.ext) || /\/image$/.test(p.rel);
     // (a picture once, however many parts relate to it: the sheet's object and its VML shape share one, as in Excel's files)
     const key = media ? `${p.ext}|${bytesHash(p.bytes)}` : '';
@@ -278,6 +301,7 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
         m.set(key, list);
       }
     }
+    state.parts.set(p.bytes, name);
     return pkg.relate(from, p.rel, `../${name.slice(3)}`);
   };
   objects.forEach((o, i) => {

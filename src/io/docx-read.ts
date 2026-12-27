@@ -21,7 +21,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries } from '../document/toc';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries, withAndWithoutEquations } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -32,7 +32,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
-import { descendants } from './xml';
+import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
@@ -55,14 +55,14 @@ import {
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
-import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
+import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
+import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, badW14, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
@@ -77,24 +77,26 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
-import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
+import { effectsIn } from './pptx-effects';
+import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
+import { applyColorMods, customDash, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
-import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
+import { GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, symbolSign } from './doc-build';
+import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
@@ -176,17 +178,21 @@ const MAX_READ_NESTING = 200;
 
 const WARN = {
   links: 'Links were kept as plain text.',
-  damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
+  deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
+  missingSettings: 'The settings of this file are missing and were left out; the text was read.',
+  damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
-  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
-  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
-  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
-  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
-  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
+  damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
+  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
+  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
-  damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
+  deepKept: DEEP_KEPT,
+  damagedFonts: 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table, a text box, a footnote or an endnote were kept on the whole table or text box, or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
@@ -209,6 +215,7 @@ const WARN = {
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
+  cellBib: 'Reference lists inside table cells were left out.',
   wmf: 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet. They are kept, and saved back to Word unchanged.',
   pictureFx: 'Some picture effects (artistic effects, saturation, color temperature) were left off.',
   pictureShape: 'Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn\'t draw, so they show as rectangles.',
@@ -227,7 +234,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
-  contentsLines: 'A table of contents that lists more than headings 1 to 3 was kept as the lines it showed. It no longer updates.',
+  contentsLines: 'A table of contents or figures with other lines than one made here has (its levels, styles, captions, marked entries or page numbers) was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
@@ -373,7 +380,7 @@ function themeAttrs(el: Element, ns: string, names: string[]): string {
   return names.map((n) => { const v = el.getAttributeNS(ns, n); return v === null ? '' : ` w:${n}="${v.replace(/[&"<]/g, (ch) => (ch === '&' ? '&amp;' : ch === '"' ? '&quot;' : '&lt;'))}"`; }).join('');
 }
 
-interface RProps { /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
+interface RProps { /** The toggles (bold, italic, capitals...) a run's character style turns on, not set on the run itself: one the text under it has too is off (mergeR). */ tog?: Toggle[]; /** A theme colour's and a theme font's attributes as written, and the colour and font they gave. */ thc?: string; thcv?: string; thf?: string; thfv?: string; /** Word 2010's text effects as written (see TextRun.wfx). */ wfx?: string; /** Run properties not read here, as written (see TextRun.wrx). */ wrx?: string; lang?: string; noProof?: boolean; raise?: number; font?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; ukind?: string; ucolor?: string; dstrike?: boolean; /** A single strikethrough is under the double one, from another style: it is what stays with the double one turned off (false: none, as the style with the double one turns it off itself). */ under?: boolean; color?: string | null; highlight?: string | null; pos?: Pos; hidden?: boolean; formula?: boolean; strike?: boolean; smallCaps?: boolean; allCaps?: boolean; cstyle?: string; spacing?: number; /** Word's kerning: letters kerned at this size (points) and larger, 0 for none (w:kern, in half points). */ kern?: number; noFill?: boolean; transparency?: number; outline?: string; outlineW?: number; shadow?: boolean }
 /** Paragraph formatting as a file gives it, in points. */
 interface PProps {
   align?: Justify; before?: number; after?: number; line?: { v: number; rule: string };
@@ -415,7 +422,7 @@ interface CellLook { p: PProps; r: RProps }
 interface WStyle { id: string; type: string; name: string; basedOn?: string; next?: string; isDefault: boolean; p: PProps; r: RProps; el: Element }
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** Its number's or bullet's font, bold and italic (w:lvl/w:rPr). */ font?: string; r?: { bold?: boolean; italic?: boolean } }
-interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
+interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** The tracked change of the break before it. */ rev?: string; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
 /**
  * A table of contents that may list more than headings 1 to 3: which it is (counted from 0), its levels here, whether it lists a part of the
@@ -445,6 +452,19 @@ function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) 
 }
 
 /**
+ * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ */
+function hasPieces(text: string, pieces: string[]): boolean {
+  if (!pieces.some((x) => x.trim())) return false;
+  const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
+  return at <= text.length - last.length;
+}
+
+/**
  * Word kerns letters only where kerning is set (w:kern) and the text is at least that size, so
  * text without it is not kerned (TextRun.noKern).
  */
@@ -465,19 +485,43 @@ const merge = <T extends object>(...xs: (T | undefined)[]): T => Object.assign({
 /**
  * Run properties over the ones they are based on (a style's, the paragraph's…), the later winning.
  * A double strikethrough turned off (dstrike false, with no strikethrough of its own) takes off the
- * double one it is over, and leaves a single one (ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
+ * double one it is over, and leaves a single one, also one under it from another style (`under`; ECMA-376 Part 1, 17.3.2.9 and 17.3.2.37).
+ * Bold, italic and the like set both in the paragraph's style and in the run's character style (`tog`)
+ * cancel, as Word shows them: Emphasis in an italic style is upright (17.7.3, toggle properties).
  */
+type Toggle = 'bold' | 'italic' | 'allCaps' | 'smallCaps' | 'strike' | 'hidden';
+/** The run settings in a file that are toggles (a double strikethrough takes the place of a single one). */
+const RUN_TOGGLES: Readonly<Record<string, Toggle | undefined>> = { b: 'bold', i: 'italic', caps: 'allCaps', smallCaps: 'smallCaps', strike: 'strike', dstrike: 'strike', vanish: 'hidden' };
+const TOGGLES: readonly Toggle[] = ['bold', 'italic', 'allCaps', 'smallCaps', 'strike', 'hidden'];
 function mergeR(...xs: (RProps | undefined)[]): RProps {
   const out: RProps = {};
   for (const x of xs) {
     if (!x) continue;
-    const had = out.dstrike;
+    const had = out.dstrike, single = had ? out.under : out.strike;
+    const off = x.tog?.filter((k) => out[k] && !(k === 'strike' && out.dstrike));
     Object.assign(out, x);
-    if (x.dstrike === false && x.strike === undefined && had) { out.strike = false; out.dstrike = undefined; }
+    delete out.tog;
+    for (const k of off ?? []) out[k] = false;
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
+    if (!out.dstrike) delete out.under; else if (single && x.under === undefined) out.under = true;
   }
   return out;
 }
+/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European; and Japanese (its half-width kana are single bytes), Korean and Chinese. */
+const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0x80: 'shift_jis', 0x81: 'euc-kr', 0x86: 'gbk', 0x88: 'big5', 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
+const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x82, 0x86, 0x88]);
+/** The character at a code of a font's character set. */
+function inCharset(code: number, charset: number): string {
+  if (code < 0x80) return String.fromCharCode(code);
+  const page = CHARSET_PAGES[charset];
+  const ch = page ? new TextDecoder(page).decode(new Uint8Array([code])) : '\ufffd';
+  // (half of a two-byte character there, or a code with no letter, so none by itself: the font's own sign)
+  if (/[\ufffd\u0080-\u009f]/.test(ch) && (page || EAST_ASIAN.has(charset))) return String.fromCharCode(0xf000 + code);
+  return ch === '\ufffd' ? fromCp1252(code) : ch;
+}
 const round = (v: number, k = 100) => Math.round(v * k) / k;
+/** The widest a table or a column of one is in Word, in points: 22 inches. */
+const WORD_WIDEST = 1584;
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
@@ -697,14 +741,14 @@ class DocxReader {
    * (\b). Any other is live whatever its lines say, as headings may have changed since Word last updated it.
    */
   contentsKept(doc: DocText): Set<number> {
-    const known = new Map<number, ReadonlySet<string>>();
+    const known = new Map<number, ReadonlySet<string>>(), docs = withAndWithoutEquations(doc);
     const items = (n: number): ReadonlySet<string> => {
-      const got = known.get(n) ?? listItems(tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]));
+      const got = known.get(n) ?? listItems(docs.flatMap((d) => tocEntries(d, n)).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]));
       known.set(n, got);
       return got;
     };
     // (a label's table of figures is live again, whatever its lines said; one of the Caption style, only where its lines are captions with a number here)
-    const figures = (name: string, lines: string[]): boolean => !name && !listsAll(lines.filter((l) => !/no table of figures entries/i.test(l)), listItems(tofEntries(doc, name).map((e) => e.text)));
+    const figures = (name: string, lines: string[]): boolean => !name && !listsAll(lines.filter((l) => !/no table of figures entries/i.test(l)), listItems(docs.flatMap((d) => tofEntries(d, name)).map((e) => e.text)));
     return new Set(this.contents.filter((c) => (c.figures !== undefined && !c.part ? figures(c.figures, c.lines) : c.part ? c.lines.some((l) => l.trim()) : c.deep || ((c.others || !c.styled) && !listsAll(c.lines, items(c.levels))))).map((c) => c.at));
   }
 
@@ -728,7 +772,7 @@ class DocxReader {
     const pkg = this.pkg;
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
-    const doc = pkg.xml(this.main);
+    const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
     if (!root || !body) throw new Error('This is not a Word document');
@@ -738,12 +782,14 @@ class DocxReader {
     for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType('', REL.customProps), settingsPath]) {
       if (!path) continue;
       // (the settings hold Restrict Editing: its loss is said when the damaged part had one, as it is not only a property)
-      try { pkg.xml(path); } catch {
+      if (path === settingsPath && !pkg.has(path)) this.warn('missingSettings');
+      try { pkg.xml(path); } catch (e) {
         const restricted = path === settingsPath && (pkg.text(path) ?? '').indexOf('documentProtection') >= 0;
         pkg.drop(path);
-        this.warn(restricted ? 'damagedSettings' : 'damagedPart');
+        this.warn(restricted ? 'damagedSettings' : e instanceof PartTooDeep ? 'deepPart' : 'damagedPart');
       }
     }
+    if (!pkg.typesSound()) this.warn('damagedKept');
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -950,14 +996,25 @@ class DocxReader {
 
   // ---------------------------------------------------------------- theme, styles, lists, our part
 
+  /** A part whose text is read, its phonetic guides left out (and said so): withoutGuides. */
+  private textPart(doc: Document | null): Document | null {
+    if (doc && withoutGuides(doc)) this.warnings.add(GUIDES_NOTE);
+    return doc;
+  }
+
   /**
    * An optional part as XML: a damaged one (an unclosed comment, an entity, nested too deep) costs what it holds, said with
    * `note`, not the document, as the properties and settings are read; null when there is none.
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+    // (one the file names but doesn't have is as lost as a damaged one; a header's note is given where it is asked for, missingHeaders)
+    if (note !== 'damagedHeaders' && !this.pkg.has(path) && !this.damaged.has(path)) this.warn(note);
+    // (one nested too deep may be whole all the same)
+    try { return this.textPart(this.pkg.xml(path)); } catch (e) { this.pkg.drop(path); this.damaged.add(path); this.warn(e instanceof PartTooDeep ? 'deepPart' : note); return null; }
   }
+  /** The parts found damaged, which the package has no more. */
+  private readonly damaged = new Set<string>();
 
   private readTheme(): void {
     const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
@@ -982,7 +1039,7 @@ class DocxReader {
       // Word 2010's text effects (glow, reflection, 3-D...) set on the text itself, kept as Word
       // wrote them, with what is drawn here read from them (a style's, such as ligatures for
       // the whole document, aren't put on every run)
-      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName)) {
+      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName) && !badW14(c)) {
         fx.push(elementXml(c).replaceAll(` xmlns:w14="${W14_NS}"`, ''));
         continue;
       }
@@ -1027,7 +1084,11 @@ class DocxReader {
         case 'position': { const v = parseFloat(this.a(c) ?? ''); if (Number.isFinite(v)) out.raise = v / 2; break; }
         case 'rStyle': {
           const id = this.a(c) ?? '';
-          Object.assign(out, this.charStyle(id));
+          const st = this.charStyle(id);
+          Object.assign(out, st);
+          // (what the document's defaults turn on stays on, 17.7.3)
+          // (a double strikethrough is no toggle: with either there, the text stays struck)
+          out.tog = TOGGLES.filter((k) => st[k] && !this.docDefaults.r[k] && !(k === 'strike' && st.dstrike));
           // a character style of the person's (or Word's Emphasis, Strong…) is kept as one
           if (direct && this.keptCharStyle(id)) { out.cstyle = id; this.usedChar.add(id); }
           break;
@@ -1056,7 +1117,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -1072,7 +1133,7 @@ class DocxReader {
           if (v && !none && /^[0-9a-f]{6}$/i.test(v)) {
             out.outline = `#${v.toLowerCase()}`;
             const w = Number(c.getAttributeNS(c.namespaceURI, 'w') || c.getAttribute('w14:w') || 0);
-            if (w && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
+            if (w > 0 && w <= 20116800 && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
           }
           break;
         }
@@ -1080,10 +1141,17 @@ class DocxReader {
           if (c.getElementsByTagNameNS('*', 'noFill').length) { out.noFill = true; break; }
           const al = c.getElementsByTagNameNS('*', 'alpha')[0];
           const v = al ? Number(al.getAttributeNS(al.namespaceURI, 'val') || al.getAttribute('w14:val') || 0) : 0;
-          if (v > 0) out.transparency = Math.round((v / 100000) * 100) / 100;
+          if (v > 0 && v <= 100000) out.transparency = Math.round((v / 100000) * 100) / 100;
           break;
         }
       }
+    }
+    // (one set on the run itself is as it says)
+    if (out.tog) {
+      // (a double strikethrough set off says nothing of a single one)
+      const own = new Set(kids(el).filter((c) => c.localName !== 'dstrike' || this.on(c)).map((c) => RUN_TOGGLES[c.localName]));
+      out.tog = out.tog.filter((k) => !own.has(k));
+      if (!out.tog.length) delete out.tog;
     }
     if (fx.length) {
       out.wfx = fx.join('');
@@ -1335,6 +1403,7 @@ class DocxReader {
       if (r.smallCaps) cs.smallCaps = true;
       if (r.allCaps) cs.allCaps = true;
       if (r.strike) cs.strike = true;
+      if (r.strike && r.dstrike) cs.dstrike = true;
       if (r.thc || r.thf) cs.wth = JSON.stringify({ ...(r.thc ? { c: r.thc, cv: r.thcv ?? '' } : {}), ...(r.thf ? { f: r.thf, fv: r.thfv ?? '' } : {}) });
       if (ws?.basedOn && ws.basedOn !== id && ids.has(ws.basedOn)) cs.basedOn = ws.basedOn;
       out[id] = cs;
@@ -1510,6 +1579,9 @@ class DocxReader {
    * doesn't have is drawn with a stand-in of the same kind, serif for serif, as Word does. The
    * table itself (with any fonts embedded in the file) is kept and saved back.
    */
+  /** The fonts that are no symbol fonts, in lower case: Office's own text fonts, and those the file's font table says so of. */
+  private plainFonts = new Map(['arial', 'aptos', 'calibri', 'cambria', 'cambria math', 'consolas', 'courier new', 'georgia', 'helvetica', 'segoe ui', 'tahoma', 'times', 'times new roman', 'verdana'].map((f) => [f, 0]));
+
   private readFontTable(): void {
     const path = this.pkg.relOfType(this.main, DOCX_REL.fontTable);
     let root: Element | null | undefined = null;
@@ -1519,6 +1591,10 @@ class DocxReader {
       const name = f.getAttributeNS(W_NS, 'name');
       if (!name) continue;
       const val = (tag: string) => f.getElementsByTagNameNS(W_NS, tag)[0]?.getAttributeNS(W_NS, 'val');
+      // (its character set, 17.8.3.2: 02 is a symbol font's)
+      const set = parseInt(val('charset') ?? '', 16);
+      // (a font of signs is one whatever the file says: other programs write 00 for Wingdings)
+      if (set === 2 || SIGN_FONT.test(name)) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
       const alt = val('altName');
       const cls = wordFontClass(val('family')) ?? (alt ? fontClass(alt) : null);
       if (cls) hintFontClass(name, cls);
@@ -1547,7 +1623,7 @@ class DocxReader {
     // (first, so a damaged font table, dropped as it is read, is not kept and written back)
     this.readFontTable();
     // (with Word's building blocks stored in the file, and its list of the people who commented)
-    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable], damaged: () => this.warn('damagedKept') });
+    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable], damaged: (note) => this.warn(note === DEEP_KEPT ? 'deepKept' : 'damagedKept') });
     for (const x of this.kept?.xml ?? []) {
       const guid = cmlGuid(x.xml);
       if (guid) this.cml.set(guid, x.xml);
@@ -1822,8 +1898,9 @@ class DocxReader {
     const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
     // (not the start of a longer word of the note's own, in one run and look: "correspondingly" where the mark is "corresponding"; in writing
     // that puts no spaces between words nothing tells the two apart, and it is the mark)
-    // (the first with something in it: an empty one can come before the mark's)
-    const alone = Array.from(note.getElementsByTagNameNS(this.W, 't')).find((x) => x.textContent?.trim())?.textContent?.trim() === whole;
+    // (the text of the first run that shows some, all its pieces: "corresponding" and "ly" in one are one word)
+    const words = (r: Element) => kids(r, 't').map((t) => t.textContent ?? '').join('').trim();
+    const alone = words(Array.from(note.getElementsByTagNameNS(this.W, 'r')).find((x) => words(x) && !this.vanished(x)) ?? note) === whole;
     const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
     const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
@@ -2027,11 +2104,16 @@ class DocxReader {
         if (this.pageNext) ps[this.pageNext] = true;
         this.pageNext = false;
         ps.section = this.takeBreak();
+        // (its list right below a list of this file is a list of its own, not the next items of that one)
+        if (ps.list === 'number' && !ps.cont && ps.startAt === undefined && this.out[this.out.length - 1]?.ps.list) ps.restart = true;
       }
       const table = runs.some((q) => q.obj !== undefined && this.objects[q.obj]?.kind === 'table');
       this.out.push({ ps: cleanPara(ps), runs, mark: { font, size }, style: ps.style ?? 'Normal', contextual: false, ...(table ? { table } : {}) });
     });
   }
+
+  /** The embedded parts kept last, one after another: their places in the text read (`out`). */
+  private keptRun: { out: object | null; from: number; to: number } = { out: null, from: 0, to: 0 };
 
   /** An embedded part that isn't shown: a line saying so in its place, and the part kept to write back there. */
   private keepChunk(el: Element, path: string): void {
@@ -2050,7 +2132,9 @@ class DocxReader {
     this.objects[id] = { kind: 'field', code: 'word', instr: ` ${CHUNK_FIELD} ${key} `, text: CHUNK_TEXT };
     const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+    if (this.keptRun.out !== this.out || this.keptRun.to !== this.out.length) this.keptRun = { out: this.out, from: this.out.length, to: 0 };
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
+    this.keptRun.to = this.out.length;
   }
 
   /** Mendeley Cite's bibliography (a content control of paragraphs): ours, worked out here, in a paragraph of its own. */
@@ -2309,7 +2393,7 @@ class DocxReader {
     if (!cell) this.listNumbers(got, count);
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
-      if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
+      if (i > 0) runs.push({ ...got[i - 1].mark, ...(got[i - 1].markRev ? { rev: got[i - 1].markRev } : {}), text: '\n' });
       for (const q of p.runs) runs.push(q);
     });
     if (!runs.length) runs.push({ ...(got[0]?.mark ?? {}), text: '' });
@@ -2375,6 +2459,37 @@ class DocxReader {
     return { style, p, direct, base, mark };
   }
 
+  /**
+   * A list paragraph's style with its list level's settings in their place, lowest first: over the style's, but for a list the style
+   * itself sets (`byStyle`), just under the style that sets it, whose own indents win (ECMA-376 Part 1, 17.9.23 pStyle and 17.7.2).
+   */
+  private withLevel(style: string, level: PProps, byStyle: boolean): PProps[] {
+    const list = this.styleLevels('paragraph', style).map((s) => s.p);
+    const by = byStyle ? list.findIndex((p) => p.numId !== undefined || p.ilvl !== undefined) : -1;
+    list.splice(by + 1, 0, level);
+    return list.reverse();
+  }
+
+  /** Whether a style with numbering, or a style between it and the one that sets the numbering, sets indents too. */
+  private indentsNumbered(style: string): boolean {
+    const list = this.styleLevels('paragraph', style).map((s) => s.p), by = list.findIndex((p) => p.numId !== undefined || p.ilvl !== undefined);
+    return list.slice(0, by + 1).some((p) => p.left !== undefined || p.first !== undefined);
+  }
+
+  /**
+   * The tracked change of a paragraph's mark (w:pPr/w:rPr): inserted, deleted, or moved with its text (Word's w:moveFrom and w:moveTo),
+   * the move then the one its last text is in. One both inserted and deleted is deleted text that was put in (Revision.over).
+   */
+  private markChange(rPr: Element | null, pieces: readonly Piece[]): string | undefined {
+    const gone = kid(rPr, 'del') ?? kid(rPr, 'moveFrom'), put = kid(rPr, 'ins') ?? kid(rPr, 'moveTo'), el = gone ?? put;
+    if (!el) return undefined;
+    const who = (e: Element) => ({ author: this.a(e, 'author') ?? '', date: this.a(e, 'date') ?? '' });
+    const kind = gone ? 'del' as const : 'ins' as const;
+    const last = parseRev(pieces.flatMap((pc) => pc.runs).filter((r) => r.text).pop()?.rev);
+    const move = last?.move && last.kind === kind && last.author === who(el).author ? last.move : undefined;
+    return revText({ kind, ...who(el), ...(move ? { move } : {}), ...(gone && put ? { over: who(put) } : {}) });
+  }
+
   /** The style of the paragraph being read. */
   private paraStyleNow = '';
 
@@ -2430,7 +2545,7 @@ class DocxReader {
     const { style, p: own, direct, base, mark } = this.paraProps(pPr);
     this.paraStyleNow = style;
     // a section ends with this paragraph: the next one starts a new page unless the section break says otherwise
-    const sect = kid(pPr, 'sectPr');
+    const sect = kid(pPr, 'sectPr'), waiting = !!this.breakNext;
     const ctx: Ctx = { base, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     const bibBefore = this.bibOpen;
     this.bibMet = null;
@@ -2474,7 +2589,8 @@ class DocxReader {
     // (a text box or other object in a line of a table's notes isn't one of the notes' words)
     const noteText = ctx.pieces.map((pc) => rt.plainText(pc.runs.filter((q) => q.obj === undefined))).join('\n');
     // the empty paragraph Word needs after a table to hold a section break: the break is kept, the paragraph isn't
-    if (sect && !text && this.out[this.out.length - 1]?.table && ctx.pieces.length === 1) { this.breakNext = null; sectionBreak(); return; }
+    // (not where such a paragraph's break is waiting already: the section between the two is a blank page of its own)
+    if (sect && !text && !waiting && this.out[this.out.length - 1]?.table && ctx.pieces.length === 1) { this.breakNext = null; sectionBreak(); return; }
     // a table's notes written after it (by this program): the table has them already
     if (this.pendingNotes !== null) {
       const notes = this.pendingNotes;
@@ -2510,7 +2626,9 @@ class DocxReader {
     const levels = numId && numId !== '0' ? this.levelsOf(numId) : undefined;
     const ilvl = Math.max(0, Math.min(8, own.ilvl ?? 0));
     const level = levels?.[ilvl];
-    const p = level ? mergeP(this.docDefaults.p, this.cellLook?.p, this.chain('paragraph', style).p, level.p, direct) : own;
+    // (indents of the style that sets the list win over its level's; saved, the list is on the paragraph itself, so they are written there too)
+    const styled = !!level && direct.numId === undefined && this.indentsNumbered(style);
+    const p = level ? mergeP(this.docDefaults.p, this.cellLook?.p, ...this.withLevel(style, level.p, direct.numId === undefined), direct) : own;
     let list: 'bullet' | 'number' | undefined;
     let scheme: string | undefined, bullet: string | undefined;
     if (level && levels && level.fmt !== 'none') {
@@ -2527,9 +2645,9 @@ class DocxReader {
     // a paragraph that carries on the list item above (Shift+Enter), as written here: our hidden
     // bookmark (CONT_MARK) beside Word's "no numbering" (list 0, which is all it means for any
     // other paragraph: ECMA-376 Part 1, 17.9.18) and the indent it was written with, straight
-    // after a list item. Its indent or numbering changed in Word since: a paragraph as Word has it.
+    // after a list item (or after the embedded parts kept between the two). Its indent or numbering changed in Word since: a paragraph as Word has it.
     let cont = false;
-    const dn = kid(pPr, 'numPr'), prev = this.out[this.out.length - 1], ind = kid(pPr, 'ind');
+    const dn = kid(pPr, 'numPr'), prev = this.out[(this.keptRun.out === this.out && this.keptRun.to === this.out.length ? this.keptRun.from : this.out.length) - 1], ind = kid(pPr, 'ind');
     const contAt = ownMark(this.a.bind(this), kids(el, 'bookmarkStart'), 'Cont');
     if (!list && contAt !== null && dn && this.a(kid(dn, 'numId')) === '0' && kid(dn, 'ilvl') && (this.a(ind, 'left') ?? this.a(ind, 'start')) === contAt
       && (this.a(ind, 'firstLine') ?? '0') === '0' && !this.a(ind, 'hanging') && prev && !prev.table && prev.ps.list) {
@@ -2572,10 +2690,15 @@ class DocxReader {
       if (Object.keys(look).length) ps.numLook = look;
     }
     const markStyle = this.runStyle({ ...mark, cstyle: undefined });
-    const mrEl = kid(kid(pPr, 'rPr'), 'ins') ?? kid(kid(pPr, 'rPr'), 'del');
-    const markRevOf = mrEl ? revText({ kind: mrEl.localName === 'ins' ? 'ins' : 'del', author: this.a(mrEl, 'author') ?? '', date: this.a(mrEl, 'date') ?? '' }) : undefined;
+    const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
+    // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
+    // (and so with a column break: a column break first on a new page leaves the page's first column empty)
+    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried)) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
+    let lead = 0;
+    for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = { ...ps };
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -2591,6 +2714,8 @@ class DocxReader {
       } else {
         if (pc.pageBreak || carried === 'pageBreak') q.pageBreak = true;
         if (pc.colBreak || carried === 'colBreak') q.colBreak = true;
+      }
+      if (i === lead) {
         if (cont) q.cont = true;
         if (this.pendingMarks.size) { q.marks = [...this.pendingMarks]; this.pendingMarks = new Set(); }
       }
@@ -2598,11 +2723,11 @@ class DocxReader {
       if (pc.ta) q.ta = pc.ta;
       if (this.ccBlock) q.cc = this.ccBlock;
       q = cleanPara(q);
-      // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark)
-      const mr = i === ctx.pieces.length - 1 ? markRevOf : undefined;
-      const num = i === 0 && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
+      // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark; on another the break after it)
+      const mr = i === ctx.pieces.length - 1 ? markRevOf : ctx.pieces[i + 1].rev;
+      const num = i === lead && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
       const indEl = num ? kid(pPr, 'ind') : null;
-      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
+      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: i < lead ? 'Normal' : ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
     });
     this.pageNext = popped && 'pageBreak';
     sectionBreak();
@@ -2630,20 +2755,25 @@ class DocxReader {
    */
   private rowRevs(rows: Element[]): { rows: (string | undefined)[]; table?: string } {
     const revs = rows.map((tr) => {
-      const trPr = kid(tr, 'trPr'), el = kid(trPr, 'del') ?? kid(trPr, 'ins');
-      return el ? revText({ kind: el.localName === 'del' ? 'del' : 'ins', author: this.a(el, 'author') ?? '', date: this.a(el, 'date') ?? '' }) : undefined;
+      const trPr = kid(tr, 'trPr'), gone = kid(trPr, 'del'), put = kid(trPr, 'ins'), el = gone ?? put;
+      const who = (e: Element) => ({ author: this.a(e, 'author') ?? '', date: this.a(e, 'date') ?? '' });
+      // (a row both inserted and deleted is a deleted one that was put in: Revision.over)
+      return el ? revText({ kind: gone ? 'del' : 'ins', ...who(el), ...(gone && put ? { over: who(put) } : {}) }) : undefined;
     });
-    const v = parseRev(revs[0]);
+    // (with a row put in before it was deleted among them, the table's is a row's that was there: rejected, those come back, and the row
+    // put in keeps its own change on its text, so that goes)
+    const v = parseRev(revs.find((r) => r && !parseRev(r)?.over) ?? revs[0]);
     if (!v || !revs.every((r) => parseRev(r)?.kind === v.kind)) return { rows: revs };
     const move = v.kind === 'del' ? this.moving.from : this.moving.to;
-    return { rows: revs, table: move ? revText({ ...v, move }) : revs[0] };
+    return { rows: revs, table: revText(move ? { ...v, move } : v) };
   }
 
   /** A cell of a table deleted or inserted whole: the text marked with the row's change (`rev`) is so with the table, and has no mark of its own. */
-  private cellInRev(cell: TableCell, rev: string | undefined): TableCell {
+  private cellInRev(cell: TableCell, rev: string | undefined, table: string): TableCell {
     const v = parseRev(rev);
     if (!v) return cell;
-    const same = (r: TextRun) => { const x = parseRev(r.rev); return !!x && x.kind === v.kind && x.author === v.author && x.date === v.date; };
+    if (v.over && !parseRev(table)?.over) return { ...cell, runs: cell.runs.map((r) => { const x = parseRev(r.rev); return x?.over || (x && x.kind !== v.kind) ? r : { ...r, rev: rev! }; }) };
+    const same = (r: TextRun) => { const x = parseRev(r.rev); return !!x && x.kind === v.kind && x.author === v.author && x.date === v.date && !x.over === !v.over; };
     return cell.runs.some(same) ? { ...cell, runs: rt.normalizeRuns(cell.runs.map((r) => { if (!same(r)) return r; const { rev: _r, ...rest } = r; return rest; })) } : cell;
   }
 
@@ -2953,9 +3083,8 @@ class DocxReader {
     for (const c of kids(root, 'comment')) {
       const id = Number(this.a(c, 'id'));
       if (!Number.isInteger(id) || id < 0) continue;
-      const paras = [...c.getElementsByTagNameNS(this.W, 'p')];
-      const texts = paras.map((p) => [...p.getElementsByTagNameNS(this.W, '*')]
-        .map(runChar).join(''));
+      const paras = this.commentPieces(c, 'p');
+      const texts = paras.map((p) => this.commentPieces(p).map((r) => this.commentWords(r)).join(''));
       const text = texts.join('\n');
       const last = paras[paras.length - 1];
       const kept = this.commentParas(c, path!);
@@ -3008,6 +3137,38 @@ class DocxReader {
     return { comments, replies };
   }
 
+  /** The runs of a comment's paragraph (or a comment's paragraphs, those of a text box in one after it): of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
+  private commentPieces(p: Element, name: 'r' | 'p' = 'r'): Element[] {
+    const out: Element[] = [], stack: Element[] = [];
+    pushReversed(stack, kids(p));
+    // bounded: each element once
+    while (stack.length) {
+      const e = stack.pop()!;
+      const found = e.localName === name && e.namespaceURI === this.W;
+      if (found) out.push(e);
+      if (found && name === 'r') continue;
+      if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
+    }
+    return out;
+  }
+
+  /** What a run of a comment says: its text, and the symbols put in it (Insert > Symbol) that are letters or signs in any font (a comment has no font of its own here). */
+  private commentWords(r: Element): string {
+    let out = '';
+    const stack: Element[] = [];
+    pushReversed(stack, kids(r));
+    // bounded: each element once
+    while (stack.length) {
+      const e = stack.pop()!;
+      // (an emoji, which Word writes in two ways, one for older versions)
+      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(this.alternate(e))); continue; }
+      if (e.localName !== 'sym') { out += runChar(e); continue; }
+      const s = this.symbol(e);
+      if (s && !/[\ue000-\uf8ff]/.test(s.text)) out += s.text;
+    }
+    return out;
+  }
+
   /**
    * A comment's words with their looks (bold, italic, underline, strikethrough, sub- and
    * superscript), its paragraphs on lines of their own; null when none has a look (or the pieces
@@ -3019,11 +3180,11 @@ class DocxReader {
     const out: NoteRun[] = [];
     paras.forEach((p, i) => {
       if (i) out.push({ text: '\n' });
-      for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
+      for (const r of this.commentPieces(p)) {
         const pr = kid(r, 'rPr');
         const pos = kid(pr, 'vertAlign')?.getAttributeNS(W, 'val');
         const look: Omit<NoteRun, 'text'> = { bold: on(kid(pr, 'b')), italic: on(kid(pr, 'i')), underline: on(kid(pr, 'u')), strike: on(kid(pr, 'strike')), sub: pos === 'subscript', sup: pos === 'superscript' };
-        const t = kids(r).map(runChar).join('');
+        const t = this.commentWords(r);
         if (t) out.push({ ...look, text: t });
       }
     });
@@ -3040,8 +3201,8 @@ class DocxReader {
   private commentParas(c: Element, part: string): { paras: string[]; links: string[] } | null {
     const blocks = kids(c);
     if (!blocks.length || blocks.some((b) => b.localName !== 'p' || b.namespaceURI !== W_NS || b.prefix !== 'w')) return null;
-    // (only when its text has formatting or links: plain text is written as it is)
-    const looks = Array.from(c.getElementsByTagNameNS(W_NS, 'r')).some((r) => kid(r, 't') && kids(kid(r, 'rPr')).some((k) => k.localName !== 'rStyle'));
+    // (only when its text has formatting, symbols or links: plain text is written as it is)
+    const looks = c.getElementsByTagNameNS(W_NS, 'sym').length > 0 || Array.from(c.getElementsByTagNameNS(W_NS, 'r')).some((r) => kid(r, 't') && kids(kid(r, 'rPr')).some((k) => k.localName !== 'rStyle'));
     if (!looks && !c.getElementsByTagNameNS(W_NS, 'hyperlink').length) return null;
     const out: string[] = [], links: string[] = [];
     const rels = this.pkg.rels(part);
@@ -3100,16 +3261,17 @@ class DocxReader {
     this.endSeq = null;
     if (ctx.cell) return;
     const pc = this.piece(ctx);
-    if (!pc.runs.length && !pc.soft) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
+    if (!pc.runs.length && !pc.soft && !pc.colBreak && !pc.pageBreak) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
     // (after text: the rest of the paragraph carries on after the break, on the next page, as
-    // after a line break, and is saved back in the same Word paragraph)
-    else ctx.pieces.push({ runs: [], pageBreak: !column, soft: pc.runs.length > 0, colBreak: column || undefined });
+    // after a line break, and is saved back in the same Word paragraph; a second break straight
+    // after the first: the page or column between them is empty)
+    else ctx.pieces.push({ runs: [], pageBreak: !column, soft: pc.runs.length > 0, colBreak: column || undefined, ...(this.rev ? { rev: this.rev } : {}) });
   }
 
   private lineBreak(ctx: Ctx): void {
     this.endSeq = null;
-    if (ctx.cell) { this.piece(ctx).runs.push({ ...this.runStyle(ctx.base), text: '\n' }); return; }
-    ctx.pieces.push({ runs: [], pageBreak: false, soft: true });
+    if (ctx.cell) { this.piece(ctx).runs.push({ ...this.runStyle(ctx.base), ...(this.rev ? { rev: this.rev } : {}), text: '\n' }); return; }
+    ctx.pieces.push({ runs: [], pageBreak: false, soft: true, ...(this.rev ? { rev: this.rev } : {}) });
   }
 
   /** What sits in a paragraph: runs and the things round them. */
@@ -3187,7 +3349,9 @@ class DocxReader {
           const kind = el.localName === 'ins' || el.localName === 'moveTo' ? 'ins' : 'del';
           // moved text keeps its move's name, so its two ends stay one move
           const move = el.localName === 'moveFrom' ? this.moving.from : el.localName === 'moveTo' ? this.moving.to : undefined;
-          this.rev = revText({ kind, author: this.a(el, 'author') ?? '', date: this.a(el, 'date') ?? '', ...(move ? { move } : {}) });
+          // (deleted text that was itself put in: rejecting every change takes it away too)
+          const put = kind === 'del' ? parseRev(before) : null;
+          this.rev = revText({ kind, author: this.a(el, 'author') ?? '', date: this.a(el, 'date') ?? '', ...(move ? { move } : {}), ...(put?.kind === 'ins' ? { over: { author: put.author, date: put.date } } : {}) });
           this.inline(kids(el), ctx);
           this.rev = before;
           break;
@@ -3239,7 +3403,9 @@ class DocxReader {
     const after = without(gone.del), afterTex = ommlToTex(after);
     const before = ins.length || del.length ? without(gone.ins) : after;
     const tex = afterTex, was = before === after ? afterTex : ommlToTex(before);
-    if (!tex && !was) return;
+    // (all of it put in by one person and then deleted by another: there until either is decided)
+    const both = !tex && !was && !ctx.cell && [...gone.del].some((x) => gone.ins.has(x));
+    if (!tex && !was && !both) return;
     const revOf = (kind: 'ins' | 'del', m: Element | undefined) => revText({ kind, author: (m && this.a(m, 'author')) ?? '', date: (m && this.a(m, 'date')) ?? '' });
     const emit = (t: string, from?: Element, kind?: 'ins' | 'del') => {
       if (ctx.cell) { this.emitText(ctx, mathText(t), ctx.base); return; }
@@ -3252,6 +3418,14 @@ class DocxReader {
     // inside an outer insertion, the equation after the changes in it (what was deleted in what
     // was inserted is in neither view, as in Word); inside an outer deletion, the one before them
     const outer = parseRev(this.rev);
+    if (both) {
+      const all = ommlToTex(el), saved = this.rev;
+      if (!all || outer) return;
+      const who = (m: Element) => ({ author: this.a(m, 'author') ?? '', date: this.a(m, 'date') ?? '' });
+      this.rev = revText({ kind: 'del', ...who(del[0]), over: who(ins[0]) });
+      try { emit(all); } finally { this.rev = saved; }
+      return;
+    }
     if (outer) { const shown = outer.kind === 'del' ? was : tex; if (shown) emit(shown); return; }
     if (was === tex) { emit(tex); return; }
     // else the equation before the changes, deleted, then after them, inserted
@@ -3360,6 +3534,8 @@ class DocxReader {
     const font = this.a(c, 'font') ?? '';
     // a character of another symbol font (Wingdings' check mark): kept in that font, at the
     // code it has there (U+F020 to U+F0FF, as Word keeps such characters)
+    // (one of an ordinary font, which has no such codes: the letter or sign itself, as Word shows it)
+    if (font && !rt.isSymbolFont(font) && this.plainFonts.has(font.toLowerCase())) return { text: code >= 0xf020 && code <= 0xf0ff ? inCharset(code - 0xf000, this.plainFonts.get(font.toLowerCase())!) : String.fromCharCode(code), font };
     if (font && !/^symbol$/i.test(font)) return { text: String.fromCharCode(code >= 0x20 && code <= 0xff ? code + 0xf000 : code), font };
     const ch = String.fromCharCode(code >= 0xf000 ? code - 0xf000 : code);
     return { text: font ? rt.fromSymbolFont(ch) : ch };
@@ -3712,12 +3888,16 @@ class DocxReader {
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
-    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    // (and an EQ field that lays characters over one another, a phonetic guide of an older file: the text it is on)
+    const over = !f.inner && !f.props.hidden && !f.shown?.hidden ? overlaidText(ins) : null;
+    const signed = over ? { ch: over.text, font: undefined, size: undefined } : !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
     if (signed && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple)) {
       const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
       const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
       f.swallow = true;
+      // (kept as its field, but for one in a cell, which holds text only)
+      if (over && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
       return;
@@ -3894,7 +4074,28 @@ class DocxReader {
     const plain = new Map<number, string>();
     // the text of the paragraph each bookmark is on (a REF field here shows a whole paragraph's)
     const markText = new Map<string, string>();
-    for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (then those in cells, text boxes and notes, and in headers and footers, as a REF field here looks for them)
+    const held: { marks: string[]; runs: TextRun[] }[] = this.out.flatMap((p) => (p.ps.marks?.length ? [{ marks: p.ps.marks, runs: p.runs }] : []));
+    if (this.refs.length) {
+      const runs = this.out.flatMap((p, i): TextRun[] => (i ? [{ text: '\n' }, ...p.runs] : p.runs));
+      for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
+    }
+    for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
+    const between = new Map<string, string[]>();
+    for (const p of held) {
+      const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
+      if (!marks.length) continue;
+      const pieces = [''];
+      let whole = true;
+      for (const r of p.runs) {
+        const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+        if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
+        else if (kind === 'seq' || kind === 'ref') whole = false;
+      }
+      for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
+    }
     const labels = this.refLabels();
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
@@ -3905,7 +4106,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && [markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim())) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -4038,10 +4239,9 @@ class DocxReader {
       if (stored && !kept) this.warn('drawingTooLarge');
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
-      // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
-        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+      // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
+      const own = kept ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
+        if (!sameAsPart(this.pkg, path!, kept, got) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
         // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
         return withFileBook(freshBox(kept), kept, got);
       }) : null;
@@ -4081,7 +4281,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altOf(contents, m.alt, descr), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4268,7 +4468,7 @@ class DocxReader {
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
     const asksFill = this.asksFill(spPr, st);
     const width = ln?.getAttribute('w') ? fromEmuOr(ln.getAttribute('w'), 0.75) : 0.75;
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dash = kid(ln, 'prstDash')?.getAttribute('val') ?? customDash(ln);
     const dashed = !!dash && dash !== 'solid';
     const shadow = readLook(spPr)?.shadow;
     const outlines = wordOutlines(paths);
@@ -4589,6 +4789,75 @@ class DocxReader {
   }
 
   private pictureLooks = new Map<string, string | null>();
+  /** The drawings of our part already given to a ChemDraw object, the parts whose objects have theirs, and which each got. */
+  private drawingsTaken = new Set<OurDrawing>();
+  private drawingsGiven = new Set<Document>();
+  private drawingOf = new Map<Element, OurDrawing>();
+
+  private partsGiven = new Set<string>();
+
+  /** The ChemDraw objects of a part (each w:object's first, as `vml` reads it), with their CDX's print and alt text. */
+  private chemdrawsIn(doc: Document, part: string): OurOle[] {
+    const out: OurOle[] = [];
+    for (const object of Array.from(doc.getElementsByTagNameNS('*', 'object'))) {
+      const ole = object.getElementsByTagNameNS('*', 'OLEObject')[0], id = ole && rAttr(ole, 'id');
+      if (!id || !isChemDraw(ole.getAttribute('ProgID') ?? '') || object.closest('Fallback')) continue;
+      const rel = this.pkg.rels(part).get(id), print = rel && !rel.external ? this.chemdrawIn(rel.target)?.print : undefined;
+      if (print) out.push({ ole, print, alt: writtenAlt(object.getElementsByTagNameNS('*', 'shape')[0]?.getAttribute('alt')?.trim() ?? '') });
+    }
+    return out;
+  }
+
+  /** Those of the parts whose objects have no drawings yet. */
+  private laterChemdraws(): OurOle[] {
+    const types: string[] = [DOCX_REL.header, DOCX_REL.footer, DOCX_REL.footnotes, DOCX_REL.endnotes], out: OurOle[] = [];
+    const parts = new Set([this.main, ...[...this.pkg.rels(this.main).values()].filter((r) => !r.external && types.includes(r.type)).map((r) => r.target)]);
+    for (const part of parts) {
+      if (this.partsGiven.has(part)) continue;
+      // (a part that can't be read is told of when its turn comes)
+      try { const doc = this.pkg.xml(part); if (doc) pushAll(out, this.chemdrawsIn(doc, part)); } catch { /* none of it */ }
+    }
+    return out;
+  }
+
+  /**
+   * Which of our drawings each ChemDraw object of a part is. The same structure saved twice has one CDX, so those are told apart by
+   * their alt text where it says which (as many objects as drawings have it); the rest are, in order, the drawings left. Only with
+   * more objects than drawings is one taken for a copy (of the drawing whose alt text it has), not for one whose alt text was changed.
+   * The drawings that objects of parts not read yet (the text, read after its headers) say they are stay theirs.
+   */
+  private giveDrawings(of: Element): void {
+    const doc = of.ownerDocument;
+    if (this.drawingsGiven.has(doc)) return;
+    this.drawingsGiven.add(doc);
+    const group = <T>(list: T[], key: (x: T) => string): Map<string, T[]> => { const m = new Map<string, T[]>(); for (const x of list) { const k = key(x), at = m.get(k); if (at) at.push(x); else m.set(k, [x]); } return m; };
+    const drawings = group(Object.values(this.model?.drawings ?? {}).filter((d): d is OurDrawing => !!d?.cdx && !!d.contents && !this.drawingsTaken.has(d)), (d) => d.cdx!);
+    this.partsGiven.add(this.part);
+    const oles = this.chemdrawsIn(doc, this.part), later = new Map<string, number>(), key = (o: OurOle): string => `${o.print} ${o.alt}`;
+    if ([...drawings.values()].some((ds) => ds.length > 1)) for (const o of this.laterChemdraws()) later.set(key(o), (later.get(key(o)) ?? 0) + 1);
+    for (const [print, objects] of group(oles, (o) => o.print)) {
+      // (without those that objects of other parts say they are)
+      const mine = (drawings.get(print) ?? []).filter((d) => { const k = `${print} ${writtenAlt(d.alt ?? '')}`, n = later.get(k) ?? 0; if (n) later.set(k, n - 1); return !n; });
+      const byAlt = group(mine, (d) => writtenAlt(d.alt ?? ''));
+      const give = (o: OurOle, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
+      for (const [alt, same] of group(objects, (o) => o.alt)) { const ds = byAlt.get(alt); if (ds?.length === same.length) same.forEach((o, i) => give(o, ds[i])); }
+      let rest = objects.filter((o) => !this.drawingOf.has(o.ole));
+      const left = mine.filter((d) => !this.drawingsTaken.has(d));
+      if (rest.length > left.length) {
+        let more = rest.length - left.length;
+        const met = new Map<string, number>();
+        for (const o of rest) {
+          const ds = byAlt.get(o.alt), n = met.get(o.alt) ?? 0;
+          if (!ds) continue;
+          met.set(o.alt, n + 1);
+          if (n < ds.length) give(o, ds[n]); else if (more-- > 0) this.drawingOf.set(o.ole, ds[0]);
+        }
+        rest = rest.filter((o) => !this.drawingOf.has(o.ole));
+      }
+      const free = left.filter((d) => !this.drawingsTaken.has(d));
+      rest.slice(0, free.length).forEach((o, i) => give(o, free[i]));
+    }
+  }
 
   private relTarget(id: string | null): string | null {
     if (!id) return null;
@@ -4712,15 +4981,20 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    // (one that got none, as one more copy of a drawing also in another part: the one whose alt text it has, where one does)
+    this.giveDrawings(ole);
+    const descr = shape?.getAttribute('alt')?.trim() ?? '';
+    let m = this.drawingOf.get(ole);
+    if (!m) {
+      const same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+      m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
+    }
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
-    // alt text: a structure's own, not the description by SMILES written when it has none
-    const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
+    const alt = altOf(contents, m.alt, descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -4749,7 +5023,7 @@ class DocxReader {
       const natural = shownSize(own, 1, this.textW);
       if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    const alt = keep.alt && !contentsAlt(contents) ? { alt: keep.alt } : {};
+    const alt = altOf(contents, undefined, keep.alt ?? '');
     const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
@@ -4807,15 +5081,21 @@ class DocxReader {
   /** The picture a drawing of our own part was made from, while there is room for copies of it (the drawing itself opens without). */
   private originalOf(m: KeptDrawing): { fromPicture?: FromPicture } {
     if (!m.fromPicture) return {};
+    // (a damaged one is found at its first use, and takes none of the room of the others)
+    if (this.damagedOriginals.has(m.fromPicture)) return {};
     if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) {
       const fromPicture = storedFromPicture(m.fromPicture);
       if (fromPicture) return { fromPicture };
+      this.damagedOriginals.add(m.fromPicture);
       this.warn('drawingOriginalDamaged');
       return {};
     }
     this.warn('drawingOriginal');
     return {};
   }
+
+  /** The source pictures of our own part that turned out damaged. */
+  private readonly damagedOriginals = new Set<object>();
 
   /** Which drawings of our own part are sound, each checked once. */
   private readonly soundDrawings = new Map<KeptDrawing, boolean>();
@@ -4860,7 +5140,8 @@ class DocxReader {
     const rows = this.rowsOf(tbl);
     const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
     const revs = this.rowRevs(rows);
-    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => Math.min(WORD_WIDEST, this.tw(g, 'w') ?? 0));
+    const gridW = cols;
     // (made here: as wide as it was made, past Word's 63 columns too, but no wider than the grid
     // the file sets out, nor than OWN_MAX_COLS whatever the part says)
     const made = this.model.tables[ourId].table?.cols;
@@ -4886,7 +5167,7 @@ class DocxReader {
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
-        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[ri]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[ri], revs.table) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       if (!fit.add(Math.min(most, row.reduce((n, c) => n + c.span, 0)), row.length - before)) continue;
       grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
@@ -5045,6 +5326,9 @@ class DocxReader {
         }
       // (changed or deleted in Word: what Word has above the table stands, in the text)
       } else if (lines) delete final.title;
+      // its columns made wider or narrower in Word (as many as before): as wide as Word has them
+      const cw: unknown = mine.cw;
+      if (Array.isArray(cw) && cw.length === final.cols.length && gridW.length === cw.length) final.cols = final.cols.map((w, i) => (typeof cw[i] === 'number' && gridW[i] > 0 && Math.abs(gridW[i] - cw[i]) >= 0.1 ? round(Math.max(6, gridW[i])) : w));
       this.pendingNotes = final.notes?.length ? rt.plainText(final.notes).split('\n') : null;
     }
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
@@ -5143,7 +5427,7 @@ class DocxReader {
     // (taken before its cells are read: the break is the table's)
     const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
     const revs = this.rowRevs(rows);
-    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => Math.min(WORD_WIDEST, this.tw(g, 'w') ?? 0));
     // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
     // as wide as its grid, which sets out each of its columns)
     const most = tableColumnLimit(!!this.model, cols.length);
@@ -5205,7 +5489,7 @@ class DocxReader {
           const outerShaded = this.cellShaded;
           this.cellShaded = outerShaded || styleShades || (!!fill && fill !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
-          if (revs.table) cell = this.cellInRev(cell, revs.rows[ri]);
+          if (revs.table) cell = this.cellInRev(cell, revs.rows[ri], revs.table);
           if (own && (own !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${own}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
@@ -5269,17 +5553,19 @@ class DocxReader {
       table.rows.push(out);
     }
     const b = new Map([...(style ? this.styleTableBorders(style) : new Map<string, boolean>()), ...this.borders(kid(tblPr, 'tblBorders'))]);
-    let cellV = false, cellH = false, underRow = -1;
+    let cellV = false, cellH = false, underRow = -1, sides = Infinity;
     grid.forEach((row, ri) => row.forEach((c) => {
       const cb = this.borders(c.borders);
-      if (cb.get('left') || cb.get('right') || cb.get('start') || cb.get('end')) cellV = true;
+      if (cb.get('left') || cb.get('right') || cb.get('start') || cb.get('end')) { cellV = true; sides = Math.min(sides, ri); }
       if (cb.get('top') || cb.get('bottom')) cellH = true;
       if (cb.get('bottom') && ri < grid.length - 1 && underRow < 0) underRow = ri;
     }));
     // the table's own lines say which (the cells' lines only when it has none; they are kept as the cells' own below)
+    // (cells with lines at their sides too, there or above, are boxed: a line under them is no rule under heading rows)
+    const boxed = sides <= underRow;
     if (b.size) cellV = cellH = false;
     table.lines = b.get('insideV') || cellV ? 'grid' : b.get('top') || b.get('bottom') || b.get('insideH') || cellH ? 'acs' : 'none';
-    table.head = head || (table.lines === 'acs' && underRow >= 0 && underRow < 3 ? underRow + 1 : 0);
+    table.head = head || (table.lines === 'acs' && !boxed && underRow >= 0 && underRow < 3 ? underRow + 1 : 0);
     // heading rows that don't repeat, saved here in a table with no style and no rule under them
     // (HEAD_MARK in each one's first cell): the leading rows that still have theirs (a row inserted
     // in Word has none, a deleted one took its own), while Word shows no heading rows of its own
@@ -5353,8 +5639,8 @@ class DocxReader {
     }
     // lines Word draws that the style (or the lines chosen) here doesn't: kept as the cells' own
     // (the table's own lines too, over a style that only draws lines)
-    const direct = styleId && !linesOnly ? {} : readBorders(kid(tblPr, 'tblBorders'), this.a.bind(this));
-    Object.assign(table, keepDirectBorders(table, direct, own, this.tableStyles));
+    // (over any style's: only a part the style picks out, a heading row say, keeps a line of its own there)
+    Object.assign(table, keepDirectBorders(table, readBorders(kid(tblPr, 'tblBorders'), this.a.bind(this)), own, this.tableStyles, linesOnly ? undefined : styleDef));
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
     const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
@@ -5383,7 +5669,7 @@ class DocxReader {
     const kept = runs.filter((r) => {
       const o = r.obj !== undefined ? this.objects[r.obj] : undefined;
       if (!o) return true;
-      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn('cellBoxes'); return false; }
+      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn(o.kind === 'bib' ? 'cellBib' : 'cellBoxes'); return false; }
       if ((o.kind === 'drawing' || o.kind === 'picture') && o.float) this.objects[r.obj!] = withFloat(o, undefined);
       return true;
     });
@@ -5555,6 +5841,8 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        // (a first page's own that the section doesn't use is no loss)
+        if ((type !== 'first' || titlePg) && (!path || (!this.pkg.has(path) && !this.damaged.has(path)))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }
@@ -5643,6 +5931,10 @@ class DocxReader {
           if (same) { sameEven.push(keep); continue; }
           evenUsed = true;
           keep();
+        } else if (hf[kind].some((z) => z) || bodies[kind] || part.page) {
+          // (none in the file, nor in the sections before: Word's even pages are blank there, 17.10.1 evenAndOddHeaders)
+          evenUsed = true;
+          if (part.page) bodies[`even${Kind}`] = { runs: [{ text: '' }] };
         }
       }
     }
@@ -5895,6 +6187,7 @@ class DocxReader {
     // its numbering (its own, or from the styles it is based on)
     const numId = ch.p.numId;
     const ilvl = ch.p.ilvl ?? NaN;
+    // (whether it, or a style between it and the one that sets the numbering, sets indents too: they win over the list level's, withLevel)
     return {
       id: ours,
       // (one named Normal beside the default style, which is saved under that name: Word takes one style of a name)
@@ -5907,7 +6200,7 @@ class DocxReader {
       ...(cleanBorders(p.border) ? { border: cleanBorders(p.border) } : {}), ...(p.shade && (p.shade !== '#ffffff' || this.styleHasShade(wordId)) ? { shade: p.shade } : {}),
       next: next && next !== ours ? next : ours === 'Normal' ? undefined : dflt?.next,
       ...(parent && parent !== 'Normal' && parent !== ours && ours !== 'Normal' ? { basedOn: parent } : {}),
-      ...(numId && /^\d+$/.test(numId) && numId !== '0' && ours !== 'Normal' ? { wnum: { num: numId, ...(ilvl >= 0 && ilvl <= 8 ? { ilvl } : {}) } } : {}),
+      ...(numId && /^\d+$/.test(numId) && numId !== '0' && ours !== 'Normal' ? { wnum: { num: numId, ...(ilvl >= 0 && ilvl <= 8 ? { ilvl } : {}), ...(!this.indentsNumbered(wordId) ? { ind: `${round(p.left ?? 0)},${round(p.first ?? 0)}` } : {}) } } : {}),
       outline: OUTLINE[ours] ?? (p.outline && p.outline <= 9 && ours !== 'Normal' ? p.outline : undefined),
       // its theme colour and font, written back while it has the colour and font they gave
       ...(r.thc || r.thf ? { wth: JSON.stringify({ ...(r.thc ? { c: r.thc, cv: r.thcv ?? '' } : {}), ...(r.thf ? { f: r.thf, fv: r.thfv ?? '' } : {}) }) } : {}),
@@ -6222,8 +6515,30 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
   return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
+/** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+/** A ChemDraw object in a Word file, with its CDX's print and its alt text. */
+type OurOle = { ole: Element; print: string; alt: string };
+type OurDrawing = NonNullable<DocxModel['drawings'][number]>;
+const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 /** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/** An alt text to compare, none for one made so. */
+const writtenAlt = (t: string): string => (MADE_ALT.test(t) ? '' : plainAlt(t));
+/**
+ * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
+ * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so
+ * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
+ */
+function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
+  const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+  if (!own) return now;
+  // (a lone shape's, which older files didn't write: what they have for the drawing is its own)
+  const lone = contents.atoms.length ? undefined : contents.shapes[0];
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || (written === undefined && !lone) ? {} : now;
+  for (const a of contents.atoms) delete a.alt;
+  if (lone) delete lone.alt;
+  return now;
+}
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
 export function readLook(spPr: Element | null, colour?: (ln: Element) => string | null): FigureLook | null {
@@ -6238,7 +6553,7 @@ export function readLook(spPr: Element | null, colour?: (ln: Element) => string 
       if (clr && /^[0-9a-f]{6}$/i.test(clr) && clr.toLowerCase() !== '000000') look.frameColor = `#${clr.toLowerCase()}`;
     }
   }
-  const sh = kid(spPr, 'effectLst', 'outerShdw');
+  const sh = kid(effectsIn(spPr), 'outerShdw');
   if (sh) look.shadow = fromEmu(sh.getAttribute('blurRad') ?? '0') >= 1.5 ? 'soft' : 'hard';
   return look.frame || look.shadow ? look : null;
 }
@@ -6576,6 +6891,12 @@ function gradOf(el: Element | null): { xml: string; fill?: string } | null {
 const GIVEN_KINDS = [DRAWING_NAME, CHART_NAME, 'Picture', 'Shape', 'Text Box', 'TextBox', 'Group'];
 /** A name Word or Chemweave gives a drawing by itself: one of GIVEN_KINDS, a space and a number. */
 const givenName = (s: string) => { const sp = s.lastIndexOf(' '); return sp > 0 && /^\d+$/.test(s.slice(sp + 1)) && GIVEN_KINDS.includes(s.slice(0, sp)); };
+
+/** Indents as a paragraph's own in Word (w:ind). */
+function indXml(p: PProps): string {
+  const tw = (v: number | undefined) => Math.round((v ?? 0) * 20), first = tw(p.first);
+  return `<w:ind w:left="${tw(p.left)}"${p.right ? ` w:right="${tw(p.right)}"` : ''} ${first < 0 ? `w:hanging="${-first}"` : `w:firstLine="${first}"`}/>`;
+}
 
 /**
  * A run's piece of text as a character: its text, a tab, a line break, and the hyphens Word writes

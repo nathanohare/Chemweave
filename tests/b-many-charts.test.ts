@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { boxData, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, boxFromCaches, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
 import { chartItems } from '../src/render/chart-draw';
 import { chartPictureNow, paintChartBox } from '../src/render/chart-box-paint';
 import { Doc, type Shape } from '../src/model';
@@ -13,7 +13,7 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { chartXml } from '../src/io/xlsx-chart';
-import { FILE_TOTAL, cachesOf } from '../src/io/office-chart';
+import { FILE_EMPTY, FILE_TOTAL, cachesOf } from '../src/io/office-chart';
 import { bytesHash } from '../src/io/ooxml';
 import { writeRtf, type RtfDeps } from '../src/io/rtf';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -145,6 +145,8 @@ describe('a large chart painted again and again', () => {
 
   it('is drawn straight on the page when there is no room to keep more', () => {
     const t = counting(), c = t.page(2), many = Array.from({ length: 12 }, large);
+    // (all in one moment: on a slow machine the first would have been painted long enough ago to give way)
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
     // (each about 2.2 million pixels, and room for 16 million)
     const all = () => many.forEach((b) => paintChartBox(c as unknown as CanvasRenderingContext2D, b, 0, 0, 720, 720));
     all();
@@ -181,6 +183,61 @@ describe('the charts of a file together', () => {
     expect(all).toEqual({ points: 10, cut: 0, counted: 10 });
     expect(read(FILE_TOTAL - 10)).toEqual(all);
     expect(read(FILE_TOTAL)).toEqual({ points: 0, cut: 10, counted: 0 });
+  });
+
+  it('have no room made for points they only say they have, and a limit on the empty places before their points', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A'], ['x', '1'], ['y', '2']]);
+    const doc = (change: (x: string) => string) => new DOMParser().parseFromString(change(chartXml(b.chart, boxData(b))), 'application/xml');
+    const said = (x: string) => x.replace(/<c:ptCount val="2"\/>/g, '<c:ptCount val="100000"/>');
+    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { places: cachesOf(d, cut, file).map((c) => [c.values.length, Object.keys(c.values).length]), cut: cut.values, empty: file.empty - before }; };
+    expect(read(doc(said), 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 0 });
+    // (the last point of each list moved to its end)
+    const last = (x: string) => said(x).replace(/<c:pt idx="1"/g, '<c:pt idx="99999"');
+    const far = doc((x) => last(x).replace(/\$3</g, '$100001<'));
+    expect(read(far, 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 2 * 99998 });
+    expect(read(far, FILE_EMPTY - 99998)).toEqual({ places: [[100000, 2], [1, 1]], cut: 2, empty: 99998 });
+    // (past the cells of their references they make no rows, and take nothing from the file's other charts)
+    expect(read(doc(last), 0)).toMatchObject({ cut: 0, empty: 0 });
+  });
+
+  it('count the empty places of short lists, and of long ones not nearly empty, to the same limit', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A'], ['x', '1'], ['y', '2']]);
+    const doc = (count: number, more = '') => new DOMParser().parseFromString(chartXml(b.chart, boxData(b)).replace(/<c:ptCount val="2"\/>/g, `<c:ptCount val="${count}"/>${more}`), 'application/xml');
+    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { places: cachesOf(d, cut, file).map((c) => c.values.length), cut: cut.values, empty: file.empty - before }; };
+    expect(read(doc(1000), 0)).toEqual({ places: [1000, 1, 1000], cut: 0, empty: 2 * 998 });
+    expect(read(doc(1000), FILE_EMPTY - 998)).toEqual({ places: [1000, 1], cut: 2, empty: 998 });
+    expect(read(doc(1000), FILE_EMPTY)).toEqual({ places: [1], cut: 4, empty: 0 });
+    // (500 points in 2,000 places)
+    const points = Array.from({ length: 498 }, (_, i) => `<c:pt idx="${i + 2}"><c:v>1</c:v></c:pt>`).join('');
+    expect(read(doc(2000, points), FILE_EMPTY - 1500)).toEqual({ places: [2000, 1], cut: 500, empty: 1500 });
+    // (one with no points at all left out is said too)
+    const none = new DOMParser().parseFromString(new XMLSerializer().serializeToString(doc(1000)).replace(/<c:pt idx="[01]">.*?<\/c:pt>/gs, ''), 'application/xml');
+    expect(read(none, FILE_EMPTY - 5).cut).toBeGreaterThan(0);
+  });
+
+  it('put nearly empty lists where the same lists written out would go', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A', 'B'], ['x', '1', '2'], ['y', '2', '3']]), [first] = b.chart.series;
+    const full = Array.from({ length: 2000 }, (_, i) => String(i + 1));
+    const few = (n: number, at: number[]) => { const values: string[] = []; values.length = n; for (const i of at) values[i] = String(i); return values; };
+    for (const [one, values, two] of [
+      // (nothing in a list on a second sheet, and in one before a far column; numbers with blanks after them beside a far block)
+      ['Sheet2!$A$1:$A$2000', few(2000, []), 'Sheet1!$ZZ$1:$ZZ$2000'],
+      ['Sheet1!$A$1:$A$2000', few(2000, []), 'Sheet1!$ZZ$1:$ZZ$2000'],
+      ['Sheet1!$A$1:$A$2000', few(2000, [0, 3, 7]), 'Sheet1!$ZZ$1500:$ZZ$3499'],
+      ['Sheet2!$A$1:$BXY$1', few(2000, [0, 9, 21]), 'Sheet1!$ZZ$1:$ZZ$2000'],
+    ] as const) {
+      const chart = { ...b.chart, series: [two, one].map((y) => ({ ...first, name: undefined, x: undefined, y: `=${y}` })) };
+      const box = (sparse: boolean) => boxFromCaches(chart, [{ ref: two, values: full }, sparse ? { ref: one, values, sparse } : { ref: one, values: Array.from(values, (v) => v ?? '') }]);
+      expect(box(true)).toEqual(box(false));
+      expect(boxData(box(true))[0].ys[1999]).toBe(2000);
+      expect(boxData(box(true))[1].ys.filter(Number.isFinite)).toHaveLength(Object.keys(values).length);
+    }
+  });
+
+  it('are taken from at most as many sheets as a chart can have series', () => {
+    const refs = Array.from({ length: 1000 }, (_, i) => `S${i}!$A$1`), b = newChartBox('line'), cut = { values: 0 };
+    const box = boxFromCaches({ ...b.chart, series: refs.map((y) => ({ ...b.chart.series[0], name: undefined, x: undefined, y: `=${y}` })) }, refs.map((ref) => ({ ref, values: ['1'] })), cut);
+    expect([cut.values, boxData(box).filter((s) => s.ys[0] === 1).length]).toEqual([745, 255]);
   });
 
   it('say again that numbers were left out when the file was saved here', async () => {

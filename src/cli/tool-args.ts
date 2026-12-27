@@ -5,7 +5,7 @@
 import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from '../chem/stereo-look';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
+import { OUT_FORMATS, asWordShows, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
@@ -55,6 +55,7 @@ export function previewBackground(p: Picture): string {
  */
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
   try {
+    d = asWordShows(d);
     const labels = await labelsReady(d.doc);
     const p = recordPicture(d.doc, 4, undefined, cliMeasure);
     if (!p) return [];

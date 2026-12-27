@@ -29,6 +29,8 @@ export function usesStacking(doc: Doc): boolean {
   for (const m of [doc.shapes, doc.captions, doc.arrows, doc.atoms] as Map<number, { stack?: number }>[]) {
     for (const x of m.values()) if (x.stack !== undefined) return true;
   }
+  // (an orbital seen in perspective has lobes in front of its structure and behind it)
+  for (const s of doc.shapes.values()) if (s.orb?.front && s.pin) return true;
   return false;
 }
 
@@ -59,10 +61,13 @@ function stackUnits(doc: Doc): StackUnit[] {
   const behind = new Map<number, number[]>(), front = new Map<number, number[]>();
   const owned = new Set<number>();
   const order = shapeOrder([...doc.shapes.values()]);
+  const placeOf = (frag: number): number | undefined => frags[frag].reduce<number | undefined>((top, id) => { const v = doc.atoms.get(id)?.stack; return v !== undefined && (top === undefined || v > top) ? v : top; }, undefined);
+  // (an orbital's lobe is behind its structure or, where it is nearer the reader, in front of it, unless it was put in another place by hand)
+  const over = (s: Shape, frag: number): boolean => { const st = s.stack === undefined ? undefined : placeOf(frag); return st === undefined ? !s.orb || !!s.orb.front : s.stack! > st; };
   for (const s of order) {
     const at = s.ring?.length ? fragOf.get(s.ring[0]) : s.pin?.ref.length ? fragOf.get(s.pin.ref[0]) : undefined;
     if (at === undefined) continue;
-    const m = s.ring?.length ? behind : front;
+    const m = s.ring?.length || (s.orb && !over(s, at)) ? behind : front;
     if (!m.has(at)) m.set(at, []);
     m.get(at)!.push(s.id);
     owned.add(s.id);
@@ -76,9 +81,7 @@ function stackUnits(doc: Doc): StackUnit[] {
     keyed.push({ unit: unit({ kind: 'shape', ids: [s.id] }), key: s.stack ?? -1e9 + i, band: BAND.shape, tie: i });
   });
   frags.forEach((ids, i) => {
-    let st: number | undefined;
-    for (const id of ids) { const v = doc.atoms.get(id)?.stack; if (v !== undefined && (st === undefined || v > st)) st = v; }
-    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: st ?? FREE, band: BAND.structure, tie: Math.min(...ids) });
+    keyed.push({ unit: unit({ kind: 'structure', ids }, i), key: placeOf(i) ?? FREE, band: BAND.structure, tie: Math.min(...ids) });
   });
   for (const r of doc.arrows.values()) keyed.push({ unit: unit({ kind: 'arrow', ids: [r.id] }), key: r.stack ?? FREE, band: BAND.arrow, tie: r.id });
   for (const c of doc.captions.values()) keyed.push({ unit: unit({ kind: 'caption', ids: [c.id] }), key: c.stack ?? FREE, band: BAND.caption, tie: c.id });

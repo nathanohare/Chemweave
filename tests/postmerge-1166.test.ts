@@ -16,6 +16,7 @@ import { readDocx } from '../src/io/docx';
 import { wordShapePaths } from '../src/io/word-shape-path';
 import { Workbook } from '../src/sheet/workbook';
 import { chartData, MAX_LEVEL_LABELS, type Chart } from '../src/sheet/chart';
+import { boxData, newChartBox, sameBoxData } from '../src/sheet/chart-box';
 import { refreshChartCaches } from '../src/io/xlsx-chart';
 import { arcInBounds } from '../src/model';
 
@@ -155,7 +156,16 @@ describe('round 2 of the outside review of #1166', () => {
   });
 
   it('counts a level with no labels the same however long, and gives it no room on the chart', () => {
-    expect(readFileSync('src/sheet/chart-box.ts', 'utf8')).toContain("x.some(Boolean) ? x.join('\\u0001') : ''");
+    // (the first number typed two ways, so that the series are compared and not the cells)
+    const box = (group: string, first: string) => {
+      const made = newChartBox('column', 360, 216, [['Group', 'Run', 'Yield'], [group, 'a', first], ['', 'b', '2']]);
+      made.chart.series = [{ ...made.chart.series[0], name: '=Sheet1!$C$1', x: '=Sheet1!$B$2:$B$3', xLevels: '=Sheet1!$A$2:$B$3', y: '=Sheet1!$C$2:$C$3' }];
+      return made;
+    };
+    const kept = box('', '50%'), saved = boxData(kept).map((d) => ({ ...d, levels: [[]] }));
+    expect(boxData(kept)[0].levels).toEqual([['', '']]);
+    expect(sameBoxData(kept, box('', '0.5'), false, saved)).toBe(true);
+    expect(sameBoxData(kept, box('g', '0.5'), false, saved)).toBe(false);
     expect(readFileSync('src/render/chart-draw.ts', 'utf8')).toContain('.filter((l) => l.some(Boolean))');
   });
 

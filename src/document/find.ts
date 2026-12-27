@@ -7,6 +7,7 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, lastStart, paraCount } from '../text/paragraphs';
+import { UNSEEN } from '../text/graphemes';
 import { letterPlace, scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
@@ -51,28 +52,42 @@ const charAt = (text: string, i: number): string | undefined => (i < text.length
 
 // (an accent typed as a character of its own is part of its letter; the marks that make an emoji or a keycap are not)
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{Mn}\p{Mc}_]/u.test(c) && !/[\ufe00-\ufe0f]/.test(c);
-/** Characters that show nothing inside a word: an optional hyphen and joiners. */
-const UNSEEN = /[\u00ad\u200c\u200d\u2060]/;
 const wordBefore = (text: string, i: number): boolean => { while (i > 0 && UNSEEN.test(text[i - 1])) i--; return wordChar(charBefore(text, i)); };
 const wordAfter = (text: string, i: number): boolean => { while (i < text.length && UNSEEN.test(text[i])) i++; return wordChar(charAt(text, i)); };
+
+/** The most characters of a search in one pattern. */
+const FIND_PART = 2000;
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {
   if (!query) return [];
   // (each character of the search becomes one pattern that finds one character of the text, so places stay)
-  const re = scriptsRegExp(query, opts.matchCase ? 'gu' : 'giu');
+  // (a long search in parts, each found right after the one before: one pattern of it all is more than the engine makes)
+  const chars = [...query], flags = opts.matchCase ? 'u' : 'iu';
+  const re = scriptsRegExp(chars.slice(0, FIND_PART).join(''), `g${flags}`);
   if (!re) return [];
+  const rest: RegExp[] = [];
+  // bounded: one part for each FIND_PART characters of the search
+  for (let i = FIND_PART; i < chars.length; i += FIND_PART) {
+    const part = scriptsRegExp(chars.slice(i, i + FIND_PART).join(''), `y${flags}`);
+    if (!part) return [];
+    rest.push(part);
+  }
   const out: [number, number][] = [];
   const hay = text;
   for (let m = re.exec(hay); m; m = re.exec(hay)) {
-    const a = m.index, b = a + m[0].length;
+    const a = m.index;
+    let b = a + m[0].length;
     // on to the next character (both halves of an emoji's or another astral character's pair: with
     // the 'u' flag a search from inside one starts at the same character, the same match for ever)
     re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
-    if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
+    if (!rest.every((part) => { part.lastIndex = b; const on = part.test(hay); b = part.lastIndex; return on; })) continue;
+    const found = rest.length ? hay.slice(a, b) : m[0];
+    if (found.includes('\n') || found.includes(OBJECT_CHAR)) continue;
     if (opts.wholeWord && (wordBefore(text, a) || wordAfter(text, b))) continue;
-    if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
+    // (on from its end, so no place is searched again)
+    if (!opts.overlapping) re.lastIndex = Math.max(re.lastIndex, b);
   }
   return out;
 }
@@ -172,7 +187,8 @@ export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
   if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, sub: undefined, sup: undefined, formula: undefined });
   if (look.bold) p.bold = true;
   if (look.italic) p.italic = true;
-  if (look.underline) p.underline = true;
+  // (a plain line, as the Underline button gives)
+  if (look.underline) Object.assign(p, { underline: true, ukind: undefined });
   // formula, subscript and superscript each set where characters sit, so the last one chosen wins
   if (look.formula) Object.assign(p, { formula: true, sub: undefined, sup: undefined });
   if (look.sub) Object.assign(p, { sub: true, sup: undefined, formula: undefined });

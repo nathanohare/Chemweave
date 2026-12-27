@@ -1,0 +1,1 @@
+Fixed: Canvas: a whole molecule typed as one label with its acid, ester, aldehyde, amide or acid chloride first, such as HO2CPh, MeO2CPh, OHCPh or H2NOCPh, is now read as that compound. It was read as a peroxide or an alcohol, with the wrong formula and no warning.

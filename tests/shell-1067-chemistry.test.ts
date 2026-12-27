@@ -56,7 +56,7 @@ describe('an any-bond drawn as a single bond is said', () => {
   it('by the Energy Diagram and Diagram windows, pasted and typed', async () => {
     const said: string[] = [];
     const hooks = run<(style: () => typeof ACS_1996) => { paste(): Promise<object>; fromText(t: string): Promise<object> }>(from('const structureHooksIn = ', '\n});\n'), 'structureHooksIn', {
-      topModalWindow: () => null, nativeClipboard: false, readWebClipboard: async () => ({ kind: 'text', text: 'C~C' }), isEmpty: () => false,
+      topModalWindow: () => null, nativeClipboard: false, readWebMenu: async () => ({ kind: 'text', text: 'C~C' }), isEmpty: () => false,
       chem: { smilesToMol }, molfileOrSmiles, molContents, ownMolfile, drawnLeftOut, cxLeftOutNote, is3D: () => false, noteOnTop: (m: string) => said.push(m),
     })(() => ACS_1996);
     expect(await hooks.paste()).toHaveProperty('atoms');
@@ -69,7 +69,7 @@ describe('an any-bond drawn as a single bond is said', () => {
       const doc = new Doc();
       const apply = run<(a: AssistantAction) => Promise<string>>(from('async function applyAssistantAction(', '\n}\n'), 'applyAssistantAction', {
         focusTab: () => ({ mode }), proposalTarget, proposalLeftOut, chem: { ready: true, smilesToMol }, engineDownText: () => '', sameDrawing: stay,
-        replaceTargetKey: () => '', chosenStructures: () => [], pastePoint: () => ({ x: 0, y: 0 }), placingPage: () => null, selectNewAtoms: () => {}, keepPasteInside: async () => {},
+        replaceTargetKey: () => '', chosenStructures: () => [], chosenLeft: () => [], pastePoint: () => ({ x: 0, y: 0 }), placingPage: () => null, selectNewAtoms: () => {}, keepPasteInside: async () => {},
         copiedFor: async (t: string, done: string) => { copied.push(t); return done; }, addMolfile, doc, flash: () => {},
         editor: { sel: { atoms: new Set<number>() }, placeClear: () => {} },
       });

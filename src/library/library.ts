@@ -8,6 +8,7 @@ import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
 import { formulaCharacters } from '../chem/formula';
+import { differentIsomers, leftOutStereo } from '../chem/left-out-stereo';
 
 /** A reference in the library: a file's reference plus what only the library keeps. */
 export interface LibReference extends Reference {
@@ -272,16 +273,28 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
       if (z && (!had || x.modified > had.modified)) newest.set(z, x);
     }
     const out: T[] = [];
-    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
-    // written out once, however many share the id)
-    const kept = new Map<string, { first: T; held: Set<string> | null }>();
+    const counted = (x: T | null): x is T => { const z = x && zoteroKey(x); return !!x && !(z && newest.get(z) !== x); };
+    // (of items that share an id, the one that keeps it: the first added, and of those the first by what they
+    // hold, not by their order, which another computer's copy of the library can have the other way round: both
+    // copies give each the same id, and merged they are two items, not three)
+    const first = new Map<string, T>(), shared = new Set<string>();
+    const addedAt = (x: T): number => (x as { added?: number }).added ?? 0;
     for (const x of xs) {
-      if (!x) continue;
-      const z = zoteroKey(x);
-      if (z && newest.get(z) !== x) continue;
-      const had = kept.get(x.id);
-      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
-      const held = had.held ??= new Set([holds(had.first)]);
+      if (!counted(x)) continue;
+      const had = first.get(x.id);
+      if (!had) { first.set(x.id, x); continue; }
+      shared.add(x.id);
+      if (addedAt(x) < addedAt(had) || (addedAt(x) === addedAt(had) && holds(x) < holds(had))) first.set(x.id, x);
+    }
+    // (what those met so far under a shared id hold: each is written out once, however many share it)
+    const met = new Map<string, Set<string>>();
+    for (const x of xs) {
+      if (!counted(x)) continue;
+      if (!shared.has(x.id)) { out.push(x); continue; }
+      const keeper = first.get(x.id)!;
+      const held = met.get(x.id) ?? new Set([holds(keeper)]);
+      met.set(x.id, held);
+      if (x === keeper) { out.push(x); continue; }
       const own = holds(x);
       if (held.has(own)) continue;
       held.add(own);
@@ -401,6 +414,9 @@ export function unreadNote(lib: Pick<LibraryData, 'unread'>): string {
   return n ? `${n} item${n === 1 ? '' : 's'} in your library’s file can’t be read, so ${n === 1 ? 'it isn’t' : 'they aren’t'} listed. ${n === 1 ? 'It stays' : 'They stay'} in the file.` : '';
 }
 
+/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
+export const UNKNOWN_LIBRARY = 'unknown';
+
 type Stamped = { id: string; modified: number };
 
 function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, number>, both?: (x: T, y: T) => T): T[] {
@@ -417,18 +433,58 @@ function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, nu
   return [...out.values()].filter((x) => !(deleted[x.id] !== undefined && deleted[x.id] >= x.modified));
 }
 
+/** The id of a Zotero collection whose key another library's collection has here too. */
+export const zoteroLongId = (library: string, id: string): string => `z-${library}-${id.slice(2)}`;
+
+/** The Zotero library a collection is known to come from, when it goes by its short id. */
+const shortOwner = (c: LibCollection): string | undefined => (c.zotero && c.zotero !== UNKNOWN_LIBRARY && c.id.startsWith('z-') && !c.id.startsWith(`z-${c.zotero}-`) ? c.zotero : undefined);
+
+/**
+ * `lib` with its Zotero collections that `other` has another library's collection under the same id for (two computers,
+ * each synced with its own library before it saw the other's) given their long id, but for the library whose name sorts
+ * first: which one keeps the short id is the same on both computers. One that goes by its long id in either already does in both.
+ */
+function apartFrom(lib: LibraryData, other: LibraryData): LibraryData {
+  const theirs = new Map(other.collections.map((c) => [c.id, shortOwner(c)]));
+  const known = new Set([...lib.collections, ...other.collections].map((c) => c.id));
+  const ids = new Map<string, string>();
+  for (const c of lib.collections) {
+    const own = shortOwner(c), z = theirs.get(c.id);
+    if (own && ((z && z < own) || known.has(zoteroLongId(own, c.id)))) ids.set(c.id, zoteroLongId(own, c.id));
+  }
+  if (!ids.size) return lib;
+  const to = (id: string) => ids.get(id) ?? id;
+  const moved = <T extends { collections?: string[] }>(x: T): T => (x.collections?.some((id) => ids.has(id)) ? { ...x, collections: x.collections.map(to) } : x);
+  return { ...lib, references: lib.references.map(moved), compounds: lib.compounds.map(moved),
+    collections: lib.collections.map((c) => (ids.has(c.id) || (c.parent && ids.has(c.parent)) ? { ...c, id: to(c.id), ...(c.parent ? { parent: to(c.parent) } : {}) } : c)) };
+}
+
+/** When each collection was deleted: a mark on a short id that a sync made for another library's collection of that key (it has one on that library's long id too) is not this one's. */
+function collectionsDeleted(all: LibCollection[], deleted: Record<string, number>): Record<string, number> {
+  const out = { ...deleted };
+  for (const c of all) {
+    const own = shortOwner(c), at = deleted[c.id];
+    if (!own || at === undefined) continue;
+    const long = zoteroLongId(own, c.id), tail = `-${c.id.slice(2)}`;
+    const others = Object.keys(deleted).some((k) => k !== long && k !== c.id && k.startsWith('z-') && k.endsWith(tail) && deleted[k] === at);
+    if (others) { if (deleted[long] === undefined) delete out[c.id]; else out[c.id] = deleted[long]; }
+  }
+  return out;
+}
+
 /**
  * Two copies of the library made one: every item either has, the newer change of each winning;
  * something deleted in one stays deleted unless it was changed again after. A compound's files
  * come from both (seeing a compound in a file is not a change to it).
  */
-export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
+export function mergeLibraries(a0: LibraryData, b0: LibraryData): LibraryData {
+  const a = apartFrom(a0, b0), b = apartFrom(b0, a0);
   const deleted: Record<string, number> = { ...a.deleted };
   for (const [k, v] of Object.entries(b.deleted)) deleted[k] = Math.max(deleted[k] ?? 0, v);
   const lists = {
     references: mergeList(a.references, b.references, deleted),
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
-    collections: mergeList(a.collections, b.collections, deleted),
+    collections: mergeList(a.collections, b.collections, collectionsDeleted([...a.collections, ...b.collections], deleted)),
   };
   const unread = mergeUnread(a.unread, b.unread, lists, deleted);
   return {
@@ -527,25 +583,43 @@ export function compoundTitle(c: LibCompound): string {
   return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula) || (c.unit ? 'Polymer' : '')].filter(Boolean).join(' · ') || 'Unnamed compound';
 }
 
-/** The compound with this structure (the same SMILES), if the library has one. */
-export function compoundBySmiles(lib: LibraryData, smiles: string): LibCompound | null {
+/**
+ * Of structures with one SMILES, the place of the one that a drawing is: one drawn as the same isomer, else the first that isn't
+ * surely another (cisplatin and transplatin, the enantiomers of an allene), or -1. `isomer` gives a molfile's leftOutStereo.
+ */
+export function sameIsomer(molfiles: readonly string[], molfile: string, isomer: (molfile: string) => string = leftOutStereo): number {
+  const mine = isomer(molfile), exact = mine ? molfiles.findIndex((x) => isomer(x) === mine) : -1;
+  return exact >= 0 ? exact : molfiles.findIndex((x) => !differentIsomers(mine, isomer(x)));
+}
+
+/** leftOutStereo, worked out once for each molfile. */
+export function keptIsomers(): (molfile: string) => string {
+  const had = new Map<string, string>();
+  return (molfile) => { let x = had.get(molfile); if (x === undefined) had.set(molfile, x = leftOutStereo(molfile)); return x; };
+}
+
+/** The compound with this structure (the same SMILES, and not surely another isomer by its molfile), if the library has one. */
+export function compoundBySmiles(lib: LibraryData, smiles: string, molfile = ''): LibCompound | null {
   if (!smiles) return null;
-  return lib.compounds.find((c) => c.smiles === smiles) ?? null;
+  const all = lib.compounds.filter((c) => c.smiles === smiles);
+  return (molfile && all.length ? all[sameIsomer(all.map((c) => c.molfile), molfile)] : all[0]) ?? null;
 }
 
 /**
- * Note that compounds were seen in a file: for each structure found there (by SMILES, with the
- * number it had), each library compound with that structure remembers the file. Gives the
+ * Note that compounds were seen in a file: for each structure found there (by SMILES, and its
+ * molfile where given, with the number it had), each library compound with that structure remembers the file. Gives the
  * library unchanged (the same object) when nothing new was learned.
  */
-export function noteMentions(lib: LibraryData, path: string, found: { smiles: string; label?: string }[], now = Date.now()): LibraryData {
+export function noteMentions(lib: LibraryData, path: string, found: { smiles: string; label?: string; molfile?: string }[], now = Date.now()): LibraryData {
   if (!path || !found.length) return lib;
-  const bySmiles = new Map<string, string | undefined>();
-  for (const f of found) if (f.smiles && (!bySmiles.has(f.smiles) || (!bySmiles.get(f.smiles) && f.label))) bySmiles.set(f.smiles, f.label);
+  const bySmiles = new Map<string, typeof found>();
+  for (const f of found) { const l = bySmiles.get(f.smiles); if (l) l.push(f); else if (f.smiles) bySmiles.set(f.smiles, [f]); }
+  const isomer = keptIsomers();
   let changed = false;
   const compounds = lib.compounds.map((c) => {
-    if (!bySmiles.has(c.smiles)) return c;
-    const label = bySmiles.get(c.smiles);
+    const here = bySmiles.get(c.smiles)?.filter((f) => !f.molfile || !differentIsomers(isomer(f.molfile), isomer(c.molfile)));
+    if (!here?.length) return c;
+    const label = here.find((f) => f.label)?.label;
     const had = c.files.find((m) => m.path === path);
     // seen again within the hour with the same number: nothing to keep
     if (had && had.label === label && now - had.seen < 3600_000) return c;

@@ -8,10 +8,12 @@ import { isWedge, type BondDisplay, type Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
+import { axesToCarry, carryAxes, type HeldAxes } from '../chem/orbital-follow';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
-import { depthCentres, drawnHand, flatCentre, flatUnlessMirrored, haworthToTurn, sheetOf } from '../chem/ring-views';
+import { depthCentres, drawnHand, flatCentre, haworthToTurn, sheetOf } from '../chem/ring-views';
+import { flatUnlessChanged } from '../chem/shown-molecule';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, mirrored, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
@@ -372,6 +374,8 @@ export class PerspectiveTurn {
   before: Promise<(string | null)[]> | null = null;
   /** The structures with repeat brackets as they were before the turn, to put the brackets round them again (null: none; undefined: not looked for yet). */
   private bracketed: Doc | null | undefined;
+  /** The orbitals this turn has to carry itself, as they were before it, by piece. */
+  private orbitals: HeldAxes[][] | undefined;
 
   constructor(readonly pieces: Piece[]) {
     this.centre = centroid(pieces.flatMap((p) => p.start));
@@ -387,7 +391,8 @@ export class PerspectiveTurn {
   apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
     if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
-    for (const piece of this.pieces) {
+    this.orbitals ??= this.pieces.map((p) => axesToCarry(doc, new Set(p.ids)));
+    for (const [k, piece] of this.pieces.entries()) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
       for (const n of piece.flats?.values() ?? []) R = clearOfEdge(R, n, doc.style.bondLength || 14.4);
@@ -400,6 +405,7 @@ export class PerspectiveTurn {
         // (ChemDraw's xyz has the reader at −z)
         doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
+      if (this.orbitals![k].length && piece.ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) carryAxes(doc, this.orbitals![k], R);
       if (upright) {
         for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
         continue;
@@ -526,13 +532,13 @@ export function flatten(doc: Doc, atomIds: Iterable<number>): number {
 
 /**
  * Flatten each structure that stays the same molecule without its depths (`flattened`, atoms). `kept`: the structures
- * left as they are, chairs that would turn into their mirror images or lose a configuration. Call inside an edit.
+ * left as they are, which would turn into another isomer or lose a configuration (a chair upside down, a drawing seen edge-on). Call inside an edit.
  */
 export function flattenSafely(doc: Doc, structures: readonly number[][]): { flattened: number; kept: number } {
   let flattened = 0, kept = 0;
   for (const ids of structures) {
     let n = 0;
-    if (flatUnlessMirrored(doc, ids, () => { n = flatten(doc, ids); })) flattened += n;
+    if (flatUnlessChanged(doc, ids, () => { n = flatten(doc, ids); })) flattened += n;
     else kept++;
   }
   return { flattened, kept };

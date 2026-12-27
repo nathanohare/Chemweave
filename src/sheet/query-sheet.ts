@@ -6,7 +6,7 @@
 
 import type { ColumnDef, Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
-import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange, rowOf, colOf } from './refs';
+import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, within, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
 import { mapRefs, shiftFormula } from './formula';
 import { cellHoldsContent } from './cell-holds';
@@ -174,7 +174,6 @@ function keptMoves(c1: number, t: QTable, added: { col: number; after: string }[
 }
 
 /** Is block `a` inside block `b`? */
-const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
 
 /** Would refreshing a shorter result drop hand-added data in columns added to `own` by hand? */
 export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Query): boolean {

@@ -8,6 +8,7 @@
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
 import { repeatGroups } from './polymer';
+import { hydrogensOfGroups } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
 
 /** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
@@ -80,6 +81,11 @@ export function repeatBracketsOf(doc: Doc): (moving: Atoms, near?: Iterable<numb
     }
     return [...out];
   };
+}
+
+/** The plain hydrogens drawn inside repeat groups whose every other atom, and those bonded across the brackets, are among `atoms`: a copy takes them, or its brackets would stay behind. */
+export function hydrogensOfHeld(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  return hydrogensOfGroups(doc, atoms, heldGroups(doc).filter((g) => { const inner = new Set(g.inner); return g.atoms.every((id) => inner.has(id) || atoms.has(id)); }));
 }
 
 /**
