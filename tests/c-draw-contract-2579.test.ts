@@ -108,15 +108,34 @@ describe('a label', () => {
   it('is not restyled into the name of another group', () => {
     const was = alkylPrefs.look;
     addNicknames({ 'CH2i-Pr': 'C(F)(F)F' });
-    try { alkylPrefs.look = 'dash'; expect(['CH2iPr', 'OCH2iPr', 'OiPr'].map((l) => styleLabel(l).label)).toEqual(['CH2iPr', 'OCH2iPr', 'Oi-Pr']); } finally { alkylPrefs.look = was; removeNickname('CH2i-Pr'); }
+    try { alkylPrefs.look = 'dash'; expect(['CH2iPr', 'OCH2iPr', 'OiPr'].map((l) => styleLabel(l).label)).toEqual(['CH2iPr', 'OCH2iPr', 'Oi-Pr']); expect(['NaOCH2iPr', 'KOtBu'].map((l) => styleLabel(l).label)).toEqual(['NaOCH2iPr', 'KOt-Bu']); } finally { alkylPrefs.look = was; removeNickname('CH2i-Pr'); }
   });
 });
 
-it('An ozonide in a group is refused, not made a chain of three oxygens', () => {
-  const { doc, ed, ids } = chain(3, 1);
-  doc.edit('d', () => { doc.updateAtom(ids[2], { label: 'O3-' }); doc.updateBond([...doc.bonds.keys()][1], { display: 'dative', a1: ids[2], a2: ids[1] }); });
-  ed.sel.atoms = new Set([ids[2]]);
-  expect(ed.contractLabel('Gr2579o')).toMatch(/unpaired electron|lone pair/);
+describe('An ion in a group', () => {
+  /** What the ion's label, bonded by a dative bond to a carbon chain, is written as; null when it is refused. */
+  const written = (label: string, charge: number, z = 8): string | null => {
+    const { doc, ed, ids } = chain(3, 1);
+    doc.edit('d', () => { doc.updateAtom(ids[2], { z, label, charge }); doc.updateBond([...doc.bonds.keys()][1], { display: 'dative', a1: ids[2], a2: ids[1] }); });
+    ed.sel.atoms = new Set([ids[2]]);
+    const said = ed.contractLabel('Gr2579o');
+    if (said) { expect(said).toMatch(/unpaired electron|lone pair/); return null; }
+    const group = [...doc.atoms.values()].find((a) => a.group)?.group ?? '';
+    removeNickname('Gr2579o');
+    return group;
+  };
+  it('is refused where it is ozonide, however that is typed, not made a chain of three oxygens', () => {
+    for (const [label, charge] of [['O3-', 0], ['O3', -1], ['[O3]-', 0], ['[O3]', -1], ['O3-', -1]] as const) expect(written(label, charge), `${label} ${charge}`).toBeNull();
+  });
+  it('has its charge once where that is beside the label', () => {
+    for (const [label, charge, z] of [['MnO4', -1, 25], ['NO', 1, 7], ['UO2', 2, 92], ['ClO3', -1, 17]] as const) {
+      const group = written(label, charge, z);
+      if (group === null) continue;
+      const total = [...group.matchAll(/([+-])(\d?)\]/g)].reduce((q, m) => q + (m[1] === '+' ? 1 : -1) * Number(m[2] || 1), 0);
+      expect([label, group, total]).toEqual([label, group, charge]);
+    }
+    expect(written('MnO4', -1, 25)).not.toBeNull();
+  });
 });
 
 it('Aromatic circles leave a ring with two double bonds on one atom as it is', () => {

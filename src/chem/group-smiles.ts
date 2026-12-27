@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { bondsAt, givenPairs, headDonations, ionOnMetal, metalZ } from './given-pairs';
+import { bondsAt, givenPairs, headDonations, ionOnMetal, labelOnMetal, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -50,7 +50,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   for (const id of order) {
     const drawn = doc.atoms.get(id);
     // (superoxide and the like on a metal, however typed, in its one spelling)
-    const a = drawn && (ionOnMetal(doc, drawn) ?? drawn);
+    const a = drawn && labelOnMetal(doc, drawn);
     if (!a || a.attach) return null;
     index.set(id, g.atoms.length);
     if (a.label) {
@@ -126,9 +126,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       }
       for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
       const own = g.atoms.slice(base);
+      // (an ion of like atoms or a metal's oxygens, MnO4 with its − beside it, has its charge on its atoms already)
       // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
       const metalAt = a.charge && labelAt.has(id) ? chargedMetal(a.label, lg, new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base))) : undefined;
-      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
+      const at = placeLabelCharge(a.label, own, used, ion ? 0 : a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
       // (a + on an amine's or phosphine's N or P adds a hydrogen to those the text writes, as the molfile writer counts it: NHMe with a + is NH2⁺Me)
       if (at === 0 && a.charge === 1 && !a.group && !a.radical && (own[0].z === 7 || own[0].z === 15) && own[0].hCount !== undefined && own[0].charge === 1) {
         const out = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map(orderOf);

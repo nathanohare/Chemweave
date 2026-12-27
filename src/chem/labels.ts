@@ -1034,7 +1034,16 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
   // unless the restyled one reads as the same group
   // (nor does the look turn a label into the name of another group, one of the person's own)
   // (nor a part of it, the CH2i-Pr of OCH2i-Pr)
-  return out.label !== label && (NICKNAMES[label] || NICKNAMES[out.label] || labelGraph(label)) && !sameReading(label, out.label) ? restyle(true) : out;
+  // (a salt, NaOCH2iPr, which no one graph has, by its pieces)
+  if (out.label === label) return out;
+  const same = NICKNAMES[label] || NICKNAMES[out.label] || labelGraph(label) ? sameReading(label, out.label) : samePieces(label, out.label);
+  return same ? out : restyle(true);
+}
+
+/** Whether two spellings of a label are the same pieces in the same order, each abbreviation the same group. */
+function samePieces(a: string, b: string): boolean {
+  const s = tokenize(a), t = tokenize(b);
+  return s.length === t.length && s.every((x, i) => x.kind === t[i].kind && x.count === t[i].count && (x.text === t[i].text || (x.kind === 'nick' && sameReading(x.text, t[i].text))));
 }
 
 /**
@@ -6529,6 +6538,8 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   // (N2+, O2+ and O3- with their sign typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name === 'O3⁻' ? 'O3-' : name) : null;
+  // (its brackets round them, [O3]-, say no more)
+  if (typed) typed.body = typed.body.replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1');
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || typed.body === 'O3' && typed.charge === -1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
