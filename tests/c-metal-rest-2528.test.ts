@@ -42,6 +42,11 @@ it('a dioxo cation after its ligands has both oxygens on the metal', () => {
   same('(OPPh3)2UO22+', 'O=[U+2]=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
   // (with other ligands too, and the charge set apart or written as signs: none of it a count of the last ligand)
   for (const t of ['(PPh3)2(OPPh3)UO22+', '(PPh3)2(OPPh3)UO2 2+', '(PPh3)2(OPPh3)UO2²⁺', '(PPh3)2(OPPh3)UO2++']) same(t, 'O=[U+2]=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.P(c1ccccc1)(c1ccccc1)c1ccccc1.P(c1ccccc1)(c1ccccc1)c1ccccc1');
+  // (titanyl's one oxygen, TiO2+)
+  same('(OPPh3)2TiO2+', 'O=[Ti+2].O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
+  // (after a cyclopentadienyl, however the charge is written)
+  for (const t of ['CpMoO2+', 'CpMoO2 +', 'CpMoO2⁺', 'Cp*ReO2 +', 'CpMoO2 2+', 'CpMoO2²⁺']) expect([t, read(t)]).toEqual([t, read(t.replace(/^(Cp\*?)(Mo|Re)O2 ?([2²]?)[+⁺]$/, (_, cp: string, m: string, n: string) => `${m}O2(${cp})${n ? '++' : '+'}`))]);
+  expect(read('CpMoO2 +').smiles).toMatch(/\[O\]=\[Mo\+\]\(=\[O\]\)|O=\[Mo\+\]\(=O\)/);
   same('(OPPh3)2ClUO22+', 'O=[U+2](Cl)=O.O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
   same('(OPPh3)2ReO+', 'O=[Re+].O=P(c1ccccc1)(c1ccccc1)c1ccccc1.O=P(c1ccccc1)(c1ccccc1)c1ccccc1');
 });
