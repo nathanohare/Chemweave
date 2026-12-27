@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, percentText, reportNucleus, SPECTRUM_TYPES, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, NUCLEI, percentText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, ppmText, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, ppmError, type MolFacts } from './chem';
@@ -140,10 +140,9 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   const t = plain(runs);
   const m = NMR_HEADING.exec(t);
   const label = partText(report.label).trim();
-  // (a heading typed in the text says which nucleus it is, whatever the report was put under; the spectrum of one
-  // that has no type of its own, 29Si, goes by the report's nucleus, as nmrNucleus in si/spectra.ts takes it)
+  // (a heading typed in the text says which nucleus it is, whatever the report was put under; "²D NMR" goes by the report's)
   const said = m && reportNucleus(/[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?/.exec(m[0])![0].replace(/\s/g, ''));
-  const own = said && (SPECTRUM_TYPES as readonly string[]).includes(said) ? said : '';
+  const own = said && (NUCLEI as readonly string[]).includes(said) ? said : '';
   const link = o.nmrLink?.(own || reportNucleus(partText(report.nucleus)) || '1H') ?? null;
   if (m) {
     const end = m[0].length;

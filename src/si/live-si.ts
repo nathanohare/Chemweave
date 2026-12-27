@@ -735,13 +735,15 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     const typedOnes = mine.filter((r) => !l!.touched.has(r) && !empties.includes(r));
     const typedNamed = labeled(typedOnes);
     const typedOne = typedNamed ?? typedOnes[0];
+    // (the label given is another report's, one of other text: that is the one meant, not an unlabeled one of this text)
+    if (!it.id && typedNamed && sameText && typedNamed !== sameText && !replace) { conflicts.push(keepTyped(what, partText(typedNamed.text).trim())); continue; }
     // (with `replace`, the report that has the label is the one meant, not an empty one of another label or of none;
     // else an empty one with no label comes first, and one with another label is only filled when that label may be replaced)
     const bare = empties.filter((r) => !partText(r.label).trim());
     const open = it.label && replace && typedNamed ? [] : it.label && bare.length ? bare : empties;
     const empty = emptyNamed ?? open[0];
-    // (replaced by its label: that report, though another has the new text already)
-    let into = (it.id || (replace && typedNamed) ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
+    // (replaced or filled by its label: that report, though another has the new text already)
+    let into = (it.id || emptyNamed || (replace && typedNamed) ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
     if (it.id) {
       // (the report named by its id, as app_read_si lists it)
       const named = l.reports.find((r) => partText(r.id) === it.id);
