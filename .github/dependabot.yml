@@ -16,6 +16,10 @@ updates:
         update-types: [minor, patch]
       npm-major:
         update-types: [major]
+    # onnxruntime-web and the native runtime the desktop app downloads
+    # (scripts/fetch-onnxruntime.mjs) move together, by hand
+    ignore:
+      - dependency-name: onnxruntime-web
 
   - package-ecosystem: cargo
     directory: /src-tauri
