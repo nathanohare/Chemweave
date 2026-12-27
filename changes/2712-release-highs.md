@@ -7,3 +7,4 @@ Fixed: Spreadsheet: Format Painter and Paste Formatting say so when the merged c
 Fixed: Word and PowerPoint files: the alt text of a polymer's picture says that it is a polymer, instead of reading as one small molecule.
 Fixed: Document: a hyphen right after a formatting code in an RTF file, as in Cl⁻ with a raised hyphen, is no longer lost.
 Fixed: SI Project: text with a web page's own formatting, dropped on a text box while someone else's changes come in, is cleaned as pasted text is.
+Fixed: SI Project: what is typed just as someone else's changes come in goes only into the box it was typed in, not into another one that is in use by then; a message says when it was not put in.
