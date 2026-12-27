@@ -29,7 +29,7 @@ describe('speaker notes written in two views', () => {
   });
 });
 
-describe('descriptors that could not be worked out again', () => {
+describe('descriptors that could not be calculated again', () => {
   it('say why instead of keeping the numbers of the structure as it was', () => {
     const b = fn('async function refreshDescriptors(');
     expect(b).toContain('const { r, refused, ex, why } = await weighed(atoms, groups);');
@@ -37,11 +37,13 @@ describe('descriptors that could not be worked out again', () => {
     expect(b).toContain('problem: true');
     // (and the numbers come back, with the mark taken off, once the structure can be weighed again)
     expect(b).toContain('problem: undefined');
+    // (the signature is left as it was, so a reason is never the last word on a structure)
+    expect(b).not.toContain('sig, problem: true');
     // (the engine's own reason is carried out of weighed for it)
     expect(fn('async function weighed(')).toContain('why: r?.error');
   });
 
-  it('are worked out again by the signature, which the mark does not change', () => {
+  it('are calculated again by the signature, which the mark does not change', () => {
     const doc = new Doc();
     let a = 0;
     doc.edit('Draw', () => { a = doc.addAtom(0, 0, 6).id; doc.addBond(a, doc.addAtom(14.4, 0, 8).id, 1); });
@@ -52,34 +54,49 @@ describe('descriptors that could not be worked out again', () => {
   });
 });
 
-describe('an SD record whose numbered repeat group cannot be drawn out', () => {
-  it('is kept with no formula and no weight, and said once', () => {
+describe('an SD record with a numbered repeat group', () => {
+  it('is weighed drawn out, and left out where it cannot be drawn out', () => {
     const b = fn('  fromMolfiles: async (mbs, notes, said = { stopped: \'\' }) => {');
-    expect(b).toContain('const left = numberedLeft(d, [...d.atoms.keys()]);');
-    expect(b).toContain("formula: generic || left ? '' : r.formula, mw: generic || left ? 0 : r.mw");
+    // (the record drawn out, as the Analysis panel weighs it, weighed again in its place)
+    expect(b).toContain('const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }) : null));');
+    expect(b).toContain('const rw = await weighMolfiles(again.map((x) => x.mb), said);');
+    // (and one whose group can't be drawn out is left out, as such a structure in a drawing is)
+    expect(b).toContain('const left = docs.map((d) => !!d && numberedLeft(d, [...d.atoms.keys()]));');
+    expect(b).toContain('if (!r || !d || left[i]) return null;');
     expect(b).toContain('const numberedNote = numbered ?');
   });
 });
 
 describe('the journal check on a canvas slide', () => {
   it('finds what it found where it is on the canvas, and leaves a fix that would land elsewhere', () => {
-    const view = fn('function canvasFigureView(');
-    expect(view).toContain('const view = keyRect(key, deck.size);');
-    expect(view).toContain('k: deck.size.w / Math.max(1e-6, view.x2 - view.x1)');
-    expect(main).toContain('const sel = editor.touching(v ? where.map((r) => onCanvasAt(r, v)) : where);');
-    expect(main).toContain('if (!canvasAsDrawn(canvasFigureView())) { flash(CANVAS_MOVED_WHY, 8000); return false; }');
+    // (the window the page it checked was drawn through, which the page itself says, not a guess at the keyframe)
+    expect(main).toContain('figureView = viewOfPart(at.part, deck.size);');
+    expect(fn('function viewOfPart(')).toContain('k: size.w / Math.max(1e-6, v.x2 - v.x1)');
+    expect(main).toContain('const at = v ? where.map((r) => onCanvasAt(r, v)) : where;');
+    expect(main).toContain('const sel = editor.touching(at);');
+    expect(main).toContain('editor.touchesHeld(at)');
+    expect(main).toContain('if (!canvasAsDrawn(figureView)) { flash(CANVAS_MOVED_WHY, 8000); return false; }');
+  });
+
+  it('is told which window a keyframe page was drawn through, and whether its parts had moved', () => {
+    const ce = readFileSync('src/deck/canvas-export.ts', 'utf8').replace(/\r\n/g, '\n');
+    expect(ce).toContain('part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(drop.length || shifts.length || first.held.length || moving.length) },');
+    expect(main).toContain('doc: x.doc, part: x.part }));');
   });
 });
 
 describe('a drawing whose own file type leaves something out', () => {
   // (through the namespace, so this file still loads on the code before the fix, where it is not exported)
-  const drawingFileLoses = (d: Doc, ext: string): boolean => (ws as { drawingFileLoses?: (d: Doc, ext: string) => boolean }).drawingFileLoses!(d, ext);
+  const drawingFileLoses = (d: Doc, ext: string, ketJson = false): boolean => (ws as { drawingFileLoses?: (d: Doc, ext: string, k?: boolean) => boolean }).drawingFileLoses!(d, ext, ketJson);
   const drawn = (add: (d: Doc) => void): Doc => { const d = new Doc(); d.edit('draw', () => { d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(14.4, 0, 6).id, 1); add(d); }); return d; };
+
+  const bracket = (d: Doc, repeat?: string) => { d.addShape({ kind: 'bracket', bracket: 'square', x1: 0, y1: 10, x2: 0, y2: -10, ...(repeat ? { repeat } : {}) }); };
+  const arrow = (d: Doc, extra: Record<string, unknown> = {}) => { d.addArrow({ tail: { x: 0, y: 40 }, head: { x: 40, y: 40 }, ...extra }); };
 
   it('is told from one of structures alone, which every type keeps', () => {
     expect(drawingFileLoses(drawn(() => {}), 'mol')).toBe(false);
-    // (a repeat bracket is kept as an SRU, so it is not something left out)
-    expect(drawingFileLoses(drawn((d) => { d.addShape({ kind: 'bracket', bracket: 'square', x1: 0, y1: 10, x2: 0, y2: -10, repeat: 'n' }); }), 'mol')).toBe(false);
+    // (a labeled repeat group is kept as an SRU by the files that write repeat units)
+    expect(drawingFileLoses(drawn((d) => bracket(d, 'n')), 'mol')).toBe(false);
     // (a Chemweave or ChemDraw file keeps everything, so nothing is left out of one)
     expect(drawingFileLoses(drawn((d) => { d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10 }); }), 'cdxml')).toBe(false);
   });
@@ -87,13 +104,24 @@ describe('a drawing whose own file type leaves something out', () => {
   it('is told by what it holds beyond them', () => {
     expect(drawingFileLoses(drawn((d) => { d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10 }); }), 'mol')).toBe(true);
     expect(drawingFileLoses(drawn((d) => { d.addCaption({ x: 0, y: 30, runs: [{ text: 'Scheme 1' }] }); }), 'mol')).toBe(true);
-    // (a Marvin or Ketcher file keeps text and straight arrows, and so loses neither)
+    // (a Marvin or Ketcher file keeps text and straight arrows; a ChemDoodle file keeps neither text nor brackets)
     expect(drawingFileLoses(drawn((d) => { d.addCaption({ x: 0, y: 30, runs: [{ text: 'Scheme 1' }] }); }), 'mrv')).toBe(false);
+    expect(drawingFileLoses(drawn((d) => { d.addCaption({ x: 0, y: 30, runs: [{ text: 'Scheme 1' }] }); }), 'json')).toBe(true);
+    expect(drawingFileLoses(drawn((d) => bracket(d, 'n')), 'cml')).toBe(true);
+    // (a bracket that repeats nothing is written by none of them)
+    expect(drawingFileLoses(drawn((d) => bracket(d)), 'mol')).toBe(true);
+    // (an arrow bent or glued to a structure is passed over by every writer, straight arrows or not)
+    expect(drawingFileLoses(drawn((d) => arrow(d)), 'ket')).toBe(false);
+    expect(drawingFileLoses(drawn((d) => arrow(d, { sweep: 0.4 })), 'ket')).toBe(true);
+    expect(drawingFileLoses(drawn((d) => arrow(d)), 'mol')).toBe(true);
+    // (an RXN or CML file holds the first reaction step, so one arrow and no more)
+    expect(drawingFileLoses(drawn((d) => arrow(d)), 'rxn')).toBe(false);
+    expect(drawingFileLoses(drawn((d) => { arrow(d); arrow(d, { tail: { x: 0, y: 80 }, head: { x: 40, y: 80 } }); }), 'rxn')).toBe(true);
   });
 
   it('is copied as a Chemweave file by Save Workspace, as a workbook read from a CSV file is', () => {
     const w = readFileSync('src/workspace.ts', 'utf8').replace(/\r\n/g, '\n');
-    expect(w).toContain("const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name));");
+    expect(w).toContain("const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);");
     expect(w).toContain('const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension');
   });
 });
