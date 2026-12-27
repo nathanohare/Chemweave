@@ -34,13 +34,22 @@ export const GRID_NAME = '_ChemIllustrator_Grid';
  * a chemistry formula's single cells and the formula's own row, which are never used to guess where rows before them
  * went (they say nothing of the rows above them: a row Excel took out between them and a structure above).
  */
-export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
+export interface Grid {
+  cols: number[];
+  rows: number[];
+  cross?: number[];
+  /** Those of `rows` listed only for the rows hidden by hand in an Advanced Filter's list: they say nothing of where another row went (Mover.rowKept). */
+  aside?: number[];
+}
 
 /** A name's formula Excel takes at most this long (Excel's specifications and limits). */
 const MAX_NAME_FORMULA = 8000;
 
 /** Of how many further ranges of a sheet's rules what they read is listed. */
 const MOST_RANGES = 200;
+
+/** A run of rows hidden by hand of this many or more is listed by its ends only. */
+const LONG_RUN = 50;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
@@ -283,10 +292,13 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.cols, (ms.extracts ?? []).flatMap((x) => [x.c1, x.c2]), true, false);
   more(grid.rows, (ms.extracts ?? []).flatMap((x) => [x.r1, x.r2]), false, false);
   more(grid.rows, (ms.leftOut ?? []).flat(), false, false);
-  // (each row hidden by hand among them, so one put in between two is not taken for either; the ends of a long run)
-  more(grid.rows, (ms.handHidden ?? []).flatMap(([a, b]) => (b - a < 50 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a, b])), false, false);
+  // (each row hidden by hand among them, so one put in between two is not taken for either, but only the ends of a long run; and the
+  // ends of the list. Kept apart: a cell that is not listed is not to be guessed from them)
+  const others = new Set(grid.rows);
+  if (ms.handHidden && ms.advanced) more(grid.rows, [ms.advanced.r1, ms.advanced.r2, ...ms.handHidden.flatMap(([a, b]) => (b - a < LONG_RUN ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a, b]))], false, false);
+  const aside = grid.rows.filter((r) => !others.has(r));
   if (!grid.cols.length && !grid.rows.length) return null;
-  return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
+  return { ...grid, ...(cross.length ? { cross: cross.sort((a, b) => a - b) } : {}), ...(aside.length ? { aside } : {}) };
 }
 
 /**
@@ -329,9 +341,34 @@ export interface Mover {
    */
   rowListed?(r: number): number | null | undefined;
   colListed?(c: number): number | null | undefined;
+  /** As `row`, with the rows that are listed only for those hidden by hand as well (Grid.aside). */
+  rowKept?(r: number): number | null;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
+
+/** The place of the first of these pairs, in the order of their first numbers, that is past `i` (a sheet's rows can be asked about one by one). */
+function after(pairs: readonly (readonly [number, unknown])[], i: number): number {
+  let lo = 0, hi = pairs.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (pairs[mid][0] <= i) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** The rows hidden now of a run that was hidden when saved, wherever they are: `hidden` is in order. With `each`, a short run's rows are asked about one by one. */
+export function runNow([a, b]: readonly [number, number], hidden: readonly number[], m: Mover, each: boolean): number[] {
+  const row = (r: number) => (m.rowKept ?? m.row)(r);
+  const between = (from: number, to: number) => {
+    let lo = 0, hi = hidden.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (hidden[mid] < from) lo = mid + 1; else hi = mid; }
+    const out: number[] = [];
+    for (let i = lo; i < hidden.length && hidden[i] <= to; i++) out.push(hidden[i]);
+    return out;
+  };
+  if (each && b - a < LONG_RUN) return Array.from({ length: b - a + 1 }, (_, i) => row(a + i)).flatMap((r) => (r === null ? [] : between(r, r)));
+  // (rows put in or taken out inside it are between its ends too; an end taken out: from the row beside it)
+  const from = row(a) ?? row(Math.min(a + 1, b)), to = row(b) ?? row(Math.max(b - 1, a));
+  return from === null || to === null ? [] : between(from, to);
+}
 
 /**
  * A map from where some rows (or columns) were to where they are now, guessing the rest from the
@@ -340,12 +377,11 @@ export const STILL: Mover = { row: (r) => r, col: (c) => c };
  */
 function axisMap(pairs: Map<number, number | null>, max: number, cross?: Set<number>): (i: number) => number | null {
   const known = [...pairs].filter((p): p is [number, number] => p[1] !== null).sort((a, b) => a[0] - b[0]);
+  const first = known.find((p) => !cross?.has(p[0]));
   return (i) => {
     if (pairs.has(i)) return pairs.get(i)!;
-    let near: [number, number] | undefined;
-    for (const p of known) { if (p[0] <= i) near = p; else break; }
     // before the first one, the way the first of the sheet's own moved (most often rows put in above a table)
-    near ??= known.find((p) => !cross?.has(p[0]));
+    const near = known[after(known, i) - 1] ?? first;
     const to = near ? i + near[1] - near[0] : i;
     return to < 0 || to >= max ? null : to;
   };
@@ -361,8 +397,7 @@ function crossMap(pairs: Map<number, number | null>, max: number): (i: number) =
   const listed = [...pairs].sort((a, b) => a[0] - b[0]);
   return (i) => {
     if (pairs.has(i)) return pairs.get(i)!;
-    let lo: [number, number | null] | undefined, hi: [number, number | null] | undefined;
-    for (const p of listed) { if (p[0] < i) lo = p; else { hi = p; break; } }
+    const next = after(listed, i), lo = listed[next - 1], hi = listed[next];
     if (!lo || !hi || lo[1] === null || hi[1] === null || lo[1] - lo[0] !== hi[1] - hi[0]) return null;
     const to = i + lo[1] - lo[0];
     return to < 0 || to >= max ? null : to;
@@ -385,7 +420,11 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     const was = isCol ? grid.cols[i] : grid.rows[i - grid.cols.length];
     const m = isCol ? /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(a) : /^\$?(\d{1,7}):\$?(\d{1,7})$/.exec(a);
     let now: number | null = null;
-    if (m && m[1].toUpperCase() === m[2].toUpperCase()) now = isCol ? colNumber(m[1]) : Number(m[1]) - 1;
+    if (m && m[1].toUpperCase() === m[2].toUpperCase()) {
+      now = isCol ? colNumber(m[1]) : Number(m[1]) - 1;
+      // (a row 0, or one past the last, is no place)
+      if (now < 0 || now >= (isCol ? MAX_COLS : MAX_ROWS)) { moved = true; return; }
+    }
     // (only #REF! says Excel took the column or row out: an area that can't be read otherwise says nothing of where
     // it went, and is left out, as one the name doesn't list)
     // (its area only, after the sheet's name, which may itself hold #REF! inside its quotes; or a bare #REF!)
@@ -394,8 +433,9 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     if (now !== was) moved = true;
   });
   if (!moved) return STILL;
-  const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined;
-  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null, rowListed: (i) => rows.get(i), colListed: (i) => cols.get(i) };
+  const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined, rowKept = axisMap(new Map(rows), MAX_ROWS, cross);
+  for (const r of grid.aside ?? []) rows.delete(r);
+  return { rowKept, row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null, rowListed: (i) => rows.get(i), colListed: (i) => cols.get(i) };
 }
 
 function colNumber(name: string): number {
@@ -1345,8 +1385,14 @@ export function restoreSheet(
     if (to !== null && s.rowHeights.get(to) === px) s.setRowHeight(to, undefined);
   }
   const structureCols = new Set<number>();
-  /** The places the saved cells are in now. */
-  let taken: Set<number> | undefined;
+  /** The places the saved cells are in now, and where the row of each was and is (in order). */
+  let taken: Set<number> | undefined, went: [number, number][] | undefined;
+  /** Whether a row the file doesn't list went where the saved cells next to it, above and below, did: one put in over them is not listed itself. */
+  const goesWith = (was: number, now: number): boolean => {
+    went ??= [...at].map(([i, q]): [number, number] => [ms.cells[i].r, q.r]).sort((a, b) => a[0] - b[0]);
+    const next = after(went, was);
+    return [went[next - 1], went[next]].every((q) => !q || q[1] - q[0] === now - was);
+  };
   ms.cells.forEach((x, i) => {
     const p = at.get(i);
     if (x.structure) { const c = p?.c ?? m.col(x.c); if (c !== null) structureCols.add(c); }
@@ -1356,7 +1402,7 @@ export function restoreSheet(
       const r = m.row(x.r), c = m.col(x.c);
       out.changed++;
       // (not where another saved cell is now, which is as saved)
-      if (r !== null && c !== null && r < MAX_ROWS && c < MAX_COLS && !(taken ??= new Set([...at.values()].map((q) => keyOf(q.r, q.c)))).has(keyOf(r, c))) out.changedAt.push(keyOf(r, c));
+      if (r !== null && c !== null && r < MAX_ROWS && c < MAX_COLS && (typeof m.rowListed?.(x.r) === 'number' || goesWith(x.r, r)) && !(taken ??= new Set([...at.values()].map((q) => keyOf(q.r, q.c)))).has(keyOf(r, c))) out.changedAt.push(keyOf(r, c));
       return;
     }
     const isChanged = () => { out.changed++; out.changedAt.push(keyOf(p.r, p.c)); };

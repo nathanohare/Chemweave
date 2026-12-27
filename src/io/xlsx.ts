@@ -22,7 +22,7 @@ import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
 import { isoSerial } from '../sheet/dates';
-import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, runNow, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergeFinder, mergesApart, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -799,6 +799,8 @@ export interface ModelSheet {
   leftOut?: [number, number][];
   /** Rows hidden by hand within the list those rows are of, as runs: Excel's file says that a filter hid all that are hidden in it. */
   handHidden?: [number, number][];
+  /** The list those rows are of. */
+  advanced?: Range;
   /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
   extracts?: Range[];
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
@@ -1313,11 +1315,12 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (leftOut.length) {
       ms.leftOut = leftOut;
       // (the list Advanced Filter left them out of, named as Excel names the list of a sheet's filter)
-      const L = s.filter ? null : s.advancedList;
+      // (a filter over a table goes in the table's part, and leaves the sheet's name free)
+      const L = s.filter && !s.tables.some((t) => rangesOverlap(t.range, s.filter!.range)) ? null : s.advancedList;
       if (L && leftOut.some(([a, b]) => a <= L.r2 && b > L.r1)) {
         filterNames.push(filterName(s, si, L));
         const byHand = runsIn([...s.hiddenRows].filter(([r, by]) => by !== 'filter' && r > L.r1 && r <= L.r2).map(([r]) => r));
-        if (byHand.length) ms.handHidden = byHand;
+        if (byHand.length) { ms.handHidden = byHand; ms.advanced = L; }
       }
     }
     if (s.extracts.length) ms.extracts = s.extracts;
@@ -3566,14 +3569,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
         parts.push({ s, ms, m: full, raw, put: got.put });
         // (a row shown in Excel meanwhile is no longer left out)
-        if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
-          const to = mover.row(r);
-          if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
-        }
-        if (s.hiddenRows.size) for (const [a, b] of ms.handHidden ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
-          const to = mover.row(r);
+        const hidden = [...s.hiddenRows.keys()].sort((a, b) => a - b), left = new Set((hidden.length ? ms.leftOut ?? [] : []).flatMap((run) => runNow(run, hidden, mover, false)));
+        for (const r of left) s.setRowHidden(r, true, 'filter');
+        // (those hidden by hand in an Advanced Filter's list, while that filter is as it was: one put on the list in Excel since has rows of its own)
+        const list = s.advancedList, was = list && ms.advanced && hidden.length ? moveFilter({ range: ms.advanced, conditions: {} }, { ...mover, row: mover.rowKept ?? mover.row })?.range : null;
+        if (list && was && sameRange(list, was) && list.r2 === was.r2) {
+          const byHand = new Set((ms.handHidden ?? []).flatMap((run) => runNow(run, hidden, mover, true)));
+          const asSaved = (ms.leftOut ?? []).every(([a, b]) => [a, b].every((r) => { const to = mover.row(r); return to === null || s.hiddenRows.has(to); }));
           // (shown first: a row hidden by a filter stays so when it is hidden again)
-          if (to !== null && s.hiddenRows.has(to)) { s.setRowHidden(to, false); s.setRowHidden(to, true); }
+          if (asSaved && hidden.every((r) => r <= list.r1 || r > list.r2 || left.has(r) || byHand.has(r))) for (const r of byHand) { s.setRowHidden(r, false); s.setRowHidden(r, true); }
         }
         const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [to.range] : []; });
         if (copied.length) s.setExtracts(copied);
@@ -3982,8 +3986,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const formulaHere = !!s.cell(r, c)?.input?.startsWith('=');
         if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
-        restored.changed++;
-        changedCells.add(cellOn(s, keyOf(r, c)));
+        // (a cell whose text was cleared as well is counted already)
+        const cell = cellOn(s, keyOf(r, c));
+        if (!changedCells.has(cell)) restored.changed++;
+        changedCells.add(cell);
         oleNotes = added(oleNotes, said);
         return false;
       });
@@ -4396,13 +4402,13 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
   const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
   // (in order and apart, so no row is gone through twice)
   const rowRuns = (v: unknown) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1]));
+  const block = (x: unknown) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS;
   // what else of a sheet is read with no check of its own: one that isn't of its kind is left out, as in a file saved without it
   const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
-    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
+    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)) && (v.aside === undefined || list(whole)(v.aside)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
     filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
-    leftOut: rowRuns, handHidden: rowRuns,
-    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
+    leftOut: rowRuns, handHidden: rowRuns, advanced: block, extracts: list(block),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };

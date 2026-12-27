@@ -82,6 +82,14 @@ function list(): Workbook {
 }
 const namesOf = (bytes: Uint8Array) => [...strFromU8(unzipSync(bytes)['xl/workbook.xml']).matchAll(/<definedName name="_xlnm\._FilterDatabase"([^>]*)>([^<]*)</g)].map((m) => [m[1].trim(), m[2]]);
 
+/** The file as Excel writes it with `n` rows put in at a row (counted from 1). */
+const rowsIn = (bytes: Uint8Array, at: number, n: number, attrs = '') => {
+  const down = (r: number) => (r >= at ? r + n : r);
+  const added = attrs ? Array.from({ length: n }, (_, i) => `<row r="${at + i}" ${attrs}/>`).join('') : '';
+  return changed(bytes, (p, xml) => (p === SHEET ? xml.replace(/<row r="(\d+)"/g, (_t, r) => `${+r === at ? added : ''}<row r="${down(+r)}"`).replace(/<c r="([A-Z]+)(\d+)"/g, (_t, c, r) => `<c r="${c}${down(+r)}"`)
+    : p === 'xl/workbook.xml' ? xml.replace(/<definedName [^>]*>[^<]*</g, (t) => t.replace(/\$(\d+)/g, (_x, r) => `$${down(+r)}`)) : xml));
+};
+
 describe('the list an Advanced Filter left rows out of', () => {
   it('has Excel\'s name in the file, which tells its rows in a file without this program\'s own part', async () => {
     const wb = list();
@@ -132,5 +140,58 @@ describe('the list an Advanced Filter left rows out of', () => {
     const put = changed(bytes, (p, xml) => (p === SHEET ? xml.replace(/<row r="(\d+)"/g, (_t, n) => `<row r="${down(+n)}"`).replace(/<c r="([A-Z]+)(\d+)"/g, (_t, c, n) => `<c r="${c}${down(+n)}"`)
       : p === 'xl/workbook.xml' ? xml.replace(/<definedName [^>]*>[^<]*</g, (t) => t.replace(/\$(\d+)/g, (_x, n) => `$${down(+n)}`)) : xml));
     expect(marks((await readXlsx(put)).book.sheet)).toEqual([[1, 'filter'], [2, 'filter'], [5, true], [6, true]]);
+  });
+  it('has its name beside a table with filter buttons', async () => {
+    const wb = list(), s = wb.sheet;
+    wb.edit('Table', () => {
+      ['g', '1', '2'].forEach((t, r) => s.setInput(r, 6, t));
+      s.setTables([{ id: 1, name: 'Table1', range: R(0, 6, 2, 6), style: 'light', headerRow: true, totals: {}, totalsRow: false } as never]);
+      s.setFilter({ range: R(0, 6, 2, 6), conditions: {} });
+    });
+    const bytes = await save(wb);
+    expect(namesOf(bytes).map((x) => x[1])).toEqual(['Sheet1!$A$1:$A$6']);
+    expect(marks((await readXlsx(bytes)).book.sheet)).toEqual([[1, 'filter'], [2, 'filter']]);
+  });
+  it('and all rows hidden in it are another filter\'s where one was put on it in Excel meanwhile', async () => {
+    const wb = list();
+    wb.edit('Hide', () => wb.sheet.setRowHidden(4, true));
+    // (a filter for 2 and 5: the rows of 1, 3 and 4 are left out)
+    const other = changed(await save(wb), (p, xml) => (p === SHEET ? xml.replace(/<row r="(\d+)"([^>]*)>/g, (_t, r, a) => `<row r="${r}"${a.replace(' hidden="1"', '')}${['2', '4', '5'].includes(r) ? ' hidden="1"' : ''}>`) : xml));
+    expect(marks((await readXlsx(other)).book.sheet)).toEqual([[1, 'filter'], [3, 'filter'], [4, 'filter']]);
+  });
+  it('and a long run of its rows hidden by hand stays so with rows put in within it', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('fill', () => { s.setInput(0, 0, 'mL'); for (let r = 1; r <= 100; r++) s.setInput(r, 0, String(r)); s.setInput(0, 2, 'mL'); s.setInput(1, 2, '>=3'); });
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 100, 0), criteria: R(0, 2, 1, 2) } as never); });
+    wb.edit('Hide', () => { for (let r = 10; r < 80; r++) s.setRowHidden(r, true); });
+    const got = marks((await readXlsx(rowsIn(await save(wb), 41, 3, 'hidden="1"'))).book.sheet);
+    expect([got.length, got.filter(([, by]) => by === 'filter').map(([r]) => r)]).toEqual([75, [1, 2]]);
+  });
+  it('is read quickly from a file that names every row of a sheet', async () => {
+    const { runNow } = await import('../src/io/xlsx-relocate');
+    let asked = 0;
+    expect(runNow([0, 1048575], [1, 2, 4], { row: (r) => { asked++; return r; }, col: (c) => c }, true)).toEqual([1, 2, 4]);
+    expect(asked).toBeLessThan(5);
+  });
+});
+
+describe('chemistry formulas in a sheet with rows hidden by hand in an Advanced Filter\'s list', () => {
+  it('are not looked for where only the listed hidden rows went', async () => {
+    const { gridOf, gridNameXml, readGridName } = await import('../src/io/xlsx-relocate');
+    const grid = gridOf({ name: 'S', id: 1, defs: [], chemCols: [], cells: [], leftOut: [[1, 2]], handHidden: [[4, 4]], advanced: R(0, 0, 5, 0) } as never, 'S')!;
+    expect([grid.rows, grid.aside]).toEqual([[0, 1, 2, 4, 5], [0, 4, 5]]);
+    const text = />([^<]*)</.exec(gridNameXml(grid, 'S', 0))![1];
+    // (two rows put in over row 5: the row hidden by hand is known, and nothing is guessed from it)
+    const m = readGridName(text.replace('$5:$5', '$7:$7').replace('$6:$6', '$8:$8'), grid);
+    expect([m.rowKept!(4), m.row(4), m.row(9)]).toEqual([6, 4, 9]);
+    // (a row 0 is no place)
+    expect(readGridName(text.replace('$5:$5', '$0:$0'), grid).rowKept!(4)).toBe(4);
+  });
+  it('are not named by the place of another cell when rows were put in over them', async () => {
+    const wb = await chemistry([[2, 0, '=MW("CCO")'], [3, 0, '=MW("CO")'], [4, 0, '=MW("O")']]);
+    const bytes = rowsIn(changed(await save(wb), (p, xml) => (p === SHEET ? xml.replace(/(<c r="A4"[^>]*>)<v>[^<]*<\/v>/, '$1<v>7</v>') : xml)), 1, 2);
+    const said = (await readXlsx(bytes)).warnings.join(' ');
+    expect(said).toContain('1 structure or calculated cell was changed in another program');
+    expect(said).not.toContain("'Lab data'!A4");
   });
 });
