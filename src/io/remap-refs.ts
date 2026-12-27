@@ -46,12 +46,10 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
       const front = maps.atoms.get(d.link.front), back = maps.atoms.get(d.link.back);
       if (front === undefined || back === undefined) { const { link: _l, mark: _m, ...rest } = d; doc.updateShape(id, { newman: rest }); continue; }
       const atoms = [...doc.fragmentOf(front)];
-      // (one still waiting to be drawn again waits as a copy too)
-      const behind = !d.link.key || structureKey(doc, atoms, d.link.key) !== d.link.key;
       const arrows = d.mark?.arrows.map((x) => maps.arrows.get(x)), shapes = d.mark?.shapes.map((x) => maps.shapes.get(x));
       const mark = d.mark && arrows!.every((x) => x !== undefined) && shapes!.every((x) => x !== undefined) ? { ...d.mark, arrows: arrows as number[], shapes: shapes as number[] } : undefined;
       const { mark: _m, ...rest } = d;
-      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: behind ? '' : structureKey(doc, atoms) }, ...(mark ? { mark } : {}) } });
+      doc.updateShape(id, { newman: { ...rest, link: { atoms, front, back, key: d.link.key && structureKey(doc, atoms) }, ...(mark ? { mark } : {}) } });
     }
   }
 }
