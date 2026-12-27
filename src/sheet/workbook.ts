@@ -6367,8 +6367,13 @@ export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): R
   return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
-/** The merged blocks of a sheet by each of their four sides, in the order a growing selection meets them. */
-const mergeSides = new WeakMap<Range[], { count: number; order: Int32Array[]; apart: boolean }>();
+/**
+ * The merged blocks of a sheet by each of their four sides, in the order a growing selection meets them, and what the selections grown lately
+ * became (`grown`): each redraw asks again. One for each sheet, for its list as it is, not for those Undo holds.
+ */
+const mergeSides = new WeakMap<Sheet, { of: Range[]; count: number; order: Int32Array[]; apart: boolean; grown: Map<string, Range> }>();
+/** The most grown selections kept for a sheet. */
+const GROWN_KEPT = 500;
 
 /** The cells round a selection that are looked at one by one for a merged block across its edge; one with more is grown by the blocks' sides. */
 const EDGE_CELLS = 1000;
@@ -6377,10 +6382,10 @@ const EDGE_CELLS = 1000;
 export function growToMerges(sheet: Sheet, r: Range): Range {
   const list = sheet.merges, out = normRange(r);
   if (!list.length) return out;
-  let sides = mergeSides.get(list);
-  if (sides?.count !== list.length) {
+  let sides = mergeSides.get(sheet);
+  if (sides?.of !== list || sides.count !== list.length) {
     const by = (key: (m: Range) => number) => new Int32Array(list.length).map((_, i) => i).sort((a, b) => key(list[a]) - key(list[b]));
-    mergeSides.set(list, (sides = { count: list.length, order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)], apart: mergesApart(list).length === list.length }));
+    mergeSides.set(sheet, (sides = { of: list, count: list.length, grown: new Map(), order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)], apart: mergesApart(list).length === list.length }));
   }
   // (a small one, as each of the thousands Find All can select: only a block with a cell on its edge and one past it makes it larger)
   if (sides.apart && list.length > FEW_BLOCKS) for (let grown = true; grown && 2 * (out.r2 - out.r1 + out.c2 - out.c1 + 2) <= EDGE_CELLS; ) { // bounded: it is larger each time, up to EDGE_CELLS
@@ -6398,6 +6403,8 @@ export function growToMerges(sheet: Sheet, r: Range): Range {
     const all = grown ? sheet.mergeAt(r1, c1) : null;
     if (!grown || (all && all.r1 === out.r1 && all.c1 === out.c1 && all.r2 === out.r2 && all.c2 === out.c2)) return out;
   }
+  const asked = `${out.r1} ${out.c1} ${out.r2} ${out.c2}`, known = sides.grown.get(asked);
+  if (known) return { ...known };
   // a block is touched once the selection has passed all four of its sides; it only ever grows, so each side is passed once
   const meets = [(m: Range) => m.r1 <= out.r2, (m: Range) => m.r2 >= out.r1, (m: Range) => m.c1 <= out.c2, (m: Range) => m.c2 >= out.c1];
   const next = [0, 0, 0, 0], passed = new Uint8Array(list.length);
@@ -6413,6 +6420,8 @@ export function growToMerges(sheet: Sheet, r: Range): Range {
       }
     }
   }
+  if (sides.grown.size >= GROWN_KEPT) sides.grown.clear();
+  sides.grown.set(asked, { ...out });
   return out;
 }
 

@@ -3515,7 +3515,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const o of readSheetOle(pkg, path!, ws, vml, dr, undefined, shapeRoom(si))) {
           const bin = o.parts.find((p) => p.rel.endsWith('/oleObject') || p.rel.endsWith('/package')), cdx = o.at && bin ? cdxOf(bin.bytes) : null;
           if (!cdx) continue;
-          const m = s.mergeAt(o.at![1], o.at![0]) ?? under(o.at![1], o.at![0]);
+          // (a cell with a structure's text of its own is no part of a block left out)
+          const m = s.mergeAt(o.at![1], o.at![0]) ?? (savedStructures.has(String(raw.get(keyOf(o.at![1], o.at![0])) ?? '')) ? null : under(o.at![1], o.at![0]));
           objects.set(keyOf(m?.r1 ?? o.at![1], m?.c1 ?? o.at![0]), cdx.print);
         }
       }
