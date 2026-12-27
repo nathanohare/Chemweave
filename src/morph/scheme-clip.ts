@@ -189,7 +189,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     }
     for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const r of doc.arrows.values()) if (arrowDrawn(doc, r) && (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y)))) out.addArrow(structuredClone(r));
-    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && !hidden.captions.has(c.id) && (texts.has(c.id) || meets(measure.captionBox(c)))) out.addCaption(structuredClone(c));
+    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && !c.ole?.hidden && !hidden.captions.has(c.id) && (texts.has(c.id) || meets(measure.captionBox(c)))) out.addCaption(structuredClone(c));
     const take = new Set<number>();
     for (const s of doc.shapes.values()) {
       if (s.hidden || s.ole?.hidden) continue;
@@ -210,7 +210,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     }
     // (worked through until nothing more comes, as a ChemDraw orbital's lobes each meet the next)
     const todo = [...take], partsOf = orbitalPartsOf(doc);
-    const add = (t: Shape) => { if (!t.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
+    const add = (t: Shape) => { if (!t.hidden && !t.ole?.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
     while (todo.length) {
       const s = doc.shapes.get(todo.pop()!)!;
       if (s.kind === 'bracket' && s.bracketPair !== undefined) {

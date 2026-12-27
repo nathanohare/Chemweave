@@ -101,6 +101,8 @@ const TIME_UNITS: Record<string, string> = {
 const timeUnit = (p: Point): string => {
   // (the last of several words: Lab week 2)
   const words = p.cal ? '' : p.word.toLowerCase(), w = words.slice(words.lastIndexOf(' ') + 1);
+  // (one letter is a unit by itself only: "Group D 1" is no day)
+  if (w.length === 1 && w !== words) return '';
   return Object.hasOwn(TIME_UNITS, w) ? TIME_UNITS[w] : w.endsWith('s') && Object.hasOwn(TIME_UNITS, w.slice(0, -1)) ? TIME_UNITS[w.slice(0, -1)] : '';
 };
 
@@ -200,7 +202,13 @@ function calDays(p: Extract<Point, { cal: true }>, year: number): [number, numbe
  * step, day, month or quarter to the end of the last one's, so each of them has its mark.
  */
 export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null)[]; axis: TimeAxis | null } {
-  const read = whens.map((w) => (w ? readWhen(w) : null));
+  // (counted steps that run backwards or go from one unit to another, "Week 1 – Day 3", are no range: they don't say what the axis counts)
+  const counted = (w: When): boolean => {
+    if (w.a.cal || !w.b || w.b.cal) return true;
+    const from = timeUnit(w.a), to = timeUnit(w.b);
+    return w.b.n + 1 > w.a.n && (!from || !to || from === to);
+  };
+  const read = whens.map((w) => { const got = w ? readWhen(w) : null; return got && counted(got) ? got : null; });
   const first = read.find(Boolean);
   if (!first) return { spans: read.map(() => null), axis: null };
   const onCalendar = first.a.cal;

@@ -1325,7 +1325,7 @@ function copyContents(d: Doc, lists: Contents[], front: number): void {
     const groups = enhancedGroupsFor(d, c.atoms.map((a) => a.enhStereo));
     const copied = (a: Atom): Partial<Atom> => {
       const { id: _i, ...rest } = structuredClone(a), e = rest.enhStereo;
-      return e && e.type !== 'abs' ? { ...rest, enhStereo: { ...e, group: groups(e.type, e.group ?? 1) } } : rest;
+      return e?.type === 'and' || e?.type === 'or' ? { ...rest, enhStereo: { ...e, group: groups(e.type, e.group ?? 1) } } : rest;
     };
     for (const a of c.atoms.filter((x) => !x.multi)) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, copied(a)).id);
     for (const a of c.atoms.filter((x) => x.multi)) {
@@ -1496,7 +1496,7 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     const copies = new Map<number, number>();
     const matchedAtoms = new Set<number>();
     for (const x of c.atoms) {
-      const y = slideAtoms.find((s) => !matchedAtoms.has(s.id) && s.z === x.z
+      const like = slideAtoms.filter((s) => !matchedAtoms.has(s.id) && s.z === x.z
         && (s.label ?? '') === (x.label ?? '') && (s.isotope || 0) === (x.isotope || 0)
         && (s.charge || 0) === (x.charge || 0) && (s.radical ?? '') === (x.radical ?? '')
         && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
@@ -1504,6 +1504,8 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
         && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
         && s.enhStereo?.type === x.enhStereo?.type
         && near(s.x, x.x) && near(s.y, x.y));
+      // (a structure of the slide's own can be right under it, in a group of another number: the copy is the one put there last)
+      const y = like[like.length - 1];
       if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
     }
     dropRegrouped(d, c.atoms, copies, matchedAtoms);

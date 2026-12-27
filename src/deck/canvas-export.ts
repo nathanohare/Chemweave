@@ -117,20 +117,24 @@ export function shiftsAt(parts: Part[], segs: Anim[][], j: number, size: SlideSi
   return out;
 }
 
-/** A text box's words with those of one paragraph (counted from 0) not painted. */
-function unseenParagraph(runs: TextRun[], para: number): TextRun[] {
+/** A text box's words with those of some paragraphs (counted from 0) not painted. */
+function unseenParagraphs(runs: TextRun[], paras: ReadonlySet<number>): TextRun[] {
   let k = 0;
   return runs.flatMap((r) => r.text.split(/(\n)/).flatMap((text): TextRun[] => {
     if (!text) return [];
     if (text === '\n') { k++; return [{ ...r, text }]; }
-    if (k !== para) return [{ ...r, text }];
-    const { underline: _u, strike: _s, dstrike: _d, highlight: _h, outline: _o, outlineW: _w, shadow: _sh, link: _l, ...rest } = r;
+    if (!paras.has(k)) return [{ ...r, text }];
+    const { underline: _u, strike: _s, dstrike: _d, highlight: _h, outline: _o, outlineW: _w, shadow: _sh, link: _l, pfx: _p, wfx: _x, wrx: _r, ...rest } = r;
     return [{ ...rest, text, noFill: true }];
   }));
 }
 
 /** keyframeDoc's changes, inside one bulk change of the copy. */
 function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[], keep: Part[], held: Held[]): void {
+  // (the paragraphs of a text box that others still show: their words, unseen, keep the room they take)
+  const unseen = new Map<number, Set<number>>();
+  for (const p of drop) if (p.para !== undefined && p.kind !== 'highlight') for (const id of p.sel.captions) { const l = unseen.get(id); if (l) l.add(p.para); else unseen.set(id, new Set([p.para])); }
+  for (const [id, paras] of unseen) { const c = d.captions.get(id); if (c) d.updateCaption(id, { runs: unseenParagraphs(c.runs, paras) }); }
   // parts not showing at this keyframe: highlights come off their structures, the rest goes
   for (const p of drop) {
     if (p.kind === 'highlight') {
@@ -138,11 +142,7 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       for (const id of p.sel.bonds) if (d.bonds.has(id)) d.updateBond(id, { highlight: undefined, hl: undefined });
       continue;
     }
-    // (a paragraph of a text box that others still show: its words, unseen, keep the room they take)
-    if (p.para !== undefined) {
-      for (const id of p.sel.captions) { const c = d.captions.get(id); if (c) d.updateCaption(id, { runs: unseenParagraph(c.runs, p.para) }); }
-      continue;
-    }
+    if (p.para !== undefined) continue;
     for (const id of p.sel.shapes) if (d.shapes.has(id)) d.removeShape(id);
     for (const id of p.sel.arrows) if (d.arrows.has(id)) d.removeArrow(id);
     for (const id of p.sel.captions) if (d.captions.has(id)) d.removeCaption(id);
@@ -302,15 +302,16 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number, between = fal
  * shows; else each paragraph not showing is a part of its own (`para`). `whole` are the slide's parts.
  */
 function hiddenOnSlides(doc: Doc, whole: Part[], segs: Anim[][]): (j: number, between?: boolean) => Part[] {
-  const paras = (id: number) => captionParas(doc, id);
+  const read = new Map<number, string[] | null>();
+  const paras = (id: number) => { let got = read.get(id); if (got === undefined) read.set(id, (got = captionParas(doc, id))); return got; };
   const each = segs.map((seg) => expandParas(seg, paras));
   const parts = splitParas(whole, each.flat(), (id) => paras(id)?.length ?? 1);
-  const played = each.map((seg) => wholeOnParas(seg, parts));
+  const played = each.map((seg) => wholeOnParas(seg, parts)), one = new Set(parts);
   return (j, between) => {
     const gone = new Set(hiddenAt(parts, played, j, between));
     // (a text box split into its paragraphs has the same `sel` in each of them; one with no words never shows)
     const showing = new Set(parts.filter((p) => p.para !== undefined && !gone.has(p) && paras(minOf(p.sel.captions))?.[p.para]?.trim()).map((p) => p.sel));
-    return [...whole.filter((p) => gone.has(p) || (p.kind === 'text' && !parts.includes(p) && !showing.has(p.sel))), ...[...gone].filter((p) => p.para !== undefined && showing.has(p.sel))];
+    return [...whole.filter((p) => gone.has(p) || (p.kind === 'text' && !one.has(p) && !showing.has(p.sel))), ...[...gone].filter((p) => p.para !== undefined && showing.has(p.sel))];
   };
 }
 

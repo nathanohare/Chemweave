@@ -19,6 +19,8 @@ import { placeOnAxis } from '../src/design/timescale';
 import { plainMeasure } from '../src/chem/reaction';
 import { plainText } from '../src/richtext';
 import { layoutText } from '../src/text/layout';
+import { paragraphsXml } from '../src/io/pptx-write';
+import { soundContents } from '../src/io/clip-check';
 import { schemeCopy } from '../src/morph/scheme-clip';
 import type { Plan } from '../src/morph/clip';
 
@@ -122,6 +124,16 @@ describe('a halogen or metal atom on its own in a calculated geometry', () => {
     expect(texts([['Cl', 0, 0, 4], ['Br', 0, 0, -4], ...CH4], [-1, 2]).sort()).toEqual(['Br', 'Cl−']);
   });
 
+  it('is the ion beside another ion and a radical, and has its own charge when it is all there is', () => {
+    // no source needed: NH4+, Cl- and CH3 together have no charge and one unpaired electron
+    const at = (dz: number, atoms: readonly (readonly [string, number, number, number])[]) => atoms.map(([el, x, y, z]) => [el, x, y, z + dz] as const);
+    const NH4 = at(9, CH4.map(([el, x, y, z]) => [el === 'C' ? 'N' : el, x, y, z] as const));
+    expect(texts([['Cl', 0, 0, 4], ...NH4, ...CH3], [0, 2])).toEqual(['Cl−']);
+    expect(texts([['Cl', 0, 0, 0]], [0, 2])).toEqual(['Cl']);
+    expect(texts([['Cl', 0, 0, 0]], [-1, 1])).toEqual(['Cl−']);
+    expect(texts([['Cl', 0, 0, 0]], [1, 3])).toEqual(['Cl+']);
+  });
+
   it('is the ion everywhere else', () => {
     expect(texts([['Cl', 0, 0, 4], ...CH4], [-1, 1])).toEqual(['Cl−']);
     // (the radical here is CH3)
@@ -157,6 +169,22 @@ describe('unlocking layout items', () => {
 
   it('leaves the slide\'s own AND and OR groups apart from the layout\'s', () => {
     expect(groupsOf(unlocked().host).sort()).toEqual(['113 and2', '125 and2', '313 and1', '325 or1']);
+  });
+
+  it('and one of the slide\'s own in the same place stays when the layout\'s is locked again', () => {
+    const d = withLayout((h) => { diol(h, 100, 100, group('and', 1), group('and', 1)); });
+    d.host.edit('Draw', () => { diol(d.host, 100, 100, group('and', 2), group('and', 2)); });
+    d.setOwnItems([1], true);
+    d.setOwnItems([1], false);
+    expect(groupsOf(d.docOf(1))).toEqual(['113 and2', '125 and2']);
+  });
+
+  it('is not stopped by a label with no kind, which a damaged drawing can have', () => {
+    const d = withLayout((h) => { diol(h, 100, 100, { enhStereo: {} as never }, {}); });
+    expect(d.setOwnItems([1], true)).toBe(1);
+    const c = { atoms: [{ id: 1, x: 0, y: 0, z: 6, charge: 0, enhStereo: {} }], bonds: [], captions: [], arrows: [], shapes: [] };
+    expect(soundContents(c)).toBeNull();
+    expect(soundContents({ ...c, atoms: [{ ...c.atoms[0], enhStereo: { type: 'abs' } }] })).not.toBeNull();
   });
 
   it('and locking them again takes the layout\'s off, but not ones put in other groups', () => {
@@ -207,6 +235,27 @@ describe('Compare Slides: enhanced stereochemistry', () => {
     expect(slideDifferences(racemate, with2(group('and', 4), group('and', 4)))).toEqual([]);
   });
 
+  it('says which center of a meso compound has which label, and which centers are in a group together', () => {
+    // no source needed: butane-2,3-diol with one center turned to the other's mirror image is meso, its two ends not the same; with both alike the two ends are
+    const meso = (one: Partial<Atom>, two: Partial<Atom>, display: 'wedge' | 'hashWedge') => slide((d) => { const at = diol(d, 100, 100, one, two); d.updateBond(d.bondBetween(at[2], at[5])!.id, { display }); });
+    expect(slideDifferences(meso(group('abs'), group('and', 1), 'hashWedge'), meso(group('and', 1), group('abs'), 'hashWedge'))).toEqual(['Structure changed']);
+    expect(slideDifferences(meso(group('abs'), group('and', 1), 'wedge'), meso(group('and', 1), group('abs'), 'wedge'))).toEqual([]);
+    // hexane-2,3,4,5-tetrol: neighbors in one group, or every other center
+    const tetrol = (groups: number[]) => slide((d) => {
+      const at = [0, 1, 2, 3, 4, 5].map((i) => d.addAtom(100 + 12.5 * i, 100 + 7.2 * (i % 2), 6, groups[i - 1] ? group('and', groups[i - 1]) : {}).id);
+      at.forEach((a, i) => { if (i) d.addBond(at[i - 1], a); if (groups[i - 1]) d.addBond(a, d.addAtom(100 + 12.5 * i, i % 2 ? 121.6 : 85.6, 8).id); });
+    });
+    expect(slideDifferences(tetrol([1, 1, 2, 2]), tetrol([1, 2, 1, 2]))).toEqual(['Structure changed']);
+    expect(slideDifferences(tetrol([1, 1, 2, 2]), tetrol([2, 2, 1, 1]))).toEqual([]);
+  });
+
+  it('tells a group over two structures from one in each', () => {
+    const pair = (n: number, second = 1) => slide((d) => { diol(d, 100, 100, group('and', 1), group('and', 1)); diol(d, 300, 100, group('and', n), group('and', second === 1 ? n : second)); });
+    expect(slideDifferences(pair(1), pair(2))).toEqual(['Stereo groups changed']);
+    expect(slideDifferences(pair(2), pair(5))).toEqual([]);
+    expect(slideDifferences(pair(1), pair(1, 3))).toEqual(['Structure changed']);
+  });
+
   it('of the same molecule turned over is no change', () => {
     // cis-1,4-dimethylcyclohexane, and the same drawing seen from behind, its wedges now hashes
     const ring = (over: boolean) => slide((d) => {
@@ -223,7 +272,7 @@ describe('Compare Slides: video and audio', () => {
   const clip = { src: 'data:video/mp4;base64,AAAA' };
 
   it('another file, or another way of playing, is a change', () => {
-    for (const other of [{ src: 'data:video/mp4;base64,BBBB' }, { ...clip, mute: true }, { ...clip, vol: 0 }, { ...clip, trimStart: 2 }, { ...clip, start: 'click' as const }]) {
+    for (const other of [{ src: 'data:video/mp4;base64,BBBB' }, { ...clip, mute: true }, { ...clip, vol: 0 }, { ...clip, vol: 0.0002 }, { ...clip, trimStart: 2 }, { ...clip, start: 'click' as const }]) {
       expect(slideDifferences(media(clip), media(other))).toEqual(['Video changed']);
     }
     const sound = { src: 'data:audio/mpeg;base64,AAAA', audio: true };
@@ -231,6 +280,10 @@ describe('Compare Slides: video and audio', () => {
     // (an animation of it is the same one)
     const played = (video: Shape['video']): SlideView => { const v = media(video); return { ...v, show: { anims: [{ target: { kind: 'shape', id: v.contents.shapes[0].id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }] } } as SlideView; };
     expect(slideDifferences(played(clip), played({ ...clip, mute: true }))).toEqual(['Video changed']);
+    expect(slideDifferences(played(clip), played({ ...clip, src: 'data:video/mp4;base64,BBBB' }))).toEqual(['Video changed', 'Animations changed']);
+    expect(slideDifferences(media(clip), media(sound))).toEqual(['Video replaced by an audio']);
+    // (a damaged one, with no file, is one more to compare)
+    expect(slideDifferences(media({} as never), media({} as never))).toEqual([]);
     // (what is as usual, said or not)
     expect(slideDifferences(media(clip), media({ ...clip, start: 'auto', vol: 1, mute: false, length: 12 }))).toEqual([]);
   });
@@ -256,6 +309,11 @@ describe('a canvas text box one of whose paragraphs has gone', () => {
     const lines = (noFill: boolean) => layoutText({ runs: [{ text: 'One\n' }, { text: 'Two', ...(noFill ? { noFill } : {}) }], justify: 'left', paras: [{ list: 'number' }, { list: 'number' }] }, 12, (t) => t.length * 6).lines.map((l) => l.marker?.text);
     expect(lines(false)).toEqual(['1.', '2.']);
     expect(lines(true)).toEqual(['1.', undefined]);
+    // (nor in PowerPoint; one of whose words only some are left out keeps it)
+    const saved = (rest: boolean) => paragraphsXml({ id: 1, x: 0, y: 0, runs: [{ text: 'One\n' }, { text: 'Two', noFill: true }, ...(rest ? [{ text: ' more' }] : [])], justify: 'left', paras: [{ list: 'number' }, { list: 'number' }] } as never, null, 12, (t: string) => t.length * 6).match(/<a:bu(?:AutoNum|None)/g);
+    expect(saved(false)).toEqual(['<a:buAutoNum', '<a:buNone']);
+    expect(saved(true)).toEqual(['<a:buAutoNum', '<a:buAutoNum']);
+    expect(layoutText({ runs: [{ text: 'One', noFill: true }, { text: ' more' }], justify: 'left', paras: [{ list: 'bullet' }] }, 12, (t) => t.length * 6).lines[0].marker?.text).toBeTruthy();
   });
 
   it('goes once all of them have, and has those not in yet left out', () => {
@@ -279,6 +337,10 @@ describe('a Gantt chart with lines in days among ones in weeks', () => {
     expect(placeOnAxis(['Lab week 2', 'Lab day 2']).spans.map((s) => !!s)).toEqual([true, false]);
     // (words that are no unit of time are names of the same steps)
     expect(placeOnAxis(['Batch 1', 'Run 2']).spans.every(Boolean)).toBe(true);
+    expect(placeOnAxis(['Group D 1', 'Group H 2', 'Week 3']).spans.every(Boolean)).toBe(true);
+    // (one that is no range, first of all, doesn't say what the axis counts)
+    expect(placeOnAxis(['Week 8 – 2', 'Day 3']).spans.map((s) => !!s)).toEqual([false, true]);
+    expect(placeOnAxis(['Week 1 – Day 3', '14 Mar 2026']).axis?.unit).toBe('day');
   });
 });
 
@@ -292,6 +354,8 @@ describe('the clip of a whole scheme', () => {
       const r = d.addArrow({ ...arrow, tail: { x: 0, y: 14 }, head: { x: 14, y: 14 } }).id;
       const c = d.addCaption({ x: 2, y: 16, runs: [{ text: 'TS1' }], justify: 'left' }).id;
       d.addCaption({ x: 2, y: -8, runs: [{ text: 'heat' }], justify: 'left' });
+      // (and the text of a hidden ChemDraw object)
+      d.updateCaption(d.addCaption({ x: 6, y: 4, runs: [{ text: 'object' }], justify: 'left' }).id, { ole: { hidden: true } as never });
       d.addShape({ kind: 'rect', x1: -5, y1: -5, x2: 20, y2: 20, hidden: true, energy: { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', paths: [] } as never, frame: { atoms: [], captions: [c], arrows: [r], shapes: [], padX: 0, padY: 0, fit: false } });
     });
     const copy = schemeCopy(doc, { groups: [ids], arrows: [], kinds: [] } as unknown as Plan);

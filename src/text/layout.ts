@@ -639,7 +639,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         marker = { text: m, start: paraStart, x: markLeft, w: measure(m, em, family, style), dy: 0, size: em, family, style, color: first?.color };
         left = indent + listPlaces(ps, em, marker.w).text;
         // (text not painted at all has no bullet or number either)
-        if (first?.fx?.noFill && !first.fx.outline) marker = undefined;
+        if (first && pSegs.every((s) => s.fx?.noFill && !s.fx.outline)) marker = undefined;
       }
     } else firstLine = ps.firstLine ?? 0;
     const right = ps.indentRight ?? 0;

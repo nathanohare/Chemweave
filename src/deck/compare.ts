@@ -131,7 +131,7 @@ const H_UP: Record<string, number> = { dot: 1, dash: -1 };
  * wedge on another bond of the same centre is not. Centres alike until one atom is singled out (round
  * a ring) get hands that way; a centre with five or six bonds is told by its cis and trans ligands.
  */
-function structureKeys(c: Contents): { key: string; x: number; y: number; look: string }[] {
+function structureKeys(c: Contents): { key: string; x: number; y: number; look: string; told: Map<number, string> }[] {
   const byId = new Map<number, Atom>(c.atoms.map((a) => [a.id, a]));
   const adj = new Map<number, number[]>();
   for (const b of c.bonds) {
@@ -139,7 +139,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     adj.set(b.a2, [...(adj.get(b.a2) ?? []), b.a1]);
   }
   const seen = new Set<number>();
-  const out: { key: string; x: number; y: number; look: string }[] = [];
+  const out: { key: string; x: number; y: number; look: string; told: Map<number, string> }[] = [];
   for (const a of c.atoms) {
     if (seen.has(a.id)) continue;
     const frag: Atom[] = [];
@@ -155,6 +155,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     const bonds = c.bonds.filter((b) => ids.has(b.a1) && ids.has(b.a2) && byId.has(b.a1) && byId.has(b.a2));
     const around = new Map<number, Bond[]>();
     for (const b of bonds) for (const id of [b.a1, b.a2]) around.set(id, [...(around.get(id) ?? []), b]);
+    const apart = centersApart(frag, around);
     // the key, with atoms singled out in turn (`marks`, to tell apart neighbours that are alike, below); `left`: the neighbours still
     // alike round a wedged centre that got no hand, the atoms of one such kind (null when there are none)
     // (what tells each atom apart with none singled out: for its look, structureLook)
@@ -173,7 +174,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
       // a mark that makes no hand (on an atom with two bonds of its own, so two hydrogens): which atoms have one, not whether it is a
       // dot or a dash, as one hydrogen is up and the other down either way. Not one left behind on an atom with four bonds, no hydrogen
       const marked = (x: Atom): boolean => !!H_UP[x.hDot ?? ''] && !hOf(x) && (around.get(x.id) ?? []).length <= 3;
-      let sig = new Map<number, string>(frag.map((x) => [x.id, `${marked(x) ? '|H' : ''}${x.label ?? x.z}${x.charge ? `(${x.charge})` : ''}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
+      let sig = new Map<number, string>(frag.map((x) => [x.id, `${marked(x) ? '|H' : ''}${x.label ?? x.z}${x.charge ? `(${x.charge})` : ''}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${x.enhStereo ? `&${x.enhStereo.type}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
       // (a wedge, a hollow wedge and a hash are plain bonds here: which way they point is in the hands worked out below, so the same molecule
       // flipped over with its wedges turned to hashes, or with its wedge put on another bond of the same centre, has the same make-up)
       const stereo = (b: Bond): boolean => UP[b.display] !== undefined;
@@ -398,7 +399,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
           if (plain(b)) return [p, q].sort().join(`${b.order}solid`);
           return DIRECTED.has(b.display) ? `${p}${b.order}${look(b)}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
         }).sort().join(',');
-        return `${atoms}|${joins}${turns ? `|${turns}` : ''}`;
+        return `${atoms}|${joins}${turns ? `|${turns}` : ''}${stereoGroups(frag, sig, apart)}`;
       };
       // a hydrogen drawn as a dot or a dash on such a centre is kept as drawn too, and then the same drawing seen from behind, every one of
       // these marks turned over together, is the same structure: the side whose marks come first in order is the one written, and only
@@ -441,31 +442,41 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     };
     let key = first.key;
     if (first.left && frag.length <= 400) { try { key = deepest([], first); } catch { key = first.key; } }
-    key += stereoGroups(frag, bonds);
-    out.push({ key, look: structureLook(c, frag, bonds, told), x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
+    out.push({ key, told, look: structureLook(c, frag, bonds, told), x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
+  }
+  return out;
+}
+
+/** How many bonds apart a structure's centers with abs, & or or are from each other (not looked at for more of them than a drawing has). */
+function centersApart(atoms: Atom[], around: ReadonlyMap<number, Bond[]>): Map<number, Map<number, number>> {
+  const out = new Map<number, Map<number, number>>(), marked = atoms.filter((a) => a.enhStereo);
+  if (marked.length > 60) return out;
+  for (const m of marked) {
+    const far = new Map([[m.id, 0]]);
+    // (a Map is gone through in the order it is filled, what is put in meanwhile too)
+    for (const [id, n] of far) for (const b of around.get(id) ?? []) { const to = b.a1 === id ? b.a2 : b.a1; if (!far.has(to)) far.set(to, n + 1); }
+    out.set(m.id, far);
   }
   return out;
 }
 
 /**
- * A structure's enhanced stereo (abs, and each AND or OR group) by where in it the centers of each are, not by the
- * groups' numbers, which say only which centers go together. Its wedges are left out: they turn with the drawing.
+ * A structure's enhanced stereo (abs, and each AND or OR group) by what the centers of each are (`is`) and how far from
+ * each other, not by the groups' numbers, which say only which centers go together.
  */
-function stereoGroups(atoms: Atom[], bonds: Bond[]): string {
-  const groups = enhancedCenters(atoms);
-  if (!groups.length) return '';
-  const around = new Map<number, [number, number][]>();
-  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = around.get(p); if (l) l.push([q, b.order]); else around.set(p, [[q, b.order]]); }
-  let is = new Map(atoms.map((a) => [a.id, hashOf(`${a.label ?? a.z}|${a.charge || 0}|${a.isotope || 0}|${a.radical || ''}`)]));
-  // (as far as 40 bonds away, which is quick)
-  for (let kinds = 0, round = 0; round <= 40; round++) {
-    const now = new Set(is.values()).size;
-    if (now === kinds) break;
-    kinds = now;
-    const was = is;
-    is = new Map(atoms.map((a) => [a.id, hashOf(`${was.get(a.id)}(${(around.get(a.id) ?? []).map(([to, order]) => `${order}${was.get(to)}`).sort().join(',')})`)]));
-  }
-  return groups.map((g) => `|${g.type}:${g.atoms.map((a) => is.get(a.id)!).sort().join(',')}`).sort().join('');
+function stereoGroups(atoms: Atom[], is: ReadonlyMap<number, string>, apart: ReadonlyMap<number, Map<number, number>>): string {
+  return enhancedCenters(atoms).map((g) => `|${g.type}:${g.atoms.map((a) => {
+    const far = apart.get(a.id);
+    return `${is.get(a.id)}${far ? `(${g.atoms.map((b) => (b === a ? '' : `${far.get(b.id)}${is.get(b.id)}`)).sort().join(',')})` : ''}`;
+  }).sort().join(';')}`).sort().join('');
+}
+
+/** The AND and OR groups that centers of more than one structure are in, by the structures and centers in each. */
+function sharedGroups(c: Contents, keys: ReturnType<typeof structureKeys>): string {
+  const of = new Map<number, number>();
+  keys.forEach((k, i) => { for (const id of k.told.keys()) of.set(id, i); });
+  return enhancedCenters(c.atoms).filter((g) => g.type !== 'abs' && new Set(g.atoms.map((a) => of.get(a.id))).size > 1)
+    .map((g) => `${g.type}:${g.atoms.map((a) => { const k = keys[of.get(a.id)!]; return `${k.key} ${k.told.get(a.id)}`; }).sort().join(';')}`).sort().join('|');
 }
 
 /** A color as compared: black is a drawing's usual one, however it is said. */
@@ -576,7 +587,8 @@ function tableLine(s: Shape): string | undefined {
 /** A video or sound as compared: its file and how it plays, with what is as usual left out (its length too: a file may not say it). */
 function mediaKey(v: Media): string {
   const { src, length: _l, start, vol, ...plays } = v;
-  return `${keptHash(v, 'src', src)}${rounded({ ...plays, start: start === 'click' ? start : undefined, vol: vol === undefined || vol >= 1 ? undefined : vol > 0 ? vol : 'none' })}`;
+  // (one with no file, as a damaged drawing can have, is like any other such)
+  return `${src ? keptHash(v, 'src', src) : ''}${rounded({ ...plays, start: start === 'click' ? start : undefined, vol: vol === undefined || vol >= 1 ? undefined : vol >= 0.0005 ? vol : 'none' })}`;
 }
 
 /** The things on a slide that are compared by what they are: pictures, videos and sounds (by their image), charts (by their data), other shapes. */
@@ -728,7 +740,7 @@ function diffLists<T extends { key: string; x: number; y: number; w?: number; h?
 function targetKey(t: AnimTarget, c: Contents): string {
   const para = t.para !== undefined ? `#${t.para}` : '';
   if (t.kind === 'caption') { const x = c.captions.find((k) => k.id === t.id); return `caption ${x ? plain(x) : '?'}${para}`; }
-  if (t.kind === 'shape') { const x = c.shapes.find((k) => k.id === t.id); return `shape ${x ? (x.video ? `media ${x.src ? keptHash(x, 'src', x.src) : ''}` : shapeKey(x)) : '?'}`; }
+  if (t.kind === 'shape') { const x = c.shapes.find((k) => k.id === t.id); return `shape ${x ? (x.video ? `media ${x.src ? keptHash(x, 'src', x.src) : ''} ${x.video.src ? keptHash(x.video, 'src', x.video.src) : ''}` : shapeKey(x)) : '?'}`; }
   if (t.kind === 'arrow') { const x = c.arrows.find((k) => k.id === t.id); return `arrow ${x ? arrowKeys([x])[0].key : '?'}`; }
   if (t.kind === 'atom') {
     const x = c.atoms.find((k) => k.id === t.id);
@@ -760,11 +772,13 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   const sa = structureKeys(a.contents), sb = structureKeys(b.contents);
   const s = diffLists(sa, sb, () => 'Structure', () => 'Structure changed');
   out.push(...s.lines);
+  // (one & or or group over two structures, or a group in each: said where the structures are otherwise the same)
+  if (!s.lines.length && sharedGroups(a.contents, sa) !== sharedGroups(b.contents, sb)) out.push('Stereo groups changed');
   const recolored = lookChanges(sa, sb);
   if (recolored) out.push(`Structure colors or highlights changed (${recolored} structure${recolored > 1 ? 's' : ''})`);
   // pictures, charts, tables, shapes
   const shapes = (c: Contents) => c.shapes.filter((x) => !x.ring && !x.pin).map((x) => ({ key: lookKey(x), x: (x.x1 + x.x2) / 2, y: (x.y1 + x.y2) / 2, w: Math.abs(x.x2 - x.x1), h: Math.abs(x.y2 - x.y1) }));
-  const sh = diffLists(shapes(a.contents), shapes(b.contents), (x) => shapeName(x.key), (x, y) => (shapeName(x.key) === shapeName(y.key) ? `${shapeName(x.key)} changed` : `${shapeName(x.key)} replaced by a ${shapeName(y.key).toLowerCase()}`));
+  const sh = diffLists(shapes(a.contents), shapes(b.contents), (x) => shapeName(x.key), (x, y) => (shapeName(x.key) === shapeName(y.key) ? `${shapeName(x.key)} changed` : `${shapeName(x.key)} replaced by ${/^[AE]/.test(shapeName(y.key)) ? 'an' : 'a'} ${shapeName(y.key).toLowerCase()}`));
   out.push(...sh.lines);
   // arrows: how many, then each one's kind and the way it points (a reversed or restyled arrow is a changed one)
   const na = a.contents.arrows.length, nb = b.contents.arrows.length;

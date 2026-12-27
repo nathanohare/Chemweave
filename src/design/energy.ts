@@ -2158,6 +2158,18 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 /** The halogens an unpaired electron is put on first: the one that holds a further electron least (electron affinities I 3.06, Br 3.36, F 3.40, Cl 3.61 eV; CRC Handbook). */
 const RADICAL_FIRST = ['I', 'Br', 'F', 'Cl'];
 
+/** The charges that atoms bonded to nonmetals only, and none known yet, have by their number of bonds: NH4+ and R4N+, R3O+, R4P+ and R3S+; BF4-. */
+function plainCharges(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>): number[] {
+  const order = atoms.map(() => 0), odd = new Set<number>();
+  for (const b of bonds) for (const [k, to] of [[b.i, b.j], [b.j, b.i]]) {
+    order[k] += b.order;
+    // (a bond being made or broken, or to a metal, says nothing of the charge; nor do P=O and S=O drawn with single bonds)
+    if (b.partial || isMetal(elementNumber(atoms[to].el) ?? 0) || (/^[PS]$/.test(atoms[k].el) && !/^[CH]$/.test(atoms[to].el))) odd.add(k);
+  }
+  const over: Record<string, [number, number]> = { N: [4, 1], O: [3, 1], P: [4, 1], S: [3, 1], B: [4, -1] };
+  return atoms.flatMap((a, k) => (!known.has(k) && !odd.has(k) && over[a.el]?.[0] === order[k] ? [over[a.el][1]] : []));
+}
+
 /**
  * The charge of each atom with no bond at all (made, broken or whole) that is an ion: F⁻ coming in, Cl⁻
  * leaving, Na⁺. With the geometry's charge and spin multiplicity known (`state`), a halogen among them is the atom
@@ -2174,8 +2186,10 @@ function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, n
     if (RADICAL_FIRST.includes(a.el)) out.set(i, -1); else if (alkali.test(a.el)) out.set(i, 1);
   });
   if (!Array.isArray(state) || !state.every(Number.isInteger) || atoms.some((a) => isMetal(elementNumber(a.el) ?? 0) && !alkali.test(a.el))) return out;
+  // (a geometry that is one halogen atom: its charge is the geometry's, Cl+ too)
+  if (atoms.length === 1 && out.get(0) === -1) return state[0] ? new Map([[0, state[0]]]) : new Map();
   // (what is left for the other atoms with every one of these an ion)
-  let rest = [...known.values(), ...out.values()].reduce((n, q) => n - q, state[0]), unpaired = state[1] - 1;
+  let rest = [...known.values(), ...out.values(), ...plainCharges(atoms, bonds, known)].reduce((n, q) => n - q, state[0]), unpaired = state[1] - 1;
   const halogens = [...out].filter(([, q]) => q < 0).map(([i]) => i).sort((i, j) => RADICAL_FIRST.indexOf(atoms[i].el) - RADICAL_FIRST.indexOf(atoms[j].el));
   for (const i of halogens) if (unpaired-- > 0 && rest > 0) { out.delete(i); rest--; }
   return out;
