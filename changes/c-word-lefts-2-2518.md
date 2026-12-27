@@ -4,4 +4,4 @@ Fixed: Word files: a column break first in a section that starts on a new page m
 Fixed: Word files: a single strikethrough turned off beside a double one leaves the double one, and stays off when that is turned off.
 Fixed: Styles: a character style with a single strikethrough takes the place of a double one in the text it is put on.
 Fixed: Word files: a SYMBOL field that gives a full-width space is saved with it, not as hidden.
-Fixed: Document: with Track Changes on, the index entries, marked citations and bookmarks of a paragraph stay with its text when lines are pasted or typed before it.
+Fixed: Document: with Track Changes on, the index entries, marked citations and bookmarks of a paragraph stay with its text when lines of plain text are pasted or typed before it.

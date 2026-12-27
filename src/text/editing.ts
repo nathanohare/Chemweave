@@ -335,7 +335,8 @@ export class TextEditing {
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
-      if (runs.some((r) => r.text.includes('\n'))) got.t = withMarksBelow(got.t, start, got.caret);
+      // (paragraphs pasted with a look of their own bring their marks, and may be moved ones: those stay as document/revisions puts them)
+      if (!paras && runs.some((r) => r.text.includes('\n'))) got.t = withMarksBelow(got.t, start, got.caret);
       const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
       if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       const made = this.commit(kind, got.t, got.caret);
