@@ -86,12 +86,12 @@ export class SiPictures {
     return this.host.project.addSectionPicture(this.host.section, name, bytes, others);
   }
 
-  /** A picture chosen with `deferWrite` (`got`: what its method gave), written now: its path in the section's folder. */
-  writePending(got: string): Promise<string> {
+  /** A picture chosen with `deferWrite` (`got`: what its method gave), written now: its path in the section's folder. With `made`, which gets the files written, it is kept, to be written again when the save it is part of fails. */
+  writePending(got: string, made?: string[]): Promise<string> {
     const p = this.pending.get(got);
     if (!p) return Promise.reject(new Error('No picture was chosen.'));
-    this.pending.delete(got);
-    return this.host.project.addSectionPicture(this.host.section, p.name, p.bytes, p.others);
+    if (!made) this.pending.delete(got);
+    return this.host.project.addSectionPicture(this.host.section, p.name, p.bytes, p.others, made);
   }
 
   /** A picture file chosen (PNG, JPG, SVG or PDF); null when none was. */

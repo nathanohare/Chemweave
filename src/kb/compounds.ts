@@ -181,8 +181,10 @@ function saysMore(t: string, start: number, end: number, o: { density?: boolean;
  * specific gravity's "15.5 °C/15.5 °C" (a temperature over another in the same unit; "107.78 °C /226 °F"
  * is one value in two units, and "205 °C/101 kPa" a boiling point and its pressure).
  */
-const isCondition = (t: string, at: number, end: number, unit: string): boolean =>
-  /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
+const isCondition = (t: string, at: number, end: number, unit: string, boiling = false): boolean =>
+  // (what it melts at is no boiling point: "100 °C at 10 mm Hg [melts at 20 °C]")
+  boiling && /melts(?: with(?:out)? (?:[a-z]{1,12} )?decomposition)?\s(?:at|@)\s?$/i.test(t.slice(Math.max(0, at - 50), at))
+  || /(?:^|[^a-z])(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 6), at)) && !/(?:decomp(?:oses)?|sublimes|melts|boils|explodes|ignites|volatilizes|(?:melts|boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition)\s+(?:at|@)\s*$/i.test(t.slice(Math.max(0, at - 50), at))
   || unit === 'C' && /^\s*\/\s*-?\d+(?:\.\d+)?\s*°\s*C/.test(t.slice(end));
 
 /**
@@ -219,7 +221,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (!unit && (!/^\s*(?:$|[;,(]|@|at\b)/i.test(p.slice(end)) || /^,\d/.test(p.slice(end)))) continue;
     // (nor one it is said not to decompose at, "no decomposition below 150 °C")
     if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, p.lastIndexOf(';', at) + 1, at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
-    if (isCondition(p, at, end, unit)) continue;
+    if (isCondition(p, at, end, unit, boiling)) continue;
     // a temperature it loses its water at, or a glass transition, is no melting point
     if (kind === 'mp') {
       const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);

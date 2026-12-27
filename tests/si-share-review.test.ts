@@ -201,6 +201,28 @@ describe('review of others’ changes', () => {
     expect(cards(a).updates(() => true).map((c) => c.remarks.map((r) => r.text))).toEqual([['Checked against the log']]);
   });
 
+  it('shows a comment on the card of what it is about, and not on the other things saved at the same time', async () => {
+    const { cloud, a, b } = await two();
+    // (one save of the other person's holds a change to each of two compounds, so there is a card of each)
+    await b.set(C, '82'); await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();
+    const [e] = a.live.session.state.entries, keys = e.changes.map((c) => c.key).filter((k) => k.startsWith(C + ':'));
+    await a.live.review([{ note: { text: 'The second run was better', about: keys, on: e.id } }]);
+    const l = cards(a).updates(() => true);
+    expect(l.map((c) => c.owner).sort()).toEqual([C, C2].sort());
+    expect(l.filter((c) => c.remarks.some((r) => r.text === 'The second run was better')).map((c) => c.owner)).toEqual([C]);
+  });
+
+  it('shows a comment written on someone\u2019s change to the person who made it', async () => {
+    const t = await two(), { cloud, a, b } = t;
+    await b.set(C2, '82'); await b.live.save(); settle(cloud); await a.live.sync();
+    const [e] = a.live.session.state.entries;
+    await a.live.review([{ note: { text: 'Taken from the first run', about: e.changes.map((c) => c.key), on: e.id } }]);
+    await round(t);
+    // (B has no card of their own change, so the comment on it is a card of its own, about that compound)
+    const mine = cards(b).updates(() => true).filter((c) => c.remarks.some((r) => r.text === 'Taken from the first run'));
+    expect(mine.map((c) => c.owner)).toEqual([C2]);
+  });
+
   it('keeps a comment on a conflict when the conflict is opened again', async () => {
     const t = await wrote(), { a, was } = t;
     const [c] = cards(a).open(was).filter((x) => x.type === 'conflict');

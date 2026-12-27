@@ -547,8 +547,9 @@ export class Renderer {
       if (weight) layout.bold = true;
       const m = margin;
       const sign = layout.charge ?? layout.typedCharge;
-      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
-      for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
+      const inks = labelInk(layout);
+      inks.forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
+      for (const r of ownInk(layout, m, inks)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
     // a star point of attachment: the bond stops short of its asterisk, as at a label

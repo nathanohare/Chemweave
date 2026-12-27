@@ -52,6 +52,8 @@ export interface ConflictCard extends Card {
   /** Null: there is nothing to keep one of (a structure and data to look at together). */
   reject: ReviewStep[] | null;
 }
+/** A comment, with the registers it is about, as it is kept while the cards are worked out. */
+interface Noted extends Remark { about: readonly string[] }
 export interface UpdateCard extends Card {
   type: 'update';
   /** What happened to the whole of it. */
@@ -429,7 +431,7 @@ export class Reviewer {
       const step = (choice: 'accept' | 'reject'): ReviewStep[] => [{ decide: c.id, choice }];
       const card = this.card(place, { by: b?.by ?? '', who: b?.who ?? '', at: b?.at ?? '' }, c.id);
       // (comments written on it while it was decided stay with it, in the order they were written)
-      const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      const remarks = [...c.decisions.flatMap((d) => (d.note ? [{ by: d.by, at: d.at, text: d.note }] : [])), ...this.written(c.id, undefined, place.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
       const out = { ...card, remarks, type: 'conflict' as const, kind: c.kind, hereBy: name(a), otherBy: name(b), accept: step(waits ? 'accept' : 'reject'), reject: step(waits ? 'reject' : 'accept') };
       if (c.kind === 'check') return { ...out, here: this.check(c), other: { text: '', isNote: true }, base: null, accept: step('accept'), reject: null };
       if (c.kind === 'order') {
@@ -450,8 +452,8 @@ export class Reviewer {
     // (decided for the resolved one, it can still be open: then it is only said to be kept)
     if (opens && (v === null || !isDecided || this.view.val(flag) === null)) {
       const at = `${r.item}@resolved`, by = this.entry(opens);
-      // (as the other side wrote it, who had not seen it opened)
-      const is = last(this.s.versions(at), (x) => x.value !== null && !x.undo && !!x.entry && !!by && !hasSeen(by, x.entry))?.value ?? this.stood(at, undefined, (x) => x !== null);
+      // (as the other side wrote it, who had not seen it opened: nor what was written to it after that)
+      const is = last(this.s.versions(at), (x) => { const e = x.entry; return x.value !== null && !x.undo && !!e && !!by && !hasSeen(by, e) && !hasSeen(e, by); })?.value ?? this.stood(at, undefined, (x) => x !== null);
       return v === null ? this.say(at, null) : this.say(at, is, undefined, [is, is]);
     }
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
@@ -497,7 +499,11 @@ export class Reviewer {
         if (!p || r.type === 'in' || waits.has(c.key) || (r.owner && this.view.where(r.owner) !== 'live') || !isIn(p.id, e)) continue;
         const g = got(p); (g.keys.get(c.key) ?? g.keys.set(c.key, []).get(c.key)!).push(e);
       }
-      if (e.note && !e.note.on) { const p = this.placeOfKeys(e.note.about); if (p && isIn(p.id, e)) got(p).notes.push(e); }
+      // (a comment written on someone's change is shown on the card of that change. The person who made the change
+      // has no card for it, so theirs is a card of its own, by what the comment is about.)
+      const onEntry = e.note?.on === undefined ? undefined : this.entry(e.note.on);
+      const onMine = !!onEntry && this.names.isMine(onEntry);
+      if (e.note && (!e.note.on || onMine)) { const p = this.placeOfKeys(e.note.about); if (p && isIn(p.id, e)) got(p).notes.push(e); }
       for (const d of e.decisions ?? []) if (d.note) { const p = this.placeOfConflict({ ...d.was, state: 'open', decisions: [] }); if (isIn(p.id, e)) got(p).notes.push(e); }
     }
     const out: (UpdateCard & { ord: number })[] = [];
@@ -515,25 +521,32 @@ export class Reviewer {
     }
     // (a comment written on a card says which: it goes to the card that shows what it was written on, wherever
     // that is now (here, or under Reviewed for whoever has seen it), and to no other card of the same field)
-    for (const c of out) c.remarks = [...c.remarks, ...this.written(c.id, c.entries)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    for (const c of out) c.remarks = [...c.remarks, ...this.written(c.id, c.entries, c.id)].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
   }
-  /** The comments written on a card: by the card's own name, or by an entry it shows. */
-  private written(id: string, entries?: readonly string[]): Remark[] {
+  /**
+   * The comments written on a card: by the card's own name, or by an entry it shows. One save holds changes to
+   * several compounds and fields, so a comment written on such an entry belongs to the card of the place it is
+   * about (`place`), and not to the other cards that show the same entry.
+   */
+  private written(id: string, entries?: readonly string[], place?: string): Remark[] {
     if (!this.notes || this.notesFor !== this.s.entries.length) {
       const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : [])));
       this.notes = new Map();
       for (const e of this.s.entries) {
         const on = e.note?.on;
         if (on === undefined || gone.has(e.id)) continue;
-        (this.notes.get(on) ?? this.notes.set(on, []).get(on)!).push({ by: e.by, at: e.at, text: e.note!.text });
+        const it = { by: e.by, at: e.at, text: e.note!.text, about: e.note!.about };
+        (this.notes.get(on) ?? this.notes.set(on, []).get(on)!).push(it);
       }
       this.notesFor = this.s.entries.length;
     }
-    return [id, ...(entries ?? [])].flatMap((k) => this.notes!.get(k) ?? []);
+    // (one written about nothing in particular, by an older Chemweave, is of the card it names)
+    const here = (n: Noted): boolean => !place || !n.about.length || n.about.some((k) => this.place(k)?.id === place) || !n.about.some((k) => this.place(k));
+    return [id, ...(entries ?? [])].flatMap((k) => (this.notes!.get(k) ?? []).filter(here)).map(({ by, at, text }) => ({ by, at, text }));
   }
   /** The comments by the card or entry they were written on, worked out once. */
-  private notes: Map<string, Remark[]> | null = null;
+  private notes: Map<string, Noted[]> | null = null;
   private notesFor = -1;
   private kindOf(owner: string): string { return owner.startsWith('c-') ? 'Compound' : owner.startsWith('k-') ? 'Scheme' : 'Section'; }
   private placeOfKeys(keys: readonly string[]): Place | null { for (const k of keys) { const p = this.place(k); if (p) return p; } return null; }
@@ -616,6 +629,8 @@ if (threads.has(thread)) continue;
       const now = r.item.startsWith(THREADS) && this.view.val(r.item) === null ? null : on;
       // (one that is part of another now: what became of it is said there)
       if (this.view.shown(key)?.value?.startsWith('=') && [...this.s.aliases.values()].some((all) => all.includes(key))) continue;
+      // (nor one taken out together with the one it is part of, where that is listed)
+      if (now === null && [...this.s.aliases].some(([lead, all]) => key !== lead && all.includes(key) && keys.some(([k, x]) => { if (k !== lead || !this.isTheirs(k, x)) return false; const b = this.before(k, x); return b.old !== b.now; }))) continue;
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)

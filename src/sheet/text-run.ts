@@ -69,7 +69,11 @@ export function lastTexts(s: Sheet): [number, number][] {
 /** The part of some chosen cells that prints: as far as the sheet is in use, and on over the chosen cells its text runs over. Null when nothing is. */
 export function chosenCells(s: Sheet, R: Range, textWidth: TextWidth): Range | null {
   const out = s.clip(R);
-  if (!out || out.c2 >= R.c2) return out;
+  if (!out) return out;
+  // (a merged block is chosen whole, though only its first cell is in use)
+  const { r2: down, c2: over } = out;
+  for (const m of s.merges) if (m.r1 <= down && m.r2 >= out.r1 && m.c1 <= over && m.c2 >= out.c1) { out.r2 = Math.min(R.r2, Math.max(out.r2, m.r2)); out.c2 = Math.min(R.c2, Math.max(out.c2, m.c2)); }
+  if (out.c2 >= R.c2) return out;
   const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
   let c2 = out.c2;
   for (const [r, c] of lastTexts(s)) if (r >= out.r1 && r <= out.r2 && c >= R.c1 && c <= R.c2 && !s.hiddenRows.has(r)) c2 = Math.max(c2, textRun(s, r, c, colW, textWidth));

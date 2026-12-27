@@ -16,6 +16,7 @@ import { spectrumItems } from '../src/si/spectra';
 import { SiAttachmentPage } from '../src/ui/si-attachment';
 import { askCrop } from '../src/ui/si-crop';
 import { cleanPastedHtml } from '../src/ui/si-paste-html';
+import { putHtml } from '../src/ui/si-insert';
 import { SiPreview } from '../src/ui/si-preview';
 import { SiRichBox } from '../src/ui/si-rich';
 import { SiSchemePage } from '../src/ui/si-scheme';
@@ -24,38 +25,14 @@ import { SiSpectraPage } from '../src/ui/si-spectra';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import * as spell from '../src/ui/si-spell';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { browserParts, button, failing, inside, set, type Any, type Fn } from './c-si-helpers';
 import './doc-mode-harness';
 import { decode, makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
-type Any = Record<string, unknown>;
-type Fn = (...a: unknown[]) => unknown;
-/** Something's private parts, to run the one under test. */
-const inside = (x: unknown): Record<string, Fn> & Any => x as Record<string, Fn> & Any;
-
-beforeAll(() => {
-  const g = globalThis as unknown as Any;
-  g.CSS = { highlights: new Map(), escape: (x: string) => x };
-  g.Highlight = class extends Set<Range> {};
-  const proto = HTMLDialogElement.prototype as unknown as Any;
-  proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
-  proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
-  HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: () => () => {}, set: () => true })) as never;
-  (HTMLCanvasElement.prototype as unknown as Any).setPointerCapture = () => {};
-});
+beforeAll(browserParts);
 const realExec = document.execCommand;
 beforeEach(() => { document.body.replaceChildren(); });
 afterEach(() => { document.execCommand = realExec; vi.restoreAllMocks(); });
-
-const set = (el: HTMLInputElement, value: string): void => { el.value = value; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); };
-const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === text).at(-1)!;
-/** Every write of a file whose path ends so fails, until the function given back is called. */
-const failing = (p: SiProject, end: string): (() => void) => {
-  const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
-  const mine = vi.spyOn(folder, 'writeText').mockImplementation(function (this: unknown, ...a: unknown[]) {
-    return String(a[0]).endsWith(end) ? Promise.reject(new Error('The disk is full.')) : real.apply(folder, a);
-  });
-  return () => mine.mockRestore();
-};
 
 describe('Project Settings', () => {
   const settings = async (page: string, styles = ''): Promise<void> => {
@@ -166,6 +143,88 @@ describe('formulas formatted in a text box', () => {
   });
 });
 
+it('spaces round a formula formatted in a text box stay as they were: a non-breaking one before it, and plain ones after Redo', () => {
+  // (Chromium makes a non-breaking space right before what is put in a plain one, and those beside it non-breaking when it redoes it)
+  const exec = (before: string, after: string) => ((_: string, __: boolean, value = '') => {
+    const r = getSelection()!.getRangeAt(0), t = document.createElement('template');
+    r.deleteContents();
+    t.innerHTML = value;
+    const first = t.content.firstChild!, last = t.content.lastChild!;
+    r.insertNode(t.content);
+    const prev = first.previousSibling, next = last.nextSibling;
+    if (prev instanceof Text) prev.data = prev.data.replace(/[ \u00a0]$/, before);
+    if (next instanceof Text) next.data = next.data.replace(/^[ \u00a0]/, after);
+    return true;
+  }) as never;
+  const box = document.createElement('div'), select = (from: number, to: number): void => { const r = document.createRange(); r.setStart(box.firstChild!, from); r.setEnd(box.firstChild!, to); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); };
+  box.className = 'si-rich';
+  box.contentEditable = 'true';
+  document.body.append(box);
+  box.textContent = 'at\u00a0H2O here';
+  document.execCommand = exec(' ', '\u00a0');
+  // (no source needed: how water is written)
+  select(3, 6);
+  putHtml(box, 'H<sub>2</sub>O');
+  expect(box.textContent).toBe('at\u00a0H2O here');
+  // (Redo: with the spaces at the edges of the selection put in too)
+  box.textContent = 'at H2O here, 5\u00a0mL';
+  document.execCommand = exec(' ', ' ');
+  select(2, 7);
+  spell.changeSelected(box, () => document.execCommand('insertHTML', false, ' H<sub>2</sub>O '));
+  const now = box.innerHTML;
+  box.innerHTML = 'at H2O here, 5&nbsp;mL';
+  box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
+  box.innerHTML = now.replace(" H", "&nbsp;H").replace("O ", "O&nbsp;").replace('5&nbsp;', '5 ');
+  box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyRedo' }));
+  expect(box.textContent).toBe('at H2O here, 5\u00a0mL');
+});
+
+it('a formatted paste held while the page is drawn again keeps the plain spaces of the box that is there then', async () => {
+  const mode = makeMode(), page = inside(mode).page as unknown as HTMLElement, made = (): HTMLElement => { const b = document.createElement('div'); b.className = 'si-rich'; b.contentEditable = 'true'; b.tabIndex = 0; b.textContent = 'At first'; Object.defineProperty(b, 'isContentEditable', { value: true }); page.replaceChildren(b); return b; };
+  document.body.append(inside(mode).pane as unknown as HTMLElement);
+  const caret = (b: HTMLElement): void => { const r = document.createRange(); r.setStart(b.firstChild!, 0); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); };
+  const old = made();
+  old.focus();
+  caret(old);
+  const hold = inside(mode).holdPlace() as (isDrawn: boolean) => Promise<void>;
+  const e = new InputEvent('beforeinput', { inputType: 'insertFromPaste', cancelable: true, bubbles: true });
+  Object.defineProperty(e, 'dataTransfer', { value: { getData: (t: string) => (t === 'text/html' ? '<b>x</b>' : 'x') } });
+  old.dispatchEvent(e);
+  expect(e.defaultPrevented).toBe(true);
+  const b = made();
+  b.textContent = ' at last';
+  document.execCommand = ((_: string, __: boolean, html = '') => { b.innerHTML = `${html}&nbsp;at last`; return true; }) as never;
+  await hold(true);
+  expect(b.textContent).toBe('x at last');
+});
+
+it('a structure whose second file cannot be moved out of the Trash stays there whole', async () => {
+  const { p, f } = await openProject(), scheme = p.schemes[0], id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+  await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+  const box = (scheme.data.editor as Json as { starting: Json[] }).starting.at(-1)!;
+  await p.folder.writeText(`${scheme.folder}/editor/${id}.svg`, '<svg/>');
+  box.picture = `editor/${id}.svg`;
+  await p.saveScheme(scheme);
+  await schemeEdit.removeBox(p, scheme, id);
+  const trashed = (await listTrash(p)).find((e) => e.kind === 'scheme_box')!.id, files = (): string[] => [...f.files.keys()].sort(), had = files();
+  const folder = p.folder as unknown as Record<string, Fn>, real = folder.move;
+  vi.spyOn(folder, 'move').mockImplementation(async (...a: unknown[]) => { if (String(a[0]).startsWith('trash/') && String(a[0]).endsWith('.mol')) throw new Error('The file is in use.'); return real.apply(folder, a); });
+  await expect(restoreFromTrash(p, trashed)).rejects.toThrow('The file is in use.');
+  expect(files()).toEqual(had);
+  // (an X-ray section whose compound is gone, that cannot be written as one of its own)
+  vi.restoreAllMocks();
+  const x = await p.addSection('xray', 'Crystal');
+  Object.assign(x.data, { anchored: true, compound: p.compounds[0].id });
+  await p.saveSection(x);
+  await p.deleteSection(x.id);
+  const entry = (await listTrash(p)).find((e) => e.kind === 'section')!, info = [...f.files.keys()].find((k) => k.startsWith(`trash/${entry.id}/`) && k.endsWith('entry.json'))!;
+  await p.folder.writeText(info, JSON.stringify({ ...(JSON.parse(decode(f, info)) as Json), anchored_to: 'c-00000000' }));
+  const before = files(), works = failing(p, 'section.json');
+  await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('The disk is full.');
+  works();
+  expect(files()).toEqual(before);
+});
+
 describe('a TIFF', () => {
   // (a TIFF's first bytes, little-endian: TIFF 6.0, section 2)
   const TIFF = new Uint8Array([0x49, 0x49, 42, 0, 8, 0, 0, 0]);
@@ -235,6 +294,20 @@ it('typing over an NMR report that another program deleted leaves the edited one
   fifth.commit();
   await tick(40);
   expect((valuesOf(c).nmr as Json[]).map((r) => `${String(r.id)} ${String(r.text)}`)).toEqual(['n-4 put in', 'n-5 five, typed']);
+  // (taken out by another program: the report of another line with the same text is not it, nor is one of two put in)
+  const typed = async (shown: Json[], then: Json[]): Promise<string[]> => {
+    await p.setValue(c, 'nmr', shown);
+    inside(mode).nmrEditor(document.createElement('div'), c);
+    const box = (inside(mode).boxes as unknown as SiRichBox[]).at(-shown.length)!;
+    await p.setValue(c, 'nmr', then);
+    box.el.textContent = 'typed';
+    box.commit();
+    await tick(40);
+    return (valuesOf(c).nmr as Json[]).map((r) => `${String(r.id ?? '')} ${String(r.text)}`);
+  };
+  const minor: Json = { id: 'n-6', label: 'minor', nucleus: '1H', text: 'six' };
+  expect(await typed([{ nucleus: '1H', text: 'six' }, minor], [minor])).toEqual(['n-6 six', ' typed']);
+  expect(await typed([{ nucleus: '1H', text: 'six' }], [{ id: 'n-7', nucleus: '13C', text: 'put in' }, { ...minor, id: 'n-8' }, { ...minor, id: 'n-9', label: 'major' }])).toEqual(['n-7 put in', 'n-8 six', 'n-9 six', ' typed']);
 });
 
 describe('text pasted or dropped into an SI text', () => {
@@ -479,6 +552,42 @@ it('footnotes that could not be saved are not saved with another change to the t
   expect(notes.text).toBe('a) Newer note.');
 });
 
+it('footnotes typed that could not be saved, twice at once, are not taken for the table’s own', async () => {
+  const { p, j, f } = await openProject(), s = p.sections.find((x) => x.name === 'Reaction Optimization')!, ID = 't-1ece4eb2';
+  const e = new SiTableEditor({
+    project: p, section: s, flash: () => {}, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, textWidth: () => 468, painter: () => null, stopPainting: () => {}, labelChanged: () => {},
+    step: (l: string, g: () => Promise<void>) => j.step(l, g), pickFiles: async () => [],
+  } as unknown as SiTableHost, ID, 'Table S1');
+  document.body.append(e.el);
+  await e.load();
+  const works = failing(p, '.json'), notes = inside(e).noteBox as unknown as SiRichBox;
+  for (const t of ['a) New note.', 'a) Newer note.']) { notes.el.textContent = t; notes.commit(); }
+  // (and two labels)
+  const label = inside(e).labelBox as unknown as HTMLInputElement, was = (inside(e).t as unknown as Json).label;
+  for (const t of ['First', 'Second']) { label.value = t; label.dispatchEvent(new Event('change')); }
+  await tick(40);
+  expect((inside(e).t as unknown as Json).label).toBe(was);
+  works();
+  // (typed back to the first of them, and another program's footnotes come in with the next change)
+  notes.el.textContent = 'a) New note.';
+  notes.commit = () => {};
+  const path = [...f.files.keys()].find((k) => k.endsWith(`/tables/${ID}.json`))!, theirs = JSON.parse(decode(f, path)) as Json;
+  theirs.footnotes = ['b) Theirs.'];
+  await p.folder.writeText(path, JSON.stringify(theirs));
+  await e.setHeaderRows(1);
+  expect(notes.text).toBe('a) New note.');
+  // (typed after another program changed a cell, and not saved either)
+  notes.el.textContent = 'a) Third note.';
+  const cell = JSON.parse(decode(f, path)) as { rows: { text: string }[][] } & Json, again = failing(p, '.json');
+  cell.rows[1][1].text = 'theirs';
+  await p.folder.writeBytes(path, new TextEncoder().encode(JSON.stringify(cell)));
+  await (inside(e).saveNotes as Fn)('a) Third note.');
+  again();
+  await p.folder.writeText(path, JSON.stringify({ ...cell, footnotes: ['b) Theirs again.'] }));
+  await e.setHeaderRows(2);
+  expect(notes.text).toBe('a) Third note.');
+});
+
 it('a second Replace waits for the first, and does not open its fields to typing', async () => {
   const host = document.createElement('div'), said: string[] = [];
   document.body.append(host);
@@ -510,4 +619,25 @@ it('a second move of a spectrum is not made on a page that a failed first one dr
   const save = vi.spyOn(p, 'saveCompound').mockRejectedValue(new Error('The disk is full.'));
   await Promise.all([x.move(1), x.move(1)]);
   expect(save).toHaveBeenCalledTimes(1);
+});
+it('an NMR report that another program deleted is not taken for one with a label, and keeps its text when its nucleus is chosen', async () => {
+  const { p } = await openProject(), c = p.compounds[0], mode = makeMode(), body = document.createElement('div');
+  show(mode, tabOf(p));
+  await tick(20);
+  const said = (): string[] => (valuesOf(c).nmr as Json[]).map((r) => `${String(r.nucleus)} ${String(r.text)}`);
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'one' }, { nucleus: '1H', text: 'one', label: 'major' }]);
+  inside(mode).nmrEditor(body, c);
+  const box = (inside(mode).boxes as unknown as SiRichBox[]).at(-2)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-1', nucleus: '1H', text: 'one', label: 'major' }]);
+  box.el.textContent = 'one, typed';
+  box.commit();
+  await tick(40);
+  expect(said()).toEqual(['1H one', '1H one, typed']);
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'two' }]);
+  body.replaceChildren(); inside(mode).nmrEditor(body, c);
+  await p.setValue(c, 'nmr', [{ id: 'n-2', nucleus: '19F', text: 'theirs' }]);
+  const sel = body.querySelector('select')!;
+  sel.value = '13C'; sel.dispatchEvent(new Event('change'));
+  await tick(40);
+  expect(said()).toEqual(['19F theirs', '13C two']);
 });
