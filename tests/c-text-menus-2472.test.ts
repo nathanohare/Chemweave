@@ -240,7 +240,8 @@ describe('SI Project text', () => {
       history(box, 'historyUndo', was, '2');
       expect(at()).toEqual(['H2O was', 6, true]);
       history(box, 'historyRedo', fixed, '2');
-      expect(at()).toEqual(['2', 0, false]);
+      // (and Redo has it after the formula, as the Fix does)
+      expect(at()).toEqual(['O was', 1, true]);
     }
     // (the Undo of something else that ends in the same text leaves the caret where the browser puts it)
     box.innerHTML = `${was}<div>x</div>`;
@@ -290,7 +291,7 @@ describe('SI Project text', () => {
     const box = boxOf('<div>SO<span style="vertical-align: sub;">42-</span></div>'), put: string[] = [];
     getSelection()!.selectAllChildren(box.firstChild!);
     const raise = (SiMode.prototype as unknown as { raiseCharges(this: object): void }).raiseCharges;
-    raise.call({ host: { flash: () => {} }, putFormatted: (html: string) => { put.push(html); } });
+    raise.call(Object.assign(Object.create(SiMode.prototype) as object, { host: { flash: () => {} }, putBack: (_r: Range, copy: HTMLElement) => { put.push(copy.innerHTML); } }));
     // (the charge comes out of the lowered run, not into it)
     expect(put[0]).toMatch(/^SO<span style="vertical-align: sub;">4<\/span><sup>2<\/sup>/);
   });

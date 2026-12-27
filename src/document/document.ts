@@ -28,7 +28,7 @@ import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
 import { innerObjects, objectsInText, type PageOf } from './inner-objects';
-import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
+import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
@@ -84,7 +84,7 @@ export interface NamedStyle {
    * write back while that list is in the file. Its paragraphs are lists here as read; one that isn't
    * says so to Word (list 0).
    */
-  wnum?: { num: string; ilvl?: number };
+  wnum?: { num: string; ilvl?: number; /** Its indent and first line as read, where the list's level gives its paragraphs theirs (the style sets none with the numbering): not written while they are so. */ ind?: string };
 }
 
 /**
@@ -105,6 +105,8 @@ export interface CharStyle {
   smallCaps?: boolean;
   allCaps?: boolean;
   strike?: boolean;
+  /** Its strikethrough is a double one (TextRun.dstrike), while `strike` is on. */
+  dstrike?: boolean;
   custom?: boolean;
   /** Word's theme colour and font for the style (see NamedStyle.wth). */
   wth?: string;
@@ -589,7 +591,7 @@ export type DocObject =
    * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
    * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; /** What stands before the page numbers where that isn't a comma ('' for nothing). */ sep?: string; /** What stands between two page numbers where that isn't a comma. */ between?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its
@@ -1022,6 +1024,65 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   });
 }
 
+/** A style after the one it is based on changed from `from` to `to`: each of `keys` it had as that one did follows it (`was` gives a setting as it counts: none is off, and no lines). */
+function inherited<S extends object>(s: S, from: S, to: S, keys: readonly (keyof S)[], was: (x: S, k: keyof S) => unknown): S {
+  const out = { ...s };
+  for (const k of keys) if (was(from, k) !== was(to, k) && was(s, k) === was(from, k)) out[k] = to[k];
+  return out;
+}
+
+/** The styles to change with `first` (changed from `old`), each after the one it is based on, as [the style, what it was]. */
+function passedOn<S extends { id: string }>(all: Record<string, S>, first: S, old: S, baseOf: (s: S) => string | undefined, follow: (s: S, from: S, to: S) => S): S[] {
+  const on = new Map<string, S[]>();
+  for (const s of Object.values(all)) { const b = baseOf(s); if (b !== undefined) on.set(b, [...(on.get(b) ?? []), s]); }
+  const out: S[] = [], met = new Set([first.id]);
+  // bounded: each style is taken once (`met`), however they are based on one another
+  const todo: [S, S][] = [[old, first]];
+  for (const [from, to] of todo) for (const s of on.get(from.id) ?? []) {
+    if (met.has(s.id)) continue;
+    met.add(s.id);
+    const next = follow(s, from, to);
+    if (JSON.stringify(next) === JSON.stringify(s)) continue;
+    out.push(next);
+    todo.push([s, next]);
+  }
+  return out;
+}
+
+const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'border', 'shade'] as const;
+
+/**
+ * Change a named style by hand, and with it the styles based on it: what they had as it did follows,
+ * as in Word (a setting of their own stays). A style that names no other is based on Normal, as it is
+ * saved; the standard ones each keep what they set.
+ */
+export function changeStyle(t: DocText, s: NamedStyle): DocText {
+  const old = t.styles[s.id];
+  let out = modifyStyle(t, s);
+  if (!old) return out;
+  const value = (x: NamedStyle, k: keyof NamedStyle): unknown => {
+    if (k === 'border') return JSON.stringify(cleanBorders(x.border) ?? null);
+    if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
+    return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
+  };
+  const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
+  let has: Set<string> | undefined;
+  const used = (): Set<string> => {
+    if (has) return has;
+    // (notes with no style of their own have the footnotes' style)
+    const all = has = new Set(['FootnoteText']);
+    const add = (ps: ParaStyle[] | undefined) => { for (const p of ps ?? []) if (p?.style) all.add(p.style); };
+    add(t.paras);
+    mapInnerTexts(t, (x) => { add(x.paras); return x; });
+    return all;
+  };
+  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) {
+    // (one no text has: only the style itself)
+    out = used().has(x.id) ? modifyStyle(out, x) : { ...out, styles: { ...out.styles, [x.id]: x } };
+  }
+  return out;
+}
+
 /** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
 type InnerPlace = 'cell' | 'box' | 'note' | 'header';
 interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
@@ -1179,12 +1240,15 @@ export function charStylesOf(t: Pick<DocText, 'charStyles'>): Record<string, Cha
   return { ...defaultCharStyles(), ...(t.charStyles ?? {}) };
 }
 
-const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike'] as const;
+// duplicate-ok: what a character style can set, not every look a run has
+const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike', 'dstrike'] as const;
 
 /** The text formatting a character style gives (only what it sets; off-switches included, so Strong on bold text stays bold). */
 export function charStyleLook(s: CharStyle): Partial<rt.RunStyle> {
   const o: Partial<rt.RunStyle> = {};
   for (const k of CHAR_KEYS) if (s[k] !== undefined) (o as Record<string, unknown>)[k] = s[k];
+  // (a single strikethrough, or none, takes the place of a double one)
+  if (s.strike !== undefined && !s.dstrike) o.dstrike = undefined;
   return o;
 }
 
@@ -1246,6 +1310,15 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
 }
 
+/** Change a character style by hand, and with it the ones based on it (changeStyle). */
+export function changeCharStyle(t: DocText, s: CharStyle): DocText {
+  const all = charStylesOf(t), old = all[s.id];
+  let out = modifyCharStyle(t, s);
+  if (!old) return out;
+  for (const x of passedOn(all, s, old, (y) => y.basedOn, (y, from, to) => inherited(y, from, to, [...CHAR_KEYS, 'ukind'], (z, k) => z[k]))) out = modifyCharStyle(out, x);
+  return out;
+}
+
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */
 export function newCharStyle(t: DocText, name: string, start: number, end: number, look: rt.RunStyle, para: ParaStyle): { t: DocText; id: string } {
   const N = styleOf(t, para);
@@ -1257,6 +1330,7 @@ export function newCharStyle(t: DocText, name: string, start: number, end: numbe
   if (!!look.italic !== N.italic) s.italic = !!look.italic;
   if (look.color && look.color !== N.color) s.color = look.color;
   for (const k of ['underline', 'smallCaps', 'allCaps', 'strike'] as const) if (look[k]) s[k] = true;
+  if (look.strike && look.dstrike) s.dstrike = true;
   const withIt = { ...t, charStyles: { ...(t.charStyles ?? {}), [id]: s } };
   return { t: end > start ? applyCharStyle(withIt, start, end, id) : withIt, id };
 }
@@ -1621,6 +1695,49 @@ function romanValue(text: string): number | null {
   return n;
 }
 
+/** The objects in the headers and footers (also in the tables and text boxes there), each with the paragraph its section starts at. */
+function hfObjects(t: Pick<DocText, 'objects'> & Partial<Pick<DocText, 'hf' | 'paras'>>, gone?: (r: TextRun) => boolean): [number, number][] {
+  const out: [number, number][] = [];
+  const take = (hf: HeaderFooter | undefined, para: number) => {
+    for (const b of Object.values(hf?.bodies ?? {})) if (b) for (const id of objectsInText(flatRuns({ runs: b.runs, objects: t.objects }, false, gone))) out.push([id, para]);
+  };
+  take(t.hf, 0);
+  t.paras?.forEach((p, i) => take(p?.section?.hf, i));
+  return out;
+}
+
+/** The fields of the headers and footers the view shown leaves out (`gone`): still in a saved file as tracked changes, showing what they do with everything counted (savedFieldTexts). */
+export function hfFieldsLeftOut(t: Parameters<typeof hfObjects>[0], gone?: (r: TextRun) => boolean): Set<number> {
+  const out = new Set(gone ? hfObjects(t).map(([id]) => id) : []);
+  if (out.size) for (const [id] of hfObjects(t, gone)) out.delete(id);
+  return out;
+}
+
+/**
+ * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
+ * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
+ * footer, which needs nothing worked out where it is the only field there.
+ */
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
+  const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
+  if (forHf && theirs.length < 2) return all;
+  for (const [id] of theirs) {
+    const o = objects[id];
+    if (o?.kind === 'form') all.set(id, formShown(o));
+    else if (o?.kind === 'si') all.set(id, o.text || '??');
+    else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
+  }
+  const doc = { ...t, shown: all };
+  for (const words of [false, true]) {
+    const cache = {};
+    for (const [id, para] of theirs) {
+      const o = objects[id];
+      if (o?.kind === 'field' && (o.code === 'ref') === words) all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+    }
+  }
+  return all;
+}
+
 /**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
@@ -1631,7 +1748,7 @@ function romanValue(text: string): number | null {
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles' | 'hf'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1672,6 +1789,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     const text = rt.plainText(lined);
     const at = objectOffsets(lined);
     let everything: Map<number, string> | null = null;
+    // (what a caption with no reference of its own shows is found once for all the references to it, of which there can be thousands)
+    const labels = new Map<number, string>();
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
@@ -1685,20 +1804,31 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
       }
       const seq = t.objects[o.target];
       if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
+      let label = labels.get(target);
+      if (label === undefined) {
+        let again = false;
+        label = labelText(text, target, (i) => { const x = objectAtChar(lined, i); again ||= x !== undefined && t.objects[x]?.kind === 'ref'; return x; }, shown).split(SEQ_HIDDEN_TEXT).join('').trim();
+        if (!again) labels.set(target, label);
+      }
+      shown.set(id, label);
     }
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
-    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those)
+    let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
+    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
     for (const words of [false, true]) {
+      const refs = words && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; });
+      if (refs) doc = { ...doc, shown: withHfFields(doc, pages, pageCount) };
       const cache = {};
       for (const id of order) {
         const o = t.objects[id];
-        if (o?.kind === 'field' && (o.code === 'ref') === words) shown.set(id, fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+        if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
+        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
+        shown.set(id, text);
+        doc.shown.set(id, text);
       }
     }
   }

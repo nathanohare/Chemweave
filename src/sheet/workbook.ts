@@ -19,11 +19,11 @@ import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, MAX_ARRAY, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { type DefinedName, isRelativeName } from './names';
+import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -33,7 +33,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { dateToEdit, formatValue } from './numfmt';
+import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
@@ -200,6 +200,8 @@ export interface Cell {
    * formula in the cell makes it an ordinary one.
    */
   array?: { rows: number; cols: number };
+  /** A formula its Excel file marks as a dynamic array one, where nothing in its text says so here: saved as one again. Typing a new formula ends it. */
+  dynamic?: true;
   /**
    * A picture placed in the cell in an Excel file (or another of Excel's rich values): the cell's
    * pointer (vm) to it in the workbook's kept rich values, and what the cell held when read
@@ -396,7 +398,7 @@ function sameCell(a: Cell | undefined, b: Cell | undefined): boolean {
   if (!a || !b) return false;
   return (a.input || undefined) === (b.input || undefined) && a.structure === b.structure && a.link === b.link && a.compound === b.compound && sameStyle(a.style, b.style) && sameRuns(a.runs, b.runs)
     && a.subtotal === b.subtotal
-    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.rich === b.rich;
+    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.dynamic === b.dynamic && a.rich === b.rich;
 }
 
 /** Two styles merged, the second's settings winning. */
@@ -725,7 +727,8 @@ export class Sheet {
     if (!input) return input;
     const fmt = this.styleAt(row, col)?.numFmt;
     const date = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim()) ? dateToEdit(Number(input), fmt) : null;
-    return date ?? percentToEdit(input, fmt) ?? input;
+    // (a 0 is edited as 0% only where it isn't shown as a plain 0)
+    return date ?? (Number(input) === 0 && showsPlainZero(fmt) ? null : percentToEdit(input, fmt)) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
@@ -940,14 +943,11 @@ export class Sheet {
       for (const m of list) if (inRange(m, row, col)) return m;
       return null;
     }
-    if (this.mergeRows?.of !== list || this.mergeRows.count !== list.length) this.mergeRows = { of: list, count: list.length, ...byRowBands(list) };
-    const { low, tall } = this.mergeRows;
-    let first = Infinity;
-    for (const at of [low.get(Math.floor(row / BAND)), tall]) if (at) for (const i of at) { if (i >= first) break; if (inRange(list[i], row, col)) { first = i; break; } }
-    return list[first] ?? null;
+    if (this.mergeFind?.of !== list || this.mergeFind.count !== list.length) this.mergeFind = { of: list, count: list.length, at: mergeFinder(list) };
+    return this.mergeFind.at(row, col);
   }
-  /** The merged blocks by the rows they are in (byRowBands), for a sheet with many of them. */
-  private mergeRows: { of: Range[]; count: number; low: Map<number, number[]>; tall: number[] } | null = null;
+  /** Which merged block a cell is in (mergeFinder), for a sheet with many of them. */
+  private mergeFind: { of: Range[]; count: number; at: (row: number, col: number) => Range | null } | null = null;
 
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {
@@ -1636,18 +1636,35 @@ export class Sheet {
       for (const row of this.rowStyles.keys()) if (row >= R.r1 && row <= R.r2) { cut(ys, row, R.r1, R.r2); cut(ys, row + 1, R.r1, R.r2); }
     }
     const X = [...xs].sort((a, b) => a - b), Y = [...ys].sort((a, b) => a - b);
+    // (each formatting worked out once, not again for each of the thousands of parts that have it)
+    const known = new Map<CellStyle | undefined, { style: CellStyle; key: string; set: boolean }>();
+    const after = (under: CellStyle | undefined) => {
+      let got = known.get(under);
+      if (!got) { const style = next(under) ?? {}; known.set(under, (got = { style, key: JSON.stringify(style), set: hasStyle(style) })); }
+      return got;
+    };
+    // (the block on top of each part, by the blocks that start and end at each band of rows: looked up part by part, thousands of blocks took seconds)
+    const atX = new Map(X.map((x, i) => [x, i])), atY = new Map(Y.map((y, j) => [y, j]));
+    const spans = over.map(({ range: g }) => ({ i1: atX.get(Math.max(g.c1, R.c1))!, i2: atX.get(Math.min(g.c2, R.c2) + 1)!, j1: atY.get(Math.max(g.r1, R.r1))!, j2: atY.get(Math.min(g.r2, R.r2) + 1)! }));
+    const starts = new Map<number, number[]>();
+    spans.forEach((sp, k) => { const l = starts.get(sp.j1); if (l) l.push(k); else starts.set(sp.j1, [k]); });
+    let here: number[] = [];
     // each part's new formatting, a band of rows at a time, parts side by side with the same joined
     const bands: { r1: number; r2: number; parts: { c1: number; c2: number; style: CellStyle; key: string }[] }[] = [];
     for (let j = 0; j < Y.length - 1; j++) {
       const parts: { c1: number; c2: number; style: CellStyle; key: string }[] = [];
+      here = here.filter((k) => spans[k].j2 > j);
+      const more = starts.get(j);
+      if (more) here = [...here, ...more].sort((a, b) => a - b);
+      const tops = new Array<CellStyle | undefined>(X.length - 1);
+      for (const k of here) tops.fill(over[k].style, spans[k].i1, spans[k].i2);
       for (let i = 0; i < X.length - 1; i++) {
-        const had = this.rangeStyleAt(Y[j], X[i]);
+        const had = tops[i];
         if (!had && onlyKept) continue;
         const under = had ?? this.lineStyle(Y[j], X[i]) ?? this.wb.normalStyle;
-        const style = next(under) ?? {};
+        const { style, key, set } = after(under);
         // (nothing to keep where nothing was and nothing is set)
-        if (!had && !under && !hasStyle(style)) continue;
-        const key = JSON.stringify(style);
+        if (!had && !under && !set) continue;
         const last = parts[parts.length - 1];
         if (last && last.c2 === X[i] - 1 && last.key === key) last.c2 = X[i + 1] - 1;
         else parts.push({ c1: X[i], c2: X[i + 1] - 1, style, key });
@@ -1671,7 +1688,8 @@ export class Sheet {
     }
     // blocks wholly under the new ones are gone
     const list = [...this.rangeStyles.filter((x) => !within(x.range, R)), ...made.map(({ range, style }) => ({ range, style }))];
-    if (JSON.stringify(list) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(list);
+    const keys = new Map<CellStyle, string>(), text = (st: CellStyle) => { let k = keys.get(st); if (k === undefined) keys.set(st, (k = JSON.stringify(st))); return k; };
+    if (list.length !== this.rangeStyles.length || list.some((x, i) => !sameRange(x.range, this.rangeStyles[i].range) || text(x.style) !== text(this.rangeStyles[i].style))) this.setRangeStyles(list);
   }
 
   /** Take the kept formatting of empty cells off a block (what is outside it stays). */
@@ -1763,8 +1781,14 @@ export class Sheet {
         else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
         else { if (col === r.c1) sides.left = b; if (col === r.c2) sides.right = b; }
         if (!Object.keys(sides).length) continue;
-        // (over the whole sheet the rows take all four sides, or none, themselves below, but not an outside border's left one)
+        // (over the whole sheet the rows take all four sides, or none, themselves below, but not an outside border's left and right ones)
         if (!wholeRows || (how === 'outside' && col === 0)) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
+        // (the right one is kept as a block of empty cells, so the sheet isn't in use as far as its last column)
+        else if (how === 'outside' && this.rowStyles.size) {
+          let r1 = MAX_ROWS, r2 = 0;
+          for (const row of this.rowStyles.keys()) { r1 = Math.min(r1, row); r2 = Math.max(r2, row); }
+          this.layRange({ r1, c1: col, r2, c2: col }, (st) => withSides(st, sides), false);
+        }
         this.put('colStyles', this.colStyles, col, this.lineLook(this.colStyles.get(col), (st) => withSides(st, sides)));
       }
     }
@@ -1772,6 +1796,8 @@ export class Sheet {
     // block's top and bottom edges)
     if (wholeRows) {
       const rows = this.wholeRowsIn(r);
+      // (the last of many rows too, for the block's bottom edge)
+      if (!wholeCols && how !== 'all' && how !== 'none' && how !== 'top' && r.r2 < MAX_ROWS && !rows.includes(r.r2)) rows.push(r.r2);
       // where formatted columns cross them, the cells take the borders on the column's look, as in
       // patchStyle (the first and last rows and columns of the block have sides of their own)
       if (!wholeCols) {
@@ -2321,7 +2347,7 @@ export class Sheet {
       const runs = same ? runsOf(src) : what === 'values' && !block.origin && !block.moved && input === src?.input ? raisedOnly(runsOf(src)) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
-      const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};
+      const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : what === 'all' && src?.dynamic && input?.startsWith('=') ? { dynamic: src.dynamic } : {};
       // a picture placed in the cell goes with it, as in Excel (within the workbook that holds the picture), with
       // Paste Values too, as a picture in a cell is its value (not a formula's, whose value is pasted in its place)
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
@@ -2398,13 +2424,15 @@ export class Sheet {
     // here and placing only what fits would lose the rest (#372)
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const far = dest !== this;
-    const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name } : {}) };
+    // (names that mean another one on the other sheet take their sheet with them: a sheet's own, or the workbook's where the other sheet has its own)
+    const names = this.wb.names, other = (n: string) => { const was = resolveName(names, n, this); return !!was && was !== resolveName(names, n, dest); };
+    const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name, names: other } : {}) };
     const block = this.copy(from);
     const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
-    const own = (f: string) => (far ? qualifyRefs(follow(f, this.name), this.name) : follow(f, this.name));
+    const own = (f: string) => (far ? qualifyNames(qualifyRefs(follow(f, this.name), this.name), this.name, other) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
     this.wb.rewriteAllFormulas(follow, {
       colDefs: () => true, rules: true,
@@ -2567,7 +2595,7 @@ export class Sheet {
       // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
-      const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
+      const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.dynamic ? { dynamic: c.dynamic } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
       if (cell && !c?.input && this.defAt(row, col)) fromColumn.add(cell);
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
@@ -2690,12 +2718,10 @@ export class Sheet {
 
   /** Is a cell of a block one of those hidden under a merged cell (all but its top left one)? */
   underMerge(area: Range): (row: number, col: number) => boolean {
-    const byRow = new Map<number, Range[]>();
-    for (const m of this.merges) {
-      if (!rangesOverlap(m, area)) continue;
-      for (let r = Math.max(m.r1, area.r1); r <= Math.min(m.r2, area.r2); r++) { const at = byRow.get(r); if (at) at.push(m); else byRow.set(r, [m]); }
-    }
-    return (row, col) => !!byRow.get(row)?.some((m) => col >= m.c1 && col <= m.c2 && (m.r1 !== row || m.c1 !== col));
+    // (the sheet's own finder, as it is now, where there are many blocks: this is asked for each of the blocks selected)
+    this.mergeAt(area.r1, area.c1);
+    const at = this.merges.length > FEW_BLOCKS ? this.mergeFind!.at : mergeFinder(this.merges.filter((m) => rangesOverlap(m, area)));
+    return (row, col) => { const m = at(row, col); return !!m && (m.r1 !== row || m.c1 !== col); };
   }
 
   /**
@@ -2758,7 +2784,7 @@ export class Sheet {
         // a cell copied as it is keeps its rich text and its Compound card
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
-        const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
+        const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : s.cell?.dynamic && input?.startsWith('=') ? { dynamic: s.cell.dynamic } : {};
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
         this.setCell(r, c, { input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
@@ -3607,6 +3633,8 @@ const VOLATILE_PASSES = 4;
 const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
+/** The most cells the arrays of a workbook fill together: six whole columns, about 2 GB. A file of a few bytes can ask for every cell of a sheet, and a map holds 2^24 values at most. */
+const MAX_SPILL = 6 * MAX_ROWS;
 const MAX_REFUSED = 8_000_000;
 /** The most cells gone through in one calculation to find what is in the way of legacy array formulas that can't be filled: a damaged file can hold many thousands of them. */
 const MAX_SEARCHED = 4_000_000;
@@ -3616,6 +3644,14 @@ const TOO_MANY_FILLED = () => ERR.spill('The array formula fills too many cells'
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
 /** How many links between formulas are followed at most to order the ones using INDIRECT and OFFSET (settleVolatile); past it they keep the order they had. */
 const MADE_LINKS = 4_000_000;
+/** The longest ring of formulas looked through for ones that show their own result (ownReaders): each is worked out as often as the ring is long. */
+const OWN_RING = 100;
+/** Functions given a block whose cells they need not all read, or may leave out, though they are read here. */
+const PLACE_ONLY = /\b(?:INDEX|ROWS|COLUMNS|LET|LAMBDA|[VHX]?LOOKUP|X?MATCH|(?:SUM|COUNT|AVERAGE)IFS?|(?:MAX|MIN)IFS|SUBTOTAL|AGGREGATE|TAKE|DROP|CHOOSE(?:ROWS|COLS)|FILTER|TRIMRANGE)\s*\(/i;
+/** Whether a formula has such a function: CHOOSE too, where it can choose a block, =SUM(CHOOSE(2,A1:A3,B1:B3)), not only among single values. */
+const placeOnly = (f: string): boolean => { const words = wordsOf(f); return PLACE_ONLY.test(words) || (f.includes(':') && /\bCHOOSE\s*\(/i.test(words)); };
+/** A formula without its texts and quoted sheet names, where the name of a function is not one. */
+const wordsOf = (f: string): string => f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '');
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -3782,7 +3818,7 @@ export class Workbook {
   date1904 = false;
   /** Names defined for cells, values and formulas (Formulas > Name Manager). */
   names: DefinedName[] = [];
-  /** It holds a chart's own data (a chart in a drawing, slide or document), which its formulas may fill with at most MAX_CHART_SPILL cells of arrays; a workbook has no such limit. */
+  /** It holds a chart's own data (a chart in a drawing, slide or document), which its formulas may fill with at most MAX_CHART_SPILL cells of arrays; a workbook's, MAX_SPILL. */
   forChart = false;
   /** The cells filled with arrays since every cell was last worked out. */
   private spilled = 0;
@@ -4184,9 +4220,12 @@ export class Workbook {
         if (!on.has(low)) on.set(low, n);
       }
     }
-    // (Data!Loc: the name Loc of the sheet Data, and no other)
+    // (Data!Loc: the name Loc of the sheet Data, or the workbook's where Data has none of its own, as in Excel)
     const { sheet, name: own } = nameParts(name), low = own.toLowerCase();
-    if (sheet !== undefined) { const on = this.sheetNamed(sheet); return on && at.by.get(on)?.get(low); }
+    if (sheet !== undefined) {
+      const on = this.sheetNamed(sheet);
+      return on && (at.by.get(on)?.get(low) ?? at.by.get(undefined)?.get(low));
+    }
     return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
@@ -4918,6 +4957,64 @@ export class Workbook {
   }
 
   /**
+   * Of formulas that no longer change, the ones that stand on their own result: with another value put in each cell of a ring
+   * they do not come back to what they show. (One that only passes by itself, in the part of an IF not used or as ROW(INDIRECT("A1")), does.)
+   * And the ones that read their own cell's value and make nothing of it, =0*INDIRECT("A1") or =LEN(INDIRECT("A1")).
+   */
+  private ownReaders(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): number[] {
+    if (![...made.values()].some((refs) => refs.length)) return [];
+    const found = this.orderByMade(g, work, made), ring = found ? found.order.filter((i) => found.ring.has(i)) : [];
+    const now = this.namesCalling(/\bNOW\s*\(/i);
+    if (!ring.length || ring.length > OWN_RING || ring.some((i) => g.nodes[i].link || /\bNOW\s*\(/i.test(g.nodes[i].text) || usesName(g.nodes[i].text, now) || g.nodes[i].s.spills.has(g.nodes[i].key))) return [];
+    const readers = this.ringReaders(g, ring);
+    const was = ring.map((i) => { const n = g.nodes[i]; return n.s.values.get(n.key); });
+    const about = ring.map((i) => { const { s, key } = g.nodes[i]; return { wanted: s.spillWanted.get(key), one: s.oneCellArrays.has(key), failure: s.chemistryFailures.get(key) }; });
+    // (a number so large that one more is the same is doubled)
+    const another = (v: number) => (v + 1 === v ? v * 2 : v + 1);
+    const put = (i: number, v: Value | undefined) => { const n = g.nodes[i]; if (v === undefined) n.s.values.delete(n.key); else n.s.values.set(n.key, v); this.forgetChangedIdentities(n, undefined); };
+    ring.forEach((i, k) => put(i, typeof was[k] === 'number' ? another(was[k] as number) : 1));
+    let off = ring;
+    for (let pass = 0; pass < ring.length && off.length; pass++) {
+      for (const i of ring) { this.madeRefs = []; this.evaluateNode(g.nodes[i]); }
+      off = ring.filter((i, k) => !sameShown(was[k], g.nodes[i].s.values.get(g.nodes[i].key)));
+    }
+    // (none of them spilled before: what one spilled from the values put in goes)
+    ring.forEach((i, k) => {
+      const { s, key } = g.nodes[i], { wanted, one, failure } = about[k];
+      this.unspill(s, key);
+      put(i, was[k]);
+      if (wanted) s.spillWanted.set(key, wanted);
+      if (one) s.oneCellArrays.add(key);
+      if (failure) s.chemistryFailures.set(key, failure); else s.chemistryFailures.delete(key);
+    });
+    return ring.filter((i) => readers.has(i) || off.includes(i));
+  }
+
+  /** Of a ring of formulas that no longer change, the ones that read their own cell's value, themselves or through others of the ring. */
+  private ringReaders(g: Graph, ring: number[]): Set<number> {
+    const reads = new Map<number, number[]>(), names = this.namesCalling(PLACE_ONLY), choosing = this.namesCalling(/\bCHOOSE\s*\(/i);
+    // (only the ring's own cells are noted: a block read can be millions)
+    const of = new Map<Sheet, Set<number>>();
+    for (const i of ring) { const { s, key } = g.nodes[i], at = of.get(s); if (at) at.add(key); else of.set(s, new Set([key])); }
+    for (const i of ring) {
+      // (ROWS asks only how large a block is, INDEX and a lookup take one cell of it, DROP and TAKE some, SUBTOTAL leaves its own kind out and LET may not use it: whether these are circular is for the value to say)
+      if (placeOnly(g.nodes[i].text) || usesName(g.nodes[i].text, names) || usesName(g.nodes[i].text, choosing)) continue;
+      const seen = new Map<Sheet, Set<number>>();
+      this.cellsRead = { of, seen };
+      this.madeRefs = [];
+      try {
+        this.evaluateNode(g.nodes[i]);
+        reads.set(i, ring.filter((j) => seen.get(g.nodes[j].s)?.has(g.nodes[j].key)));
+      } finally { this.cellsRead = null; }
+    }
+    return new Set(ring.filter((i) => {
+      const to = [...(reads.get(i) ?? [])], been = new Set(to);
+      for (let k = 0; k < to.length && !been.has(i); k++) for (const j of reads.get(to[k]) ?? []) if (!been.has(j)) { been.add(j); to.push(j); } // bounded: each formula of the ring goes in once
+      return been.has(i);
+    }));
+  }
+
+  /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
    * worked out before those cells were. Work them out again, with the formulas that read them, each
    * after the cells it turned out to read, until nothing changes.
@@ -4946,6 +5043,8 @@ export class Workbook {
     // goes on changing uses its own result, and shows it)
     let ring = new Set<number>(), turns = 0;
     const circular = new Set<number>();
+    // (a few times over: a cell found circular can let another read its own result)
+    let tests = 5;
     const keptRefs = this.madeRefs;
     // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
     for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
@@ -4978,7 +5077,13 @@ export class Workbook {
         continue;
       }
       // done when nothing changed, or when each was worked out after the cells it turned out to read
-      if (!changed || (ordered && !moved && !restless.length)) break;
+      if (!changed || (ordered && !moved && !restless.length)) {
+        // (a formula that reads its own result through INDIRECT and shows a value that agrees with itself, 0 say, never changes)
+        const own = tests-- > 0 ? this.ownReaders(g, work.filter((i) => !circular.has(i)), made) : [];
+        if (!own.length) break;
+        for (const i of own) { const n = g.nodes[i]; circular.add(i); this.unspill(n.s, n.key); n.s.values.set(n.key, ERR.circ()); }
+        continue;
+      }
       if (pass >= VOLATILE_PASSES && (g.restless || (left -= work.length) < 0)) { g.restless = true; break; }
       // again, in the order the cells read say (only the INDIRECT and OFFSET formulas and their
       // readers now: a NOW elsewhere changes at every pass)
@@ -5021,6 +5126,7 @@ export class Workbook {
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
     this.searched = 0;
+    this.refused = 0;
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {
@@ -5118,14 +5224,18 @@ export class Workbook {
     const g = this.graph!;
     let plan = this.trialPlan(g, inputs);
     const sheets = new Set<Sheet>();
-    const undo: (() => void)[] = [];
+    // (each trial has the whole of what may be searched and refused, and leaves none of it used)
+    const { spilled, refused, searched } = this;
+    const undo: (() => void)[] = [() => { this.spilled = spilled; this.refused = refused; this.searched = searched; }];
+    this.refused = this.searched = 0;
     const keep = (s: Sheet) => {
       if (sheets.has(s)) return;
       sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
-      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
-      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
+      undo.push(journal(s.spillOwner));
+      const spills = new Map(s.spills), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
+      undo.push(() => { s.spills = spills; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
     };
     for (const i of inputs) keep(i.s);
     for (const i of plan) keep(g.nodes[i].s);
@@ -5222,7 +5332,7 @@ export class Workbook {
 
   private plans = new WeakMap<Graph, Map<string, number[]>>();
 
-  /** A trial's plan with the formulas that read the cells arrays spilled into or out of, and those that read those. */
+  /** A trial's plan with the formulas that read the cells arrays spilled into or out of, the arrays waiting for room, which one may have given up, and those that read those. */
   private widenTrialPlan(g: Graph, plan: number[], moves: { s: Sheet; ranges: (Range | undefined)[] }[], inputs: { s: Sheet; key: number }[]): number[] {
     const todo = new Set<number>(plan);
     const start: number[] = [];
@@ -5240,6 +5350,7 @@ export class Workbook {
       if (all) break;
     }
     if (all) pushAll(start, g.order);
+    else if (this.sheets.some((s) => s.spillWanted.size)) g.nodes.forEach((n, i) => { if (n.s.spillWanted.has(n.key)) start.push(i); });
     const stack = start.filter((i) => !todo.has(i));
     // (the readers already in the plan are worked out again in the next pass anyway)
     while (stack.length) {
@@ -5711,19 +5822,19 @@ export class Workbook {
       else if (this.refused > MAX_REFUSED) v = ERR.spill("The chart's data would be too large");
       else if (n.def) v = this.withNames(() => evaluate(tree, host));
       else {
-        const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
-        if (block && block.rows * block.cols > 1) {
+        // (an array formula's block is known before it is worked out)
+        const size = block ? block.rows * block.cols : 1, full = size > 1 ? this.noRoom(size, MAX_ARRAY) : null;
+        const a = full ?? this.withNames(() => evaluateArg(tree, host));
+        if (block && size > 1) {
           // (a damaged file can give a block of billions of cells, or thousands of large ones)
           // (and one with something in its way is found out before its cells are made)
-          const cells = block.rows * block.cols, search = Math.min(cells, s.cells.size + s.spillOwner.size + s.formulas.size) + s.merges.length + s.dataTables.length;
-          this.searched += search;
-          const blocked = this.searched > MAX_SEARCHED ? TOO_MANY_FILLED() : this.blockedSpill(s, n.key, block.rows, block.cols);
-          if (blocked || !this.roomFor(cells)) v = blocked ?? TOO_MANY_FILLED();
-          else {
-            this.searched -= search;
-            v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true);
-          }
+          const search = Math.min(size, s.cells.size + s.spillOwner.size + s.formulas.size) + s.merges.length + s.dataTables.length;
+          const searches = !full && this.searched + search <= MAX_SEARCHED, blocked = searches ? this.blockedSpill(s, n.key, block.rows, block.cols) : null;
+          if (blocked) this.searched += search;
+          v = full ?? (searches ? blocked ?? this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true) : TOO_MANY_FILLED());
+          // (worked out again once there is room: not one too large ever to fill, or past what is searched)
+          if (blocked || (full && size <= MAX_ARRAY)) s.spillWanted.set(n.key, this.blockRange(n.key, block.rows, block.cols));
         }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
@@ -5751,20 +5862,6 @@ export class Workbook {
     s.values.set(n.key, v === null ? 0 : v);
   }
 
-  /** How many more cells legacy array formulas may fill before those filled are counted again. */
-  private roomLeft = 0;
-
-  /** Whether a legacy array formula's block of this many cells can be filled, with those the workbook's arrays fill already. */
-  private roomFor(cells: number): boolean {
-    if (cells > this.roomLeft) {
-      this.roomLeft = MAX_ARRAY;
-      for (const s of this.sheets) this.roomLeft -= s.spillOwner.size;
-    }
-    if (cells > this.roomLeft) return false;
-    this.roomLeft -= cells;
-    return true;
-  }
-
   /** Take an array's values out of the cells it spilled into. */
   private unspill(s: Sheet, key: number): void {
     this.forgetRunningSums();
@@ -5783,10 +5880,22 @@ export class Workbook {
     s.oneCellArrays.delete(key);
   }
 
+  /** The cells an array of this size fills from its formula's cell, up to the sheet's edge. */
+  private blockRange(key: number, rows: number, cols: number): Range {
+    const r1 = rowOf(key), c1 = colOf(key);
+    return { r1, c1, r2: Math.min(r1 + rows - 1, MAX_ROWS - 1), c2: Math.min(c1 + cols - 1, MAX_COLS - 1) };
+  }
+
+  /** The error of an array of this many cells that there is no room for beside the others, or null. `most`: how many all may fill together (fewer for one of a fixed block, whose size a file gives with no cell in it). */
+  private noRoom(cells: number, most = MAX_SPILL): CellError | null {
+    if (this.forChart && this.spilled + cells > MAX_CHART_SPILL) { this.refused += cells; return ERR.spill("The chart's data would be too large"); }
+    return this.spilled + cells > most ? ERR.spill('The arrays of this workbook would fill too many cells for the memory') : null;
+  }
+
   /** Why an array of h × w cells can't spill from this cell, #SPILL! (the cells it wants are kept); null when nothing is in its way. */
   private blockedSpill(s: Sheet, key: number, h: number, w: number): CellError | null {
     const r0 = rowOf(key), c0 = colOf(key);
-    const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
+    const R = this.blockRange(key, h, w);
     if (r0 + h > MAX_ROWS || c0 + w > MAX_COLS) {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
@@ -5830,10 +5939,14 @@ export class Workbook {
     const rows = rowsOf(a);
     const h = rows.length, w = rows[0]?.length ?? 0;
     const r0 = rowOf(key), c0 = colOf(key);
-    const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
+    const R = this.blockRange(key, h, w);
     const blocked = checked ? null : this.blockedSpill(s, key, h, w);
     if (blocked) return blocked;
-    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
+    const full = this.noRoom(h * w);
+    if (full) {
+      s.spillWanted.set(key, R);
+      return full;
+    }
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
     for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
@@ -5857,7 +5970,7 @@ export class Workbook {
     for (const n of this.names) {
       const low = n.name.toLowerCase();
       if (functions.test(n.formula)) todo.push(low);
-      for (const used of namesUsed(n.formula)) { const list = users.get(used); if (list) list.push(low); else users.set(used, [low]); }
+      for (const word of namesUsed(n.formula)) { const used = nameParts(word).name, list = users.get(used); if (list) list.push(low); else users.set(used, [low]); }
     }
     while (todo.length) {
       const low = todo.pop()!;
@@ -5932,8 +6045,12 @@ export class Workbook {
     if (!m) {
       m = new Set();
       for (const k of s.formulas.keys()) m.add(colOf(k));
-      for (const R of s.spills.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
-      for (const R of s.spillWanted.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
+      // (the arrays from left to right, each column once however many arrays lie over it: a file can have thousands as wide as the sheet)
+      let next = 0;
+      for (const R of [...s.spills.values(), ...s.spillWanted.values()].sort((p, q) => p.c1 - q.c1)) {
+        for (let c = Math.max(next, R.c1); c <= R.c2; c++) m.add(c);
+        next = Math.max(next, R.c2 + 1);
+      }
       this.formulaCols.set(s, m);
     }
     return m.has(col);
@@ -5956,7 +6073,11 @@ export class Workbook {
     return value;
   }
 
+  /** Which of these cells (`of`) have their values read while a formula is worked out, by sheet, where that is asked for (ringReaders). */
+  private cellsRead: { of: Map<Sheet, Set<number>>; seen: Map<Sheet, Set<number>> } | null = null;
+
   private formulaValue(s: Sheet | undefined, key: number): Value {
+    if (this.cellsRead && s && this.cellsRead.of.get(s)?.has(key)) { const { seen } = this.cellsRead, at = seen.get(s); if (at) at.add(key); else seen.set(s, new Set([key])); }
     if (this.chemistryRead === null) this.observeChemistry(s?.chemistryFailureAt(key));
     if (this.watching) this.noteTableRead(s, key);
     return s?.values.get(key) ?? null;
@@ -5967,6 +6088,7 @@ export class Workbook {
     if (h) return h;
     const sheetOf = (name: string | undefined) => (name === undefined ? home : this.sheetNamed(name));
     h = {
+      get sheetName() { return home.name; },
       value: (sheet, row, col) => this.formulaValue(sheetOf(sheet), keyOf(row, col)),
       block: (sheet, r) => {
         const s = sheetOf(sheet);
@@ -6053,8 +6175,8 @@ export class Workbook {
         if (memos && !memo) memos.set(on, (memo = new Map()));
         const kept = memo?.get(d);
         // (what it is a reference to, as this sheet reads it: no sheet named there is its own)
-        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name));
-        if (kept) { give(kept.ref); return kept.v; }
+        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name)), mine = (v: Arg) => (on === home ? v : blockOnSheet(v, on.name));
+        if (kept) { give(kept.ref); return mine(kept.v); }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
@@ -6066,7 +6188,7 @@ export class Workbook {
           const ref = givenRef();
           if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
           give(ref);
-          return v;
+          return mine(v);
         } finally {
           host.home = was;
           this.namesBusy.delete(d);
@@ -6184,23 +6306,133 @@ export function countOn(text: string, steps: number): string {
   return text;
 }
 
+/** The number of parts the columns of a sheet are halved into, down to one column each. */
+const COLUMN_LEAVES = 2 ** Math.ceil(Math.log2(MAX_COLS));
+
+/**
+ * Which of a sheet's merged blocks (none over another) a cell is in, found without going through their rows or columns: a
+ * block can be a million rows, and a file can have thousands of them. Each block is kept under the few runs of columns it
+ * fills (the columns halved again and again), where those of one run lie one below the other.
+ */
+export function mergeFinder(merges: readonly Range[]): (row: number, col: number) => Range | null {
+  const runs = new Map<number, Range[]>();
+  for (const m of [...merges].sort((a, b) => a.r1 - b.r1)) {
+    // bounded: two runs at most in each halving
+    for (let a = m.c1 + COLUMN_LEAVES, b = Math.min(m.c2, MAX_COLS - 1) + COLUMN_LEAVES + 1; a < b; a >>= 1, b >>= 1) {
+      for (const run of [a & 1 ? a++ : 0, b & 1 ? --b : 0]) if (run) { const list = runs.get(run); if (list) list.push(m); else runs.set(run, [m]); }
+    }
+  }
+  return (row, col) => {
+    // (off the sheet, where a file can put an object, is no block: past the last column would never end, or be column A)
+    if (!runs.size || !Number.isInteger(col) || col < 0 || col >= MAX_COLS) return null;
+    // bounded: one run for each halving
+    for (let run = col + COLUMN_LEAVES; run; run >>= 1) {
+      const list = runs.get(run);
+      if (!list) continue;
+      // the last of the run that starts at or above the row
+      let from = 0, to = list.length;
+      while (from < to) { const mid = (from + to) >> 1; if (list[mid].r1 <= row) from = mid + 1; else to = mid; } // bounded: halves each time
+      if (from && list[from - 1].r2 >= row) return list[from - 1];
+    }
+    return null;
+  };
+}
+
+/** What the notes on a file say of the blocks mergesApart left out. */
+export const MERGES_OVER = 'Merged cells over other merged cells were left out: Excel allows none.';
+
+/**
+ * Merged blocks read from a file, without those over one before them (counted from the top of the sheet): Excel lets no two
+ * overlap, and calls a file with some damaged.
+ */
+export function mergesApart(merges: readonly Range[]): Range[] {
+  const order = merges.map((_, i) => i).sort((a, b) => merges[a].r1 - merges[b].r1 || a - b), kept = new Set<number>();
+  // the blocks that may reach the row come to, by their columns, none over another
+  const open: Range[] = [];
+  for (const i of order) {
+    const m = merges[i];
+    let from = 0, to = open.length;
+    while (from < to) { const mid = (from + to) >> 1; if (open[mid].c2 < m.c1) from = mid + 1; else to = mid; } // bounded: halves each time
+    let end = from;
+    while (end < open.length && open[end].c1 <= m.c2 && open[end].r2 < m.r1) end++; // bounded: each is taken out below
+    const isOver = end < open.length && open[end].c1 <= m.c2;
+    if (isOver) open.splice(from, end - from);
+    else { open.splice(from, end - from, m); kept.add(i); }
+  }
+  return kept.size === merges.length ? [...merges] : merges.filter((_, i) => kept.has(i));
+}
+
 /** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */
 export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): Range[] {
   return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
+/**
+ * The merged blocks of a sheet by each of their four sides, in the order a growing selection meets them, and what the selections grown lately
+ * became (`grown`): each redraw asks again. One for each sheet, for its list as it is, not for those Undo holds.
+ */
+const mergeSides = new WeakMap<Sheet, { of: Range[]; count: number; order: Int32Array[]; apart: boolean; grown: Map<string, Range> }>();
+/** The most grown selections kept for a sheet. */
+const GROWN_KEPT = 500;
+
+/** The cells round a selection that are looked at one by one for a merged block across its edge; one with more is grown by the blocks' sides. */
+const EDGE_CELLS = 1000;
+
+/**
+ * The borders a cell shows: its own, and for the first cell of a merged block also those on its far sides that a bottom or right border
+ * put on the block, here or in Excel, left on the block's last row and column.
+ */
+export function shownBorders(s: Sheet, r: number, c: number): CellStyle['borders'] {
+  const own = s.shownStyleAt(r, c)?.borders, m = s.mergeAt(r, c);
+  if (!m) return own;
+  const right = own?.right ?? (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined), bottom = own?.bottom ?? (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined);
+  return right || bottom ? { ...own, ...(right ? { right } : {}), ...(bottom ? { bottom } : {}) } : own;
+}
+
 /** The selection grown to take in whole merged blocks it touches. */
 export function growToMerges(sheet: Sheet, r: Range): Range {
-  let out = normRange(r);
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const m of sheet.merges) {
-      if (rangesOverlap(m, out) && !(m.r1 >= out.r1 && m.r2 <= out.r2 && m.c1 >= out.c1 && m.c2 <= out.c2)) {
-        out = { r1: Math.min(out.r1, m.r1), c1: Math.min(out.c1, m.c1), r2: Math.max(out.r2, m.r2), c2: Math.max(out.c2, m.c2) };
-        changed = true;
+  const list = sheet.merges, out = normRange(r);
+  if (!list.length) return out;
+  let sides = mergeSides.get(sheet);
+  if (sides?.of !== list || sides.count !== list.length) {
+    const by = (key: (m: Range) => number) => new Int32Array(list.length).map((_, i) => i).sort((a, b) => key(list[a]) - key(list[b]));
+    mergeSides.set(sheet, (sides = { of: list, count: list.length, grown: new Map(), order: [by((m) => m.r1), by((m) => -m.r2), by((m) => m.c1), by((m) => -m.c2)], apart: mergesApart(list).length === list.length }));
+  }
+  // (a small one, as each of the thousands Find All can select: only a block with a cell on its edge and one past it makes it larger)
+  if (sides.apart && list.length > FEW_BLOCKS) for (let grown = true; grown && 2 * (out.r2 - out.r1 + out.c2 - out.c1 + 2) <= EDGE_CELLS; ) { // bounded: it is larger each time, up to EDGE_CELLS
+    grown = false;
+    const { r1, c1, r2, c2 } = out;
+    const meet = (row: number, col: number): boolean => {
+      const m = sheet.mergeAt(row, col);
+      if (!m || (m.r1 >= out.r1 && m.c1 >= out.c1 && m.r2 <= out.r2 && m.c2 <= out.c2)) return false;
+      out.r1 = Math.min(out.r1, m.r1); out.c1 = Math.min(out.c1, m.c1); out.r2 = Math.max(out.r2, m.r2); out.c2 = Math.max(out.c2, m.c2);
+      return (grown = true);
+    };
+    for (let c = c1; c <= c2; c++) { meet(r1, c); meet(r2, c); }
+    for (let r = r1; r <= r2; r++) { meet(r, c1); meet(r, c2); }
+    // (a block and nothing else: none lies over it)
+    const all = grown ? sheet.mergeAt(r1, c1) : null;
+    if (!grown || (all && all.r1 === out.r1 && all.c1 === out.c1 && all.r2 === out.r2 && all.c2 === out.c2)) return out;
+  }
+  const asked = `${out.r1} ${out.c1} ${out.r2} ${out.c2}`, known = sides.grown.get(asked);
+  if (known) return { ...known };
+  // a block is touched once the selection has passed all four of its sides; it only ever grows, so each side is passed once
+  const meets = [(m: Range) => m.r1 <= out.r2, (m: Range) => m.r2 >= out.r1, (m: Range) => m.c1 <= out.c2, (m: Range) => m.c2 >= out.c1];
+  const next = [0, 0, 0, 0], passed = new Uint8Array(list.length);
+  // bounded: a turn with no side passed is the last
+  for (let more = true; more; ) {
+    more = false;
+    for (let k = 0; k < 4; k++) {
+      for (const at = sides.order[k]; next[k] < at.length && meets[k](list[at[next[k]]]); next[k]++) {
+        more = true;
+        if (++passed[at[next[k]]] < 4) continue;
+        const m = list[at[next[k]]];
+        out.r1 = Math.min(out.r1, m.r1); out.c1 = Math.min(out.c1, m.c1); out.r2 = Math.max(out.r2, m.r2); out.c2 = Math.max(out.c2, m.c2);
       }
     }
   }
+  if (sides.grown.size >= GROWN_KEPT) sides.grown.clear();
+  sides.grown.set(asked, { ...out });
   return out;
 }
 
@@ -6221,7 +6453,7 @@ function caseOrder(a: string, b: string): number {
 }
 
 /** Do a cell before and after a change hold the same thing, its look aside? */
-const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound && a?.rich === b?.rich;
+const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.array?.rows === b?.array?.rows && a?.array?.cols === b?.array?.cols && a?.compound === b?.compound && a?.rich === b?.rich;
 
 /** Whether a recorded change's value before and after are the same (by value; sheets themselves by identity). */
 function sameValue(a: unknown, b: unknown): boolean {

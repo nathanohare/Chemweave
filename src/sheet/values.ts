@@ -113,20 +113,29 @@ export function readTyped(input: string): Typed {
   return { value: input };
 }
 
+/** Does a number meet a format's condition, [<=1]? */
+const meets = (n: number, op: string, than: number): boolean => (op === '<' ? n < than : op === '<=' ? n <= than : op === '>' ? n > than : op === '>=' ? n >= than : op === '=' ? n === than : n !== than);
+
 /**
  * Whether a number format shows numbers as percentages: a % that is not in quotes, a space as wide as one
- * (_%) or a fill (*%), in the parts for positive and for negative numbers.
+ * (_%) or a fill (*%), in the parts for positive and for negative numbers. `n`: whether it shows this number so (0.0%;General
+ * shows one below 0 as it is).
  */
-export function isPercent(numFmt: string | undefined): boolean {
+export function isPercent(numFmt: string | undefined, n = 1): boolean {
   if (!numFmt?.includes('%')) return false;
-  const parts = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';').slice(0, 2);
-  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || !/[0#?]/.test(parts[1]));
+  const plain = numFmt.replace(/"[^"]*"|[\\_*]./g, '');
+  // (with conditions, [=0]0;0.0%, the part that shows this number)
+  const shows = /\[[<>=]/.test(plain) ? plain.split(';').slice(0, 3).map((part) => ({ part, at: /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/.exec(part) })) : [];
+  const shown = shows.find(({ at }) => at && meets(n, at[1], Number(at[2]))) ?? shows.find(({ at }) => !at);
+  if (shown?.part.replace(/\[[^\]]*\]/g, '').includes('%')) return true;
+  const parts = plain.replace(/\[[^\]]*\]/g, '').split(';').slice(0, 2);
+  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || (!/[0#?]/.test(parts[1]) && !(n < 0 && /general/i.test(parts[1]))));
 }
 
 /** What a number in a cell formatted as a percentage is edited as, as in Excel's formula bar: 0.95 is 95%. Null for any other cell. */
 export function percentToEdit(input: string, numFmt: string | undefined): string | null {
   const s = input.trim();
-  if (!isPercent(numFmt) || !NUMBER.test(s)) return null;
+  if (!isPercent(numFmt, Number(s)) || !NUMBER.test(s)) return null;
   const n = Number((Number(s) * 100).toPrecision(15));
   // (very large and very small ones are left as they are held: 1E-9 is no clearer as 1E-7%)
   return Number.isFinite(n) && !/e/i.test(String(n)) ? `${n}%` : null;
@@ -138,8 +147,8 @@ export function percentToEdit(input: string, numFmt: string | undefined): string
  * Returns what to keep as the cell's typing (95 becomes 95%, so the formula bar shows what is meant).
  */
 export function percentEntry(input: string, numFmt: string | undefined): string {
-  if (!isPercent(numFmt)) return input;
   const s = input.trim();
+  if (!isPercent(numFmt, Number(s))) return input;
   if (!NUMBER.test(s) || /e/i.test(s) || Math.abs(Number(s)) < 1) return input;
   return `${s}%`;
 }

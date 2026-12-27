@@ -94,10 +94,10 @@ export class PdfPages {
     return this.turnedCache.get(n) ?? true;
   }
 
-  /** [width, height] of page `n` (pt). */
-  async size(n: number): Promise<[number, number]> {
+  /** [width, height, left] of page `n` (pt): its left edge as its spans and `cut` have it, not 0 for a page cropped or placed off the origin. */
+  async size(n: number): Promise<[number, number, number?]> {
     const page = await this.doc.getPage(n);
-    if (!(await this.turned(n))) return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
+    if (!(await this.turned(n))) return [page.view[2] - page.view[0], page.view[3] - page.view[1], page.view[0]];
     const view = page.getViewport({ scale: 1 });       // (a turned page: its size as shown)
     return [view.width, view.height];
   }
@@ -157,7 +157,9 @@ function margins(spans: Span[]): [number, number] {
 const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 /** A label's ID: without its stereo prefix ("(±)-3", "(S)-2a", "rac-5": not part of the ID). */
 const STEREO_START = new RegExp('^' + STEREO);
-const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '');
+// (the same as STEREO_AFTER in si-import.ts, at the end: a test keeps the two in step)
+const STEREO_END = /(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))?$/;
+const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
 
 function textInside(spans: Span[], box: Box, skip = ''): number {
   const [x0, y0, x1, y1] = box;

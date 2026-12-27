@@ -19,7 +19,8 @@ import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData
 import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
-import { believableDpi, dataUrl, imageSize, pictureMime, pngCutShort } from '../render/images';
+import { dataUrl, imageSize, pictureMime, pngCutShort, shownDpi } from '../render/images';
+import { sniffPicture } from '../io/picture-parts';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
@@ -147,6 +148,8 @@ const REF_TYPES = new Set<RefType>(['article', 'book', 'chapter', 'thesis', 'web
 const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => partText(v);
+/** Why a TIFF is left out, in the note that says so. */
+const noTiff = (bytes: Uint8Array): string => (sniffPicture(bytes) === 'image/tiff' ? ' (TIFF pictures are not placed in the document yet)' : '');
 const joinPath = (...parts: string[]): string => parts.filter(Boolean).join('/');
 
 /** A bookmark name for a compound's block (letters, digits and _ as Word wants, starting with a letter). */
@@ -220,36 +223,24 @@ function textObjects(text: string): TextObject[] {
 
 // ---------------------------------------------------------------- pictures
 
-/** Dots per inch a PNG or JPEG says it was made at (null when it doesn't say, or says one no picture has). */
-export function pictureDpi(b: Uint8Array, mime: string): number | null {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (mime === 'image/png') {
-    for (let i = 8; i + 12 <= b.length;) {
-      const len = dv.getUint32(i);
-      const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      // (a density of 0 says nothing, PNG 1.2 section 4.2.4.2: the picture is at 96 an inch, not infinitely big)
-      if (type === 'pHYs' && len >= 9 && i + 17 <= b.length && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return believableDpi(ppm * 0.0254); }
-      if (type === 'IDAT' || type === 'IEND') break;
-      i += 12 + len;
-    }
-  }
-  if (mime === 'image/jpeg' && b.length > 18 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = dv.getUint16(14);
-    if (unit === 1) return believableDpi(x);
-    if (unit === 2) return believableDpi(x * 2.54);
-  }
-  return null;
-}
-
-/** A picture file as a document picture, at its own size (its dpi, or 96), no bigger than the room; null when it isn't one. */
-function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: number }, widthPt?: number): Extract<DocObject, { kind: 'picture' }> | null {
+/** What a picture file is and its size, when it can be placed as a picture; null when it can't. */
+function placedKind(name: string, bytes: Uint8Array): { mime: string; px: { w: number; h: number } } | null {
   const mime = pictureMime(name, bytes);
   if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp'].includes(mime)) return null;
   const px = imageSize(bytes, mime);
-  if (!px || px.w <= 0 || px.h <= 0) return null;
+  return px && px.w > 0 && px.h > 0 ? { mime, px } : null;
+}
+/** Whether a file prints as a picture, whatever its name says. */
+export const printsAsPicture = (name: string, bytes: Uint8Array): boolean => placedKind(name, bytes) !== null;
+
+/** A picture file as a document picture, at its own size (its dpi, or 96), no bigger than the room; null when it isn't one. */
+function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: number }, widthPt?: number): Extract<DocObject, { kind: 'picture' }> | null {
+  const kind = placedKind(name, bytes);
+  if (!kind) return null;
+  const { mime, px } = kind;
   // (an SVG's size is in CSS pixels, 96 to the inch: imageSize)
-  const dpi = mime === 'image/svg+xml' ? 96 : pictureDpi(bytes, mime) ?? 96;
-  let w = (px.w / dpi) * PT, h = (px.h / dpi) * PT;
+  const dpi = shownDpi(bytes, mime) ?? { x: 96, y: 96 };
+  let w = (px.w / dpi.x) * PT, h = (px.h / dpi.y) * PT;
   if (widthPt) { h *= widthPt / w; w = widthPt; }
   const k = Math.min(1, room.w / w, room.h / h);
   w *= k; h *= k;
@@ -750,7 +741,7 @@ class Compiler {
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt, undefined, left) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
-      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
+      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(bytes)}; ${left}.`);
       return false;
     }
     // (the file to replace, not the cropped picture made of it)
@@ -1204,7 +1195,8 @@ class Compiler {
       if (cid && !linked) this.notes.push(`${where}: a box shows a compound that is no longer on the scheme page; its own copy of the structure is drawn.`);
       let mol = '';
       if (linked && this.p.hasStructure(linked)) mol = await this.p.readStructure(linked);
-      else if (str(b.structure)) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
+      // (a linked compound shown by a picture of its own: the box's earlier copy of a structure is not it)
+      else if (str(b.structure) && !(linked && str(dict(valuesOf(linked).structure).image_override))) mol = (await this.p.folder.readText(joinPath(k.folder, str(b.structure)))) ?? '';
       const contents = mol ? this.host.contentsOf(mol) : null;
       if (!contents) {
         if (str(b.picture) || (linked && str(dict(valuesOf(linked).structure).image_override))) this.notes.push(`${where}: a structure that is only a picture (no structure file) isn’t drawn in the scheme yet; omitted.`);
@@ -1288,7 +1280,7 @@ class Compiler {
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
-    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
+    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(bytes)}; omitted.`);
     if (pic && pngCutShort(bytes)) this.noteCutShort(name, where);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
@@ -1471,7 +1463,7 @@ class Compiler {
           this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
-          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`); continue; }
+          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(bytes)}; omitted.`); continue; }
           if (pngCutShort(bytes)) this.noteCutShort(file, where);
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
@@ -1698,7 +1690,7 @@ class Compiler {
     }
     if (kind === 'picture') {
       const pic = pictureObject(file, bytes, room);
-      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; omitted.`); return; }
+      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(bytes)}; omitted.`); return; }
       if (pngCutShort(bytes)) this.noteCutShort(file, where);
       start();
       title();
@@ -2029,9 +2021,9 @@ function toReference(r: Json): Reference {
   };
 }
 
-/** The project's own words to print as written (dictionary.txt), lower case. */
+/** The project's own words to print as written (dictionary.txt), lower case; one with a non-breaking hyphen or an en dash with a plain hyphen too, as the text is compared. */
 export async function leaveWords(p: SiProject): Promise<Set<string>> {
-  return new Set((await dictionaryWords(p.folder)).map((w) => w.toLowerCase()));
+  return new Set((await dictionaryWords(p.folder)).flatMap((w) => [w.toLowerCase(), w.toLowerCase().replace(/[‐‑–]/g, '-')]));
 }
 
 /**

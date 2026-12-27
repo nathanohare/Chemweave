@@ -750,7 +750,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       legend.push({ name: d.name, color: d.color, kind: lineLike ? 'line' : 'box', marker: lineLike ? kind === 'bubble' ? 'circle' : s.marker ?? (kind === 'scatter' && !sticks ? 'circle' : 'none') : undefined, dash: dashOf(s.dash), line: kind === 'bubble' ? false : joined ? s.line !== false : !!s.line || sticks });
     });
     chart.series.forEach((s, i) => {
-      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? data[i].color, kind: 'fit' });
+      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? s.fit.themeColor ?? data[i].color, kind: 'fit' });
     });
   }
   const sw = 22; // legend key width
@@ -826,6 +826,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
+  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
@@ -851,15 +853,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
-      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+      d.ys.forEach((v, j) => { if (!placed(d, j)) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
     });
     // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
     // bins and a combo chart's columns, on whichever value axis they are measured)
     if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
     else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
-  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
+  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (placed(d, j)) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
@@ -881,6 +882,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     }
   }
   // fitted lines reach beyond the data when asked
+  // (where no number has a place on a log axis, the curves are all there is)
+  const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
@@ -888,11 +891,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
     const side = onRight(i) ? 'r' : 'l';
-    for (const x of [a, ...turns(i, a, b), b]) grow(lift(i, x, fitAt(f, x)), side);
+    // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
     const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
-    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (at >= low - span && at <= high + span) grow(v, side); }
+    let peak = 0;
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -1296,7 +1303,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
-    const color = s.fit.color ?? d.color;
+    const color = s.fit.color ?? s.fit.themeColor ?? d.color;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
     ctx.setLineDash([5, 3]);
     polyline(ctx, pts, plot);
@@ -1605,7 +1612,8 @@ function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
   const shareFmt = !s.pieLabels ? pieShareFormat(s.labelFmt) : undefined;
   if (shareFmt) return formatValue(share, shareFmt).text;
   const pct = `${Math.round(share * 1000) / 10}%`;
-  return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
+  // (a number its format hides leaves nothing to set apart)
+  return s.pieLabels === 'both' && value().trim() ? `${value()}; ${pct}` : pct;
 }
 
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {

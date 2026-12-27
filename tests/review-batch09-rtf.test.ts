@@ -201,7 +201,8 @@ describe('RTF tables (F130, F598)', () => {
 
   it('shrinks table notes with no size of their own too (12 pt × 0.8 = 9.6 pt, \\fs19)', async () => {
     // RTF 1.9.1: \fsN in half points, 24 (12 pt) when not given; 9.6 pt is 19.2 half points, written 19
-    const tb = { ...table(), notes: [{ text: 'b Plain note.' }] };
+    // (the table says 12 pt: one with no size has the document's)
+    const tb = { ...table(), size: 12, notes: [{ text: 'b Plain note.' }] };
     const out = text(await writeRtf(doc([{ obj: 1, text: '￼' }], [{}], { 1: { kind: 'table', table: tb } })));
     expect(out).toMatch(/\\fs19 b Plain note\./);
   });

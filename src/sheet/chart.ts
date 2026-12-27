@@ -14,8 +14,8 @@ import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from '.
 import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, rowOf, MAX_ROWS } from './refs';
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
-import { isError, isPercent } from './values';
-import { dateKind, formatValue } from './numfmt';
+import { isError } from './values';
+import { dateKind, formatValue, positivesShown } from './numfmt';
 import type { FitKind } from './fit';
 import type { EnergyUnit } from '../energy-unit';
 import { pushAll } from '../io/min-max';
@@ -43,6 +43,9 @@ export interface SeriesFit {
   forward?: number;
   backward?: number;
   color?: string;
+  /** The line's color as one of the file's theme, and what it looks like there (not saved), as a series has them (Series.scheme, themeColor). */
+  scheme?: string;
+  themeColor?: string;
   /** List the line in the legend (as Excel does); off leaves it out. */
   legend?: boolean;
   /** Where the equation sits, as a fraction of the plot (dragged by hand); unset: beside the line's end. */
@@ -222,6 +225,8 @@ export interface Chart {
   fontSize?: number;
   /** The chart's background colour; 'none' for see-through (on slides). Unset: white. */
   background?: string;
+  /** The background as the color of the theme that the file read gives it in, until it is worked out in that theme (themeLook): saved as the color it is then. */
+  backgroundScheme?: string;
   /** Draw the thin border round the chart (on unless turned off). */
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */
@@ -590,9 +595,9 @@ export const catTexts = (d: Pick<SeriesData, 'cats' | 'texts'>): string[] => d.t
  */
 export function pieShareFormat(fmt: string | undefined): string | undefined {
   if (!fmt) return undefined;
-  // (a share is never negative: the format's first part counts, or each where they have conditions, [<0.05]"";0%; ;;; hides them)
-  const parts = fmt.replace(/"[^"]*"|[\\_*]./g, '').split(';'), used = parts.some((p) => /\[[<>=]/.test(p)) ? parts : parts.slice(0, 1);
-  if (used.some((p) => isPercent(p)) || (parts.length > 1 && !fmt.split(';')[0])) return fmt;
+  // (only what it does with a share counts, above 0 and up to 1: it may hide some, [<0.05]"";0%, or all, ;;;, or show some another way, [<1]0.0%;0)
+  const shown = positivesShown(fmt, 1);
+  if (shown.has('percent') || !shown.has('number')) return fmt;
   return /^(?:#,#{0,2})?[#0]{1,20}(?:\.[#0]{1,20})?$/.test(fmt) ? `${fmt}%` : undefined;
 }
 
@@ -934,6 +939,14 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   });
 }
 
+/** A title typed from a column's heading: as its cell shows it, k_{obs} for a lowered obs (titles are markup, so a plain k_obs has its o lowered, as one typed has). */
+export function headingTitle(sheet: Sheet, row: number, col: number): string {
+  const said = String(sheet.value(row, col) ?? ''), look = new Map<string, Piece[]>();
+  labelLooks(sheet.wb, refText(sheet.name, { r1: row, c1: col, r2: row, c2: col }), sheet, look, 1);
+  const drawn = look.get(said);
+  return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
+}
+
 /**
  * A new chart of a block of cells, laid out as Excel lays one out: a header row names the series;
  * for a scatter chart the first column is x and each other column a series; for other charts a
@@ -965,13 +978,7 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (
   }
   // a pie and a histogram chart one column of numbers
   if (kind === 'pie' || kind === 'histogram') series.splice(1);
-  // (a title typed from a heading reads as its cell shows it, k_{obs} for a lowered obs: titles are markup)
-  const heading = (col: number): string => {
-    const said = String(sheet.value(r.r1, col) ?? ''), look = new Map<string, Piece[]>();
-    labelLooks(sheet.wb, ref(col, r.r1, r.r1), sheet, look, 1);
-    const drawn = look.get(said);
-    return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
-  };
+  const heading = (col: number) => headingTitle(sheet, r.r1, col);
   const xTitle = isXY(kind) && header && firstIsX ? heading(r.c1) : undefined;
   const yCol = cols[0] ?? (firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1);
   const yTitle = isXY(kind) && header && series.length === 1 ? heading(yCol) : undefined;

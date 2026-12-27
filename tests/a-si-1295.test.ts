@@ -299,7 +299,8 @@ describe('a file of the wrong kind dropped on an SI page', () => {
     await tick(20);
     expect(good).toHaveBeenCalledTimes(1);
     expect(bad).not.toHaveBeenCalled();
-    expect(flashes.filter((m) => m.includes('movie.mp4'))).toEqual(['“movie.mp4” is not a PDF, Word or ChemDraw file.']);
+    expect(flashes.filter((m) => m.includes('movie.mp4'))).toEqual(['“movie.mp4” is not a PDF, Word or ChemDraw file.', 'Added paper.docx. “movie.mp4” is not a PDF, Word or ChemDraw file.']);
+    // (said at once, and again with what was added, whose message would hide the first)
     // (nor is anything read for a project open read-only)
     p.readOnly = true;
     drop(page.el, [{ name: 'other.docx', read: good }]);

@@ -6,7 +6,7 @@
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { textAnglePic } from './select-gallery';
 import { popupMenu } from './sheet-view';
-import type { SheetView } from './sheet-view';
+import type { SheetPlace, SheetView } from './sheet-view';
 import { ask } from './ask';
 import { growToMerges, type Sheet, type CellStyle, type Workbook, type Border } from '../sheet/workbook';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders, type CellStyleGroup } from '../sheet/cell-styles';
@@ -15,7 +15,8 @@ import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
 export interface LookHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
+  edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -109,10 +110,9 @@ export class SheetLook {
   private get wb(): Workbook | null { return this.view.wb; }
   get theme(): WorkbookTheme { return themeOf(this.wb?.theme); }
 
-  private style(label: string, patch: Partial<CellStyle> | ((st: CellStyle) => Partial<CellStyle>)): void {
-    const v = this.view;
+  private style(label: string, patch: Partial<CellStyle> | ((st: CellStyle) => Partial<CellStyle>), areas = this.view.areas(), on?: SheetPlace): void {
     this.host.edit(label, (s) => {
-      for (const a of v.areas()) {
+      for (const a of areas) {
         const R = growToMerges(s, a);
         if (typeof patch !== 'function') { s.patchStyle(R, patch); continue; }
         // per cell (an indent goes up from each cell's own), each worked out from what the cell shows
@@ -133,7 +133,7 @@ export class SheetLook {
         // empty cells in the block take the first cell's (as the other looks do)
         if (!lines && keys.length < (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1)) s.patchEmpty(R, first);
       }
-    });
+    }, on);
   }
 
   /** The font box: a font for the selected cells (empty: the theme's body font). */
@@ -161,16 +161,17 @@ export class SheetLook {
   }
 
   private async angleWindow(cur: number | undefined): Promise<void> {
+    const areas = this.view.areas(), on = this.view.place();
     const got = await ask('Text Orientation', [
       { name: 'deg', label: 'Degrees', value: String(cur === 255 ? 0 : cur ?? 0), type: 'number', unit: '°', help: 'From −90° (rotated down) to 90° (rotated up); 0° is horizontal.' },
       { name: 'stack', label: 'Stack text vertically', value: String(cur === 255), type: 'checkbox' },
     ]);
     this.view.focus();
     if (!got) return;
-    if (got.stack === 'true') { this.style('Orientation', { rotate: 255 }); return; }
+    if (got.stack === 'true') { this.style('Orientation', { rotate: 255 }, areas, on); return; }
     const d = Math.round(Number(got.deg));
     if (!Number.isFinite(d) || d < -90 || d > 90) { this.host.flash('Give an angle from −90 to 90 degrees.'); return; }
-    this.style('Orientation', { rotate: d || undefined });
+    this.style('Orientation', { rotate: d || undefined }, areas, on);
   }
 
   /** Increase or Decrease Indent (Excel's limit is 250; a level is about three characters). */

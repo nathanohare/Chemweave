@@ -2,7 +2,7 @@
 // and PowerPoint).
 
 import type { Glyphs, LaidLine, TextLayout } from './layout';
-import { placeX, pieceX } from './layout';
+import { placeX, pieceX, stretchesAt } from './layout';
 import { charStarts } from './clusters';
 import { withFx } from './fx';
 import type { TextFx } from '../model';
@@ -60,6 +60,15 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
         if (!g.text.trim()) return;
         // spaced out (or condensed): each whole character where the spacing puts it
         eachChar(g.text, (ch, k, end) => { if (ch !== ' ') p(ch, ox + g.x + (g.rtl ? g.w - pieceX(lay, g, end) : pieceX(lay, g, k)) + dx, y + dy); });
+      } else if (g.wide) {
+        // justified Chinese or Japanese: each stretch of text between the places the line is stretched at, the spaces left out
+        for (let a = 0, b = 1; b <= g.text.length; b++) {
+          if (b < g.text.length && g.text[b] !== ' ' && g.text[b - 1] !== ' ' && !stretchesAt(g.text, b)) continue;
+          // (punctuation in a right-to-left line: from the piece's right end)
+          const part = g.text.slice(a, b), left = g.rtl ? g.w - pieceX(lay, g, a) - lay.measure(part, g.size, g.family, g.style) : pieceX(lay, g, a);
+          if (g.text[a] !== ' ') p(part, ox + g.x + left + dx, y + dy);
+          a = b;
+        }
       } else if (g.spread) {
         // justified: each word goes where the stretched spaces put it
         let k = 0;
@@ -151,7 +160,7 @@ function drawOver(ctx: CanvasRenderingContext2D, lay: TextLayout, g: Glyphs, x: 
       // (none at spaces and soft hyphens; one for a letter with its accents or an emoji)
       if (/^[\s\u00ad]/.test(ch)) return;
       // (at the middle of the letter, not of the letter and the spacing after it)
-      const mid = (pieceX(lay, g, k) + pieceX(lay, g, end) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
+      const mid = g.wide ? pieceX(lay, g, k) + lay.measure(ch, g.size, g.family, g.style) / 2 : (pieceX(lay, g, k) + pieceX(lay, g, end) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
       // (in right-to-left text, from the piece's right end)
       const cx = x + (g.rtl ? g.w - mid : mid);
       ctx.beginPath();

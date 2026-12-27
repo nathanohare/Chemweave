@@ -33,7 +33,7 @@ export function shownInText(o: DocObject | undefined, shown: string | undefined)
 export interface InnerMark { name: string; para: number; text: string; at: InnerPlace }
 
 /** Where inside an object a paragraph is: the object holding it (a table inside a cell is the inner table), its cell in a table, and which of the paragraphs there it is. */
-export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number; /** For an object inside another, the outermost one and its cell: the one laid out on the pages. */ outer?: InnerPlace }
+export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number; /** For an object inside another, the outermost one and its cell: the one laid out on the pages. */ outer?: InnerPlace; /** The endnote it is in, for an object in one: it is on the note's page, not where the note's mark is. */ note?: number }
 
 /** The page a paragraph of the text is on, or (`at`) the place inside an object in it: a table's row or a text box can be on a later page than its paragraph starts on. */
 export interface PageOf {
@@ -57,6 +57,7 @@ export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageO
   // (a footnote has no page there: a table in one has its own; an endnote's is not that of the table its mark is in)
   const of = <T>(known: ReadonlyMap<string, T> | undefined, at?: InnerPlace): T | undefined => {
     const on = (x?: InnerPlace) => x && known?.get(innerPageKey(x.id, x.cell?.r));
+    if (at?.note !== undefined) return on(at) ?? known?.get(endnotePageKey(at.note));
     return (at && !at.cell ? known?.get(endnotePageKey(at.id)) : undefined) ?? on(at?.outer) ?? on(at);
   };
   const sheets = inner?.sheets;
@@ -82,8 +83,8 @@ export function placeInside(objects: Record<number, DocObject>, id: number): Inn
 export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];
   const seen = new Set<number>();
-  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, cell?: { r: number; c: number }) => {
-    const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}) };
+  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, outer: InnerPlace | undefined, note: number | undefined, cell?: { r: number; c: number }) => {
+    const here: InnerPlace = { id, ...(cell ? { cell } : {}), para: 0, ...(outer ? { outer } : {}), ...(note !== undefined && note !== id ? { note } : {}) };
     // (each paragraph's words, worked out only for a cell with marks; its marks as the walk reaches each paragraph, with any object in it after them)
     let texts: string[] | undefined;
     const words = (): string[] => {
@@ -102,17 +103,17 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
     let k = 0;
     marks(0);
     for (const r of runs) {
-      if (r.obj !== undefined) { visit(r.obj, at, outer ?? { ...here, para: k }); continue; }
+      if (r.obj !== undefined) { visit(r.obj, at, outer ?? { ...here, para: k }, note); continue; }
       for (const ch of r.text) if (ch === '\n') marks(++k);
     }
     for (let i = k + 1; i < (paras?.length ?? 0); i++) marks(i);
   };
-  const visit = (id: number, at: number, outer?: InnerPlace) => {
+  const visit = (id: number, at: number, outer?: InnerPlace, note?: number) => {
     const o = t.objects[id];
     if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) return;
     seen.add(id);
-    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, { r, c })));
-    else body(o.runs, o.paras, at, id, outer);
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, outer, note, { r, c })));
+    else body(o.runs, o.paras, at, id, outer, o.kind === 'note' && o.end ? id : note);
   };
   let para = 0;
   for (const r of t.runs) {

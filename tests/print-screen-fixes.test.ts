@@ -279,7 +279,7 @@ describe('printing a spreadsheet', () => {
   it('keeps a sheet that starts at page 1 again when Page Setup is applied, and lets it go on when the box is emptied', async () => {
     const wb = new Workbook(['One', 'Two']);
     wb.sheet.pageSetup = { firstPage: 1 };
-    const ui = new SheetPage({ view: { wb, sheet: wb.sheet }, edit: (label: string, fn: (s: typeof wb.sheet) => void) => wb.edit(label, () => fn(wb.sheet)), flash: vi.fn() } as never);
+    const ui = new SheetPage({ view: { wb, place: () => undefined, sheet: wb.sheet }, edit: (label: string, fn: (s: typeof wb.sheet) => void) => wb.edit(label, () => fn(wb.sheet)), flash: vi.fn() } as never);
     const apply = async (typed?: string) => {
       const done = ui.pageSetupWindow(), d = document.querySelector('dialog.ask')!;
       if (typed !== undefined) d.querySelector<HTMLInputElement>('[data-field="firstPage"] input')!.value = typed;

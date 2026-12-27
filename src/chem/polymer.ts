@@ -51,13 +51,17 @@ export function repeatCount(text: string): number | null {
 }
 
 /** Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which repeats nothing. */
-export const ionLabel = (text: string): boolean => /^(?=.{0,6}[+\-−–•·‡])\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?‡?$/.test(text.trim());
+export const ionLabel = (text: string): boolean => {
+  const t = text.trim();
+  // (the double dagger may stand before the dot or the charge, too)
+  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$/.test(t.replace('‡', ''));
+};
 
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
 export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
 
-/** The repeat groups without the brackets that only mark a state (isStateLabel). */
-export const withoutStates = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !isStateLabel(g.text));
+/** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
+export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
 
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
 

@@ -3,8 +3,8 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { oneCharge } from '../label-charge';
-import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { carboxylateBeside, oneCharge } from '../label-charge';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -13,6 +13,13 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
 const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
+
+/** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
+export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
+  // (a counter-ion or a hydrogen bond beside it is no bond of its own)
+  const own = carboxylateBeside(a) ? (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !outsideValence(x) || x.display === 'dative') : [], b = own.length === 1 ? own[0] : undefined;
+  return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
+}
 
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
@@ -35,7 +42,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
-  if (!a.group && noPairWithBond(a.label, b.order)) return false;
+  if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
@@ -190,6 +197,29 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     d.atoms[i].charge = -1;
     d.atoms[o].charge = 1;
     for (const b of d.bonds) if ((b.a === i && b.b === o) || (b.a === o && b.b === i)) b.order = 3;
+    given.add(i);
+    changed = true;
+  });
+  // an isocyanide ligand on a transition metal, Ni(CNtBu)4 or (CNiPr)4Ni: M←C⁻≡N⁺–R, as a carbonyl's carbon
+  // gives its pair. (On a main-group metal, AlCl3(CNtBu), the adduct is written as an ate complex instead,
+  // with the charge on the metal and none on the carbon: that is metalAdduct's, not a pair given here)
+  const transition = (i: number) => { const n = groupNumber(g.atoms[i].z); return n !== null && n >= 3 && n <= 12; };
+  g.atoms.forEach((a, i) => {
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
+    if (!bonds.some((b) => (b.a === i || b.b === i) && transition(other(b, i)))) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const off = mine.filter((b) => !metal(other(b, i)));
+    if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    const k = other(off[0], i), near = g.atoms[k], onN = bonds.filter((b) => b.a === k || b.b === k);
+    // (its nitrogen with the group it carries and nothing else: not a cyanide, CN⁻, whose nitrogen carries none)
+    if (near.z !== 7 || near.charge || near.hCount || onN.length !== 2) return;
+    const far = onN.find((b) => b !== off[0])!;
+    if (far.order !== 1 || metal(other(far, k)) || g.atoms[other(far, k)].z !== 6) return;
+    carbonyl.add(i);
+    d.atoms[i].hCount = 0;
+    d.atoms[i].charge = -1;
+    d.atoms[k].charge = 1;
+    for (const b of d.bonds) if ((b.a === i && b.b === k) || (b.a === k && b.b === i)) b.order = 3;
     given.add(i);
     changed = true;
   });

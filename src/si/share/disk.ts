@@ -5,6 +5,7 @@ import { MemoryFolder } from '../folder';
 import { packMemoryInTurns, unpackToMemory } from '../unpack-memory';
 import type { Files } from '../merge/items';
 import type { BackupFolder } from './backups';
+import { notAProject } from './session';
 import type { Store } from './session';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
@@ -37,10 +38,12 @@ export class DiskStore implements Store {
     // (kept only once it is this project's: one that is refused leaves what the project here has)
     return { files: folder.files, stamp, accept: () => { this.hidden = folder.keptHidden; this.renamed = folder.renamed; this.renamedRoot = folder.renamedRoot; } };
   }
-  async writeProject(files: Files, over: string | null): Promise<string | null> {
+  async writeProject(files: Files, over: string | null, isOff?: () => boolean): Promise<string | null> {
     const folder = new MemoryFolder(this.path);
     folder.files = new Map(files); folder.keptHidden = new Set(this.hidden);
-    return send<string | null>(this.invoke, 'si_share_replace', await packMemoryInTurns(folder), { project: this.path, over });
+    const bytes = await packMemoryInTurns(folder);
+    // (packing a large project takes a while: Don't Save may have been chosen meanwhile)
+    return isOff?.() ? null : send<string | null>(this.invoke, 'si_share_replace', bytes, { project: this.path, over });
   }
 
   private async list(): Promise<{ changes: [string, string][]; files: string[]; copies: string[] }> { return this.invoke('si_share_list', { project: this.path }); }
@@ -60,7 +63,9 @@ export class DiskStore implements Store {
 
   async readCopy(name: string): Promise<Files | null> {
     const bytes = await get(this.invoke, 'si_share_project', { project: this.path, copy: name });
-    return bytes && unpackToMemory(bytes, this.name).files;
+    if (!bytes) return null;
+    // (a file named like the project that is no project file: said, so that it is not read again at every save)
+    try { return unpackToMemory(bytes, this.name).files; } catch (e) { throw notAProject(e); }
   }
   putAway(name: string): Promise<void> { return this.invoke('si_share_put_away', { project: this.path, copy: name }); }
 }

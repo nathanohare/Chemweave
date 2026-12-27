@@ -8,10 +8,10 @@ import { oneSpace } from '../text/space-runs';
 /** What makes the number before it an amount, a time or a percentage, not a part of a ratio. */
 const UNIT = String.raw`\s*(?:[%°×]|(?:h|hr|hrs|hours?|min|s|d(?!\.\s?r)|days?|[mkµμ]?g|[mµμ]?mol|[mµμ]?L|m?M|equiv|eq|ppm|M?Hz|K|psi|atm|bar)\b)`;
 /** Where the last part may end: not in the middle of a number, and not before a unit or a letter ("3a", "1H", "2-methyl"); a dr right after it is its own label. */
-const END = String.raw`(?!\.?\d|(?!d\.?r)[A-Za-zα-ωµ]|-[A-Za-z(]|${UNIT})`;
+const END = String.raw`(?!\.?\d|(?!d\.?\s?r)[A-Za-zα-ωµ]|-[A-Za-z(]|${UNIT})`;
 
 /** A footnote's letter, or letters, right after a number in a cell ("90:5:5a", "90:5:5b,c"). */
-export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
+export const CELL_NOTE = String.raw`(?!d\.?\s?r)[a-z](?:,[a-z])*(?![\w-])`;
 
 /** A footnote's letter set off by a space, at the end of the cell ("90:5:5 d"). */
 const SPACED_NOTE = String.raw`\s[a-z](?:,[a-z])*\s*$`;
@@ -39,6 +39,11 @@ export const drPattern = (num: string, cell = false): string => String.raw`(?:${
 
 const RATIO_NEXT = /^\s?([=:]?)\s?[<>≥≤]?\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+(?!\.?\d|\s?:\s?\d)/;
 const LABEL_NEXT = /^\s?(?:[der]\.?\s?r(?![A-Za-z])\.?|r\.?s(?![A-Za-z])\.?|[EZ]\s?\/\s?[EZ](?![A-Za-z]))/i;
+/** A text that ends with a ratio and its label, "90:10 dr.": what is before it, its sign and its two parts. */
+const RATIO_BEFORE = /^(.*?)(?:([<>≥≤])\s?)?(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)\s?d\.?\s?r\.$/is;
+/** Whether what RATIO_BEFORE found is a clock time, "12:30", or a number and a value after it, "3: 10", not a ratio, which adds up to 100, ends in 1 or goes on from more parts. */
+const timeOrNumber = ([all, before, , a, b]: RegExpExecArray): boolean => !/\d\s?:\s?$/.test(before) && b !== '1' && Math.abs(Number(a) + Number(b) - 100) > 0.2
+  && ((/^\d\d?$/.test(a) && Number(a) < 24 && /^[0-5]\d$/.test(b)) || /:\s/.test(all.slice(before.length)) && !/\s:/.test(all.slice(before.length)));
 /** How much of a text after a label is looked at for its ratio. */
 const NEXT_REACH = 160;
 
@@ -50,9 +55,17 @@ export const ratioNext = (text: string, end: number): boolean => RATIO_NEXT.test
  * and in "dr 10:1 er 97:3", but not in "10:1 dr 97:3 er", where 97:3 is the er's. With "=" between them it always is.
  */
 export function ratioAfterIsOwn(text: string, end: number): boolean {
-  // (a pattern can end before the last point of "d.r.")
-  const from = text[end] === '.' && text[end - 2] === '.' ? end + 1 : end;
+  // (a pattern can take the space after the label's point too, "90:10 d. r. ")
+  if (/\s/.test(text[end - 1] ?? '') && text[end - 2] === '.') end--;
+  // (a pattern can end before the last point of "d.r.", "d. r." and "dr.")
+  const from = text[end] === '.' && (text[end - 2] === '.' || /(?:^|[^A-Za-z])(?:d\.\s?r|dr)$/i.test(text.slice(Math.max(0, end - 5), end))) ? end + 1 : end;
   let rest = oneSpace(text.slice(from, from + NEXT_REACH));
+  // ("90:10 dr. 5:1 mixture of rotamers": the point ends the sentence of the ratio before the label, when that is no other label's)
+  if (text[from - 1] === '.' && /^\s/.test(rest)) {
+    const own = RATIO_BEFORE.exec(text.slice(Math.max(0, from - 48), from));
+    // (as it is printed, 3:2 or 83.3:16.6; but "at 12:30 dr. 90:10" and "Compound 3: 10 dr. 5:1" have a time and a number before the label)
+    if (own && !(!own[2] && timeOrNumber(own)) && !LABEL_LAST.test(own[1])) return false;
+  }
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);
     if (!ratio) return false;
@@ -166,6 +179,8 @@ export function slashErs(text: string, cell = false): string {
 const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))(?:\s?(\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\))\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))/gi;
 /** A label and the ratio in brackets, with what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
 const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
+/** A label with how the ratio was measured before it in its brackets: "er (HPLC: 97:3)"; not an eluent's or another material's, "er (hexanes: 90:10)", "er (racemate: 50:50)". */
+const HOW_INSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?[([]\s?((?:(?:by|via|chiral)\s){0,2}(?:[\d¹³⁹]{1,2}[HCFP]\s)?(?:HPLC|UPLC|SFC|GC|LC|NMR)(?:[\s-]MS)?(?:\sanalysis)?)\s?:\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]]/gi;
 /** The ratio in brackets before its label: "(97:3) er". */
 const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]](?=\s?(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z])(?!\())/gi;
 /** What says that a ratio is one of another time or material. */
@@ -180,7 +195,7 @@ export function plainRatios(textIn: string): string {
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
   const text = slashErs(textIn
     .replace(/(\d\s?(?:[:/]|to)\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?!\.?[A-Za-z\d])))/g, lower)
-    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
+    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R\.?))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
     const pad = m.length - label.length - ratio.length - after.length - 1;
     return pad < 0 ? m : `${label}${' '.repeat(pad)}=${ratio}${after}`;
@@ -196,6 +211,7 @@ export function plainRatios(textIn: string): string {
       const rest = (more ?? by ?? '').trim();
       return valued(all, at, label) || NOT_NOW.test(rest) || /\d\s?:\s?\d/.test(rest) ? m : put(m, label, ratio, rest && `(${rest})`);
     })
+    .replace(HOW_INSIDE, (m, label: string, how: string, ratio: string, at: number, all: string) => (valued(all, at, label) ? m : put(m, label, ratio, `(${how.trim()})`)))
     .replace(BRACKETS_FIRST, (m, ratio: string, at: number, all: string) => (labelHasOwn(all, at + m.length) || !aloneInBrackets(all, at + m.indexOf(ratio), at + m.indexOf(ratio) + ratio.length) ? m : ' '.repeat(m.length - ratio.length) + ratio));
 }
 

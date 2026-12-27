@@ -10,22 +10,36 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
+import { isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { oneCharge } from '../label-charge';
-import { UNSAID_WEDGE, unsaidWedges } from './label-sides';
+import { wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
-import { givenPairs } from './given-pairs';
+import { carboxylateOnMetal, givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
+import { chargeAsUsual } from './typed-charge';
+
+/** Whether two atoms are in one ligand: joined by bonds that pass through no metal. */
+function sameLigand(doc: Doc, from: number, to: number): boolean {
+  const queue = [from], seen = new Set(queue);
+  for (const id of queue) {
+    if (id === to) return true;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1;
+      if (!seen.has(n) && !isMetalAtom(doc.atoms.get(n))) { seen.add(n); queue.push(n); }
+    }
+  }
+  return false;
+}
 
 /** Whether a text box with a label's text is a species, as the molfile writer reads a label on its own: a complex in brackets, [Fe(CN)6]3−, or an ion with an en dash for its sign, SO42–, too. */
 function readAsText(label: string, bonded: boolean): boolean {
@@ -130,7 +144,7 @@ function givenToIt(doc: Doc, a: Atom): number {
     const b = doc.bonds.get(bid)!;
     if (outsideValence(b)) continue;
     const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
-    if (!o.label || o.charge > 0 || isMetalAtom(o)) continue;
+    if (!o.label || o.charge > 0 || carboxylateOnMetal(doc, o) || isMetalAtom(o)) continue;
     const others = (doc.adj.get(o.id) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x) && !isMetalAtom(doc.atoms.get(x.a1 === o.id ? x.a2 : x.a1))).reduce((t, x) => t + x.order, 0);
     if (labelDonates(o.label, others, o.group ? atomLabelGraph(o, 0) : undefined)) n += b.order;
   }
@@ -153,6 +167,13 @@ function ateOver(a: Atom, bonds: number): OverValent | null {
   const max = Math.max(4, 3 - a.charge - head.charge), used = own + bonds;
   // (one whose groups leave it room, Me2Al on two carbons, is not this warning's)
   return own >= max && used > max ? { atom: 0, z: head.z, used, max, h: 0 } : null;
+}
+/** Whether an N or O with one bond too many gives the label's own metal its lone pair by it, as the molfile writer writes it: the NH3 of NH3PtCH2 and H3NPtCl. */
+function givesInLabel(label: string, ext: number, o: OverValent): boolean {
+  if ((o.z !== 7 && o.z !== 8) || o.used - o.max !== 1) return false;
+  const g = labelGraph(label, ext);
+  if (!g?.atoms.some((x) => isMetal(x.z))) return false;
+  return !!givenPairs(g, label, { files: true, ext })?.bonds.some((b) => b.order === 9 && b.a === o.atom);
 }
 const GROUP_13_METALS: ReadonlySet<number> = new Set([13, 31, 49, 81]);
 
@@ -212,8 +233,9 @@ function singleInRing(doc: Doc, a: Atom): boolean {
  */
 function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelDoubt | undefined {
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
-  if (doubt !== 'hydrogens') return doubt;
-  if (a.charge || a.radical) return undefined;
+  if (doubt !== 'hydrogens' && doubt !== 'open') return doubt;
+  // (a listed compound on its own, H2CrO4, is read as that, not as its text is built)
+  if (a.charge || a.radical || (alone && isLoneCompound(a))) return undefined;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
   return doubt;
 }
@@ -235,7 +257,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     const bondLabel = b.a1 === a.id ? stereoDisagrees('b', b, doc.stereo) : null;
     if (bondLabel) say("The double bond's stereo label", bondLabel);
   }
-  if (unsaidWedges(doc, a).length) out.push(UNSAID_WEDGE);
+  const wedge = wedgeNote(doc, a);
+  if (wedge) out.push(wedge);
   const orders: number[] = [];
   const realBonds: Bond[] = [];
   // a dative bond leaves both atoms' valences as they were (H3N→BF3); a bond to a metal may be
@@ -262,7 +285,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   if (a.attach || a.multi || partial) { if (isotope) out.push(isotope); return out; }
   // metals: no valence check (how many ligands a metal holds varies too much)
   const metal = isMetalAtom(a);
-  if (metal && !a.label) { if (isotope) out.push(isotope); return out; }
+  if ((metal && !a.label) || (isMetalIonBeside(a) && onContactsOnly(doc, a.id))) { if (isotope) out.push(isotope); return out; }
   // A label such as pyrrole's NH supplies the lone pair in an odd aromatic ring with no
   // other donor. Otherwise the count includes a double bond.
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
@@ -281,13 +304,13 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
   // (a double bond to a metal is no lone pair given it: COPh on Pd=)
-  const ext = a.label && toMetal && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
+  const ext = a.label && toMetal && !carboxylateOnMetal(doc, a) && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || acylHead(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
-    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
+    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
@@ -315,7 +338,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)), ...(later?.over ?? []),
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
           // and no room for a bond to a carbon)
           ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);
@@ -335,17 +358,24 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const haptic = hapticReading(doc, a.id);
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
+        // (or a dative bond that several of its atoms could give the pair for)
+        const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined)
+        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
           ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
+        else if (say.several) out.push(`The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
+        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {
-    const max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
+    let max = hypervalentAnionMax(a.z, a.charge) ?? maxValence(a.z, a.charge);
     const rad = radicalElectrons(a);
+    // (a sulfur, selenium or tellurium drawn with an odd number of bonds past its own two, and no charge
+    // or radical, is one bond past a valence it has: three bonds are a sulfonium's, as the label SMe says
+    // when it is drawn between two atoms. Aromatic bonds, a thiophene's, are left to the ring)
+    if (max !== undefined && !a.charge && !rad && [16, 34, 52].includes(a.z) && !orders.includes(1.5) && bonds >= 3 && bonds % 2 === 1 && bonds < max) max = bonds - 1;
     // a carbonyl ligand's O (M–C≡O)
     const carbonyl = metalCarbonyl(doc, a) ? 1 : 0;
     if (max !== undefined && bonds + rad > max + toMetal + carbonyl) {
@@ -353,7 +383,29 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     }
   }
   if (isotope) out.push(isotope);
+  const shared = pairToMetals(doc, a);
+  if (shared) out.push(`N${a.label ? ` in “${a.label}”` : ''} gives its one lone pair to ${shared > 2 ? 'more than two metals' : 'two metals'}.`);
   return out;
+}
+
+/** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more; else 0. */
+function pairToMetals(doc: Doc, a: Atom): number {
+  if (a.charge || a.multi || a.attach || a.radical) return 0;
+  let own = 0;
+  const metals = new Set<number>();
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!, other = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
+    if (isMetalAtom(other)) { if (b.order === 1 && b.display !== 'hydrogen' && b.display !== 'ionic' && (b.display !== 'dative' || b.a1 === a.id)) metals.add(other!.id); } else if (!outsideValence(b)) own += b.order;
+  }
+  if (metals.size < 2) return 0;
+  // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
+  if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
+  if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
+  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
+  // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
+  // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
+  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN|NCH)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
+  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? metals.size : 0;
 }
 
 /**
@@ -363,7 +415,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
  */
 function tooFewBonds(a: Atom, orders: number[], extraCharge = 0): string | null {
   const label = a.label!, charge = a.charge + extraCharge;
-  const toks = tokenize(label);
+  const toks = tokenize(chargeAsUsual(label));
   if (!toks.length || toks[0].kind !== 'el' || toks[0].count > 1) return null;
   if (toks.slice(1).some((t) => t.kind !== 'el' || t.text !== 'H')) return null;
   const z = elementNumber(toks[0].text);
@@ -421,7 +473,8 @@ const looksPlain = (b: Bond) => !!b.plain && !b.circle;
  * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
 export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
-  const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
+  const drawn: Bond[] = [];
+  for (const b of bonds) if (b.order === 1.5 && !looksPlain(b)) drawn.push(b);
   const out = new Map<number, string>();
   if (!drawn.length) return out;
   // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
@@ -535,7 +588,7 @@ const looseReach = (doc: Doc): number => 2.2 * Math.max(doc.style.bondLength, Ma
 
 /** An atom whose place says something about what it is joined to: not a metal, an ion (one its label writes, SO42−, too), a radical or an attachment point, nor one drawn in color. */
 function placed(doc: Doc, a: Atom): boolean {
-  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a);
+  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a, doc);
 }
 
 /**
@@ -632,9 +685,13 @@ export class StructureChecks {
     this.version++;
   }
 
-  /** Look at these atoms again (something a warning depends on has changed, such as a stereo label). */
-  recheck(atoms: Iterable<number>): void {
+  /** Recheck these atoms and the atoms that carry warnings for these bonds' stereo labels. */
+  recheck(atoms: Iterable<number>, bonds: Iterable<number> = []): void {
     for (const id of atoms) this.watch.ids.add(id);
+    for (const bid of bonds) {
+      const b = this.doc.bonds.get(bid);
+      if (b) this.watch.ids.add(b.a1);
+    }
   }
 
   /**
@@ -678,6 +735,8 @@ export class StructureChecks {
       if (now) this.joined.set(id, now); else this.joined.delete(id);
       return now !== was;
     });
+    // Each entry in joined is now an atom with at least one bond.
+    const lookForLoose = this.near && this.joined.size !== doc.atoms.size;
     for (let k = 0; k < dirty; k++) {
       const id = queue[k];
       // atoms that were close to a changed atom need looking at again
@@ -694,7 +753,7 @@ export class StructureChecks {
       // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       // (a loose atom may now be inside the ring, or outside it: ringAround looks as far)
-      if (this.near && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) add(o.id);
+      if (lookForLoose && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, looseReach(doc))) if (!doc.adj.get(o.id)?.length) add(o.id);
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
         aromatic.add(n.id);
@@ -746,7 +805,12 @@ export class StructureChecks {
     }
     const changed: number[] = [];
     // (as checkAtom adds atoms only for closeness, the bonds to look at are those of the atoms queued now)
-    const part = partAromatic(doc, new Set(queue.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!))));
+    const aromaticBonds = new Set<Bond>();
+    for (const id of queue) for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order === 1.5) aromaticBonds.add(b);
+    }
+    const part = partAromatic(doc, aromaticBonds);
     const looked = new Set(queue);
     for (let k = 0; k < queue.length; k++) {
       const id = queue[k];
@@ -779,8 +843,11 @@ export class StructureChecks {
    * and, in a structure larger than FRAGMENT_LIMIT, the atoms not looked at that nearly touch another one or are marked so.
    */
   private nearAgain(rejoined: readonly number[], seen: ReadonlySet<number>, add: (id: number) => void): void {
-    const doc = this.doc, reach = looseReach(doc);
-    for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) if (!doc.adj.get(o.id)?.length) add(o.id);
+    const doc = this.doc;
+    if (this.joined.size !== doc.atoms.size) {
+      const reach = looseReach(doc);
+      for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) if (!doc.adj.get(o.id)?.length) add(o.id);
+    }
     const done = new Set<number>();
     for (const start of rejoined) {
       if (done.has(start) || !doc.atoms.has(start)) continue;
@@ -833,12 +900,16 @@ export class StructureChecks {
     if (doc.maxBondLength > LONG_BOND) {
       for (const b of doc.longBonds()) if (!inReach(doc.atoms.get(b.a1)!) && !inReach(doc.atoms.get(b.a2)!)) candidates.push(b);
     }
+    const spokes = candidates.length ? doc.haptoWritten(a.id)?.spokes : undefined;
+    const ownSpokes = spokes?.size ? (doc.adj.get(a.id) ?? []).filter((bid) => spokes.has(bid)).map((bid) => doc.bonds.get(bid)!) : [];
     for (const b of candidates) {
       if (b.a1 === a.id || b.a2 === a.id) continue;
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
       // a bond to a ring's middle runs over the ring as it is meant to
       if (p.multi || q.multi) continue;
+      // (and so do the lines from the metal to each of its atoms, over the ligand's other atoms)
+      if (spokes?.has(b.id) && ownSpokes.some((o) => [b.a1, b.a2].some((m) => (m === o.a1 || m === o.a2) && isMetalAtom(doc.atoms.get(m)) && sameLigand(doc, a.id, b.a1 === m ? b.a2 : b.a1)))) continue;
       if (!atomDrawn(doc, p.id) || !atomDrawn(doc, q.id)) continue;
       const { d, t } = segDist(a, p, q);
       if (t <= 0 || t >= 1 || d >= r) continue;

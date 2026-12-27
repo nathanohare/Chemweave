@@ -12,7 +12,8 @@ import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
-import { rasterSize } from './image-header';
+import { crc32, rasterSize } from './image-header';
+export { crc32 };
 import { combineAt, noBitmap, rasterOp, shownPixels, type Ground } from './raster-op';
 import { hasRtl, visualText } from '../text/bidi';
 import { pushAll } from '../io/min-max';
@@ -55,27 +56,11 @@ function base64(bytes: Uint8Array): string {
 
 // ---------------------------------------------------------------- bitmaps
 
-const CRC = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-
-export function crc32(b: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
 /**
  * A PNG file marked with its resolution (dots per inch), so journals' and Word's checks read it
  * at the size it was made for. The mark goes just after the header, replacing any there.
  */
-export function pngWithDpi(png: Uint8Array, dpi: number): Uint8Array {
+export function pngWithDpi(png: Uint8Array, dpi: number, down = dpi): Uint8Array {
   if (png.length < 33 || png[1] !== 0x50) return png;
   const dv0 = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const parts: Uint8Array[] = [png.subarray(0, 33)];
@@ -86,13 +71,12 @@ export function pngWithDpi(png: Uint8Array, dpi: number): Uint8Array {
     if (type !== 'pHYs') parts.push(png.subarray(i, i + 12 + len));
     i += 12 + len;
   }
-  const ppm = Math.round(dpi / 0.0254);
   const phys = new Uint8Array(21);
   const dv = new DataView(phys.buffer);
   dv.setUint32(0, 9);
   phys.set([0x70, 0x48, 0x59, 0x73], 4);
-  dv.setUint32(8, ppm);
-  dv.setUint32(12, ppm);
+  dv.setUint32(8, Math.round(dpi / 0.0254));
+  dv.setUint32(12, Math.round(down / 0.0254));
   phys[16] = 1; // metres
   dv.setUint32(17, crc32(phys.subarray(4, 17)));
   parts.splice(1, 0, phys);

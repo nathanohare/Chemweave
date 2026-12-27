@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
@@ -417,8 +417,6 @@ const hasContent = (c: TableCell): boolean => c.runs.some((r) => r.obj !== undef
 /** A section: how it starts (sprmSBkc) and its columns. */
 interface Section { kind: number; page: { cols?: number; colGap?: number } }
 
-/** Fonts whose characters are signs of their own, at their codes there (U+F020 to U+F0FF). */
-const SIGN_FONTS = /^(symbol|wingdings( [23])?|webdings|marlett|mt extra|(itc )?zapf ?dingbats|monotype sorts|ms (outlook|reference (specialty|1|2))|bookshelf symbol.*)$/i;
 
 /** An empty cell. */
 const emptyCell = (): TableCell => ({ runs: [{ text: '' }] });
@@ -725,7 +723,8 @@ class DocReader {
     let text = '';
     for (let k = 0; k < Math.min(cch, 64); k++) {
       const c = this.u16(t, at + body + 2 + 2 * k);
-      text += c < 9 ? `%${c + 1}` : String.fromCharCode(c);
+      // (a non-breaking hyphen and an optional one, as the body text reads them: a label is one line of text)
+      text += c < 9 ? `%${c + 1}` : c === 0x1e ? '\u2011' : c === 0x1f ? '' : String.fromCharCode(c);
     }
     return { lvl: { start, nfc, text }, size: body + 2 + 2 * cch };
   }
@@ -1210,7 +1209,7 @@ class DocReader {
       // (no character at all, or a control one, is none)
       if (code < 0x20) return { text: '', look: this.look(c) };
       // (a character of an ordinary font is itself)
-      const own = !!font && (SIGN_FONTS.test(font.trim()) || this.signFonts.has(sym.font));
+      const own = !!font && (SIGN_FONT.test(font.trim()) || this.signFonts.has(sym.font));
       return { text: String.fromCharCode(own && code <= 0xff ? code + 0xf000 : code), look: font ? { ...this.look(c), font } : this.look(c) };
     }
     let look = this.symbolLooks.get(c);

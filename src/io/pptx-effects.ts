@@ -49,13 +49,19 @@ const MOST_EFFECT = 1584;
 export const effectPt = (v: string | null): number => { const n = v ? emuOf(v) / EMU : 0; return Number.isFinite(n) ? Math.max(0, Math.min(MOST_EFFECT, n)) : 0; };
 const BEVEL_IDS = new Set<string>(BEVELS.map((b) => b.id));
 
+/** The element that lists a shape's or picture's effects: its a:effectLst, or its a:effectDag (ECMA-376 Part 1, 20.1.8.24, 20.1.8.25), in whose only container they may be. */
+export const effectsIn = (spPr: Element | null): Element | null => {
+  const list = kid(spPr, 'effectLst'), dag = list ? null : kid(spPr, 'effectDag');
+  return list ?? (dag?.children.length === 1 ? kid(dag, 'cont') ?? dag : dag);
+};
+
 /**
  * A PowerPoint shape's glow, soft edges, reflection and bevel, read from its spPr. `colour`
  * reads a colour element (with the theme's colours); `alphaOf` its see-through amount (1 solid).
  */
 export function readEffects(spPr: Element | null, colour: (el: Element | null) => string | null, alphaOf: (el: Element | null) => number): Pick<Shape, 'glow' | 'softEdge' | 'reflection' | 'bevel'> {
   const out: Pick<Shape, 'glow' | 'softEdge' | 'reflection' | 'bevel'> = {};
-  const fx = kid(spPr, 'effectLst');
+  const fx = effectsIn(spPr);
   const glow = kid(fx, 'glow');
   if (glow) {
     const c = Array.from(glow.children)[0] ?? null;

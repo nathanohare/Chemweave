@@ -95,7 +95,9 @@ function metalAlkyls(formula: string): number {
 }
 
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
-const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
+const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
+/** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
+const WHOLE_ACID = /\((?:(?:H|D|Me|CD3|Et|[in]Pr|[nt]Bu|Ph|Bn)(?:O(?:Ac|Piv|Tf|Bz|Ts|Ms)|O2CH|TFA)|H(?:TsO|MsO|TfO)|H\(TFA\)|(?:H|Me|CH3|CF3|Et|Ph|tBu)(?:COOH|CO2H)|(?:H|Me|Et)O2C(?:Me|CH3|CF3|Et|Ph|tBu|H)|(?:Ac|Piv|Bz)O(?:H|Me|Et))\)\d*/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -107,6 +109,7 @@ const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d
  */
 export function dimerUnit(formula: string): boolean {
   if (CARBONYL_DIMER.test(formula)) return true;
+  formula = formula.replace(WHOLE_ACID, '');
   const metals = [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].filter((m) => isMetal(SYMBOLS.indexOf(m[1])) && !/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|No)$/.test(m[1]));
   if (metals.length === 1 && Number(metals[0][2]) > 1) return false;
   // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride, but on a P or B that is the ion's own: PF4Cl2, BF2Cl2)
@@ -117,7 +120,9 @@ export function dimerUnit(formula: string): boolean {
   const charges = halides + ions;
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
   const alkyls = metalAlkyls(f);
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
+  // (a pyridine written as a formula, NC5H5 or C5H5N, is no ring ligand of this kind: [Ru(NC5H5)6]2+ is one metal's)
+  const ring = f.replace(/NC5H5|C5H5N(?![a-z])/g, '');
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(ring)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
   if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
@@ -190,7 +195,7 @@ export function sureCharges(text: string): Set<number> {
     const word = formulaStart(t, from);
     const formula = t.slice(word, from), symbols = formulaSymbols(formula) ?? [], last = symbols[symbols.length - 1], count = t.slice(from, i);
     // (TS23- and INT23-: the number of a transition state or an intermediate, not tritium's)
-    if (symbols.includes('T')) continue;
+    if (symbols.includes('T') && !/TFA/.test(formula)) continue;
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;

@@ -340,9 +340,9 @@ class NameReader {
     const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
     for (const [low, times] of words) {
       // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
-      // (Data!Loc: that sheet's own, and no other)
+      // (Data!Loc: that sheet's own, or the workbook's where it has none: Workbook.nameFor)
       const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
-      const n = sheet !== undefined ? on && this.byName.get(on)?.get(name) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+      const n = sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
       out.used = (out.used + Math.imul(n ? this.sigOf(n) : hash(`no|${low}`), times)) >>> 0;
       if (!n) continue;
       // (a sheet's own name uses the names of its sheet)

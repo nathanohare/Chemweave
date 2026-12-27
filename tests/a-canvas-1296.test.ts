@@ -244,7 +244,8 @@ describe('atom lists are said or refused', () => {
       project: p,
       host: { flash: (m: string) => flashes.push(m), readClipboard: async () => ({ kind: 'drawing', doc: clip }), molfileOf: () => { read++; return { molblock: ETHANE }; } },
       clipboard: (SiMode.prototype as unknown as { clipboard: unknown }).clipboard,
-      idOf: () => '1', sameCompound: () => true, stillIn: () => {}, forgetStructure: () => {},
+      idOf: () => '1', sameCompound: () => true, stillIn: () => {}, forgetStructure: () => {}, shownMols: new WeakMap(),
+      putStructure: (SiMode.prototype as unknown as { putStructure: unknown }).putStructure,
       act: async (f: () => Promise<void>) => { await f(); },
     };
     const paste = (SiMode.prototype as unknown as { pasteStructure: (this: unknown, c: unknown) => Promise<void> }).pasteStructure;

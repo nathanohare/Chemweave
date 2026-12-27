@@ -6,7 +6,7 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { COLUMNS_CUT, ColumnRoom } from './repeat-room';
 import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
@@ -87,7 +87,7 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
   }
   // functions under another program's name, and names LibreOffice gives Excel's newer ones
   if (!excel) out = cumulativeNames(out, /^oooc:/i.test(f));
-  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|LEGACY|_xlfn)\.([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
+  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|LEGACY|_xlfn)\.(?:_xlws\.)?([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
   // OpenFormula writes TRUE and FALSE as functions
   return outsideQuotes(out, (t) => t.replace(/\b(TRUE|FALSE)\(\)/gi, (_, b: string) => b.toUpperCase()));
 }
@@ -148,6 +148,8 @@ function cumulativeNames(f: string, old: boolean): string {
 interface OpenRefs {
   /** Write every reference as fixed ($A$1). */
   fixed?: boolean;
+  /** The sheet the formula is on, for a range that starts on it with no name for it and ends on another ([.A1:$Sheet3.B3]). */
+  home?: string;
   /**
    * Only to see whether the formula can be read here: joined references and ranges across sheets, which Excel has and this
    * program's reader doesn't, as the first of them. `sheets`: those named; `external`: is a cell of another file read;
@@ -172,7 +174,7 @@ function outsideQuotes(f: string, fn: (t: string) => string): string {
 }
 
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
-function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefined, { fixed, check }: OpenRefs): string {
+function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefined, { fixed, home, check }: OpenRefs): string {
   // cells that are gone ([.#REF!$1]), or their sheet is ([$#REF!.$A$1])
   const bare = ref.replace(/'(?:[^']|'')*'/g, '');
   if (bare.includes('#REF!')) return '#REF!';
@@ -201,9 +203,11 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
       sheets.push(renamed?.get(name) ?? name);
     }
     const cell = p.slice(dot + 1);
-    if (check && !/^\$[A-Z]+(\$\d+)?$/i.test(cell)) check.relative = true;
-    return fixed ? cell.replace(/^\$?([A-Z]+)(?:\$?(\d+))?$/i, (_, c: string, row?: string) => `$${c}${row ? `$${row}` : ''}`) : cell;
+    if (check && !/^(?:\$[A-Z]+(?:\$\d+)?|\$\d+)$/i.test(cell)) check.relative = true;
+    return fixed ? cell.replace(/^(\d+)$/, '$$$1').replace(/^\$?([A-Z]+)(?:\$?(\d+))?$/i, (_, c: string, row?: string) => `$${c}${row ? `$${row}` : ''}`) : cell;
   });
+  // (a second part on another sheet, the first with none: from the formula's own sheet to it)
+  if (home !== undefined && inFile === null && parts.length === 2 && sheets.length === 1 && sheets[0].toLowerCase() !== home.toLowerCase() && lastDot(parts[0]) <= 0) sheets.unshift(home);
   for (const s of sheets) check?.sheets.add(s);
   if (!sheets.length) return cells.join(':');
   // a range across sheets ("$Sheet1.A1:$Sheet3.A1") is a 3-D reference ("Sheet1:Sheet3!A1")
@@ -636,7 +640,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   const lostNames: LostNames = { refused: 0, unread: 0 };
   const columnRoom = new ColumnRoom();
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, overMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
@@ -715,7 +719,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const link = links.get(cell);
-          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed) ?? (link ? { text: '' } : undefined);
+          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed, s.name) ?? (link ? { text: '' } : undefined);
           const own = tAttr(cell, 'style-name');
           // (a repeated cell with no style of its own takes each column's look: split where that changes)
           // (but only where a piece could make something: an empty cell wider than 256 columns makes
@@ -794,8 +798,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // (empty rows' heights and hiding count against the budget too, a row each: run after
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
-          // (a hidden tail with no height is the sheet's own setting above: nothing set row by row)
-          if (tail && hidden && !h) n = 0;
+          // (a hidden tail is the sheet's own setting above, whatever height it has: a row given one would show)
+          if (tail && hidden && (!h || vis !== 'filter')) n = 0;
           if (!holds && n > 1) {
             const want = n;
             n = Math.min(n, Math.max(1, lookBudget));
@@ -872,7 +876,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
         r += rn;
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      overMerges += merges.length - apart.length;
+      if (apart.length) s.setMerges(apart);
       // a long run's width, up to the column after the last in use (not on the thousands of empty columns
       // past it, which would each be kept and saved), and not when it is the width every column has;
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
@@ -906,6 +912,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cell${cutLookRowCells > 1 ? 's' : ''}) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (columnRoom.cut) warnings.push(COLUMNS_CUT);
+  if (overMerges) warnings.push(MERGES_OVER);
   if (cutMerges) warnings.push(`${cutMerges.toLocaleString('en-US')} merge${cutMerges > 1 ? 's' : ''} in repeated rows ${cutMerges > 1 ? 'were' : 'was'} left out: merges the file repeats are read up to ${REPEATED_MERGES.toLocaleString('en-US')} in all, besides each row's first.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
@@ -942,10 +949,10 @@ function formulaFormat(cell: Element, type: string | null): string | undefined {
 }
 
 /** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
-function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text: string; numFmt?: string } | undefined {
+function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>, home?: string): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: formulaFormat(cell, type) };
+  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed, { home })), numFmt: formulaFormat(cell, type) };
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');
