@@ -181,7 +181,7 @@ const ligandHtml = (name: string) => esc(name).replace(after(/(\d+)/g, /[A-Za-z)
  */
 export function electronsHtml(counts: MetalCount[], notes: string[] = []): string {
   // (a generic metal's label, MCl2, isn't counted: the note saying so, genericMetalNotes, after any count)
-  const left = notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
+  const left = notes.filter((n) => !counts.some((c) => c.notes.includes(n))).map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
   if (!counts.length) return left ? `<details class="electrons" open><summary>Electron count</summary>${left}</details>` : '';
   const neutralOn = electronPrefs.method !== 'ionic', ionicOn = electronPrefs.method !== 'neutral';
   const metal = (c: MetalCount) => {
