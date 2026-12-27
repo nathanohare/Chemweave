@@ -608,6 +608,30 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         }
     }
     let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
+    // (anything the file held beside the project's own folder is moved into it: a save packs the
+    // project's folder, so a file left out here would be dropped from the file the next time it is
+    // saved. The person is told where each went, as they are told about a renamed file.)
+    if project != into {
+        for moved in beside_project(into, &project)? {
+            let from = into.join(&moved);
+            let mut to_name = moved.clone();
+            let mut n = 0;
+            while project.join(&to_name).exists() {
+                n += 1;
+                if n > 1000 {
+                    return Err(format!("{} could not be opened: no name was left for its file \"{moved}\".", file.display()));
+                }
+                to_name = bumped_name(&moved, n, fit);
+            }
+            let to = project.join(&to_name);
+            std::fs::rename(&from, &to).map_err(|e| format!("Could not move {} into {}: {e}", from.display(), project.display()))?;
+            let under = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let note = format!("{moved} → {under}/{to_name}");
+            if noted.insert(note.clone()) {
+                renamed.push(note);
+            }
+        }
+    }
     // (the hidden files the project file had, other than the app's own: only these are saved back,
     // never one made in the working copy since, as an editor's swap file or a .env)
     // (a list that came in the file is not the app's: it is replaced, so a file can't say what is kept)
@@ -809,6 +833,21 @@ fn temp_save(name: &str) -> bool {
     }
     (base.starts_with(".~saving.") && base.len() > ".~saving.".len())
         || LEGACY_SI_TEMP_BASES.iter().any(|known| base.eq_ignore_ascii_case(known))
+}
+
+/// The names in an unpacked folder that are not the project's own folder: what the project file
+/// held beside it (a zip of the folder, with other files put in beside that folder).
+fn beside_project(into: &Path, project: &Path) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = std::fs::read_dir(into)
+        .map_err(|e| format!("Could not read {}: {e}", into.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p != project)
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    // (in one order, so what a file holds is moved the same way wherever it is opened)
+    names.sort();
+    Ok(names)
 }
 
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
@@ -2622,6 +2661,42 @@ mod tests {
         assert!(unpack(&base.join("missing.chemsi"), &base.join("w3"), cfg!(windows)).is_err());
         // a folder that isn't a project is not packed
         assert!(pack(&base.join("w2"), &base.join("x.chemsi"), &[]).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_what_a_project_file_held_beside_the_project_s_own_folder() {
+        let base = tmp("beside");
+        // (a zip of the project's folder, with other files put into the file beside that folder)
+        let file = base.join("si.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            let o = SimpleFileOptions::default();
+            for (name, text) in [("My SI/project.json", "{}"), ("My SI/notes.md", "notes"), ("readme.txt", "read me"), ("extra/data.csv", "a,b"), ("notes.md", "beside")] {
+                z.start_file(name, o).unwrap();
+                z.write_all(text.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let into = base.join("w").join("My SI");
+        let (root, renamed) = unpack(&file, &into, cfg!(windows)).unwrap();
+        assert_eq!(root, into.join("My SI"));
+        // (each one moved into the project's own folder, a name already there told apart)
+        assert_eq!(std::fs::read_to_string(root.join("readme.txt")).unwrap(), "read me");
+        assert_eq!(std::fs::read_to_string(root.join("extra/data.csv")).unwrap(), "a,b");
+        assert_eq!(std::fs::read_to_string(root.join("notes.md")).unwrap(), "notes");
+        assert_eq!(std::fs::read_to_string(root.join("_notes.md")).unwrap(), "beside");
+        assert!(!into.join("readme.txt").exists() && !into.join("extra").exists());
+        // (and the person is told where they went)
+        assert!(renamed.iter().any(|n| n == "readme.txt → My SI/readme.txt"), "{renamed:?}");
+        assert!(renamed.iter().any(|n| n == "notes.md → My SI/_notes.md"), "{renamed:?}");
+        // (so a save gives back everything the file held)
+        let saved = base.join("again.chemsi");
+        pack_working(&root, &saved, &[]).unwrap();
+        let names = names_in(&saved);
+        for want in ["project.json", "notes.md", "_notes.md", "readme.txt", "extra/data.csv"] {
+            assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -286,8 +286,35 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const folder = new MemoryFolder(where);
   // ("Example" and "example" are one folder where the project is unpacked, as ownFoldersIn has it)
   const under = (p: string): boolean => p.slice(0, root.length).toLowerCase() === root.toLowerCase();
+  // (what the file held beside the project's own folder goes into that folder, as the desktop app
+  // does it (si_file.rs beside_project): a save packs the project's folder alone, so anything left
+  // out here would be dropped from the file the next time it is saved)
+  const beside = new Map<string, string>();
+  if (root !== '') {
+    const taken = new Set([...byPath.keys()].filter(under).map((p) => p.slice(root.length).toLowerCase()));
+    for (const p of [...byPath.keys()].filter((x) => !under(x)).sort()) {
+      let rel = p;
+      for (let n = 0; taken.has(rel.toLowerCase()); n += 1) {
+        // (refused rather than left out, so a later save never loses the file)
+        if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p}".`);
+        const parts = p.split('/');
+        parts[parts.length - 1] = bumpedName(parts[parts.length - 1], n + 1);
+        rel = parts.join('/');
+      }
+      taken.add(rel.toLowerCase());
+      beside.set(p, rel);
+      const note = `${p} → ${root}${rel}`;
+      if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
+    }
+  }
   for (const [p, v] of byPath) {
-    if (!under(p)) continue;
+    if (!under(p)) {
+      const rel = beside.get(p);
+      if (rel === undefined) continue;
+      folder.files.set(rel, v);
+      if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
+      continue;
+    }
     const rel = p.slice(root.length);
     // (refused as at the top of the zip, above: it could be saved, and not opened again)
     if (rel === '__proto__') throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${rel}". Open it in the desktop app.`);
