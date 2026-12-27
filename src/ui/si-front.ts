@@ -62,6 +62,8 @@ interface FrontSaves {
   /** The rows of the lists now, and as they were at the last save that worked (while `stored` has the list): one for all pages. */
   rows: Map<ListKey, RowIds>;
   rowsWas: Map<ListKey, RowIds>;
+  /** The rows as they were before, the newest first: one whose name was changed, and changed back, or that comes back, has the number it had. */
+  past: Map<ListKey, RowIds[]>;
   /** Rows taken off here, and the next number. */
   removed: Set<number>;
   next: number;
@@ -95,14 +97,24 @@ function rowsNow(was: readonly Json[], now: readonly Json[], name: string): numb
   return at;
 }
 
-/** The rows `now` with the numbers that the same rows have in `from` (the first that knows one), and new ones for the others. */
+/** The rows `now` with the numbers that the same rows have in `from`, else had before (the newest that knows one), and new ones for the others. */
 function numbered(q: FrontSaves, key: ListKey, now: Json[], ...from: (RowIds | undefined)[]): RowIds {
   const ids: (number | undefined)[] = now.map(() => undefined), used = new Set<number>();
-  for (const l of from) rowsNow(l?.rows ?? [], now, key === 'authors' ? 'name' : 'text').forEach((to, i) => {
-    const id = l!.ids[i];
-    if (to >= 0 && ids[to] === undefined && !used.has(id)) { ids[to] = id; used.add(id); }
-  });
+  for (const l of [...from, ...(q.past.get(key) ?? [])]) {
+    if (!ids.includes(undefined)) break;
+    rowsNow(l?.rows ?? [], now, key === 'authors' ? 'name' : 'text').forEach((to, i) => {
+      const id = l!.ids[i];
+      if (to >= 0 && ids[to] === undefined && !used.has(id)) { ids[to] = id; used.add(id); }
+    });
+  }
   return { ids: ids.map((x) => x ?? q.next++), rows: cloneJson(now) };
+}
+/** These are the rows of a list now. One that is there isn't taken off, whatever was done before (a removal that could not be saved). */
+function setRows(q: FrontSaves, key: ListKey, now: RowIds): void {
+  const past = q.past.get(key) ?? [];
+  if (JSON.stringify(past[0]) !== JSON.stringify(now)) q.past.set(key, [now, ...past].slice(0, 12));
+  q.rows.set(key, now);
+  for (const id of now.ids) q.removed.delete(id);
 }
 
 export class SiFrontPage {
@@ -124,7 +136,7 @@ export class SiFrontPage {
   /** The rows of a list as they are now, followed from where they were (another program, or an Undo, can have changed them). */
   private seen(key: ListKey): RowIds {
     const q = this.saves, now = numbered(q, key, rows(this.s[key]), q.rows.get(key));
-    q.rows.set(key, now);
+    setRows(q, key, now);
     return now;
   }
 
@@ -133,7 +145,7 @@ export class SiFrontPage {
 
   private get saves(): FrontSaves {
     let q = SAVES.get(this.p);
-    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
+    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: [], rows: new Map(), rowsWas: new Map(), past: new Map(), removed: new Set(), next: 1, pages: [], page: null, redraw: false });
     return q;
   }
   private flushers: (() => void)[] = [];
@@ -169,7 +181,7 @@ export class SiFrontPage {
       this.s[key] = now;
       // (the page shows the rows as they were until it is drawn again: what is typed in one meanwhile is for that row)
       was.forEach((x, k) => { if (!now.includes(x)) q.removed.add(ids[k]); });
-      q.rows.set(key, { ids: now.map((x) => ids[was.indexOf(x)]), rows: cloneJson(now) });
+      setRows(q, key, { ids: now.map((x) => ids[was.indexOf(x)]), rows: cloneJson(now) });
     }, null, true).then(() => { this.listBusy = false; });
   }
   /** One value of an author or author note (the row as the settings have it now: a save can take in another program's). */
@@ -179,7 +191,7 @@ export class SiFrontPage {
     return this.save([key], () => {
       const now = rows(this.s[key]).map((x, k) => (k === at ? { ...x, ...change } : x)), ids = this.seen(key).ids;
       this.s[key] = now;
-      this.saves.rows.set(key, { ids, rows: cloneJson(now) });
+      setRows(this.saves, key, { ids, rows: cloneJson(now) });
     }, typed);
   }
   /** Where row `i` of this page is in its list now; -1: another program took it off, -2: it was taken off here. */
@@ -277,13 +289,14 @@ export class SiFrontPage {
           refused = { prior: values((k) => q.stored.get(k)!.was), mine: values((k) => (Object.hasOwn(s, k) ? [s[k]] : [])) };
           const pages = q.pages.map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
           return (theirs, file) => {
-            over = [...new Set(pages.flatMap((f) => f()))];
             for (const k of LISTS) {
               const now = this.seen(k);
               sentRows.set(k, numbered(q, k, rows(theirs[k]), sentRows.get(k), now));
               // (a move not saved yet: where the rows go when it can't be)
               if (q.stored.has(k)) q.rowsWas.set(k, numbered(q, k, rows(file[k]), q.rowsWas.get(k), now));
             }
+            // (what the boxes say goes by where their rows are now)
+            over = [...new Set(pages.flatMap((f) => f()))];
             going = going.map(([k]) => [k, Object.hasOwn(theirs, k) ? [theirs[k]] : []]);
             // (what comes back when none of this can be saved is that program's)
             for (const [k, x] of q.stored) {
@@ -307,7 +320,7 @@ export class SiFrontPage {
             if (made !== q.made.get(k)) continue;
             putBackKey(s, k, was, order);
             // (and its rows are where they were: what was typed in one meanwhile is for that row)
-            if (isList(k)) q.rows.set(k, numbered(q, k, rows(s[k]), q.rowsWas.get(k)));
+            if (isList(k)) setRows(q, k, numbered(q, k, rows(s[k]), q.rowsWas.get(k)));
             follow(k, made);
           }
           for (const [slot, x] of q.typed) { x.was = now(x.key); q.failed.set(slot, x); }

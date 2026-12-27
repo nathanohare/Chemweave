@@ -187,6 +187,16 @@ describe('a save refused over one box', () => {
     await settle();
     expect([json(f).title, (json(f).toc as Json).title]).toEqual(['Mine again', 'Their contents']);
   });
+  it('leaves a row renamed with it what is still being typed there', async () => {
+    const { f, said } = await page();
+    await elsewhere(f, (o) => { o.title = 'Theirs'; });
+    set(box('Title'), 'Mine');
+    set(box('Author 2'), 'Renamed');
+    typing(box("Author 2's email"), 'renamed@example.com');
+    await tick(1500);
+    expect([json(f).title, (json(f).authors as Json[]).map((x) => [x.name, x.email])]).toEqual(['Theirs', [['Researcher', ''], ['Renamed', 'renamed@example.com'], ['Third', '']]]);
+    expect(said.join()).not.toContain('list of authors');
+  });
   it('does not save what was still being typed in it over that program’s text', async () => {
     const { f } = await shown(), [mine, more] = ['Mine', 'Mine and more'];
     await elsewhere(f, (o) => { o.title = 'Theirs'; });
@@ -210,6 +220,20 @@ it('a row moved on one page and typed in on the next is back in its place, with 
   full();
   second.el.replaceWith(next().el);
   expect([1, 2, 3].map((n) => [box(`Author ${n}`).value, box(`Author ${n}'s email`).value])).toEqual([['Researcher', ''], ['Another', 'another@example.com'], ['Third', '']]);
+});
+
+it('typing in a row that could not be taken off here, and was taken off by another program since, is not dropped without a word', async () => {
+  const { p, f, said, settle } = await page(), full = failing(p, 'project.json');
+  [...document.querySelectorAll('.si-front-author')][1].querySelector<HTMLButtonElement>('[title="Remove this author"]')!.click();
+  await settle();
+  full();
+  await elsewhere(f, (o) => { (o.authors as Json[]).splice(1, 1); });
+  set(box('Title'), 'New');
+  await settle();
+  said.length = 0;
+  set(box("Author 2's email"), 'another@example.com');
+  await settle();
+  expect(said.join()).toContain('Another program changed the list of authors');
 });
 
 it('text typed in a row that is then taken off is in its box when neither could be saved, however often the page is drawn', async () => {
