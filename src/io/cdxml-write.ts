@@ -14,7 +14,7 @@ import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, 
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
-import { givenPairs, headDonations, ionOnMetal } from '../chem/given-pairs';
+import { givenPairs, headDonations, ionOnMetal, signedTextValences } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
@@ -1534,10 +1534,13 @@ class CdxmlWriter {
     // (nor one whose atoms in the file have no charge, kept as they are)
     const k = a.cdxInner;
     if (k?.xml && k.label === a.label && (k.charge ?? a.charge) === a.charge && !/\sCharge=["']-?[1-9]/.test(k.xml)) return false;
-    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
+    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, '');
     // (nor a listed ion alone, NO2−, written with every atom; nor one with no structure, whose node keeps its charge: MnO4− on a bond)
     if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
-    return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const));
+    return signedTextValences(this.doc, a, a.label).some((ext) => {
+      const g = labelGraph(a.label!, ext);
+      return !!g && !unreadIon(a.label!, ext, 0) && signIsTheTexts(a.label!, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const));
+    });
   }
 
   /**

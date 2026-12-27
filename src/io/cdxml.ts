@@ -35,6 +35,7 @@ import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '..
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
+import { signedTextValences } from '../chem/given-pairs';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -2091,7 +2092,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
       // would go on the CH2)
-      if (signed && signIsTheTexts(signed.text, bare, atom.charge, doc.valenceSum(atom.id), signed.inner)) {
+      if (signed && signedTextValences(doc, atom, signed.text).some((ext) => signIsTheTexts(signed.text, bare, atom.charge, ext, signed.inner))) {
         text = signed.text;
         atom.charge = 0;
         delete atom.hideCharge;

@@ -161,6 +161,7 @@ export function fCdf(f: number, d1: number, d2: number): number {
 export function fPdf(f: number, d1: number, d2: number): number {
   if (f < 0) return 0;
   if (f === 0) return d1 < 2 ? Infinity : d1 === 2 ? 1 : 0;
+  d1 = most(d1); d2 = most(d2);
   // (by their ratio: their sum can be too large to hold)
   const q = (d1 / d2) * f;
   return q === Infinity ? 0 : betaFront(q / (1 + q), 1 / (1 + q), d1 / 2, d2 / 2) / f;

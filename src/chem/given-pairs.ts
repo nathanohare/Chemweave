@@ -5,7 +5,7 @@
 import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
-import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -179,6 +179,13 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
   }
   for (const b of bridgingPairs(doc, a, plain)) out.add(b.id);
   return out;
+}
+
+/** The valences a label can be read with when its charge is in its text (`text`, on a later atom: H2NCH2CH2NH3+): the first atom's line to a metal can be its lone pair then, which a charge beside the label rules out. */
+export function signedTextValences(doc: Doc, a: Atom, text: string): number[] {
+  const given = headDonations(doc, { ...a, label: text, charge: 0 }), drawn = doc.valenceSum(a.id);
+  if (!given.size) return [drawn];
+  return [drawn, valenceOfBonds((doc.adj.get(a.id) ?? []).filter((id) => !given.has(id)).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b)).map((b) => b.order))];
 }
 
 /** Is a label's atom a carbene's C, written with no hydrogens and its two bonds off the metal `own` (IMes, a CAAC)? */
