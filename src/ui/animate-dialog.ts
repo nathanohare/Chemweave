@@ -754,11 +754,12 @@ export class AnimateDialog {
       this.say(e instanceof MappingFileError ? e.message : String(e), true);
       return;
     }
+    // (a turn that can only be shown flat uses it: s.flat)
     // (a step that can't use the file's pairing keeps its own, saved in the drawing: tried first)
     const had = this.morphs.slice();
     this.morphs = morphs.map((m) => (Object.keys(m).length ? m : undefined));
     this.rebuild();
-    const bad = this.steps.flatMap((s, i) => (s.error && !s.kept ? [i] : []));
+    const bad = this.steps.flatMap((s, i) => (s.error && !s.kept && !s.flat ? [i] : []));
     for (const i of bad) this.morphs[i] = had[i];
     // every step's pairing in one undoable step (each hook call joins the one open edit)
     this.hooks.doc().edit('Import Animation Pairing', () => {

@@ -598,7 +598,8 @@ function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: re
     const els = new Set(site.map((a) => a.el));
     if (els.size >= 2 && site.reduce((t, a) => t + share(a), 0) <= 1 + 0.02) out.push(site.sort((a, b) => place.get(a)! - place.get(b)!));
   }
-  return out;
+  // (and the sites too, so the formula doesn't depend on how the cell lies)
+  return out.sort((a, b) => place.get(a[0])! - place.get(b[0])!);
 }
 
 /** Shared sites in groups that have no element in common, each with its elements in the order they come. */
@@ -815,7 +816,7 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
     // (as the rounding above gives the atoms: by each element's shares added up over the shared sites, two sites
     // half Cl and half Br being one Cl and one Br; on an even split, to the element the figure draws there)
     notes?.push(allSites.length > 1
-      ? `Sites shared by ${els} count as one atom each in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
+      ? `Sites shared by ${els} count as ${Math.round(total(allMixed)) === allSites.length ? 'one atom each' : `${Math.round(total(allMixed))} atom${Math.round(total(allMixed)) === 1 ? '' : 's'} in all`} in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
       : `A site shared by ${els} counts as one atom in the formula: the element with the largest share there, or on an even split the first listed.`);
   }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted

@@ -183,6 +183,46 @@ describe('an embedded object saved in its program as its tab closes', () => {
     expect(watch.wholeObjectFile('t.xlsx', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0]))).toBe(true);
     expect(watch.wholeObjectFile('t.txt', new Uint8Array([65]))).toBe(true);
   });
+  it('is not taken for whole by a workbook inside it, and the last look at a document only half there is not read again', async () => {
+    const outer = new Uint8Array([...zip(200), ...new Uint8Array(300)]);
+    expect(watch.wholeObjectFile('t.docx', outer)).toBe(false);
+    // (nor by an end record that is there while the list it names is not)
+    const cut = zip(200);
+    cut.set([40, 0, 0, 0, 10, 0, 0, 0], 212);
+    expect(watch.wholeObjectFile('t.docx', cut)).toBe(false);
+    cut.set([0x50, 0x4b, 1, 2], 10);
+    expect(watch.wholeObjectFile('t.docx', cut)).toBe(true);
+    vi.useFakeTimers();
+    try {
+      const read = vi.fn(async () => outer), stop = watch.watchObjectFile({ stamp: async () => 's2', read, changed: () => {}, alive: () => true, whole: (x) => watch.wholeObjectFile('t.docx', x) }, 's1');
+      await vi.advanceTimersByTimeAsync(10 * watch.WATCH_EVERY_MS);
+      expect(read).toHaveBeenCalledTimes(1);
+      stop();
+    } finally { vi.useRealTimers(); }
+  });
+  it('is waited for while its program puts a new file in the old one\'s place, or writes a file that doesn\'t say where it ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const got: number[] = [];
+      let now = '', b = new Uint8Array(3);
+      const stop = watch.watchObjectFile({ stamp: async () => now, read: async () => b, changed: (x) => { got.push(x.length); }, alive: () => true, steady: watch.WATCH_EVERY_MS }, 's1');
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(700);
+      now = 's2';
+      await vi.advanceTimersByTimeAsync(700);
+      expect(got).toEqual([]);
+      b = new Uint8Array(9); now = 's3';
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(got).toEqual([9]);
+      stop();
+    } finally { vi.useRealTimers(); }
+  });
+  it('is left alone once its document is closed', async () => {
+    const changed = vi.fn(), gone = vi.fn();
+    watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1]), changed, alive: () => false, gone }, 's1');
+    await watch.bringInObjectSaves();
+    expect([changed.mock.calls.length, gone.mock.calls.length]).toEqual([0, 1]);
+  });
   it('goes on being watched in the window that takes the document over', () => {
     const { ws } = workspace(), first = ws.newDocument(), second = ws.newWindow!(first)!;
     void ws.close(first);
@@ -233,6 +273,15 @@ describe('moving the library to a folder with an earlier version of a PDF', () =
     expect(await moved(first)).toEqual({ there: first, shown: later });
     expect(await moved(later.slice(0, 12))).toEqual({ there: later, shown: later });
   });
+  it('and takes the newer one where both references are dated alike', async () => {
+    const refs = [{ ...blankRef('article', 'r-1'), id: 'r-1', title: 'A', pdf: 'a.pdf', added: 1, modified: 5 }];
+    const text = libraryText({ ...emptyLibrary(), references: refs });
+    const here = place(text, { 'a.pdf': later }), to = place(text, { 'a.pdf': first });
+    const lib = new Library(here, 1e6, 1e9);
+    await lib.load();
+    await lib.moveTo(to);
+    expect(new TextDecoder().decode(to.has.get(parseLibrary(to.text).references[0].pdf!))).toBe(later);
+  });
 });
 
 describe('an SD file with two isomers of one SMILES', () => {
@@ -268,6 +317,10 @@ describe('a crystal with a site shared by three metals and one shared by two hal
     const f = formulaOf([at('Fe', 0.4, 0), at('Co', 0.3, 0), at('Ni', 0.3, 0), at('Cl', 0.5, 2.3), at('Br', 0.5, 2.3)], notes);
     expect(f).toBe('ClFe');
     expect(notes.join(' ')).toContain('count as one atom each');
+    // no source needed: two sites two fifths there come to four fifths of an atom
+    const part: string[] = [];
+    formulaOf([at('C', 1, 5), at('Fe', 0.2, 0), at('Co', 0.2, 0), at('Cl', 0.2, 2.3), at('Br', 0.2, 2.3)], part);
+    expect(part.join(' ')).toContain('count as 1 atom in all');
     // no source needed: two sites two fifths there come to four fifths of an atom, which is one
     expect(formulaOf([at('C', 1, 5), at('C', 1, 7), at('Fe', 0.2, 0), at('Co', 0.2, 0), at('Cl', 0.2, 2.3), at('Br', 0.2, 2.3)])).toBe('C2Fe');
   });
@@ -282,19 +335,25 @@ describe('an R-group table\'s pasted heading', () => {
     expect(isHeader(['OMe', 'Cl'], ['X', 'R'], 1)).toBe(false);
     expect(isHeader(['1a', 'R', 'X'], ['X', 'R'], 0)).toBe(false);
     expect(isHeader(['R', 'Cl'], ['X', 'R'], 1)).toBe(false);
+    // (a number and a result that read as labels, outside the groups' columns)
+    expect(isHeader(['X', 'Me', 'R'], ['X', 'R'], 0)).toBe(false);
   });
 });
 
 describe('a Newman projection saved before its structure\'s last change was drawn', () => {
   it('is drawn again after the file is opened', () => {
-    const d = new Doc();
     let c1 = 0, c2 = 0, x = 0;
-    d.edit('Draw', () => { c1 = d.addAtom(100, 100, 6).id; c2 = d.addAtom(114, 100, 6).id; x = d.addAtom(121, 112, 17).id; d.addBond(c1, c2); d.addBond(c2, x); });
-    const g = (label: string, angle: number) => ({ label, angle } as newman.NewmanData['front'][number]);
-    d.edit('Newman', () => newman.putNewman(d, plainMeasure(d), {
-      kind: 'newman', front: [g('H', 0), g('H', 120), g('H', 240)], back: [g('H', 60), g('Cl', 180), g('H', 300)], turn: 0, conformer: 0, source: 'stable', look: structuredClone(newman.NEWMAN_LOOK),
-      link: { atoms: [c1, c2, x], front: c1, back: c2, key: newman.structureKey(d, [c1, c2, x]) },
-    }, { x: 300, y: 100 }));
+    const fresh = () => {
+      const d = new Doc();
+      d.edit('Draw', () => { c1 = d.addAtom(100, 100, 6).id; c2 = d.addAtom(114, 100, 6).id; x = d.addAtom(121, 112, 17).id; d.addBond(c1, c2); d.addBond(c2, x); });
+      const g = (label: string, angle: number) => ({ label, angle } as newman.NewmanData['front'][number]);
+      d.edit('Newman', () => newman.putNewman(d, plainMeasure(d), {
+        kind: 'newman', front: [g('H', 0), g('H', 120), g('H', 240)], back: [g('H', 60), g('Cl', 180), g('H', 300)], turn: 0, conformer: 0, source: 'stable', look: structuredClone(newman.NEWMAN_LOOK),
+        link: { atoms: [c1, c2, x], front: c1, back: c2, key: newman.structureKey(d, [c1, c2, x]) },
+      }, { x: 300, y: 100 }));
+      return d;
+    };
+    const d = fresh();
     const stale = (doc: Doc) => newman.staleNewman(readCdxml(writeCdxml(doc)).doc).length;
     expect(stale(d)).toBe(0);
     d.edit('Element', () => d.updateAtom(x, { z: 35 }));
@@ -303,6 +362,10 @@ describe('a Newman projection saved before its structure\'s last change was draw
     const back = readCdxml(writeCdxml(d)).doc, same = (ids: Iterable<number>) => new Map([...ids].map((id) => [id, id]));
     back.edit('Copy', () => remapFrames(back, { atoms: same(back.atoms.keys()), captions: same(back.captions.keys()), arrows: same(back.arrows.keys()), shapes: same(back.shapes.keys()) } as never));
     expect(newman.staleNewman(back)).toHaveLength(1);
+    // (and one whose file was open already, saved with only the structure changed)
+    const doc = readCdxml(writeCdxml(fresh())).doc, br = [...doc.atoms.values()].find((a) => a.z === 17)!.id;
+    doc.edit('Element', () => doc.updateAtom(br, { z: 35 }));
+    expect(stale(doc)).toBe(1);
   });
 });
 

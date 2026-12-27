@@ -84,7 +84,9 @@ export function isHeader(line: readonly string[], labels: readonly string[], col
   // (R1 in the first cell is that label, not a compound's number)
   if ((!NUMBERED.test(no) || want.includes(no)) && want.every((l) => PLACE.test(l) && cells.includes(l))) return true;
   // (nor with labels that say no place, X and R: every one of them there, in another order)
-  if ((!NUMBERED.test(no) || want.includes(no)) && want.length > 1 && new Set(want).size === want.length && want.every((l) => l && cells.includes(l))) return true;
+  // (in the columns of the groups only: a number or a result can be X too)
+  const from = want.includes(no) ? 0 : Math.max(0, 1 - col0), span = cells.slice(from, from + want.length);
+  if ((!NUMBERED.test(no) || want.includes(no)) && want.length > 1 && new Set(want).size === want.length && want.every((l) => l && span.includes(l))) return true;
   if (NUMBERED.test(no) || !match.length || match.length < landing.length) return false;
   return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
 }

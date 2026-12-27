@@ -7252,9 +7252,9 @@ export class DocumentMode {
     return [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
   }
 
-  /** An embedded object's file was saved in its program: take it back, with a new picture. */
+  /** An embedded object's file was saved in its program: take it back, with a new picture. False when the document could not take it (what is in the file is then nowhere else). */
   private saveCount = new WeakMap<DocFile, Map<number, number>>();
-  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<void> {
+  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<boolean | void> {
     const cur = f.t.objects[id];
     if (cur?.kind !== 'picture' || !cur.embed) return;
     // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
@@ -7263,19 +7263,19 @@ export class DocumentMode {
     const mine = (counts.get(id) ?? 0) + 1;
     counts.set(id, mine);
     const embed = withFile(cur.embed, { name, bytes });
-    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return; }
+    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return false; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
     if (now?.kind !== 'picture' || !now.embed) return;
     // (a save started after this one: that one is the newer file, and this one must not put its file over it)
     if (counts.get(id) !== mine) return;
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
-    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
+    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
     // (the document may be behind another one by now)
-    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
+    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return false;
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 

@@ -61,7 +61,11 @@ export const LOOK_LIMIT_MS = 30_000;
 /** How long closing a tab waits for a save of its object that is being written, and how often it looks. */
 export const BRING_IN_MS = 6000;
 const BRING_IN_EVERY_MS = 250;
+/** How long closing goes on looking for a file that isn't there: a program may delete it a moment before the new one takes its name. */
+const GONE_MS = 1500;
 
+/** Office and OpenDocument files that are zips. */
+export const ZIPPED_OFFICE = /\.(?:(?:doc|xls|ppt)[xm]|od[tsp])$/i;
 /** The end-of-file record of a zip, which its program writes last: within its longest comment of the end. */
 const ZIP_END = [0x50, 0x4b, 5, 6], ZIP_END_WITHIN = 22 + 0xffff;
 
@@ -71,10 +75,17 @@ const ZIP_END = [0x50, 0x4b, 5, 6], ZIP_END_WITHIN = 22 + 0xffff;
  * password), can't be told and is taken as whole.
  */
 export function wholeObjectFile(name: string, b: Uint8Array): boolean {
-  if (!/\.(?:(?:doc|xls|ppt)[xm]|od[tsp])$/i.test(name)) return true;
+  if (!ZIPPED_OFFICE.test(name)) return true;
   if (b.length < 4 || (b[0] | b[1] | b[2] | b[3]) === 0) return false;
   if (b[0] !== 0x50 || b[1] !== 0x4b) return true;
-  for (let i = b.length - 22, last = Math.max(0, b.length - ZIP_END_WITHIN); i >= last; i--) if (ZIP_END.every((x, k) => b[i + k] === x)) return true;
+  const u32 = (i: number) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+  for (let i = b.length - 22, last = Math.max(0, b.length - ZIP_END_WITHIN); i >= last; i--) {
+    // (its own, and not that of a workbook inside a document only half written: its comment runs to the end of the file, and
+    // the list of files is where it says: PKWARE APPNOTE 4.3.16. One of more than 4 GB says neither place nor length here)
+    if (!ZIP_END.every((x, k) => b[i + k] === x) || (b[i + 20] | (b[i + 21] << 8)) !== b.length - i - 22) continue;
+    const size = u32(i + 12), at = u32(i + 16);
+    if (at === 0xffffffff || size === 0xffffffff || (at + size <= i && (size === 0 || (b[at] === 0x50 && b[at + 1] === 0x4b && b[at + 2] === 1 && b[at + 3] === 2)))) return true;
+  }
   return false;
 }
 
@@ -101,6 +112,8 @@ export function watchObjectFile(o: {
   owner?: () => unknown;
   /** Whether what was read is all of the file (its program may stop part of the way through a save). */
   whole?: (bytes: Uint8Array) => boolean;
+  /** How long a file must stay the same before closing its tab takes it, where nothing in it says that it is all there (ms; 0 when `whole` can tell). */
+  steady?: number;
   /** A save was still being written when the tab closed, and is not in the document. */
   missed?: () => void;
   /** An empty file is a save too (a text file emptied in its editor). */
@@ -118,27 +131,34 @@ export function watchObjectFile(o: {
   const until = Date.now() + WATCH_FOR_MS;
   // (a save being put in the document)
   let putting: Promise<unknown> = Promise.resolve();
+  // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
+  let partial = '', gaveUp = '';
   const put = (now: string, bytes: Uint8Array) => { seen = now; pending = ''; putting = Promise.resolve(o.changed(bytes)).catch(() => {}); };
   /** What closing the tab does: a save not seen yet is read as soon as the file stops changing. */
   const bringIn = async () => {
-    const limit = Date.now() + BRING_IN_MS;
+    if (!o.alive()) { end(); return; }
+    const start = Date.now(), limit = start + BRING_IN_MS;
     let was = '', late = false, since2 = 0;
     const settle = async (): Promise<boolean> => {
       for (;;) { // bounded: by `limit`
         const now = await o.stamp();
-        if (late || !now || now === seen) return true;
-        if (now === was) {
+        if (late || now === seen || (!now && Date.now() - start >= GONE_MS)) return true;
+        // (closing asked again, and the file is as it was left then: no waiting for it a second time)
+        if (now && now === gaveUp) return false;
+        if (now && now === was && now !== partial && Date.now() - since2 >= (o.steady ?? 0)) {
           const bytes = await o.read();
           if (late) return true;
           // (an empty text file must stay so as long as the looks have it: its editor may be about to write it)
-          if (bytes && (bytes.length || (o.emptyOk && Date.now() - since2 >= EMPTY_LOOKS * (WATCH_EVERY_MS - 500))) && (o.whole?.(bytes) ?? true)) {
+          if (!o.alive()) { end(); return true; }
+          if (bytes?.length && !(o.whole?.(bytes) ?? true)) partial = now;
+          else if (bytes && (bytes.length || (o.emptyOk && Date.now() - since2 >= EMPTY_LOOKS * (WATCH_EVERY_MS - 500))) && (bytes.length || (o.whole?.(bytes) ?? true))) {
             // (a look under way would hand the same save over again)
             if (now !== seen) { look++; since = null; put(now, bytes); }
             return true;
           }
-        } else since2 = Date.now();
+        } else if (now !== was) since2 = Date.now();
         was = now;
-        if (Date.now() >= limit) return false;
+        if (Date.now() >= limit) { gaveUp = now; return false; }
         await new Promise((r) => { setTimeout(r, BRING_IN_EVERY_MS); });
       }
     };
@@ -170,9 +190,11 @@ export function watchObjectFile(o: {
       // wait for one more look at the same stamp: the program may still be writing
       if (now !== pending) { pending = now; looks = 1; return; }
       looks++;
+      if (now === partial) return;
       const bytes = await o.read();
       if (mine !== look) return;
-      if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS)) || !(o.whole?.(bytes) ?? true)) return;
+      if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS))) return;
+      if (!(o.whole?.(bytes) ?? true)) { if (bytes.length) partial = now; return; }
       if (!o.alive()) { end(); return; }
       put(now, bytes);
     }, () => { /* (looked at again at the next look) */ }).finally(() => { if (mine === look) since = null; });

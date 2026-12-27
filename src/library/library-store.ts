@@ -535,6 +535,8 @@ export class Library {
     const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
     // (what the new place's own library says of each reference: a reference changed here since is newer than the one kept there)
     const newerHere = new Set<string>();
+    // (and one dated alike in both)
+    const sameAge = new Set<string>();
     // (names the PDFs there already go by, lower-cased: a name a copy would take must not be one of these, whatever its case)
     const taken = new Set<string>();
     let their: LibraryData | null = null;
@@ -555,9 +557,12 @@ export class Library {
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t)) newerHere.add(r.pdf);
+      else if (isAttachmentName(r.pdf) && r.modified === t && theirs.has(r.id)) sameAge.add(r.pdf);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
+    // (and those whose reference is dated alike there: it counts as the later one, or the merge would keep the earlier PDF)
+    const later = new Set<string>();
     const reserved = new Set([...names].map((n) => n.toLowerCase()));
     for (const n of taken) reserved.add(n);
     // (the names whose PDFs this move has put there or found there: where capitals don't count, one is never the cut-short copy of another)
@@ -576,7 +581,9 @@ export class Library {
           continue;
         }
         // a different PDF is there: never written over (another computer's copy for the same reference, or one replaced there)
-        if (!newerHere.has(name)) continue;
+        // (unless it is an earlier version of this one, which has changes saved at its end: a program that edits the PDF doesn't date the reference)
+        const grown = !newerHere.has(name) && sameAge.has(name) && isStartOf(there, bytes);
+        if (!newerHere.has(name) && !grown) continue;
         // (the reference here is the newer one, so the moved reference shows this PDF, kept beside the one there under a name of its own)
         let next = '', held: Uint8Array | null = null;
         for (let n = 2; !next; n++) {
@@ -592,6 +599,7 @@ export class Library {
         reserved.add(next.toLowerCase());
         if (!held || held.length !== bytes.length) await place.writeFile(next, bytes);
         renamed.set(name, next);
+        if (grown) later.add(name);
       } catch {
         failed.push(name);
       }
@@ -601,7 +609,7 @@ export class Library {
       throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}): a PDF that can't be read here, a file of the same name there that can't be read, or a folder that can't be written stops the move. It is still kept where it was, with all its PDFs.`);
     }
     // (a PDF kept under a new name there: only the library as moved says so)
-    const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && newerHere.has(r.pdf) ? { ...r, pdf: renamed.get(r.pdf)! } : r)) } : l);
+    const asMoved = (l: LibraryData): LibraryData => (renamed.size ? { ...l, references: l.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && (newerHere.has(r.pdf) || later.has(r.pdf)) ? { ...r, pdf: renamed.get(r.pdf)!, ...(later.has(r.pdf) ? { modified: r.modified + 1 } : {}) } : r)) } : l);
     // The library is written there in its turn after any save under way, and is kept there only once
     // that has worked: until then it stays as it is, in its old place, so a write that fails leaves
     // nothing of the new place's in it, whatever was changed meanwhile.

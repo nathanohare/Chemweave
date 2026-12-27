@@ -1743,6 +1743,7 @@ export class Workspace {
       if (!this.tabs.includes(tab)) return true;
       if (tab.windowOf) { this.drop(tab); return true; }
       if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
       this.noteChange(tab);
     }
     const heir = this.handOver(tab);
@@ -1842,13 +1843,16 @@ export class Workspace {
       // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
       if (this.heldTyping()) return false;
       const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
+      const bringIn = async () => { if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); } };
       paneLeave();
       for (;;) {
-        if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); }
+        await bringIn();
+        let asked = false;
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
           this.activate(t);
           const answer = await askSaveChanges(t.name);
+          asked = true;
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.save(t))) return false;
           if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
@@ -1875,7 +1879,10 @@ export class Workspace {
         }
         // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
         if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
-        if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
+        const left = () => this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t));
+        // (an embedded object saved in its program while a question was up)
+        if (asked && !left()) await bringIn();
+        if (!left()) break;
       }
       for (const t of discard) this.hooks.si?.discarded(t);
       closing = true;
@@ -2183,7 +2190,8 @@ export class Workspace {
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
         // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
-        else if (!this.savesInPlace(tab)) got = 'save-as';
+        // (nor is anyone asked about a tab closed meanwhile)
+        else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
       } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own);
     } finally {
@@ -2223,8 +2231,10 @@ export class Workspace {
     let changes = 0;
     const was = tab.ref;
     // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
-    const moved = (from: FileRef) => tab.ref !== from && !sameRef(tab.ref, from), movedOff = () => ref === was && moved(was);
-    const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${tab.name} is still to be saved.`, 9000); return false; };
+    // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
+    const moved = (from: FileRef) => { const now = this.heirOf(tab).ref; return now !== from && !sameRef(now, from); };
+    const movedOff = () => (ref === was || sameRef(ref, was)) && moved(was);
+    const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); return false; };
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2298,14 +2308,15 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    const at = Date.now();
+    const stamp = await stampOf(ref);
+    if (ref.kind !== 'none' && moved(ref)) return saidMoved();
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     delete tab.wordInside;
-    tab.savedAt = Date.now();
+    tab.savedAt = at;
     tab.savedHow = how;
-    const stamp = await stampOf(ref);
-    if (ref.kind !== 'none' && moved(ref)) return saidMoved();
     tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');

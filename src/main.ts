@@ -117,7 +117,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -9520,11 +9520,13 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
   watchObjectFile({
     stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
-    // (one that comes in after all, its tab kept open, is no longer missed)
-    changed: (b) => { missed = false; return changed(b); },
+    // (one that comes in after all, its tab kept open, is no longer missed; one the document couldn't take is, and why was said)
+    changed: async (b) => {
+      try { missed = (await changed(b)) === false; } catch (e) { missed = true; throw e; }
+    },
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
-    emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b),
-    missed: () => { missed = true; flash(`${written.name} was still being saved in its program, so its last changes are not in the document. They are in ${path}.`, 12000); },
+    emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
+    missed: () => { missed = true; flash(`The last changes to ${written.name} could not be brought into the document. They are in ${path}.`, 12000); },
   }, await stamp());
   return null;
 }
