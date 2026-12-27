@@ -138,7 +138,7 @@ export function mentionRanges(text: string, people: readonly string[]): [number,
     if (i < last || (i > 0 && /[\p{L}\p{N}_.]/u.test(text[i - 1]))) continue;
     const rest = text.slice(i + 1);
     let end = 0;
-    if (names.some((n) => (end = nameEnd(rest, n)) > 0 && !/[\p{L}\p{N}\p{M}]/u.test(rest[end] ?? ''))) { out.push([i, i + 1 + end]); last = i + 1 + end; }
+    if (names.some((n) => (end = nameEnd(rest, n)) > 0 && !/[\p{L}\p{N}\u0300-\u036f]/u.test(rest[end] ?? ''))) { out.push([i, i + 1 + end]); last = i + 1 + end; }
   }
   return out;
 }

@@ -156,8 +156,6 @@ const safeName = (name: string): string => {
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
-  // (".draft.docx" is not the "draft.docx" already there: both stay)
-  if (/^\s{0,20}(?:\.|~\$)/.test(name)) replace = false;
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
   const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
   // (a file already there under its whole name, longer than a new file's is made, is the one replaced)

@@ -1,5 +1,4 @@
-Fixed: SI Project: A manuscript file named only by its type, such as "..docx" or "~$.odt", keeps its extension when it is added.
-Fixed: SI Project: Adding an open document named ".draft.docx" no longer moves the "draft.docx" already in the manuscript folder to the Trash.
+Fixed: SI Project: A manuscript file named only by its type, such as "..docx" or "~$.docx", keeps its extension when it is added.
 Fixed: SI Project: "13C{1H, 19F} NMR" in a heading the SI writes has every mass number raised, not only the first.
 Fixed: SI Project: "J = 7.1 Hz AND 2.0 Hz", or with more spaces after a comma, is read as two couplings.
 Fixed: SI Project: Manuscript Check reads the isolated yield after a note, as in "95% NMR yield (CH2Br2 as standard) (85% isolated)", and does not take "isolated 10% byproduct" for the compound's yield.

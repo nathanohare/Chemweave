@@ -422,7 +422,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const front = await p.folder.readText('front/front.json').then((t) => (t ? parsePyJson(t) : null)).catch(() => null);
   for (const data of [...p.sections.map((x) => x.data), front]) if (isObj(data) && isObj(data.figures)) for (const k of Object.keys(data.figures)) used.add(k);
   for (const read of [...p.sections.map((x) => () => p.readSectionText(x)), () => p.readFrontText('general')]) {
-    for (const m of ((await read().catch(() => '')).match(/!(?:figure|table)\{[^{}\n]{0,200}\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1).trim());
+    for (const m of ((await read().catch(() => '')).match(/!\s?(?:figure|table)\s{0,5}\{[^{}\n]{0,200}\}/gi) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1).trim());
   }
   let id = str(e.info.object_id);
   const text = await p.readSectionText(s);

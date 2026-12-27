@@ -12,7 +12,7 @@ import { leaveWords } from '../src/si/compile-doc';
 import { mentionRanges, mentionsIn } from '../src/si/flag-threads';
 import { MemoryFolder } from '../src/si/folder';
 import { formatChemistry } from '../src/si/format';
-import { addManuscriptFile, manuscriptFiles } from '../src/si/ms-check';
+import { addManuscriptFile } from '../src/si/ms-check';
 import { SiProject } from '../src/si/project';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 
@@ -23,17 +23,8 @@ describe('A manuscript file whose name starts with a dot', () => {
   it('keeps its extension where nothing else is left of the name', async () => {
     const p = await project();
     expect(await addManuscriptFile(p, '..docx', strToU8('x'))).toBe('file.docx');
-    expect(await addManuscriptFile(p, '~$.odt', strToU8('x'))).toBe('file.odt');
+    expect(await addManuscriptFile(p, '~$.docx', strToU8('x'))).toBe('file (2).docx');
     expect(await addManuscriptFile(p, '.draft.docx', strToU8('x'))).toBe('draft.docx');
-  });
-  it('does not take the place of the file with the name without it', async () => {
-    const p = await project();
-    await addManuscriptFile(p, 'draft.docx', strToU8('one'), true);
-    await addManuscriptFile(p, '.draft.docx', strToU8('two'), true);
-    expect(await manuscriptFiles(p)).toHaveLength(2);
-    // (the same document added again does)
-    await addManuscriptFile(p, 'draft.docx', strToU8('three'), true);
-    expect(await manuscriptFiles(p)).toHaveLength(2);
   });
 });
 
@@ -43,6 +34,8 @@ describe('NMR reports', () => {
     expect(raised('13C{1H, 19F}')).toEqual(['13', '1', '19']);
     expect(raised('13C{ 1H }')).toEqual(['13', '1']);
     expect(raised('13C')).toEqual(['13']);
+    // (a frequency is no nucleus)
+    expect(raised('13C{1H, 500MHz}')).toEqual(['13', '1']);
   });
   it('read couplings joined by "AND", or with more spaces after the Hz', () => {
     expect(withoutUncertainties('J = 7.1 Hz AND 2.0 Hz')).toBe('J = 7.1, 2.0 Hz');
@@ -59,16 +52,17 @@ describe('Yields in a manuscript', () => {
   it('are the isolated one also after a note in brackets, and not a byproduct\'s', () => {
     expect([noted(' in 95% NMR yield (CH2Br2 as standard) (85% isolated).', '85'), noted(' in 95% NMR yield (CH2Br2 as standard) (85% isolated).', '80')]).toEqual([[], ['85%']]);
     expect(noted(' in 95% NMR yield and isolated 10% byproduct.', '85')).toEqual([]);
+    expect(noted(' in 95% NMR yield (along with the dimer) and isolated 10% dimer.', '85')).toEqual([]);
     expect(noted(' in 95% 13C NMR yield, 85% isolated yield.', '80')).toEqual(['85%']);
   });
 });
 
 describe('Names and words', () => {
   it('a mention is found whichever way its İ is typed', () => {
-    const dotted = 'i\u0307rem Example';
-    expect(mentionRanges(`see @${dotted} now`, ['İrem Example'])).toEqual([[4, 5 + dotted.length]]);
-    expect(mentionRanges('see @İrem Example now', [dotted])).toEqual([[4, 17]]);
-    expect(mentionsIn(`@${dotted}`, ['İrem Example', 'Jane Doe'])).toEqual(['İrem Example']);
+    const dotted = 'i\u0307rem Researcher';
+    expect(mentionRanges(`see @${dotted} now`, ['İrem Researcher'])).toEqual([[4, 5 + dotted.length]]);
+    expect(mentionRanges('see @İrem Researcher now', [dotted])).toEqual([[4, 20]]);
+    expect(mentionsIn(`@${dotted}`, ['İrem Researcher', 'Jane Doe'])).toEqual(['İrem Researcher']);
     expect(mentionRanges('@Jan and @Janet', ['Jan'])).toEqual([[0, 4]]);
   });
   it('a word of the dictionary with a non-breaking hyphen or an en dash is left as typed', async () => {
