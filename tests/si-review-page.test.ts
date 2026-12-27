@@ -79,6 +79,19 @@ describe('the Review tab', () => {
     expect([a.get(C), tabs()[0]]).toEqual(['91', 'Conflicts (0)']);
   });
 
+  it('waits for what is being typed or coming in, instead of telling the person to click again', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C }); await tick();
+    const waits: number[] = [];
+    (at.m as unknown as { review: { rest: (ms: number) => Promise<void> } }).review.rest = async (ms) => { waits.push(ms); };
+    // (the working copy can't take it yet: twice, as while a table is being typed in)
+    const live = a.live as unknown as { review: (...x: never[]) => Promise<Reviewed> }, was = live.review.bind(live);
+    let n = 0;
+    live.review = async (...x: never[]) => (n++ < 2 ? { isIn: false, isChanged: false, made: [], left: [], stuck: [], missing: [], problems: [{ what: 'later', where: '' }] } : was(...x));
+    await press('.si-review-card', 'Accept');
+    expect([waits, a.get(C), at.flashes]).toEqual([[100, 200], '91', []]);
+  });
+
   it('rejects an update from its mark on the page, with Undo; Accept only marks it as seen', async () => {
     const { a, page: at } = await changed(), was = (await two()).a.get(C2);
     at.show({ kind: 'compound', id: C2 }); await tick();

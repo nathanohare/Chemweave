@@ -8,6 +8,7 @@
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import { isSectionAttachment, SiProjectError, type SiProject, type SiSection } from '../si/project';
 import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
+import { sniffPicture } from '../io/picture-parts';
 import { addInfo } from './info-tip';
 
 /**
@@ -56,6 +57,8 @@ export interface SiAttachmentHost {
 
 export const ATTACHMENT_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'svg', 'gif', 'bmp', 'tif', 'tiff'];
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', gif: 'image/gif', bmp: 'image/bmp' };
+/** The kinds of picture a browser shows and the document takes. */
+const SHOWN = new Set([...Object.values(MIME), 'image/webp']);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -308,14 +311,14 @@ export class SiAttachmentPage {
       return;
     }
     let pages: { src: string }[] | null = null;
-    // (a TIFF by what is in it, whatever its name)
-    const isTiff = ext === 'tif' || ext === 'tiff' || /^(?:II\*\0|MM\0\*)/.test(String.fromCharCode(...bytes.subarray(0, 4)));
-    if (MIME[ext] && !isTiff) {
-      const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[ext] }));
+    // (its kind by what is in it, whatever its name)
+    const own = sniffPicture(bytes), tiff = own === 'image/tiff', type = own && SHOWN.has(own) ? own : MIME[ext];
+    if (type && !tiff) {
+      const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
       this.urls.push(u);
       pages = [{ src: u }];
     }
-    if (!pages?.length) { stage.append(el('p', 'muted si-note', isTiff ? 'TIFF pictures can’t be shown here or placed in the document. Save the picture as PNG and attach that.' : `${file} could not be shown.`)); return; }
+    if (!pages?.length) { stage.append(el('p', 'muted si-note', tiff ? 'TIFF pictures can’t be shown here or placed in the document. Save the picture as PNG and attach that.' : `${file} could not be shown.`)); return; }
     pages.forEach((pg, i) => {
       const paper = el('div', 'si-attach-paper');
       const img = el('img');

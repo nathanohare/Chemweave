@@ -69,7 +69,7 @@ describe('an any-bond drawn as a single bond is said', () => {
       const doc = new Doc();
       const apply = run<(a: AssistantAction) => Promise<string>>(from('async function applyAssistantAction(', '\n}\n'), 'applyAssistantAction', {
         focusTab: () => ({ mode }), proposalTarget, proposalLeftOut, chem: { ready: true, smilesToMol }, engineDownText: () => '', sameDrawing: stay,
-        replaceTargetKey: () => '', chosenStructures: () => [], pastePoint: () => ({ x: 0, y: 0 }), placingPage: () => null, selectNewAtoms: () => {}, keepPasteInside: async () => {},
+        replaceTargetKey: () => '', chosenStructures: () => [], chosenLeft: () => [], pastePoint: () => ({ x: 0, y: 0 }), placingPage: () => null, selectNewAtoms: () => {}, keepPasteInside: async () => {},
         copiedFor: async (t: string, done: string) => { copied.push(t); return done; }, addMolfile, doc, flash: () => {},
         editor: { sel: { atoms: new Set<number>() }, placeClear: () => {} },
       });

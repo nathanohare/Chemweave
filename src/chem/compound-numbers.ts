@@ -221,7 +221,7 @@ function saltLeaders(doc: Doc, structures: Item[]): Map<Item, Item[]> {
     let q = 0, path: number[] = [];
     for (const id of it.atoms) {
       const a = doc.atoms.get(id)!;
-      q += ionCharge(a);
+      q += ionCharge(a, doc);
       if (a.grp !== undefined && !path.length) path = a.grpPath?.length ? a.grpPath : [a.grp];
     }
     charge.set(it, q);

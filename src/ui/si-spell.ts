@@ -20,11 +20,12 @@
 // views) its own spelling check is left on.
 
 import { putChar } from './si-insert';
+import { cssLook, lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
 import { dismissPopupMenu, popupMenu } from './popup-menu';
-import { italicBy, raisedBy } from './si-formula';
+import { raisedBy } from './si-formula';
 
 /** The open project's dictionary (dictionary.txt), for the checks; null with none open. */
 export interface SiDictionary {
@@ -114,18 +115,17 @@ function textOf(block: Block): { text: string; at: At[] } {
 function lookOf(at: At[], block: Block): (i: number) => CharLook {
   const top = block.top();
   return (i) => {
-    const look: CharLook = { pos: 'base', italic: false };
+    let italic: boolean | undefined;
     let n: Node | null = at[i]?.[0] ?? null;
     let pos: CharLook['pos'] | null = null;
     while (n && n !== top) {
       if (n instanceof HTMLElement) {
         pos ??= raisedBy(n);
-        if (italicBy(n)) look.italic = true;
+        italic ??= cssLook(n).italic ?? (n.tagName === 'I' || n.tagName === 'EM' ? true : undefined);
       }
       n = n.parentNode;
     }
-    look.pos = pos ?? 'base';
-    return look;
+    return { pos: pos ?? 'base', italic: !!italic };
   };
 }
 
@@ -411,17 +411,9 @@ interface Look { pos: 'base' | 'sub' | 'sup'; italic: boolean; bold: boolean; un
 
 /** How a character of the paragraph looks now (as the box reads it back). */
 function fullLookOf(t: Text, top: Node): Look {
-  const look: Look = { pos: 'base', italic: false, bold: false, underline: false };
   let pos: Look['pos'] | null = null;
-  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
-    if (!(n instanceof HTMLElement)) continue;
-    pos ??= raisedBy(n);
-    if (italicBy(n)) look.italic = true;
-    if (n.tagName === 'B' || n.tagName === 'STRONG' || n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) look.bold = true;
-    if (n.tagName === 'U' || /underline/.test(n.style.textDecoration)) look.underline = true;
-  }
-  look.pos = pos ?? 'base';
-  return look;
+  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) if (n instanceof HTMLElement) pos ??= raisedBy(n);
+  return { ...lookAround(t.parentNode, (n) => n === top), pos: pos ?? 'base' };
 }
 
 const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -341,7 +341,7 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: '', charge: 0, mw: 1, smiles: 'C' })) }) },
     });
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: {}, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
+      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: {}, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies, chemistryFrom: () => doc,
       reactionSmiles, rxnBlock, rxnBlockV3000, molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     })('rxn');
     expect(copied).toHaveLength(1);
