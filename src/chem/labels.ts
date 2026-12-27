@@ -2438,27 +2438,39 @@ const isNitride = (items: Item[], i: number): boolean => {
   const it = items[i];
   return !isBond(it) && 'group' in it && !it.rev && !it.hang && !it.order && it.count <= 1 && it.group.length === 1 && plainItem(it.group[0], 'N', 1) && (!it.charge || i === items.length - 1);
 };
-/** Whether the nitride at `i` is between two metals, Fe(TPP)(N)Fe(TPP) or Fe(TPP)(N)(Co(TPP)): a transition metal or an f-block one after it, itself or straight in brackets. The tin of another ligand, Os(N)(SnMe3)Cl, is not on it. */
-const isBridge = (items: Item[], i: number): boolean => {
+/** Where the last metal is that a nitride before it is between two metals with, Fe(TPP)(N)Fe(TPP) or Fe(TPP)(N)(Co(TPP)): a transition metal or an f-block one, itself or straight in brackets; -1 for none. The tin of another ligand, Os(N)(SnMe3)Cl, is no such metal. */
+const lastBridged = (items: Item[]): number => {
   const block = (x: Item): boolean => {
     if (isBond(x) || !('tok' in x) || !metalItem(x)) return false;
     const z = elementNumber(x.tok.text) ?? 0, column = groupNumber(z) ?? 0;
     return (column >= 3 && column <= 12) || (z >= 57 && z <= 71) || (z >= 89 && z <= 103);
   };
-  return items.slice(i + 1).some((x) => !isBond(x) && metalItem(x)) || items.slice(i + 1).some((x) => !isBond(x) && 'group' in x && x.group.some(block));
+  return items.reduce((last, x, i) => (block(x) || (!isBond(x) && 'group' in x && x.group.some(block)) ? i : last), -1);
 };
 /** A metal with a complex's charge, where it has none of its own. */
 const chargedMetal = (m: { tok: Token }, charge: string): { tok: Token } => (charge && !m.tok.charge ? { ...m, tok: { ...m.tok, charge } } : m);
 /**
  * The items of a metal's label (`m`: where the metal is) with its nitrides straight after it, each on it by a triple bond, and the complex's charge
- * after a nitride on the metal: Mn(N)(TPP), MeFe(N)(TPP), [OsO3(N)]− as Os(N)O3. Any other label's as they are.
+ * after a nitride on the metal: Mn(N)(TPP), MeFe(N)(TPP), [OsO3(N)]− as Os(N)(O)(O)(O) (the oxides beside it in brackets, so what follows is on the
+ * metal too). Any other label's as they are, and a nitride after a second metal, RuCl2Os(N)Cl3, stays there.
  */
 function withNitrides(items: Item[], m: number): Item[] {
   const metal = items[m];
   if (!metal || !metalItem(metal) || !('tok' in metal) || metal.tok.count > 1 || !NITRIDO_METALS.has(metal.tok.text)) return items;
-  const on = items.filter((_, i) => i > m && isNitride(items, i) && !isBridge(items, i)) as (Item & { group: Item[]; charge: string })[];
-  if (!on.length) return items;
-  return [...items.slice(0, m), chargedMetal(metal, on[on.length - 1].charge), ...on.map((x) => ({ ...x, order: 3 as const, charge: '' })), ...items.slice(m + 1).filter((x) => !(on as Item[]).includes(x))];
+  const bridged = lastBridged(items), second = items.findIndex((x, i) => i > m && !isBond(x) && metalItem(x));
+  const on: (Item & { group: Item[]; charge: string })[] = [], rest: Item[] = [];
+  for (let i = m + 1; i < items.length; i++) {
+    const x = items[i], next = items[i + 1];
+    if (i > bridged && (second < 0 || i < second) && isNitride(items, i)) on.push(x as Item & { group: Item[]; charge: string });
+    // (oxides written straight before a nitride, OsO2(N)Cl, or after one at the end or before a halide, Os(N)O2Cl: each on the metal)
+    else if (i > bridged && plainItem(x, 'O') && x.tok.count <= 4 && ((next && isNitride(items, i + 1)) || (isNitride(items, i - 1) && (!next || (plainItem(next) && HALIDES.has(elementNumber(next.tok.text) ?? 0)))))) {
+      for (let k = Math.max(1, x.tok.count); k > 0; k--) rest.push({ group: [{ tok: { ...x.tok, count: 1 } }], count: 1, charge: '' });
+    }
+    else rest.push(x);
+  }
+  // (a charge on it beside the metal's own is not one for the metal to take)
+  if (!on.length || (metal.tok.charge && on[on.length - 1].charge)) return items;
+  return [...items.slice(0, m), chargedMetal(metal, on[on.length - 1].charge), ...on.map((x) => ({ ...x, order: 3 as const, charge: '' })), ...rest];
 }
 
 /**
@@ -2473,7 +2485,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   const metal = !!m && 'tok' in m && m.tok.kind === 'el' && isMetal(elementNumber(m.tok.text) ?? 0) && !ALKALI.has(m.tok.text) ? m.tok : null;
   // (after one group or halide before the metal; an oxide there, OV(N)Cl, is read as before)
   if (!metal || items.length < 2) return items.length > 1 && !isBond(m) && !metalItem(m) && !plainItem(m, 'O') ? withNitrides(items, 1) : items;
-  if (items.some((_, i) => i > 0 && isNitride(items, i)) && !items.some((x) => !isBond(x) && 'group' in x && x.order === 3)) {
+  if (items.some((_, i) => i > 0 && isNitride(items, i))) {
     const moved = withNitrides(items, 0);
     if (moved !== items) return metalAnions(moved, ext, charge);
   }
