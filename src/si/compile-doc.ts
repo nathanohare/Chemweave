@@ -28,7 +28,7 @@ import { fieldDef, hrmsAdduct, partText, percentText } from './fields';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, mentionKind } from './checks';
 import { formatMz, listingFailed, peaksNear, reportListing, summary, type ReportData } from './ms-reports';
 import { readReportFile } from './report-files';
-import type { MolFacts } from './chem';
+import { parseAdduct, type MolFacts } from './chem';
 import type { SiFolder } from './folder';
 import { R, formatChemistry, scriptCharacters, spectrumRuns, type Leave } from './format';
 import { compoundBlock, gpSentence, inlineFigures } from './blocks';
@@ -1711,13 +1711,14 @@ class Compiler {
     // (a damaged file gives a message, printed under its title and said in the notes)
     if (!data.readable) this.notes.push(`${where}: the HRMS report ${file} could not be read (${unreadableWhy(data.message)}); only a note is printed for it.`);
     const v = dict(valuesOf(c).hrms);
-    let centre: number | null = null;
+    let centre: number | null = null, charge = 0;
     try {
+      charge = parseAdduct(hrmsAdduct(v) || '[M+H]+').charge;
       const sp = hrmsSpecies(this.facts.get(c.id) ?? null, v);
       if (sp) { const peaks = hrmsCalc(sp.info, hrmsAdduct(v), '', hrmsTolerance(this.p.settings)).peaks; centre = (peaks.find((x) => x.mono) ?? peaks[0])?.mz ?? null; }
     } catch { centre = null; }
-    const rows = peaksNear(data, centre);
-    if (!rows.length) { this.para([R(!data.readable ? data.message : 'No peaks were found near the expected m/z in this file.')], {}, where, { size: 9 }); return; }
+    const rows = peaksNear(data, centre, charge);
+    if (!rows.length) { this.para([R(!data.readable ? data.message : centre === null ? 'No peaks were found in this file.' : 'No peaks were found near the expected m/z in this file.')], {}, where, { size: 9 }); return; }
     const found = str(v.found).trim();
     const near = centre !== null ? ` The largest peaks near m/z ${centre.toFixed(4)}:` : ' The largest peaks:';
     this.para([R(summary(data) + near)], { keepNext: true, spaceAfter: 4 }, where, { size: 9 });
