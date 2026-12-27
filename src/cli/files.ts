@@ -148,6 +148,17 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
   }
 }
 
+/**
+ * How a file on disk is told apart from the files written beside it: its disk and the number of its
+ * place on that disk (the inode), so two names for one file (a hard link) are known to be that one
+ * file. Null when it isn't there, or can't be looked at.
+ */
+export async function fileKey(path: string): Promise<string | null> {
+  const got = await stat(await realpath(path).catch(() => path)).catch(() => null);
+  // (Windows gives a file's number only for a file, and gives 0 where it has none to give)
+  return got?.isFile() && got.ino ? `${got.dev}:${got.ino}` : null;
+}
+
 /** A note when a file's extension says another format than the one written into it. */
 export function extensionNote(path: string, format: OutFormat): string[] {
   const byName = formatOfName(path);
@@ -180,7 +191,7 @@ async function realFolder(folder: string): Promise<string> {
  * `used` holds the names written so far in this run in each folder, so two inputs named alike don't share one.
  * `inputs`: every file this run reads (inputsOf, once per run), so none is written over before it is read (`input` is always kept).
  */
-export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
+export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; wrote?: Map<string, string>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
   const inputs = await inputsOf([input], o.inputs);
   const { drawings, unread, notes, empty } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [...(notes ?? [])], problems: [] };
@@ -191,8 +202,15 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
   if (!drawings.length) { if (!left) out.problems.push(`${input}: nothing to convert in it.`); return out; }
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {
+      // (a file this run has written already, under another name: two names for one file, a hard
+      // link, which writing over would leave holding the last structure written under either name)
+      const was = o.wrote ? await fileKey(path) : null;
+      const written = was && o.wrote?.get(was);
+      if (written && written !== path) throw new Error(`${path} is the same file as ${written}, which was written a moment ago (they are hard links to one file): it was left as it is.`);
       const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
       await writeNew(path, w.data, { overwrite: o.overwrite, inputs });
+      const now = o.wrote ? await fileKey(path) : null;
+      if (now && o.wrote) o.wrote.set(now, path);
       out.wrote.push(path);
       out.notes.push(...w.notes.map((n) => `${path}: ${n}`), ...extensionNote(path, o.format));
     } catch (e) {

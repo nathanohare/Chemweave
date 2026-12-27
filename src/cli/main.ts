@@ -120,12 +120,15 @@ async function convert(files: string[], o: Opts): Promise<number> {
   pngOnly(format, o);
   let problems = 0;
   const used = new Map<string, Set<string>>();
+  // (the files written so far, by which file on disk each is: two names for one file, a hard link,
+  // are not written one over the other with both reported as written)
+  const wrote = new Map<string, string>();
   // (every file this run reads, looked up once: none is written over before it is read)
   const inputs = await inputsOf(files);
   for (const file of files) {
     if (!(await exists(file))) { log(`${file}: not found.`); problems++; continue; }
     try {
-      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, png: o.png, inputs });
+      const r = await convertFile(file, { format, output: o.output, outDir: o.outDir, overwrite: o.force, used, wrote, png: o.png, inputs });
       for (const w of r.wrote) log(`Wrote ${w}`);
       for (const n of r.notes) log(`  Note: ${n}`);
       for (const p of r.problems) log(p.replace(/ \(ask to overwrite to replace it\)\.$/, ' (use --force to replace it).'));

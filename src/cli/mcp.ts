@@ -123,7 +123,7 @@ const TOOLS: Tool[] = [
       if (!outArg === !dirArg) throw new Error('Give either "output" or "output_dir".');
       const format = outFormat(args, outArg);
       await needFile(input);
-      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: await pngArgs(args) });
+      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), wrote: new Map(), png: await pngArgs(args) });
       const lines = [...r.wrote.map((w) => `Wrote ${w} (${format}).`), ...r.notes.map((n) => `Note: ${n}`), ...r.problems.map((p) => p.replace(/\(ask to overwrite to replace it\)/, '(pass "overwrite": true to replace it)'))];
       if (!r.wrote.length) throw new Error(lines.join('\n') || 'Nothing was written.');
       return lines.join('\n');

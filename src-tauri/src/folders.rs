@@ -633,6 +633,9 @@ pub(crate) fn move_in_project(from: String, to: String, root: Option<String>) ->
     // its Undo would then take a moved file as still where it was)
     if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
         eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+        // (the list now names hidden files where they no longer are: until it is written again, a
+        // save keeps every hidden file the project holds rather than dropping the ones that moved)
+        crate::si_file::kept_hidden_is_stale(project);
     }
     Ok(())
 }

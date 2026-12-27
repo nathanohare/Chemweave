@@ -636,11 +636,17 @@ fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
     std::fs::write(&temp, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))?;
+    // (the list is right again: a save keeps the files it names, not every hidden file)
     // (tried again for a moment when a virus scanner or a sync tool holds the list: rename_retrying)
-    rename_retrying(&temp, &list).map_err(|e| {
+    let done = rename_retrying(&temp, &list).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         format!("Could not write {}: {e}", list.display())
-    })
+    });
+    // (the list is right again, so a save keeps the files it names rather than every hidden one)
+    if done.is_ok() {
+        let _ = std::fs::remove_file(project.join(KEPT_HIDDEN_STALE));
+    }
+    done
 }
 
 /// Held while a project's files are listed for a pack, and while one is moved, with the change to its
@@ -765,6 +771,20 @@ pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
 /// Where a working copy lists the hidden files its project file had (see `unpack`), NUL-terminated.
 const KEPT_HIDDEN: &str = ".~hidden-kept";
 
+/// Beside the list (KEPT_HIDDEN) when it could not be kept up to date, after a move or a copy
+/// inside the project: the list then names hidden files where they no longer are, and a save that
+/// went by it would leave them out of the project file for good. While this file is there, a save
+/// keeps every hidden file the project holds, as a working copy with no list does, and it goes as
+/// soon as the list is written again.
+const KEPT_HIDDEN_STALE: &str = ".~hidden-kept.stale";
+
+/// Say that the list of hidden files to keep is out of date (`KEPT_HIDDEN_STALE`), so the next save
+/// keeps every hidden file rather than the ones the list names where they were. Nothing is said when
+/// the mark itself can't be written: the save then keeps what the list names, as it did before.
+pub(crate) fn kept_hidden_is_stale(project: &Path) {
+    let _ = std::fs::write(project.join(KEPT_HIDDEN_STALE), b"");
+}
+
 /// The file in a working folder that says its project is still being unpacked (`unpack_working`).
 const UNPACKING: &str = ".~unpacking";
 
@@ -783,7 +803,7 @@ fn is_hidden(rel: &str) -> bool {
 /// project: the .lock saying who has it open, the keeper's .~lock. and .~sweep. files, a save
 /// being written (.~saving.…, .….saving-…), and macOS's .DS_Store.
 fn app_file(name: &str) -> bool {
-    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
+    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || name == KEPT_HIDDEN_STALE || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
 }
 
 /// SI project files Chemweave writes via `write_bytes`: a leftover `<base>.<pid>-<n>.saving` from
@@ -998,6 +1018,11 @@ fn pack_working_once(root: &Path, file: &Path, skip: &[String], gone: &Gone) -> 
     // made by an earlier version has no list, and keeps every hidden file it has, as that version did.
     // A list that can't be read stops the save, so the file isn't replaced by one without them.)
     let list = root.join(KEPT_HIDDEN);
+    // (a list that could not be kept up to date after a move or a copy names hidden files where they
+    // no longer are: every hidden file is kept until it is written again, rather than losing them)
+    if root.join(KEPT_HIDDEN_STALE).exists() {
+        return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held);
+    }
     let kept: std::collections::HashSet<String> = match std::fs::read_to_string(&list) {
         Ok(text) => parse_kept_hidden(&text).into_iter().collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held),
@@ -2622,6 +2647,39 @@ mod tests {
         assert!(unpack(&base.join("missing.chemsi"), &base.join("w3"), cfg!(windows)).is_err());
         // a folder that isn't a project is not packed
         assert!(pack(&base.join("w2"), &base.join("x.chemsi"), &[]).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_every_hidden_file_while_the_list_of_them_could_not_be_kept_up_to_date() {
+        let base = tmp("stale");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections/s-1")).unwrap();
+        std::fs::create_dir_all(p.join("sections/s-2")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/s-1/.data"), b"hidden, and the project file had it").unwrap();
+        write_kept_hidden(&p, &["sections/s-1/.data".to_string()]).unwrap();
+        // (the file is moved, and the list is not written again: here, as when a virus scanner holds it)
+        std::fs::rename(p.join("sections/s-1/.data"), p.join("sections/s-2/.data")).unwrap();
+        let saved = base.join("si.chemsi");
+        pack_working(&p, &saved, &[]).unwrap();
+        // (the list names it where it was, so the save would leave it out of the project file for good)
+        assert!(!names_in(&saved).iter().any(|n| n == "sections/s-2/.data"), "{:?}", names_in(&saved));
+        kept_hidden_is_stale(&p);
+        let marked = base.join("marked.chemsi");
+        pack_working(&p, &marked, &[]).unwrap();
+        let names = names_in(&marked);
+        assert!(names.iter().any(|n| n == "sections/s-2/.data"), "{names:?}");
+        // (and the mark itself is the app's own, never put in the project file)
+        assert!(!names.iter().any(|n| n.contains(KEPT_HIDDEN_STALE)), "{names:?}");
+        // (once the list is written again, only the files it names are kept)
+        write_kept_hidden(&p, &["sections/s-2/.data".to_string()]).unwrap();
+        assert!(!p.join(KEPT_HIDDEN_STALE).exists());
+        let after = base.join("after.chemsi");
+        std::fs::write(p.join("sections/.swap"), b"an editor's own, made since").unwrap();
+        pack_working(&p, &after, &[]).unwrap();
+        let names = names_in(&after);
+        assert!(names.iter().any(|n| n == "sections/s-2/.data") && !names.iter().any(|n| n == "sections/.swap"), "{names:?}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

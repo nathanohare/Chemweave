@@ -91,7 +91,10 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
   return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
     .map((l) => {
-      const cx = cxMatch(l);
+      // (a tab holds the name apart from the SMILES, as Chemweave writes an SD record's title: a
+      // title of its own that starts with a bar, "|&1:1|", is the name, not a CXSMILES block,
+      // which programs write after a space)
+      const cx = /^\S+\t/.test(l) ? null : cxMatch(l);
       // (a field of a block has a colon, or is $atom labels$, (coordinates), r or abs: ChemAxon Extended SMILES: bars round
       // anything else, "| 5 g |", are a remark, kept with the name)
       const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));

@@ -621,11 +621,15 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
       if (s.smiles) {
-        lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+        const title = partName(d, i, all.length);
+        lines.push(`${s.smiles}\t${title}`);
+        // (Chemweave reads the name after a tab as the name; a program that reads a bar block
+        // after the SMILES whatever holds it apart would take this one for stereochemistry)
+        if (title.startsWith('|')) notes.push(`${title}: the name starts with "|", which some programs read as the structure’s stereochemistry rather than its name.`);
         // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
         // (not that a wildcard has no masses: a SMILES has none to give)
         const said = s.note?.replace(WILDCARD_NOTE, '').trim();
-        if (said) notes.push(`${partName(d, i, all.length)}: ${said}`);
+        if (said) notes.push(`${title}: ${said}`);
       }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
