@@ -27,7 +27,7 @@ import { writeCdxml, WriteOptions } from './io/cdxml-write';
 import { picturesDecoded } from './render/images';
 import { cdxToCdxml, cdxmlToCdx, isCdx } from './io/cdx';
 import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/picture-drawing';
-import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
+import { chemFormatOf, flattenScene, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, SOLID_FORMATS, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat, type FScene } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
@@ -1366,7 +1366,13 @@ export class Workspace {
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
           ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text, at });
           if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
-        } else if (fmt) ok = this.openForeign(fmt, text, name, ref, { at });
+        } else if (fmt) {
+          // (so is a 3-D molecule of an RXN, CML or Marvin file)
+          const hook = this.hooks.flattenMolfile, read = hook && SOLID_FORMATS.includes(fmt) ? readScene(fmt, text) : null;
+          const flat = hook && read ? await flattenScene(read, hook) : null;
+          ok = this.openForeign(fmt, text, name, ref, { at, scene: flat?.scene });
+          if (flat?.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
+        }
         else ({ ok, recovered } = await this.openDrawing(text, name, ref, at));
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
@@ -1448,9 +1454,9 @@ export class Workspace {
     return t.deck?.edits === 0 ? t : null;
   }
 
-  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it. */
-  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string; at?: OpenAt } = {}): boolean {
-    const scene = readScene(fmt, text);
+  /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it; `scene`: the file already read (flattenScene). */
+  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string; at?: OpenAt; scene?: FScene } = {}): boolean {
+    const scene = o.scene ?? readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
     // (a structure the engine laid out from 3-D keeps the file's own "either" bonds and has its chiral flag set)

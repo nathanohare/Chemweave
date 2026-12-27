@@ -16,7 +16,7 @@ import { smilesOfPolymer } from '../chem/polymer-smiles';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
 import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
-import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
+import { addQueryCounts, chemFormatOf, drawingSpecies, flattenScene, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, SOLID_FORMATS, type FScene, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
@@ -191,7 +191,11 @@ function molDoc(molblock: string, style: DocStyle, fromFile = false, query?: Que
  */
 function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true, query?: QueryCounts, lost?: { atoms: number }): Doc | null {
   const fmt = chemFormatOf(file, text);
-  const scene = fmt ? readScene(fmt, text) : null;
+  return drawnScene(fmt ? readScene(fmt, text) : null, style, fromFile, query, lost);
+}
+
+/** sceneDoc for a scene already read. */
+function drawnScene(scene: FScene | null, style: DocStyle, fromFile: boolean, query?: QueryCounts, lost?: { atoms: number }): Doc | null {
   if (!scene) return null;
   // (atoms with no place in the file (no coordinates) are counted, as opening the file says them)
   if (lost) lost.atoms += scene.leftOut ?? 0;
@@ -234,9 +238,11 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     notes = chemDrawNotes(stats);
   }
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
-    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
-    const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
-    const d = sceneDoc(file, f.molblock, deps.style, true, query, lost);
+    // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does; so is each 3-D molecule of an RXN, CML or Marvin file)
+    const t = text(), fmt = ext === 'mol' ? null : chemFormatOf(file, t), scene = fmt && SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
+    const solid = scene && deps.flatten3D ? await flattenScene(scene, (mb) => flatten3D(mb, { flatten3D: deps.flatten3D! })) : null;
+    const f = solid ? { molblock: t, failed: solid.failed > 0 } : ext === 'mol' ? await flat(t, deps) : { molblock: t, failed: false };
+    const d = solid ? drawnScene(solid.scene, deps.style, true, query, lost) : sceneDoc(file, f.molblock, deps.style, true, query, lost);
     // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
     if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {

@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+//
+// CML, Marvin, RXN and molfiles read and written (coordinators issue 2577).
+// Conventions: BIOVIA CTfile Formats 2020 (molfile, RXN file, superatom S-groups, atom lists and
+// query bonds); the CML schema (xml-cml.org: x3, y3 and z3, and a bond's order); ChemAxon's Marvin
+// Documents format (sgroupRef, sgroupAttachmentPoint, mrvMap).
+// L-alanine: PubChem CID 5950, isomeric SMILES C[C@@H](C(=O)O)N.
+// Ac is acetyl, COCH3, and Pr propyl, C3H7 (IUPAC Recommendations 2013, P-65.1.7.2 and P-29.3).
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createRequire } from 'node:module';
+import { respond } from '../src/worker/chem-respond';
+import { molfileToSave, queryNotes, readScene, sceneToDoc } from '../src/io/chem-formats';
+import { readBatchFile } from '../src/io/batch-convert';
+import { readCml, writeCml } from '../src/io/cml';
+import { flatten3D } from '../src/io/molfile-3d';
+import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { newDocument } from '../src/document/document';
+import { Doc, type Contents } from '../src/model';
+
+// (S)-alanine with its centre at the origin and its H pointing away (-z): seen from +z, N, COOH,
+// CH3 run counterclockwise, which is S (CIP). No wedges: the configuration is only in z.
+const PLACES: [number, number, number, string][] = [[0, 0, 0, 'C'], [0, 0, -1.09, 'H'], [0, 1.45, 0.5, 'N'], [-1.3, -0.75, 0.5, 'C'], [-2.5, -0.3, 0.6, 'O'], [-1.2, -2.0, 0.4, 'O'], [1.3, -0.75, 0.5, 'C']];
+const BONDS: [number, number, number][] = [[1, 2, 1], [1, 3, 1], [1, 4, 1], [4, 5, 2], [4, 6, 1], [1, 7, 1]];
+const f10 = (v: number) => v.toFixed(4).padStart(10), i3 = (n: number) => String(n).padStart(3);
+const mol = (dx: number) => ['alanine', '  test              3D', '', '  7  6  0  0  0  0  0  0  0  0999 V2000',
+  ...PLACES.map(([x, y, z, s]) => `${f10(x + dx)}${f10(y)}${f10(z)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+  ...BONDS.map(([a, b, o]) => `${i3(a)}${i3(b)}${i3(o)}  0`), 'M  END'].join('\n');
+const ctab = (dx: number) => ['M  V30 BEGIN CTAB', 'M  V30 COUNTS 7 6 0 0 0', 'M  V30 BEGIN ATOM',
+  ...PLACES.map(([x, y, z, s], k) => `M  V30 ${k + 1} ${s} ${x + dx} ${y} ${z} 0`), 'M  V30 END ATOM', 'M  V30 BEGIN BOND',
+  ...BONDS.map(([a, b, o], k) => `M  V30 ${k + 1} ${o} ${a} ${b}`), 'M  V30 END BOND', 'M  V30 END CTAB'].join('\n');
+const RXN = ['$RXN', '', '  test', '', '  1  1', '$MOL', mol(0), '$MOL', mol(12), ''].join('\n');
+const RXN3 = ['$RXN V3000', '', '  test', '', 'M  V30 COUNTS 1 1', 'M  V30 BEGIN REACTANT', ctab(0), 'M  V30 END REACTANT', 'M  V30 BEGIN PRODUCT', ctab(12), 'M  V30 END PRODUCT', 'M  END', ''].join('\n');
+const inner = `<atomArray>${PLACES.map(([x, y, z, s], k) => `<atom id="a${k + 1}" elementType="${s}" x3="${x}" y3="${y}" z3="${z}"/>`).join('')}</atomArray><bondArray>${BONDS.map(([a, b, o]) => `<bond atomRefs2="a${a} a${b}" order="${o}"/>`).join('')}</bondArray>`;
+const CML = `<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1">${inner}</molecule></cml>`;
+const MRV = `<cml><MDocument><MChemicalStruct><molecule molID="m1">${inner}</molecule></MChemicalStruct></MDocument></cml>`;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+const canon = (smi: string) => { const m = RDKit.get_mol(smi); try { return m.get_smiles() as string; } finally { m.delete(); } };
+const smilesOf = (doc: Doc) => canon(canon(molfileToSave(doc, [...doc.atoms.keys()]).molblock));
+const flatten = async (molblock: string) => (respond(RDKit, { type: 'flatten3D', id: 1, molblock } as never) as { molblock?: string | null }).molblock ?? null;
+
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+describe('3-D structures of RXN, CML and Marvin files', () => {
+  const L = 'C[C@@H](C(=O)O)N';
+  it('keep their configuration in Batch Convert', async () => {
+    const deps = { style: new Doc().style, smilesToMol: async () => null, molToSmiles: async () => null, flatten3D: flatten };
+    for (const [file, text, n] of [['l.rxn', RXN, 2], ['l3.rxn', RXN3, 2], ['l.cml', CML, 1], ['l.mrv', MRV, 1]] as const) {
+      const { items, flatFailed } = await readBatchFile(file, new TextEncoder().encode(text), deps as never);
+      expect([file, smilesOf(items[0].doc), flatFailed]).toEqual([file, canon(Array<string>(n).fill(L).join('.')), 0]);
+    }
+  });
+  it('keep their configuration when the file is opened, and one the engine cannot lay out is said', async () => {
+    const said: string[] = [];
+    const open = async (name: string, text: string, engine: (m: string) => Promise<string | null>) => {
+      const hooks: WorkspaceHooks = {
+        leave: () => {}, enter: () => {}, changed: () => {}, flash: (t: string) => { said.push(t); },
+        pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+        measure: (t: string, s: number) => t.length * s * 0.5,
+        sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
+        documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+        flattenMolfile: (m) => flatten3D(m, { flatten3D: engine }),
+      };
+      const ws = new Workspace(new Doc(), hooks);
+      expect(await ws.openBytes(new TextEncoder().encode(text), name, { kind: 'none' })).toBe(true);
+      return ws.host;
+    };
+    expect(smilesOf(await open('l.cml', CML, flatten))).toBe(canon(L));
+    const step = await open('l.rxn', RXN, flatten);
+    expect(smilesOf(step)).toBe(canon(`${L}.${L}`));
+    // (the starting material left of the product, as in the file)
+    expect(step.arrows.size).toBe(1);
+    expect(said.filter((t) => /laid out flat/.test(t))).toEqual([]);
+    await open('l.mrv', MRV, async () => null);
+    expect(said.filter((t) => /laid out flat/.test(t))).toHaveLength(1);
+  });
+  it('leave a flat molecule as it is drawn', async () => {
+    const flat = RXN.replace(/^( +-?\d+\.\d{4} +-?\d+\.\d{4}) +-?\d+\.\d{4}/gm, '$1    0.0000');
+    const deps = { style: new Doc().style, smilesToMol: async () => null, molToSmiles: async () => null, flatten3D: async () => { throw new Error('asked'); } };
+    const { items, flatFailed } = await readBatchFile('l.rxn', new TextEncoder().encode(flat), deps as never);
+    expect([items[0].doc.atoms.size, flatFailed]).toEqual([14, 0]);
+  });
+});
+
+const contents = (atoms: object[], bonds: object[]) => ({
+  atoms: atoms.map((a, k) => ({ id: k + 1, z: 6, label: null, charge: 0, isotope: 0, just: 'auto', ...a })),
+  bonds: bonds.map((b, k) => ({ id: k + 1, order: 1, display: 'solid', dpos: 'auto', ...b })), captions: [], arrows: [], shapes: [],
+} as unknown as Contents);
+
+describe('Chem4Word structures in Word files', () => {
+  it('an acetyl or propyl label is no actinium or praseodymium', () => {
+    for (const [label, type] of [['Ac', 'COCH3'], ['Pr', 'CH2CH2CH3']]) {
+      const cml = writeCml(contents([{ x: 0, y: 0 }, { x: 14, y: 0, z: 8 }, { x: 28, y: 0, label }], [{ a1: 1, a2: 2 }, { a1: 2, a2: 3 }]), 'g');
+      expect(cml).toContain(`elementType="${type}"`);
+      expect(cml).not.toContain(`elementType="${label}"`);
+      const back = readCml(cml)!.atoms[2];
+      expect([back.z, back.label]).toEqual([6, label]);
+      // (File ▸ Open of the same CML)
+      const opened = [...sceneToDoc(readScene('cml', cml)!, new Doc().style).doc.atoms.values()];
+      expect(opened.some((a) => a.label === label && a.z === 6)).toBe(true);
+    }
+  });
+  it('the element itself stays the element', () => {
+    const cml = writeCml(contents([{ x: 0, y: 0, z: 59 }], []), 'g');
+    expect(cml).toContain('elementType="Pr"');
+    expect(readCml(cml)!.atoms[0].z).toBe(59);
+  });
+  // 4- and 5-methylimidazole are tautomers: PubChem CID 13195, 4-methyl-1H-imidazole
+  const imidazole = (nh: number) => {
+    const at = (k: number, r = 14) => ({ x: r * Math.cos((k * 72 * Math.PI) / 180), y: r * Math.sin((k * 72 * Math.PI) / 180) });
+    const n = (k: number) => ({ ...at(k), z: 7, ...(k === nh ? { label: 'NH' } : {}) });
+    return contents([n(0), at(1), n(2), at(3), at(4), at(3, 28)], [0, 1, 2, 3, 4].map((k) => ({ a1: k + 1, a2: ((k + 1) % 5) + 1, order: 1.5 })).concat([{ a1: 4, a2: 6, order: 1 }]));
+  };
+  it('another tautomer of an aromatic ring does not keep the name', () => {
+    const named = writeCml(imidazole(0), 'g').replace('<cml:atomArray>', '<cml:name id="m1.n1" dictRef="chem4word:Synonym">4-methyl-1H-imidazole</cml:name><cml:atomArray>');
+    expect(writeCml(imidazole(0), 'g', named)).toContain('4-methyl-1H-imidazole');
+    expect(writeCml(imidazole(2), 'g', named)).not.toContain('4-methyl-1H-imidazole');
+  });
+});
+
+describe('CML and Marvin files opened', () => {
+  it('a bond order written 2.0 or 3.0 is a double or triple bond', () => {
+    const orders = ['1.0', '2.0', '3.0', '2', 'D', '1.50'].map((o) => {
+      const s = readScene('cml', `<cml xmlns="http://www.xml-cml.org/schema"><molecule><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="${o}"/></bondArray></molecule></cml>`)!;
+      return s.mols[0].bonds[0].order;
+    });
+    expect(orders).toEqual([1, 2, 3, 2, 2, 1.5]);
+  });
+  it('a contracted Marvin group with a bond at each end says that its isotopes and map numbers are left out', () => {
+    const file = (more: string) => `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="N" x2="0" y2="0"/><atom id="a2" elementType="R" x2="1.5" y2="0" sgroupRef="sg1"/><atom id="a3" elementType="O" x2="3" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray>`
+      + `<molecule id="sg1" role="SuperatomSgroup" title="CH2CH2"><atomArray><atom id="a4" elementType="C" x2="1" y2="0" sgroupAttachmentPoint="1"${more}/><atom id="a5" elementType="C" x2="2" y2="0" sgroupAttachmentPoint="2"/></atomArray><bondArray><bond atomRefs2="a4 a5" order="1"/></bondArray></molecule></molecule></MChemicalStruct></MDocument></cml>`;
+    expect(queryNotes(readScene('mrv', file(''))!)).toEqual([]);
+    for (const more of [' isotope="13"', ' mrvMap="4"']) expect(queryNotes(readScene('mrv', file(more))!).join()).toMatch(/1 contracted group .*isotopes/);
+  });
+  it('a group with a bond at each end that holds a query stays drawn out, and the query is said', () => {
+    const file = (atom: string, order: number, props: string[]) => ['', '  test              2D', '', '  4  3  0  0  0  0  0  0  0  0999 V2000',
+      ...['N', atom, 'C', 'O'].map((s, k) => `${f10(k * 1.5)}${f10(0)}${f10(0)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+      '  1  2  1  0', `  2  3${i3(order)}  0`, '  3  4  1  0', ...props,
+      'M  STY  1   1 SUP', 'M  SAL   1  2   2   3', 'M  SBL   1  2   1   3', 'M  SMT   1 CH2CH2', 'M  END', ''].join('\n');
+    expect(readScene('mol', file('C', 1, []))!.mols[0].atoms).toHaveLength(3);
+    for (const [a, o, p] of [['L', 1, ['M  ALS   2  2 F C   N   ']], ['C', 8, []], ['C', 1, ['M  RBC  1   2   2']]] as const) {
+      const s = readScene('mol', file(a, o, [...p]))!;
+      expect([p, o, s.mols[0].atoms.length]).toEqual([p, o, 4]);
+      expect(queryNotes(s)).toHaveLength(1);
+    }
+  });
+});
