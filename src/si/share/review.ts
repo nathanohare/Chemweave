@@ -546,7 +546,9 @@ export class Reviewer {
     // (the last of them that decided it, not the first: the one that replaced the version made here)
     const item = regOf(key)?.item;
     const decisions = l.filter((e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
-    let v = this.s.version(key, (decisions.at(-1) ?? l[0]).id), here: Ver | undefined;
+    // (where none of the decisions replaced a version made here, what was on this person's page is what was
+    // there before these entries came, and not the version a decision of other people's settled between them)
+    let v = this.s.version(key, l[0].id), here: Ver | undefined;
     // (decisions chain: a second one replaced the first one's version, so the version made here is the one the
     // earliest of them replaced. Stepping back from the last stops at the first that has a version made here.)
     // (a version of one's own that was deleted is one too: `undo` alone says which are of taking something back)
