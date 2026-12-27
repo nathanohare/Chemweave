@@ -52,7 +52,8 @@ function boxOf(el: Element): Box | null {
   if (v.length === 4) return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
   const pts = kids(el).filter((c) => c.tagName === 'n').map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
   if (!pts.length) return null;
-  return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+  // (one after another: a very large drawing has more points than a call takes arguments)
+  return pts.reduce<Box>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
 }
 
 const textOf = (t: Element): string => Array.from(t.getElementsByTagName('s')).map((s) => s.textContent ?? '').join('').trim() || (t.textContent ?? '').trim();
