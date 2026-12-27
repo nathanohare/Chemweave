@@ -95,6 +95,9 @@ describe('the Found m/z filled from a report', () => {
       expect(v.found).toBe('100.0941');
       expect(chooseMatch(withFilledFrom([locked, report('b.csv', 100.0938)], v), peaks, 20)!.file).toBe('b.csv');
     }
+    // (a project saved before that was kept: its value stays, closer unmarked peaks or not)
+    const older = { found: '100.0941', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.0941 } } as Record<string, unknown>;
+    expect(chooseMatch(withFilledFrom([locked, report('b.csv', 100.0938)], older), peaks, 20)!.file).toBe('a.csv');
     hold('locked');
     // (another ion of it: far from the value read)
     value.adduct = '[M+H]+';
