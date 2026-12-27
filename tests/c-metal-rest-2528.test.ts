@@ -46,6 +46,19 @@ describe('a nitride in a metal’s label', () => {
     same('Os(N)(SnMe3)Cl', 'N#[Os](Cl)[Sn](C)(C)C');
     same('Os(N)(O)Cl2', 'N#[Os](=O)(Cl)Cl');
     same('[OsO3(N)]-', 'N#[Os-](=O)(=O)=O');
+    // (what follows an oxide and a nitride is on the metal, not on the oxygen)
+    same('OsO2(N)Cl', 'N#[Os](=O)(=O)Cl');
+    same('Os(N)O2Cl', 'N#[Os](=O)(=O)Cl');
+    same('OsO(N)Cl3', 'N#[Os](=O)(Cl)(Cl)Cl');
+    same('Os(N)SnMe3', 'N#[Os][Sn](C)(C)C');
+    // (one after a second metal is on that one, not on the first)
+    expect(read('RuCl2Os(N)Cl3').smiles).not.toMatch(/\[Ru\][^O]*#|#\[Ru\]/);
+    // (beside one written with its bond)
+    same('Mo(#N)(N)', 'N#[Mo]#N');
+    // (a long label is read at once)
+    const from = performance.now();
+    read(`Fe${'(N)'.repeat(4000)}`);
+    expect(performance.now() - from).toBeLessThan(3000);
     // (osmium(VII); the osmiamate ion's osmium(VIII): Greenwood and Earnshaw, chapter 25)
     expect(count('Os(N)(O)Cl2')).toEqual([7, 15, '1 N X3, 1 O X2, 2 Cl X']);
     expect(count('[OsO3(N)]-')).toEqual([8, 18, '3 O X2, 1 N X3']);

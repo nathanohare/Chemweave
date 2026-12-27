@@ -1021,8 +1021,8 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   return x + 2 * n <= highest ? 2 : 0;
 }
 
-/** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a cation; on a neutral or negative metal, and on one of the main groups, [Al(O2)Cl2]−, it is a peroxide. */
-const neutralO2 = (z: number, charge: number): boolean => { const g = groupNumber(z); return charge > 0 && g !== null && g >= 3 && g <= 12; };
+/** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a charged one; on a neutral metal, and on one of the main groups, [Al(O2)Cl2]−, it is a peroxide. */
+const neutralO2 = (z: number, charge: number): boolean => { const g = groupNumber(z); return charge !== 0 && g !== null && g >= 3 && g <= 12; };
 
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
@@ -1405,6 +1405,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
           : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m))) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
+        // (its type set by hand while it was counted as a neutral ligand, on a main-group metal with a charge, still holds)
+        if (lig === 'O2' && chargeAt(m) && !peroxo && !neutralO2(z, chargeAt(m))) row.setBy = 'L';
         if (lig === 'O2') oxygens.set(m, { peroxo, z, rows: [...(oxygens.get(m)?.rows ?? []), row] });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
