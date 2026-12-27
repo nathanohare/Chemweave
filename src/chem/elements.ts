@@ -273,6 +273,9 @@ export const CHAIN_END = /^(?:[OS](?:H|Me|Et|Ph|Bn|CH3|C2H5|CH2CH3|C6H5|[inst]?-
 /** The alkoxide of a glycol's ether or an amino alcohol that is all of a label's end, O(C2H4)OMe, OCH2CH2NMe2 or O(C2H4)O(C2H4)OMe; '' for anything else. */
 const glycolate = (text: string): string => { const m = text.length < 60 ? /^(?:O(?:CH2CH2|\(C2H4\))){1,6}/.exec(text) : null; const end = m ? text.slice(m[0].length) : ''; return CHAIN_END.test(end) || /^(?:OAc|O2CMe|O\((?:Me|Et|Ph|Bn|[inst]?-?(?:Pr|Bu))\))$/.test(end) ? text : ''; };
 
+/** An alkoxide or silyloxide as it is written in brackets on its metal, O(C2H4)OMe as OCH2CH2OMe. */
+const chainOf = (oxide: string): string => oxide.replace(/-/g, '').replace(/\(C2H4\)/g, 'CH2CH2').replace(/O2CMe$/, 'OAc');
+
 /** One, two or three groups of a silyl with their count, Me2, (t-Bu) or (OEt)3. */
 const ON_SILICON = /(?:(?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|C6H5|[inst]?-?(?:Pr|Bu))|\((?:Me|Et|Ph|Bn|Cy|Vi|CH3|C2H5|CH2CH3|C6H5|[inst]?-?(?:Pr|Bu)|O(?:Me|Et|Ph|CH3|C2H5|CH2CH3|C6H5|SiMe3|-?[inst]?-?(?:Pr|Bu)))\))([23]?)(?!\d)/y;
 /** Where a silyl of three groups that starts at `from` of `text` ends, SiMe2Ph, Si(t-Bu)(Me)2 or Si(C2H5)3, or 0 where there is none. */
@@ -725,7 +728,7 @@ function spellMetal(label: string): string {
   const bareOxide = oxide && /^(?:$|[A-Z(])/.test(t.slice(oxideAt.length + oxide.length)) ? [oxideAt + oxide, oxideAt, oxide] : null, onto = bareOxide ? /^(?:(?:Cl|Br|F|I)\d?(?![a-z]))*([A-Z][a-z]?)(?=[A-Z]|$)/.exec(bareOxide[1])?.[1] ?? '' : '', ontoZ = elementNumber(onto) ?? 0;
   // (an oxide with a silyl on the metal is no usual compound: a silyloxide on any of them)
   const oxideOn = bareOxide && (!OXO_METALS.has(onto) || /^(?:Ti|Zr)$/.test(onto) || bareOxide[2].startsWith('OSi')) && !GROUP_LIKE.has(onto) ? ((ontoZ >= 57 && ontoZ <= 71) || (ontoZ >= 89 && ontoZ <= 103) ? 3 : groupNumber(ontoZ) ?? 0) : 0;
-  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2].replace(/-/g, '').replace(/\(C2H4\)/g, 'CH2CH2').replace(/O2CMe$/, 'OAc')})${t.slice(bareOxide[0].length)}`);
+  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${chainOf(bareOxide[2])})${t.slice(bareOxide[0].length)}`);
   // (the oxo of a cyclopentadienyl complex straight after its metal, where it is read as one: Cp2MoOCl2 as MoOCl2(Cp)2, CpMoO2Cl as MoO2Cl(Cp))
   const oxoCp = /^(Cp\*?|C5H5|C5Me5|Ind)(2?)(?:(V|Cr|Mo|W|Re)(O2?|\(O\)2?)|(Nb|Ta)(O|\(O\))(?!\d))((?:(?:Cl|Br|F|I)\d?|\((?:Cl|Br|F|I)\)\d?|(?:Me|Et|Ph|Bn|CH3|\((?:Me|Et|Ph|Bn|CH3)\)))?)$/.exec(t);
   // (an alkyl only after two oxygens or one in brackets: CpMoOMe is a methoxide)
@@ -778,8 +781,10 @@ function spellMetal(label: string): string {
     if (dimer) return `${lead[2]}${dimer[1]}${ligands}${dimer[3].repeat(Number(dimer[2]))}`;
     if (ion) return `${lead[2]}${ligands}${ion.signs}`;
     // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
-    // (and its oxygens stay on it before a halide or brackets, (OPPh3)2MoO2Cl2 as MoO2(OPPh3)2Cl2: Cl after an O of its own would be a hypochlorite's; but the O of a glycolate, TiO(C2H4)OMe, is not the metal's)
-    const own = (OXO_METALS.has(lead[2]) && !(/^(?:Ti|Zr)$/.test(lead[2]) && /^O\(C2H4\)/.test(lead[3])) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^\d*/ : /^\d*/).exec(lead[3])![0];
+    // (and its oxygens stay on it before a halide or brackets, (OPPh3)2MoO2Cl2 as MoO2(OPPh3)2Cl2: Cl after an O of its own would be a hypochlorite's; but the O of a glycolate, (PPh3)TiO(C2H4)OMe, is not the metal's)
+    const chain = /^(?:Ti|Zr)$/.test(lead[2]) && lead[3].startsWith('O(C2H4)') ? glycolate(lead[3]) : '';
+    if (chain) return `${lead[2]}(${chainOf(chain)})${ligands}${lead[3].slice(chain.length)}`;
+    const own = (OXO_METALS.has(lead[2]) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^\d*/ : /^\d*/).exec(lead[3])![0];
     return `${lead[2]}${own}${ligands}${lead[3].slice(own.length)}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;

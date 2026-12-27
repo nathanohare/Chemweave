@@ -73,7 +73,7 @@ describe('O2 on a complex with a charge', () => {
       expect([c.oxidation, c.electrons, c.notes.filter((n) => /superoxide, /.test(n)).length], text).toEqual([3, 18, 1]);
     }
   });
-  it('of a glycolate after a phosphine is not the metal\'s own', () => {
+  it('that starts a glycolate after a phosphine is not an oxide of the metal', () => {
     alike('(PPh3)TiO(C2H4)OMe', 'Ti(OCH2CH2OMe)(PPh3)');
   });
   it('is so with the charge and the ligand types set by hand', () => {
