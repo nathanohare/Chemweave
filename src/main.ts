@@ -253,7 +253,7 @@ import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
-import { mayBeRaised } from './sheet/raised-text';
+import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, itemsToSvg } from './render/svg';
@@ -15120,8 +15120,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
-  const cells = e ? null : copiedCellsHtml(text);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  const copied = e ? null : copiedCellsHtml(text);
+  // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
+  const look = menu && text ? seen?.html ?? await menu.html() : null;
+  // (HTML without the mark of the cells copied here: the same text copied in another program since)
+  const cells = copied && look && copyMarkIn(look).foreign ? null : copied;
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
