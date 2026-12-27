@@ -158,6 +158,13 @@ function bracketsRound(scene: FScene, g: Placed, L: number): [number, number, nu
   }
   // (a nested group's brackets stand inside those round it: the gap from the atoms to the next ones shared out)
   const out = 0.7 * L * (g.under + 1) / (g.under + g.over + 2), up = L * (0.5 + 0.12 * Math.min(g.under, 4));
+  // (the atoms near enough to be in the way at any slant, looked for once and not again for each)
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of inner) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+  const mid = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, reach = 1.5 * Math.hypot(x2 - x1, y2 - y1) + 2 * (out + up + L);
+  const others: { x: number; y: number }[] = [];
+  for (const o of scene.mols) o.atoms.forEach((p, k) => { if ((o !== m || !g.atoms.has(k)) && Math.abs(p.x - mid.x) < reach && Math.abs(p.y - mid.y) < reach) others.push(p); });
   let best: { score: number; at: [number, number, number, number][] } | null = null;
   // (the chain's own direction too, for one drawn at another slant)
   const slants = [...SLANTS];
@@ -170,14 +177,12 @@ function bracketsRound(scene: FScene, g: Placed, L: number): [number, number, nu
     const U = (p: { x: number; y: number }) => p.x * ux + p.y * uy, V = (p: { x: number; y: number }) => p.y * ux - p.x * uy;
     let u1 = Infinity, u2 = -Infinity, v1 = Infinity, v2 = -Infinity;
     for (const p of inner) { const u = U(p), v = V(p); u1 = Math.min(u1, u); u2 = Math.max(u2, u); v1 = Math.min(v1, v); v2 = Math.max(v2, v); }
-    if (![u1, u2, v1, v2].every(Number.isFinite)) return null;
     const near: { u: number; v: number }[] = [];
     const gap = 0.05 * L;
-    for (const o of scene.mols) o.atoms.forEach((p, k) => {
-      if (o === m && g.atoms.has(k)) return;
+    for (const p of others) {
       const u = U(p), v = V(p);
       if (u > u1 - out - gap && u < u2 + out + gap && v > v1 - up - gap && v < v2 + up + gap) near.push({ u, v });
-    });
+    }
     for (const [s, t] of [[1, 1], [0.7, 1], [1, 0.6], [0.7, 0.6], [0.4, 0.6], [0.4, 0.3]]) {
       const a = u1 - out * s, b = u2 + out * s, c = v1 - up * t, d = v2 + up * t;
       if (near.some((p) => p.u > a - gap && p.u < b + gap && p.v > c - gap && p.v < d + gap)) continue;

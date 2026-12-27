@@ -1410,7 +1410,7 @@ export class SheetMode {
 
   /** Format Painter: give the cells just clicked or dragged over the formats picked up. */
   paintFormats(block: CellBlock): void {
-    let target = this.view.sel.range, whole = true;
+    let target = this.view.sel.range, whole = true, covers = false;
     if (!this.edit('Format Painter', (sh) => {
       target = paintCells(sh, block, target);
       // (conditional formatting is painted too, and merged cells, as in Excel, when the block fits a whole number of times)
@@ -1419,9 +1419,9 @@ export class SheetMode {
       const down = all.rows ? 1 : (target.r2 - target.r1 + 1) / block.rows, across = all.cols ? 1 : (target.c2 - target.c1 + 1) / block.cols;
       // (whole columns painted from a row down take the same rows of those picked up, as their cells' formats do)
       const same = block.colStyles && all.rows && target.r1 > 0;
-      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}) }, { merges: true, conditional: true });
+      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}), covers: () => { covers = true; } }, { merges: true, conditional: true });
     }, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3281,13 +3281,17 @@ export class SheetMode {
     covered = merged();
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
-    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true, passed = 0;
+    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true, passed = 0, covers = false;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
-      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; }, () => { passed++; });
+      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; }, () => { passed++; }, () => { covers = true; });
     }, R, false, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
-    else if (passed) this.host.flash(`${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: only numbers can be added, subtracted, multiplied or divided.`, 7000);
+    const said = [
+      whole ? '' : TOO_MANY_PIECES,
+      whole && passed ? `${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: only numbers can be added, subtracted, multiplied or divided.` : '',
+      covers ? VALUES_UNDER : '',
+    ].filter(Boolean).join(' ');
+    if (said) this.host.flash(said, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3417,7 +3421,7 @@ export class SheetMode {
       if (!to) return;
     }
     const { cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
-    let whole = true;
+    let whole = true, covers = false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
@@ -3432,9 +3436,9 @@ export class SheetMode {
         if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what, again);
       }
       sh.takeColumns(again);
-      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined }, { merges: true, conditional: true, validation: what === 'all' });
+      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       sh.clear(cutClip.range, 'all');
@@ -4231,6 +4235,7 @@ function keepExtras(block: CellBlock, s: Sheet, R: Range, full?: Range): CellBlo
   return Object.defineProperty(block, 'extras', { value: blockExtras(s, R, full), enumerable: false });
 }
 
+const VALUES_UNDER = 'Some merged cells now cover other values, which formulas still count, as in Excel. Unmerge them (Home ▸ Merge) to see the values.';
 const TOO_MANY_PIECES = 'The merged cells or rules were not pasted, because they would be in too many pieces. Those already there stay.';
 
 /** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, (for cells with pictures placed in them) its print, and the places of a property column's cells. */

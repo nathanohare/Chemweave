@@ -13,6 +13,7 @@ import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
@@ -24,6 +25,9 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   return out;
 }
 
+/** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
+const taken = new WeakMap<Doc, ReadonlySet<number>>();
+
 /** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
 export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
@@ -33,6 +37,7 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   if (!leftOut.size) return doc;
   const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
   out.bulk(() => flagEachPart(doc, out));
+  taken.set(out, ids!.atoms);
   return out;
 }
 
@@ -58,6 +63,38 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
     pushAll(out, cut ? parts : [whole]);
   }
   return out;
+}
+
+/**
+ * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
+ * its structures into are species of their own, after the rest of it (an ion pair stays one, and so do parts of one repeat group). A structure nothing is selected of is
+ * whole, as in `doc`: the step has it, whatever was clicked out of the selection.
+ */
+export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
+  if (from === doc) return [{ from: doc, atoms: [...atoms] }];
+  // (what a frame brings counts too, as Copy takes it)
+  const brought = taken.get(from), chosen = brought ? new Set([...selected, ...brought]) : selected;
+  const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
+  let groups: RepeatGroup[] | undefined;
+  for (const id of atoms) {
+    if (seen.has(id)) continue;
+    const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
+    for (const x of one) seen.add(x);
+    const [first, ...others] = structuresLeft(doc, from, [one], chosen);
+    if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
+    // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
+    let parts = [first, ...others];
+    for (const g of (groups ??= repeatGroups(from))) {
+      const holds = parts.filter((p) => g.inner.some((x) => p.has(x)));
+      if (holds.length < 2) continue;
+      const joined = holds[0];
+      for (const p of holds.slice(1)) for (const x of p) joined.add(x);
+      parts = parts.filter((p) => p === joined || !holds.includes(p));
+    }
+    pushAll(rest, parts[0]);
+    for (const x of parts.slice(1)) cut.push([...x]);
+  }
+  return [...(rest.length || !whole.length ? [{ from, atoms: rest }] : []), ...(whole.length ? [{ from: doc, atoms: whole }] : []), ...cut.map((x) => ({ from, atoms: x }))];
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
