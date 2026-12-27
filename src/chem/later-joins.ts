@@ -94,8 +94,8 @@ function differFarther(g: MiniGraph, atoms: number[]): boolean {
   return atoms.some((i) => kinds[i] !== kinds[atoms[0]]);
 }
 
-/** The most dative bonds from one label whose atoms are looked for. */
-const MOST_GIVEN = 12;
+/** The most dative bonds from one label looked at as an oxide's: each look goes through them all, and no label has pairs for more. */
+const MOST_OXIDES = 12;
 
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
@@ -121,8 +121,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)
   // (an oxide's arrow starts where oxideStart says: the N of an N-oxide, the S of a sulfoxide)
   // (as are several, PhCH2NH2 between two metals: each from an atom with a pair, one drawn at a letter from that one)
-  // (no label has pairs for more than a few: past that they are left at its first atom, unasked)
-  const given = lines.length > 0 && lines.length <= MOST_GIVEN && lines.every((b) => b.display === 'dative' && b.a1 === id && !isOxideBond(doc, b));
+  const given = lines.length > 0 && lines.every((b) => b.display === 'dative' && b.a1 === id && (lines.length > MOST_OXIDES || !isOxideBond(doc, b)));
   if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || (!otherIsMetal(doc, b, id) && !given))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -141,12 +140,21 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
       const minus = saltAnionAt(label);
       if (minus !== null && minus >= 0) {
-        for (const b of lines) if (lines.length === 1 || !charAt(b)) out.set(b.id, { k: minus, gives: true });
-        // (on two metals, which of its two O has each isn't told)
-        if (say && given && lines.length > 1 && !lines.some(charAt)) say.several = true;
+        const salt = labelGraph(label, 0), oxygens = (k: number) => [8, 16].includes(salt?.atoms[k]?.z ?? 0), next = (k: number) => (salt?.bonds ?? []).filter((b) => b.a === k || b.b === k).map((b) => (b.a === k ? b.b : b.a));
+        for (const b of lines) {
+          // (one of several drawn at another O or S of it starts there)
+          const c = lines.length > 1 ? charAt(b) : undefined, k = c ? labelJoinAt(label, 0, c, 0, true).k : undefined;
+          if (!k || !oxygens(k)) out.set(b.id, { k: minus, gives: true });
+        }
+        // (on two metals, which of a carboxylate's two O has each isn't told; an alkoxide or a thiolate has one)
+        if (say && given && lines.length > 1 && !lines.some(charAt) && next(minus).some((x) => next(x).some((y) => y !== minus && oxygens(y)))) say.several = true;
       }
-      // (an organic azide, PhN3, gives its pair from the N on the carbon or from the last)
-      else if (say && given && lines.some((b) => !charAt(b)) && isAzide(label)) say.several = true;
+      // (an organic azide, PhN3, gives its pair from the N on the carbon or from the last: the first of them, and asked about)
+      else if (given) {
+        const n = azideStart(label);
+        if (n >= 0) for (const b of lines) out.set(b.id, { k: n, gives: true });
+        if (say && n >= 0 && lines.some((b) => !charAt(b))) say.several = true;
+      }
       return out;
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
@@ -191,16 +199,18 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
     const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
-    if (say && given && (best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))
+    // (the donors with no line drawn at their letter: with one left, the line drawn at none is from that)
+    const left = free.filter((f) => !taken.has(f)), settled = taken.size > 0 && left.length === 1;
+    if (say && given && !settled && (best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))
       // (nor which of an N and an O, or an N and a weaker donor, holds each of two metals, H2NCH2CH2OH and H2NCH2CH2SeMe)
-      || (lines.length > 1 && !(isOneKind && best.length > 1) && free.length > 1 && !(taken.size && free.filter((f) => !taken.has(f)).length === 1)))) say.several = true;
+      || (lines.length > 1 && !(isOneKind && best.length > 1) && free.length > 1))) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     if (lines.length > 1) {
       // (one atom for each line where several are the same, the two N of H2NCH2CH2NH2)
-      // (those with a line drawn at their letter last, and one other donor left by those goes to the line left)
-      const left = free.filter((f) => !taken.has(f)), same = k !== undefined && isOneKind && best.includes(k) ? [k, ...best.filter((b) => b !== k)] : k !== undefined ? [k] : [];
-      const each = taken.size && left.length === 1 ? left : [...same.filter((b) => !taken.has(b)), ...same.filter((b) => taken.has(b))];
+      // (those with a line drawn at their letter only where no other is left)
+      const same = k !== undefined && isOneKind && best.includes(k) ? [k, ...best.filter((b) => b !== k)] : k !== undefined ? [k] : [];
+      const untaken = same.filter((b) => !taken.has(b)), each = settled || (taken.size && !untaken.length && left.length) ? left.slice(0, 1) : [...untaken, ...same.filter((b) => taken.has(b))];
       if (each.some((b) => b) || taken.size) asked.forEach((b, i) => { if (each.length) out.set(b.id, { k: each[i % each.length], gives: true }); });
       return out;
     }
@@ -236,11 +246,14 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   return out;
 }
 
-/** Is a label that is whole on its own an organic azide, PhN3, N3CH2Ph or TMSN3 (not CH2N3, which has a bond to make, nor HN3)? */
-function isAzide(label: string): boolean {
+/** The N by which an organic azide that is whole on its own, PhN3, N3CH2Ph or TMSN3, is bonded to its group; −1 for any other label (CH2N3, which has a bond to make, or HN3). */
+function azideStart(label: string): number {
   const g = /N3/.test(label) ? labelGraph(label, 0) : null;
-  return !!g && g.atoms.some((x) => x.z !== 7 && x.z !== 1) && g.atoms.some((x, k) => x.z === 7 && x.charge === 1 && g.bonds.filter((b) => (b.a === k || b.b === k) && b.order === 2).length === 2)
-    && g.atoms.every((x, k) => x.hCount === undefined || x.aromatic || !!x.charge || filled(g, k) >= (lowestValence(x.z) ?? 0));
+  if (!g || !g.atoms.every((x, k) => x.hCount === undefined || x.aromatic || !!x.charge || filled(g, k) >= (lowestValence(x.z) ?? 0))) return -1;
+  const joined = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+  // (the middle N has two double bonds, one to the N with a group on it)
+  const middle = g.atoms.findIndex((x, k) => x.z === 7 && x.charge === 1 && joined(k).filter((b) => b.order === 2).length === 2);
+  return (middle < 0 ? undefined : joined(middle).find((b) => g.atoms[b.to].z === 7 && !g.atoms[b.to].charge && joined(b.to).some((x) => x.to !== middle && g.atoms[x.to].z !== 7))?.to) ?? -1;
 }
 
 /**

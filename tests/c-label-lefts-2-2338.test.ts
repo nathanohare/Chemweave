@@ -40,7 +40,7 @@ describe('a dative bond drawn at a letter beside one that is not', () => {
   it('leaves the other to an atom with a lone pair', () => {
     // no source needed: the N of benzylamine; the other N of ethylenediamine; the O of ethanolamine beside its N
     for (const [label, at, want] of [['PhCH2NH2', [5, undefined], ['N8', 'N8']], ['PhCH2NH2', [undefined, 5], ['N8', 'N8']], ['H2NCH2CH2NH2', [9, undefined], ['N4', 'N1']],
-      ['H2NCH2CH2NH2', [2, undefined], ['N1', 'N4']], ['H2NCH2CH2OH', [2, undefined], ['N1', 'O4']], ['H2NCH2CH2OH', [undefined, 9], ['N1', 'O4']]] as const) {
+      ['H2NCH2CH2NH2', [2, undefined], ['N1', 'N4']], ['H2NCH2CH2OH', [2, undefined], ['N1', 'O4']], ['H2NCH2CH2OH', [undefined, 9], ['N1', 'O4']], ['PhCH2OCH2CH2NMe2', [5, undefined], ['O8', 'N11']]] as const) {
       const doc = arrows(label, [IRON, IRON], at);
       expect(donors(doc), `${label} ${at}`).toEqual(want);
       expect(donors(again(doc)), `${label} ${at}`).toEqual(want);
@@ -50,16 +50,31 @@ describe('a dative bond drawn at a letter beside one that is not', () => {
   });
 });
 
-describe('two dative bonds from the label of a carboxylate salt, or of an alkenyl amine', () => {
-  it('start from its O, and the one to boron from its N', () => {
+describe('dative bonds from the label of a salt, an azide or an alkenyl amine', () => {
+  it('start from the O of a carboxylate, and the one to boron from an amine\'s N', () => {
     for (const label of ['CH3COONa', 'PhCOONa']) {
       const doc = arrows(label, [IRON, IRON]);
       expect(donors(doc).map((x) => x[0]), label).toEqual(['O', 'O']);
       // no source needed: its two O are alike
       expect(warned(doc), label).toMatch(SEVERAL);
     }
+    // no source needed: one O or S, which nobody has to tell
+    for (const [label, want] of [['CH3CH2SNa', 'S'], ['PhONa', 'O']] as const) {
+      expect(donors(arrows(label, [IRON, IRON])).map((x) => x[0]), label).toEqual([want, want]);
+      expect(warned(arrows(label, [IRON, IRON])), label).toBe('');
+    }
+    expect(donors(arrows('CH3COONa', [IRON, IRON], [1])).map((x) => x[0])).toEqual(['O', 'O']);
     // no source needed: boron takes no π-bond, and an iron may
     expect(donors(arrows('CH2=CHCH2NH2', [IRON, BORON]))).toEqual(['C1', 'N4']);
+  });
+});
+
+describe('a dative bond from an organic azide', () => {
+  it('starts from a nitrogen', () => {
+    for (const label of ['PhN3', 'N3Ph', 'TMSN3', 'TsN3']) for (const to of [[IRON], [IRON, IRON]]) {
+      expect(donors(arrows(label, to)).map((x) => x[0]), label).toEqual(to.map(() => 'N'));
+      expect(donors(again(arrows(label, to))).map((x) => x[0]), label).toEqual(to.map(() => 'N'));
+    }
   });
 });
 
@@ -79,6 +94,9 @@ describe('Check Structure for dative bonds from a label', () => {
     // no source needed: three bonds, two of them to metals
     expect(warned(arrows('PhCH2NH2', [IRON, IRON, BORON]))).toMatch(/to two metals/);
     expect(warned(arrows('PhCH2NH2', [IRON, BORON]))).not.toMatch(/metals/);
+    // no source needed: two N, three bonds
+    expect(warned(arrows('H2NCH2CH2NH2', [IRON, IRON, BORON]))).toMatch(/one lone pair to a metal and another atom/);
+    expect(warned(arrows('PhCH2NH2', Array<number>(13).fill(IRON)))).toMatch(/more than two metals/);
   });
 });
 
@@ -86,7 +104,7 @@ describe('a phosphonium salt with brackets in its cation', () => {
   const smiles = async (label: string) => { const doc = new Doc(); doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label })); return (await structures(doc) as unknown as { smiles: string | null }[])[0]?.smiles ?? null; };
   it('is read with a hyphen in the group and with its H after the P', async () => {
     // no source needed: each the same salt written without the brackets
-    for (const [label, flat] of [['[P(t-Bu)3H][BF4]', '[PtBu3H][BF4]'], ['[HP(i-Pr)3]Cl', '[HPiPr3]Cl'], ['[PH(tBu)3][BF4]', '[HPtBu3][BF4]'], ['[PH(t-Bu)3]BF4', '[HPtBu3]BF4']] as const) {
+    for (const [label, flat] of [['[P(t-Bu)3H][BF4]', '[PtBu3H][BF4]'], ['[HP(i-Pr)3]Cl', '[HPiPr3]Cl'], ['[PH(tBu)3][BF4]', '[HPtBu3][BF4]'], ['[PH(t-Bu)3]BF4', '[HPtBu3]BF4'], ['[HP(t-Bu)3]2[PtCl4]', '[HP(tBu)3]2[PtCl4]']] as const) {
       expect(await smiles(label), label).not.toBeNull();
       expect(await smiles(label), label).toBe(await smiles(flat));
     }
