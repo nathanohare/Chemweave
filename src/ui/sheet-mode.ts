@@ -3286,7 +3286,7 @@ export class SheetMode {
       target = pasteSpecial(sh, at, block, o, src, () => { whole = false; }, () => { passed++; });
     }, R, false, () => target)) return;
     if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
-    else if (passed) this.host.flash(`${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: text can't be added, subtracted, multiplied or divided.`, 7000);
+    else if (passed) this.host.flash(`${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: only numbers can be added, subtracted, multiplied or divided.`, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 

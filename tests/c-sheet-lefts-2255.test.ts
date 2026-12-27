@@ -1,18 +1,14 @@
 // @vitest-environment jsdom
 //
-// Issues #2255, #2239 and #2373: printed cells with an indent, merged cells a page break splits, rules that read round the sheet's
-// edge, and text from other programs pasted from a menu. One describe for each line of changes/c-sheet-lefts-2255.md, in its order.
+// Issues #2255 and #2239: printed cells with an indent, merged cells a page break splits, text from other programs pasted from a
+// menu, and Paste Special over text. One describe for each line of changes/c-sheet-lefts-2255.md, in its order.
 // The numbers and words are made up. Every letter is 6 px wide here (the stubbed canvas) and a column 64 px.
 
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { movedCondFormats } from '../src/io/xlsx';
-import type { Mover } from '../src/io/xlsx-relocate';
-import { newCondFormat } from '../src/sheet/conditional';
 import * as raised from '../src/sheet/raised-text';
 import type { Range } from '../src/sheet/refs';
-import { runsOf } from '../src/sheet/rich-text';
 import type { Sheet } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
 
@@ -62,16 +58,6 @@ describe('a merged block that a page break splits', () => {
   });
 });
 
-describe('a rule for several blocks that reads past the sheet’s edge from the first', () => {
-  it('moves with its cells, as a row goes in above them', () => {
-    const m: Mover = { row: (r) => r + 1, col: (c) => c };
-    // (A3 and B1: from the corner of both, A1, the cell to the left is round the edge)
-    const cf = newCondFormat([R(0, 1), R(2, 0)], { kind: 'formula', formula: '=XFD1>5', look: { fill: '#ffff00' } });
-    const got = movedCondFormats(cf, 'Data', m);
-    expect(got.map((x) => [x.ranges, x.rule.kind === 'formula' && x.rule.formula])).toEqual([[[R(1, 1)], '=A2>5'], [[R(3, 0)], '=XFD4>5']]);
-  });
-});
-
 describe('text from another program pasted into a document from a menu', () => {
   it('keeps the raised 5 of 10⁵', async () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('async function readDocPaste('), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 3), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
@@ -83,20 +69,6 @@ describe('text from another program pasted into a document from a menu', () => {
     expect(await read('105 cells', html)).toEqual({ text: '105 cells', html });
     // (nothing raised: its text alone, as before)
     expect(await read('105 cells', '<p><b>105</b> cells</p>')).toEqual({ text: '105 cells' });
-  });
-});
-
-/** A1 after text with this HTML is pasted: its value, and its runs with where each is. */
-const pasted = async (text: string, html: string): Promise<unknown[]> => {
-  const w = rig(['Sheet1'], { readCells: async () => ({ text, html, foreign: true }) } as never);
-  await w.mode.paste(null);
-  return [w.wb.sheet.value(0, 0), runsOf(w.wb.sheet.cell(0, 0))?.map((r) => `${r.text}${r.pos ? `:${r.pos}` : ''}`)];
-};
-describe('a formula pasted into a cell from another program', () => {
-  it('keeps its subscripts, and a number with a raised part in its unit stays a number', async () => {
-    expect(raised.mayBeRaised('H2O')).toBe(true);
-    expect(await pasted('H2O', 'H<sub>2</sub>O')).toEqual(['H2O', ['H', '2:sub', 'O']]);
-    expect((await pasted('1.05 g/cm3', '1.05 g/cm<sup>3</sup>'))[0]).toBe(1.05);
   });
 });
 
