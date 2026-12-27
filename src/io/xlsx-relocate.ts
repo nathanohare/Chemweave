@@ -906,7 +906,9 @@ function unmet(next: Int32Array, k: number): number {
 function cellsByCol(keys: Iterable<number>, at: (k: number) => Wrote, blocks: Iterable<Range>): ByCol {
   const out: ByCol = new Map();
   const wanted = new Set<number>();
-  for (const b of blocks) for (let c = b.c1; c <= b.c2 && wanted.size < MAX_COLS; c++) wanted.add(c);
+  // (each column once, however many wide blocks there are)
+  let next = 0;
+  for (const b of [...blocks].sort((a, z) => a.c1 - z.c1)) for (next = Math.max(next, b.c1); next <= Math.min(b.c2, MAX_COLS - 1); next++) wanted.add(next);
   if (wanted.size) for (const k of keys) {
     const c = colOf(k), h = wanted.has(c) ? spillHash(at(k)) : 0;
     if (!h) continue;

@@ -1839,14 +1839,17 @@ class OdtReader {
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         // (its own style, else its row's or its column's for their cells: table:default-cell-style-name, ODF 1.3 Part 3, 19.615)
-        const styleName = attr(c, 'table', 'style-name') ?? attr(r.el, 'table', 'default-cell-style-name') ?? colStyles[row.length] ?? null;
-        const look = this.lookOf('table-cell', styleName), dir = this.cellDir(styleName);
-        looks.set(cell, look);
-        // (a cell with no shading of its own shows its row's, and a row its table's)
-        const fill = look.fill ?? this.lookOf('table-row', attr(r.el, 'table', 'style-name')).fill ?? tableFill;
-        if (fill) cell.fill = fill;
-        if (look.valign) cell.valign = look.valign;
-        if (dir) { cell.textDir = dir; if (cell.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); }
+        const ownStyle = attr(c, 'table', 'style-name') ?? attr(r.el, 'table', 'default-cell-style-name');
+        const dress = (to: TableCell, styleName: string | null): void => {
+          const look = this.lookOf('table-cell', styleName), dir = this.cellDir(styleName);
+          looks.set(to, look);
+          // (a cell with no shading of its own shows its row's, and a row its table's)
+          const fill = look.fill ?? this.lookOf('table-row', attr(r.el, 'table', 'style-name')).fill ?? tableFill;
+          if (fill) to.fill = fill; else delete to.fill;
+          if (look.valign) to.valign = look.valign; else delete to.valign;
+          if (dir) { to.textDir = dir; if (to.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); } else delete to.textDir;
+        };
+        dress(cell, ownStyle ?? colStyles[row.length] ?? null);
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
         // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
@@ -1857,7 +1860,12 @@ class OdtReader {
         this.objectRoom -= (copies - 1) * objects;
         rowObjects += copies * objects;
         own.push(cell);
-        for (let i = 0; i < copies; i++) { const one = i ? this.cloneCell(cell) : cell; looks.set(one, look); row.push(one); }
+        for (let i = 0; i < copies; i++) {
+          const one = i ? this.cloneCell(cell) : cell;
+          // (repeated over columns with looks of their own, each copy has its column's)
+          if (i) dress(one, ownStyle ?? colStyles[row.length] ?? null);
+          row.push(one);
+        }
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
         for (let i = copies; i < times; i++) row.push({ runs: [{ text: '' }] });
         this.tableRoom -= text + (copies - 1) * copy;
@@ -1893,7 +1901,7 @@ class OdtReader {
     const cellLooks = table.rows.map((row) => row.map((c) => looks.get(c)));
     this.tableLook(table, cellLooks);
     // (the margins most cells have are the table's, and a cell with others keeps its own)
-    const pads = cellLooks.flat().filter((l) => l?.pad).map((l) => ({ ...DEFAULT_MARGINS, ...l!.pad })), counts = new Map<string, number>();
+    const pads = cellLooks.flat().flatMap((l) => (l ? [{ ...DEFAULT_MARGINS, ...l.pad }] : [])), counts = new Map<string, number>();
     for (const p of pads) counts.set(JSON.stringify(p), (counts.get(JSON.stringify(p)) ?? 0) + 1);
     const most = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (most) {
@@ -2988,6 +2996,8 @@ class OdtWriter {
 
   /** The looks of table cells so far (their lines, shading, margins and the way their text runs), each a style of its own. */
   private cellStyles = new Map<string, string>();
+  /** Whether the lines along a table's joined cells' edges are the same all along (cellStyle). */
+  private evenEdges = new WeakMap<ResolvedTable, Map<string, boolean>>();
   private cellStyle(tb: TableData, res: ResolvedTable, r: number, c: number, owner: Owners): string {
     const cell = tb.rows[r]?.[c], dir = cell?.textDir, flow = dir && Object.hasOwn(CELL_FLOWS, dir) ? CELL_FLOWS[dir] : '';
     const down = Math.min(tb.rows.length, r + Math.max(1, Math.floor(cell?.rowSpan ?? 1))), across = Math.min(tb.cols.length, c + Math.max(1, Math.floor(cell?.span ?? 1)));
@@ -2999,12 +3009,18 @@ class OdtWriter {
       return ` fo:border-${side}="${pt(b.style === 'double' ? 3 * w : w)} ${b.style === 'single' ? 'solid' : b.style} ${/^#[0-9a-f]{6}$/i.test(b.color) ? b.color.toLowerCase() : '#000000'}"${b.style === 'double' ? ` style:border-line-width-${side}="${pt(w)} ${pt(w)} ${pt(w)}"` : ''}`;
     };
     // (beside a joined cell, an edge that is not the same all along it is its neighbors', each with its part)
-    const as = (b: BorderLine | null | undefined) => (b && b.style !== 'none' ? `${b.style} ${b.w} ${b.color}` : '');
-    const evenTop = (y: number, x0: number, x1: number) => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; };
-    const evenLeft = (x: number, y0: number, y1: number) => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; };
-    const under = down < tb.rows.length ? owner?.get(down * tb.cols.length + c) : undefined, beside = across < tb.cols.length ? owner?.get(r * tb.cols.length + across) : undefined;
+    const as = (b: BorderLine | null | undefined) => (b && b.style !== 'none' ? `${b.style} ${b.w} ${b.color.toLowerCase()}` : '');
+    // (each edge looked along once: a tall cell is beside every row it spans)
+    let known = this.evenEdges.get(res);
+    if (!known) this.evenEdges.set(res, (known = new Map()));
+    const once = (key: string, look: () => boolean): boolean => { let is = known.get(key); if (is === undefined) known.set(key, (is = look())); return is; };
+    const evenTop = (y: number, x0: number, x1: number) => x1 - x0 < 2 || once(`h${y} ${x0} ${x1}`, () => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; });
+    const evenLeft = (x: number, y0: number, y1: number) => y1 - y0 < 2 || once(`v${x} ${y0} ${y1}`, () => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; });
+    // (any of the cells along the edge can be the one whose own edge isn't the same all along it, where this one's is)
+    const unevenUnder = () => { for (let x = c, to; x < across; x = to) { const o = owner?.get(down * tb.cols.length + x); to = Math.max(x + 1, o?.c1 ?? 0); if (o && !evenTop(down, o.c, o.c1)) return x === c || evenTop(down, c, across); } return false; }; // bounded: x grows to across
+    const unevenBeside = () => { for (let y = r, to; y < down; y = to) { const o = owner?.get(y * tb.cols.length + across); to = Math.max(y + 1, o?.r1 ?? 0); if (o && !evenLeft(across, o.r, o.r1)) return y === r || evenLeft(across, r, down); } return false; }; // bounded: y grows to down
     const top = r === 0 || evenTop(r, c, across) ? res.h[r]?.[c] : null, left = c === 0 || evenLeft(c, r, down) ? res.v[r]?.[c] : null;
-    const bottom = down === tb.rows.length || (under && !evenTop(down, under.c, under.c1)) ? res.h[down]?.[c] : null, right = across === tb.cols.length || (beside && !evenLeft(across, beside.r, beside.r1)) ? res.v[r]?.[across] : null;
+    const bottom = down === tb.rows.length || unevenUnder() ? res.h[down]?.[c] : null, right = across === tb.cols.length || unevenBeside() ? res.v[r]?.[across] : null;
     const pad = cellMargins(tb, r, c), fill = res.fill[r]?.[c];
     const props = SIDES.map((s) => ` fo:padding-${s}="${pt(Math.max(0, boxLen(pad[s], 0, 0)))}"`).join('') +
       edge('top', top) + edge('bottom', bottom) + edge('left', left) + edge('right', right) +

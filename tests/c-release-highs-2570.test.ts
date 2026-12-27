@@ -47,6 +47,8 @@ describe('an OpenDocument list of ten levels', () => {
       expect(listInfo(doc.paras).map((x) => x.n)).toEqual([1, 1, 2]);
       expect(plainText(readOdt(await writeOdt(doc)).doc.runs)).toBe('One\nDeep\nNext');
     }
+    // (the ninth level goes on with its own number after a tenth)
+    expect(listInfo(open(numbered(1, 'One') + numbered(9, 'A') + numbered(10, 'Deep') + numbered(9, 'B')).paras).map((x) => x.n)).toEqual([1, 1, 1, 2]);
   });
 });
 
@@ -90,6 +92,8 @@ describe('the F distribution with very many degrees of freedom', () => {
     for (let i = 0; i < 3; i++) expect(fInvTail(0.5, 1e18, 1e18 + i * 1e14)).toBeCloseTo(1, 8);
     expect(performance.now() - t).toBeLessThan(1000);
     // (and it is the value with that chance, at every size)
+    // (far out too, where a step by the chance itself gets only a little nearer)
+    for (const [a, b] of [[1e6, 1e4], [1e4, 1e6], [1e7, 1e7]]) for (const p of [1e-200, 1e-300]) expect(fTail(fInvTail(p, a, b), a, b) / p).toBeCloseTo(1, 6);
     for (const [a, b] of [[1, 1], [3, 7], [2, 1e6], [1e6, 1e6], [1e10, 5]]) for (const p of [1e-12, 0.01, 0.3, 0.5, 0.99]) expect(fTail(fInvTail(p, a, b), a, b) / p).toBeCloseTo(1, 9);
   });
 });
@@ -101,6 +105,8 @@ describe('a number format with conditions, one part of it a percentage', () => {
     expect([isPercent(f, 0.5), isPercent(f, 5)]).toEqual([true, false]);
     expect(percentToEdit('5', f)).toBeNull();
     expect(percentToEdit('0.5', f)).toBe('50%');
+    // (none of the conditions met: the first part shows it)
+    expect(isPercent('[<=1]0.0%;[>5]0', 3)).toBe(true);
     expect(percentEntry('25', '[>=10]0;0.0%')).toBe('25');
   });
 });
@@ -143,6 +149,8 @@ describe('a hyphen right after an RTF control word', () => {
   it('is text when no number follows it', () => {
     const text = (s: string) => plainText(readRtf(strToU8(`{\\rtf1\\ansi ${s}}`)).doc.runs);
     expect(text('Cl{\\super-} and\\b- item\\b0- x\\par')).toBe('Cl- and- item- x');
+    // (nor in what stands in for a character in programs without Unicode)
+    expect(text('a\\uc1\\u8211\\b-x\\par')).toBe('a–-x');
     // (a negative number is still the word's)
     expect(text('a\\up-6 b\\par')).toBe('ab');
   });

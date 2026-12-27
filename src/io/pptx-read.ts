@@ -2884,8 +2884,11 @@ class Reader {
    * A table, chart or object and the space it is in: one in a placeholder with no whole place of its own (none, or half of one) where
    * its layout's or master's placeholder is, on the slide, as a picture's and a text's.
    */
+  private readonly placedFrames = new WeakSet<Element>();
   private frameInPlace(layout: Part | null, el: Element, t: Xf): [Element, Xf] {
     const ph = kid(el, 'nvGraphicFramePr', 'nvPr', 'ph'), own = kid(el, 'xfrm') as Element | null, whole: boolean = placed(own);
+    // (put in its place when the slide was read before: that place is the slide's)
+    if (own && this.placedFrames.has(own)) return [el, IDENTITY];
     if (!ph || whole) return [el, t];
     const from = placeFrom(this.inherited(layout, { type: ph.getAttribute('type') ?? 'obj', idx: ph.getAttribute('idx') }));
     if (!placed(from)) return [el, t];
@@ -2894,6 +2897,7 @@ class Reader {
     // (its own turn and flips, where it says them)
     for (const k of TURNS) { const v = own?.getAttribute(k) ?? from.getAttribute(k); if (v != null) xfrm.setAttribute(k, v); }
     if (own) own.replaceWith(xfrm); else el.insertBefore(xfrm, kid(el, 'graphic'));
+    this.placedFrames.add(xfrm);
     return [el, IDENTITY];
   }
 

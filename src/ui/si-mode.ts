@@ -9043,8 +9043,12 @@ export function typedAgain(e: InputEvent): (() => void) | null {
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
   // (cleaned as a paste is: a page's own pictures, links and scripts are not put in)
-  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : '';
-  return clean ? (box ? () => { putHtml(box, clean); } : run('insertHTML', clean)) : text ? run('insertText', text) : null;
+  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : null;
+  // (the page is drawn again before this is done: into the box that has the selection then)
+  const now = (): HTMLElement | null => { const at = getSelection()?.anchorNode, el = at instanceof HTMLElement ? at : at?.parentElement; return el?.closest<HTMLElement>('.si-rich') ?? box; };
+  if (clean?.html) return () => { const to = now(); if (to) putHtml(to, clean.html); else document.execCommand('insertHTML', false, clean.html); };
+  if (clean?.out) return () => {};
+  return text ? run('insertText', text) : null;
 }
 
 /**

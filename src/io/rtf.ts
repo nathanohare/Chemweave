@@ -828,7 +828,20 @@ class RtfReader {
       // (a page written among capital numbers: another capital one, or one of the kinds that are a page on their
       // own, the 1 of "aspirin II,1, IV-VI")
       const amongCapitals = (t: string): boolean => /^[IVXL]{1,10}$/.test(t) || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(t);
-      const listed = (line: string): boolean => {
+      // (an index's own separator between its page numbers, read as the comma: from the end, while what follows it is a page number)
+      const between = o.kind === 'index' ? o.between : undefined;
+      const commas = (line: string): string => {
+        let head = line, tail = '';
+        for (let i = between ? head.lastIndexOf(between) : -1; i > 0; i = head.lastIndexOf(between!)) { // bounded: head gets shorter each time
+          const page = head.slice(i + between!.length);
+          if (!isPageLabel(page.trim())) break;
+          tail = `, ${page}${tail}`;
+          head = head.slice(0, i);
+        }
+        return head + tail;
+      };
+      const listed = (given: string): boolean => {
+        const line = commas(given);
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
@@ -2061,7 +2074,7 @@ class RtfReader {
       if (c === '\\') {
         if (s[this.i + 1] === '\'') { this.i += 4; n--; continue; }
         // another control word counts as one character
-        const m = /^\\[a-zA-Z]+-?\d* ?/.exec(s.slice(this.i, this.i + 32));
+        const m = /^\\[a-zA-Z]+(?:-?\d+)? ?/.exec(s.slice(this.i, this.i + 32));
         this.i += m ? m[0].length : 2;
         n--;
         continue;
@@ -2289,14 +2302,20 @@ class RtfReader {
   /** A paragraph of a note, text box or header with the bookmarks read in it. */
   private withOwnMarks(p: ParaStyle): ParaStyle { return this.marks.length ? { ...p, marks: this.marks } : p; }
 
+  /** The paragraphs of a note, text box, header or footer that ends with a \\par, with the bookmarks after it on the last. */
+  private withLateMarks(paras: ParaStyle[]): ParaStyle[] {
+    const last = paras[paras.length - 1];
+    return this.marks.length && last ? [...paras.slice(0, -1), { ...last, marks: [...(last.marks ?? []), ...this.marks] }] : paras;
+  }
+
   private endBox(): void {
     const n = this.notes.pop()!;
     this.returnBody(n);
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
-    const paras = [...n.paras];
+    let paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) { runs = rt.sliceRuns(runs, 0, text.length - 1); paras = this.withLateMarks(paras); }
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     text = rt.plainText(runs);
     this.ps = n.ps;
@@ -2337,9 +2356,9 @@ class RtfReader {
     if (n.heldMarks) { this.xe = n.heldMarks.xe; this.ta = n.heldMarks.ta; }
     let runs = rt.normalizeRuns(n.runs);
     const text = rt.plainText(runs);
-    const paras = [...n.paras];
+    let paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) { runs = rt.sliceRuns(runs, 0, text.length - 1); paras = this.withLateMarks(paras); }
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     this.ps = n.ps;
     this.soft = n.soft;
@@ -2536,7 +2555,7 @@ class RtfReader {
     if (whole) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(whole) + whole.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     // (text after the last \par is a paragraph too)
-    const all = endsPara(runs, text) ? n.paras : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
+    const all = endsPara(runs, text) ? this.withLateMarks(n.paras) : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
@@ -3888,7 +3907,8 @@ class RtfWriter {
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
-    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
+    // (nor with a page break, which begins a column too)
+    const column = ps.colBreak && !ps.pageBreak && !inTable && !this.nested ? '{\\column}' : '';
     return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
@@ -4210,6 +4230,8 @@ class RtfWriter {
       if (sec) this.inSec = secs.indexOf(sec);
       if (sec && brk) {
         if (out.endsWith('\\par\n')) out = out.slice(0, -'\\par\n'.length);
+        // (a paragraph end put in or deleted with Track Changes too, {\deleted…\par}: \sect ends the paragraph in its place)
+        else if (out.endsWith('\\par}\n')) { const at = out.lastIndexOf('{'); if (/^\{\\(?:deleted|revised)/.test(out.slice(at, at + 9)) && !out.slice(at, -2).includes('}')) out = out.slice(0, at); }
         out += `\\sect\n${await this.sectionStart(brk, sec)}`;
         after = null;
       }
@@ -4217,7 +4239,7 @@ class RtfWriter {
       // a table is a paragraph of its own
       const tb = tableAt(p);
       // (a column break before it is in a paragraph a point high: a table has none of its own)
-      if (tb) { out += (paras[p].colBreak && p > 0 ? COLUMN_GAP : after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
+      if (tb) { out += (paras[p].colBreak && !paras[p].pageBreak && p > 0 ? COLUMN_GAP : after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
       after = null;
       out += `${await this.lines(g, runsOf, paras, li, at, ends, false, ownOf)}${this.end(ends[g[g.length - 1]]).trimEnd()}\n`;
     }

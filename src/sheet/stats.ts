@@ -174,7 +174,10 @@ export function fInvTail(p: number, d1: number, d2: number): number {
     const over = fTail(f, d1, d2) - p;
     if (over > 0) lo = f; else hi = f;
     if (over === 0 || hi - lo <= 1e-15 * hi) break;
-    let next = f + over / fPdf(f, d1, d2);
+    // (by the logarithm of the chance where it is small: it falls about evenly there, and far out a plain step gets only a little nearer. Halving after
+    // 40 of them, as a chance next to 1 or 0 has too few digits to step by)
+    const tail = over + p;
+    let next = i < 40 ? f + (tail < 0.5 && tail > 0 ? tail * Math.log(tail / p) : over) / fPdf(f, d1, d2) : NaN;
     const small = Math.abs(next - f) <= 1e-15 * f;
     if (!small && !(next > lo && next < hi)) next = (lo + hi) / 2;
     f = next;

@@ -82,9 +82,9 @@ export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string)
 const BOXES = new WeakMap<Element, { host: SiRichHost; multiline: boolean }>();
 
 /** HTML from outside as a box takes it when pasted: plain text with only its bold, italic, underline, raised and lowered text and the links it keeps. */
-export function htmlFor(el: Element, html: string): string {
-  const box = BOXES.get(el);
-  return cleanPastedHtml(html, box?.multiline ?? false, refKeeper(box?.host ?? {}));
+export function htmlFor(el: Element, html: string): { html: string; /** A structure this box can't hold was left out: its plain text, which still names it, must not go in instead. */ out: boolean } {
+  const box = BOXES.get(el), left = { out: false };
+  return { html: cleanPastedHtml(html, box?.multiline ?? false, refKeeper(box?.host ?? {}), left), out: left.out };
 }
 
 export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
