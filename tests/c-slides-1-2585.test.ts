@@ -141,7 +141,9 @@ describe('an embedded object saved in its program as its tab closes', () => {
   it('is asked about when it came in after Don’t Save was chosen for its document', async () => {
     let saves = 0;
     const w = workspace({ bringIn: async () => { if (asked.saves === 1 && !saves++) { tab.document!.edits++; tab.changes++; tab.dirty = true; } } } as Partial<WorkspaceHooks>), tab = w.ws.newDocument();
-    Object.assign(tab, { name: 'a.docx', dirty: true });
+    tab.name = 'a.docx';
+    tab.document!.edits++;
+    tab.changes++;
     asked.saves = 0;
     asked.answers = ['discard', 'cancel'];
     expect(await w.ws.closeAll()).toBe(false);
