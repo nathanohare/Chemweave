@@ -1312,9 +1312,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
     if (leftOut.length) {
       ms.leftOut = leftOut;
-      // (the list they are of, as Excel names it with a sheet that an Advanced Filter left rows out of)
-      const L = s.filter ? null : listOfRows(s, leftOut);
-      if (L) {
+      // (the list Advanced Filter left them out of, named as Excel names the list of a sheet's filter)
+      const L = s.filter ? null : s.advancedList;
+      if (L && leftOut.some(([a, b]) => a <= L.r2 && b > L.r1)) {
         filterNames.push(filterName(s, si, L));
         const byHand = runsIn([...s.hiddenRows].filter(([r, by]) => by !== 'filter' && r > L.r1 && r <= L.r2).map(([r]) => r));
         if (byHand.length) ms.handHidden = byHand;
@@ -2975,8 +2975,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const restored = { structures: 0, changed: 0 };
   /** The cells whose structure could be any of several with the same SMILES. */
   const unsureCells: string[] = [];
-  /** The cells that show what another program saved, and those whose formula reads a cell cut away there (cutAway), each with it. */
-  const changedCells: string[] = [], cutFormulas: string[] = [];
+  /** The cells that show what another program saved (each once); and each formula left out as it reads a cell cut away there (cutAway), with its cell. */
+  const changedCells = new Set<string>(), cutFormulas: string[] = [];
   /** Each sheet with a part of ours, and every sheet's values, for the formulas whose cells were cut away in Excel (cutAway). */
   const parts: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[] = [], raws: Map<number, Wrote>[] = [];
   const oleObjects: KeptSheetOle[] = [];
@@ -3502,7 +3502,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const at = String(allSheetEls.indexOf(el));
         const name = definedNames.find((d) => d.getAttribute('name') === '_xlnm._FilterDatabase' && d.getAttribute('localSheetId') === at)?.textContent ?? '';
         const list = typedRange(name.slice(name.lastIndexOf('!') + 1));
-        if (list) markFiltered(s, list);
+        if (list) { markFiltered(s, list); s.setAdvancedList(list); }
       }
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
@@ -3562,7 +3562,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
         restored.structures += got.structures;
         restored.changed += got.changed;
-        for (const k of got.changedAt) changedCells.push(cellOn(s, k));
+        for (const k of got.changedAt) changedCells.add(cellOn(s, k));
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
         parts.push({ s, ms, m: full, raw, put: got.put });
         // (a row shown in Excel meanwhile is no longer left out)
@@ -3570,7 +3570,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const to = mover.row(r);
           if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
         }
-        for (const [a, b] of ms.handHidden ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
+        if (s.hiddenRows.size) for (const [a, b] of ms.handHidden ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
           const to = mover.row(r);
           // (shown first: a row hidden by a filter stays so when it is hidden again)
           if (to !== null && s.hiddenRows.has(to)) { s.setRowHidden(to, false); s.setRowHidden(to, true); }
@@ -3983,7 +3983,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
         restored.changed++;
-        changedCells.push(cellOn(s, keyOf(r, c)));
+        changedCells.add(cellOn(s, keyOf(r, c)));
         oleNotes = added(oleNotes, said);
         return false;
       });
@@ -4069,7 +4069,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       });
     }
     const cut = cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
-    for (const { s, f } of cut) cutFormulas.push(`${cellOn(s, keyOf(f.r, f.c))} (${clipped(f.formula)})`);
+    for (const { s, f } of cut) cutFormulas.push(`${cellOn(s, keyOf(f.r, f.c))} (${f.formula})`);
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
@@ -4213,14 +4213,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
-  if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.length ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf(changedCells, restored.changed)}` : ''}.`);
+  if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
   if (cutFormulas.length) {
     const many = cutFormulas.length > 1;
-    warnings.push(`${cutFormulas.length} chemistry formula${many ? 's' : ''} ${many ? 'read' : 'reads'} a cell that was moved or changed in another program: ${many ? 'their cells show' : 'its cell shows'} the value that program saved, and the formula is not kept. To have ${many ? 'them' : 'it'} back, type ${many ? 'each' : 'it'} again, reading the cell where it is now: ${firstOf(cutFormulas)}.`);
+    warnings.push(`${cutFormulas.length} chemistry formula${many ? 's' : ''} ${many ? 'read' : 'reads'} a cell that was moved or changed in another program: ${many ? 'their cells show' : 'its cell shows'} the value that program saved, and the ${many ? 'formulas are' : 'formula is'} not kept. To have ${many ? 'one' : 'it'} back, type it again with that cell's new place: ${firstOf(cutFormulas, cutFormulas.length, 20)}.`);
   }
   if (unsureCells.length) {
-    const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
-    warnings.push(`${unsureCells.length} structure${many ? 's' : ''} copied or moved in another program could be any of several with the same SMILES: ${first}${rest > 0 ? ` and ${rest} more` : ''} ${many ? 'show' : 'shows'} the SMILES instead, and a picture over ${many ? 'them' : 'it'} is kept.`);
+    const many = unsureCells.length > 1;
+    warnings.push(`${unsureCells.length} structure${many ? 's' : ''} copied or moved in another program could be any of several with the same SMILES: ${firstOf(unsureCells)} ${many ? 'show' : 'shows'} the SMILES instead, and a picture over ${many ? 'them' : 'it'} is kept.`);
   }
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
@@ -4670,30 +4670,11 @@ function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: num
 /** A cell as a message names it. */
 const cellOn = (s: Sheet, k: number): string => `${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`;
 
-/** The first five of a list for a message, and how many more there are (of `all`, where not each is listed). */
-const firstOf = (list: readonly string[], all = list.length): string => `${list.slice(0, 5).join(', ')}${all > 5 || all > list.length ? ` and ${all - Math.min(5, list.length)} more` : ''}`;
-
-/** A formula for a message: its start, where it is long. */
-const clipped = (f: string): string => (f.length > 60 ? `${f.slice(0, 57)}...` : f);
+/** The first of a list for a message (five, or `most`), and how many more there are (of `all`, where not each is listed). */
+const firstOf = (list: readonly string[], all = list.length, most = 5): string => { const n = Math.min(most, list.length); return `${list.slice(0, n).join(', ')}${all > n ? ` and ${all - n} more` : ''}`; };
 
 /** The name Excel gives the list a sheet's filter is over. */
 const filterName = (s: Sheet, si: number, R: Range): string => `<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">${xml(quoteSheet(s.name))}!${absRef(R)}</definedName>`;
-
-/** The list with the rows an Advanced Filter left out (`runs`): the filled cells around them, with the row of headings. Null when they are empty. */
-function listOfRows(s: Sheet, runs: readonly [number, number][]): Range | null {
-  let L: Range | null = null, looks = 0;
-  for (const [a, b] of runs) {
-    if (L && a > L.r1 && b <= L.r2) continue;
-    // (one list is found at the first of its rows, or a few parts of it: no more is looked through in a sheet of hidden empty rows)
-    if (++looks > 100) break;
-    const k = s.keysIn({ r1: a, r2: b, c1: 0, c2: MAX_COLS - 1 })[0];
-    if (k === undefined) continue;
-    const at = s.currentRegion(rowOf(k), colOf(k));
-    const r1 = Math.min(at.r1, Math.max(0, a - 1)), r2 = Math.max(at.r2, b);
-    L = L ? { r1: Math.min(L.r1, r1), r2: Math.max(L.r2, r2), c1: Math.min(L.c1, at.c1), c2: Math.max(L.c2, at.c2) } : { r1, r2, c1: at.c1, c2: at.c2 };
-  }
-  return L;
-}
 
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;
 

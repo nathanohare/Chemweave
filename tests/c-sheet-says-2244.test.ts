@@ -46,7 +46,16 @@ describe('cells changed in another program', () => {
   it('are named up to five, with how many more there are', async () => {
     const wb = await chemistry(Array.from({ length: 8 }, (_, r): [number, number, string] => [r, 0, '=MW("CCO")']));
     const typed = changed(await save(wb), (p, xml) => (p === SHEET ? xml.replace(/(<c r="A\d"[^>]*>)<v>[^<]*<\/v>/g, '$1<v>7</v>') : xml));
-    expect((await readXlsx(typed)).warnings.join(' ')).toMatch(/Cells: ('Lab data'!A[1-5], ){4}'Lab data'!A5 and 3 more\./);
+    expect((await readXlsx(typed)).warnings.join(' ')).toContain("Cells: 'Lab data'!A1, 'Lab data'!A2, 'Lab data'!A3, 'Lab data'!A4, 'Lab data'!A5 and 3 more.");
+  });
+  it('are not named by a place that another saved cell is in now', async () => {
+    const wb = await chemistry([[0, 0, '=MW("CCO")'], [1, 0, '=MW("CO")'], [2, 0, '=MW("O")'], [3, 0, '=MW("CCCO")']]);
+    // (the order turned round, and the value then in A4 typed over)
+    const sorted = changed(await save(wb), (p, xml) => { if (p !== SHEET) return xml; const v = [...xml.matchAll(/<c r="A(\d)"[^>]*><v>([^<]*)</g)].map((m) => m[2]); return xml.replace(/(<c r="A(\d)"[^>]*><v>)[^<]*/g, (_t, a, n) => a + (n === '4' ? '7' : v[4 - Number(n)])); });
+    const { book, warnings } = await readXlsx(sorted);
+    expect(book.sheet.cell(0, 0)?.input).toBe('=MW("CCCO")');
+    expect(warnings.join(' ')).toContain('1 structure or calculated cell was changed in another program: it shows what that program saved.');
+    expect(warnings.join(' ')).not.toContain('Cell:');
   });
   it('are named with the formula where one it reads was cut and pasted elsewhere', async () => {
     const wb = await chemistry([[0, 0, '5'], [0, 1, '=A1*MW("CCO")'], [2, 1, '=MW("CO")']]);
@@ -98,9 +107,30 @@ describe('the list an Advanced Filter left rows out of', () => {
     wb.edit('Hide', () => s.setRowHidden(1, true, 'filter'));
     expect(namesOf(await save(wb))).toHaveLength(1);
   });
-  it('is not looked for where its rows are empty', async () => {
-    const wb = new Workbook();
-    wb.edit('Hide', () => { wb.sheet.setInput(0, 0, '1'); wb.sheet.setRowHidden(20, true, 'filter'); });
+  it('is that list, whatever stands beside it and in whatever order it was typed', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    // (criteria typed first, in the columns before the list, and a title right over the list)
+    wb.edit('fill', () => {
+      s.setInput(0, 0, 'mL'); s.setInput(1, 0, '>=3'); s.setInput(2, 0, 'note');
+      ['Volumes', 'mL', '1', '2', '3', '4'].forEach((t, r) => { s.setInput(r, 2, t); s.setInput(r, 3, t); });
+    });
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(1, 2, 5, 3), criteria: R(0, 0, 1, 0) } as never); });
+    expect(namesOf(await save(wb))[0][1]).toBe('Sheet1!$C$2:$D$6');
+    // (it moves with its cells, and Undo takes it back)
+    wb.edit('Insert Rows', () => s.insertRows(0, 1));
+    expect(namesOf(await save(wb))[0][1]).toBe('Sheet1!$C$3:$D$7');
+    wb.undo(); wb.undo();
+    expect(s.advancedList).toBeNull();
     expect(namesOf(await save(wb))).toEqual([]);
+  });
+  it('and its rows hidden by hand stay so when a row was put in or taken out in Excel', async () => {
+    const wb = list();
+    wb.edit('Hide', () => { wb.sheet.setRowHidden(4, true); wb.sheet.setRowHidden(5, true); });
+    const bytes = await save(wb);
+    // (rows from the fifth on, one further down, in the sheet and in every name)
+    const down = (n: number) => (n >= 5 ? n + 1 : n);
+    const put = changed(bytes, (p, xml) => (p === SHEET ? xml.replace(/<row r="(\d+)"/g, (_t, n) => `<row r="${down(+n)}"`).replace(/<c r="([A-Z]+)(\d+)"/g, (_t, c, n) => `<c r="${c}${down(+n)}"`)
+      : p === 'xl/workbook.xml' ? xml.replace(/<definedName [^>]*>[^<]*</g, (t) => t.replace(/\$(\d+)/g, (_x, n) => `$${down(+n)}`)) : xml));
+    expect(marks((await readXlsx(put)).book.sheet)).toEqual([[1, 'filter'], [2, 'filter'], [5, true], [6, true]]);
   });
 });

@@ -283,6 +283,8 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.cols, (ms.extracts ?? []).flatMap((x) => [x.c1, x.c2]), true, false);
   more(grid.rows, (ms.extracts ?? []).flatMap((x) => [x.r1, x.r2]), false, false);
   more(grid.rows, (ms.leftOut ?? []).flat(), false, false);
+  // (each row hidden by hand among them, so one put in between two is not taken for either; the ends of a long run)
+  more(grid.rows, (ms.handHidden ?? []).flatMap(([a, b]) => (b - a < 50 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a, b])), false, false);
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
@@ -986,11 +988,10 @@ const MAX_PLACES = 5_000_000;
 
 /**
  * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
- * (the formulas given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
+ * (those formulas are given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
  * place is empty and as many cells of the workbook hold its value as when it was saved. Not looked for in a block that
  * rows or columns were put into or taken out of, where a cell's place is not known. Of what whole columns and the workbook's
  * defined names (`names`, as they are now) read, all that was in it when saved is compared with all that is in it now.
- * Gives the formulas not put back, each with its sheet.
  */
 export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[], names: readonly BookName[] = [], /** The names of all the workbook's sheets. */ all: readonly string[] = sheets.map((x) => x.s.name)): { s: Sheet; f: PutBack }[] {
   const empty = (v: Wrote | undefined) => v === undefined || v === null || v === '';
@@ -1111,7 +1112,7 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     return out;
   };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
-  const kept: { s: Sheet; f: PutBack }[] = [];
+  const dropped: { s: Sheet; f: PutBack }[] = [];
   for (const { s, put } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
@@ -1143,9 +1144,9 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     if (!reads) continue;
     s.setCell(f.r, f.c, f.was);
     for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);
-    kept.push({ s, f });
+    dropped.push({ s, f });
   }
-  return kept;
+  return dropped;
 }
 
 /** What restoring a sheet's part did. */
@@ -1155,7 +1156,7 @@ export interface Restored {
   put: PutBack[];
   /** Structures, calculated cells and chemistry formulas changed (or taken out) in Excel: they show what Excel saved. */
   changed: number;
-  /** The cells of those that are still on the sheet. */
+  /** The cells of those now, where that is known. */
   changedAt: number[];
   /** The cells of structures that could be any of several with the same SMILES, which they show instead. */
   unsure: number[];
@@ -1344,6 +1345,8 @@ export function restoreSheet(
     if (to !== null && s.rowHeights.get(to) === px) s.setRowHeight(to, undefined);
   }
   const structureCols = new Set<number>();
+  /** The places the saved cells are in now. */
+  let taken: Set<number> | undefined;
   ms.cells.forEach((x, i) => {
     const p = at.get(i);
     if (x.structure) { const c = p?.c ?? m.col(x.c); if (c !== null) structureCols.add(c); }
@@ -1352,7 +1355,8 @@ export function restoreSheet(
       // (its place now, unless its row or column was taken out)
       const r = m.row(x.r), c = m.col(x.c);
       out.changed++;
-      if (r !== null && c !== null) out.changedAt.push(keyOf(r, c));
+      // (not where another saved cell is now, which is as saved)
+      if (r !== null && c !== null && r < MAX_ROWS && c < MAX_COLS && !(taken ??= new Set([...at.values()].map((q) => keyOf(q.r, q.c)))).has(keyOf(r, c))) out.changedAt.push(keyOf(r, c));
       return;
     }
     const isChanged = () => { out.changed++; out.changedAt.push(keyOf(p.r, p.c)); };
