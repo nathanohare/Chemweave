@@ -139,6 +139,8 @@ describe('zip bombs', () => {
       if (dv.getUint32(at, true) !== 0x02014b50) continue;
       const n = dv.getUint16(at + 28, true);
       dv.setUint32(at + 24, size(strFromU8(z.subarray(at + 46, at + 46 + n))), true);
+      // (fflate refuses a deflated part stating more than 1032 times its packed size, so these say they are stored)
+      dv.setUint16(at + 10, 0, true);
     }
     return z;
   }
