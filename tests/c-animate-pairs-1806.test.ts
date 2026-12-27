@@ -10,6 +10,7 @@ import { Doc } from '../src/model';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { resolve, type StepConfig } from '../src/morph/mapping';
+import { buildSteps, planOf } from '../src/morph/clip';
 import { sceneOf } from '../src/morph/scene';
 
 const none = { getContext: () => null } as unknown as HTMLCanvasElement;
@@ -62,11 +63,36 @@ describe('Animate Reaction: which atom becomes which', () => {
       expect([nitrile.to[0], nitrile.to[3], nitrile.broken, nitrile.formed], what).toEqual([0, -1, 1, 2]);
     }
   }));
+  it('puts the new group where the old one was, on a ring or at the end of a chain', arial(() => {
+    for (const [turn, flip] of WAYS) {
+      // (methoxymethyl bromide → methoxyacetonitrile, drawn from the oxygen: the CH3 stays a CH3)
+      const chain = pairing(8, [methyl, { z: 6, dir: 30, on: [{ z: 35, dir: -30 }] }], [methyl, { z: 6, dir: 30, on: [{ z: 6, dir: -30, on: [{ z: 7, dir: -30, order: 3 }] }] }], turn, flip);
+      expect(chain.to, `${turn} ${flip}`).toEqual([0, 1, 2, -1]);
+      // (bromobenzene → benzonitrile, upright or upside down: the CN is on the carbon that held the Br)
+      if (turn % 180) continue;
+      const doc = new Doc(), L = doc.style.bondLength, ren = new Renderer(none, none);
+      const ring = (x: number, out: number[], turned: number, flipped: number): number[] => doc.edit('scheme', () => {
+        const at = (dir: number, r: number) => { const a = (dir * flipped + turned) * Math.PI / 180; return [x * L + Math.cos(a) * r * L, Math.sin(a) * r * L] as const; };
+        const ids = [0, 1, 2, 3, 4, 5].map((i) => doc.addAtom(...at(i * 60, 1), 6).id);
+        ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % 6], i % 2 ? 2 : 1));
+        out.forEach((z, i) => { ids.push(doc.addAtom(...at(0, i + 2), z).id); doc.addBond(ids[i ? 5 + i : 0], ids[6 + i], i ? 3 : 1); });
+        return ids;
+      });
+      const a = ring(0, [35], 0, 1), b = ring(12, [6, 7], turn, flip), { nmap } = resolve({}, sceneOf(doc, a, ren), sceneOf(doc, b, ren));
+      expect([nmap.get(String(a[0])), nmap.get(String(a[6]))], `${turn} ${flip}`).toEqual([String(b[0]), undefined]);
+    }
+  }));
   it('keeps the oxygens of a carboxylate drawn in its other form where they are', arial(() => {
     // (ClCH2CO2⁻ → HOCH2CO2⁻, the C=O and the C–O⁻ drawn the other way round in the product)
     const from: On[] = [{ z: 6, dir: 150, on: [{ z: 17, dir: 210 }] }, oxo, { z: 8, dir: 30, charge: -1 }];
     const other: On[] = [{ z: 6, dir: 150, on: [{ z: 8, dir: 210 }] }, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }];
     expect(pairing(6, from, other, 0, 1)).toEqual({ to: [0, 1, -1, 3, 4], broken: 1, formed: 1 });
+    // (nitromethane → nitroethane, its N=O and N–O⁻ the other way round)
+    expect(pairing(7, [methyl, oxo, { z: 8, dir: 30, charge: -1 }], [ethyl, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }], 0, 1).to).toEqual([0, 1, 3, 4]);
+    // (sulfate → hydrogensulfate, only turned: the S=O bonds stay double)
+    const sulfate = (last: On): On[] => [{ z: 8, dir: 0, order: 2 }, { z: 8, dir: 90, order: 2 }, { z: 8, dir: 180, charge: -1 }, last];
+    const turned = pairing(16, sulfate({ z: 8, dir: 270, charge: -1 }), sulfate({ z: 8, dir: 270 }), 60, 1);
+    expect([turned.to[0], ...turned.to.slice(1, 3).sort(), ...turned.to.slice(3).sort()]).toEqual([0, 1, 2, 3, 4]);
     // (an acid that loses its H does keep its C=O: the O⁻ is the OH's)
     expect(pairing(6, [methyl, oxo, { z: 8, dir: 30 }], [methyl, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }], 0, 1).to).toEqual([0, 1, 3, 2]);
   }));
@@ -77,11 +103,25 @@ describe('Animate Reaction: which atom becomes which', () => {
       expect([to[0], to[1], [...to].sort(), broken, formed], `${turn} ${flip}`).toEqual([0, 1, [0, 1, 2, 3, 4], 0, 0]);
     }
   }));
-  it('also with a line set by hand to slide, which goes to a double bond only', arial(() => {
+  it('also with a line set by hand to slide, which goes to a double bond or a new one', arial(() => {
     // (but-3-enoic acid → crotonyl chloride: the C=C moves one bond along)
     const from: On[] = [{ z: 6, dir: 150, on: [{ z: 6, dir: 210, on: [{ z: 6, dir: 150, order: 2 }] }] }, oxo, { z: 8, dir: 30 }];
     const to: On[] = [{ z: 6, dir: 150, on: [{ z: 6, dir: 210, order: 2, on: [{ z: 6, dir: 150 }] }] }, oxo, { z: 17, dir: 30 }];
     for (const [turn, flip] of WAYS) expect(pairing(6, from, to, turn, flip, [[2, 3], [1, 2]]).to, `${turn} ${flip}`).toEqual([0, 1, 2, 3, 4, -1]);
-    expect(() => pairing(6, from, to, 0, 1, [[2, 3], [0, 1]])).toThrow('that bond is a single one in the product, so it has no second line');
+    expect(() => pairing(6, from, to, 0, 1, [[2, 3], [0, 1]])).toThrow('that bond is single in the product too');
+  }));
+  it('keeps the pairs chosen by hand where a saved slide no longer fits', arial(() => {
+    // (4-chlorobut-1-ene → but-2-en-1-ol, the Cl paired with the O by hand, and a slide onto C3–C4, single in both)
+    const s = new Doc(), L = s.style.bondLength;
+    const chain = (x: number, zs: number[], double: number) => zs.map((z, i) => ({ id: s.addAtom((x + i * 0.87) * L, (i % 2) * 0.5 * L, z).id, i })).map(({ id, i }, _, all) => { if (i) s.addBond(all[i - 1].id, id, i === double ? 2 : 1); return id; });
+    const { a, b, arrow } = s.edit('scheme', () => {
+      const a = chain(0, [6, 6, 6, 6, 17], 1);
+      const arrow = s.addArrow({ tail: { x: 5 * L, y: 0 }, head: { x: 8 * L, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ctrl: null }).id;
+      return { a, b: chain(9, [6, 6, 6, 6, 8], 2), arrow };
+    });
+    s.edit('Animation Pairing', () => s.updateArrow(arrow, { morph: { pairs: [[a[4], b[4]]], slides: [[[a[0], a[1]], [a[2], a[3]]]] } }));
+    const [step] = buildSteps(s, planOf(s), new Renderer(none, none));
+    expect(step.error).toContain('single in the product too');
+    expect([step.kept, step.map.nmap.get(String(a[4])), step.map.slides.length]).toEqual([true, String(b[4]), 0]);
   }));
 });
