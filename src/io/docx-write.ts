@@ -44,7 +44,7 @@ import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
 import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
@@ -439,6 +439,9 @@ class DocxWriter {
   private shownN: number | undefined;
   /** What the fields' look-ups work out from the whole text, once for every field of a header or footer. */
   private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
+  /** The same for the fields there that the view shown leaves out, which count everything. */
+  private leftOutCache: typeof this.fieldCache = {};
+  private hfLeftOut: Set<number> | undefined;
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -1057,17 +1060,24 @@ class DocxWriter {
     return (p) => !!at[p - 1]?.after || !!at[p]?.before;
   }
 
+  /** The nearest text or object at or before each line of a text, and at or after it (breakAt). */
+  private nearText = new WeakMap<TextRun[][], { last: (TextRun | undefined)[]; first: (TextRun | undefined)[] }>();
+
   /** The break before line `p` of a text (`lines`), in its tracked change (`revs`): moved, between two runs of the same moved text. */
   private breakAt(revs: (string | undefined)[], lines: TextRun[][], p: number, ps: ParaStyle): string {
     const rev = revs[p - 1], v = parseRev(rev);
     if (!v?.move) return this.tracked(rev, lineBreakXml(ps));
     // (an empty line has no run to say so: the text before or after it does)
     const has = (r: TextRun) => r.obj !== undefined || !!r.text;
-    let from = p - 1, to = p;
-    // bounded: up to the start of the text, and down to its end
-    while (from > 0 && !lines[from]?.some(has)) from--;
-    while (to < lines.length - 1 && !lines[to]?.some(has)) to++;
-    const before = (lines[from] ?? []).filter(has), sides = [before[before.length - 1], lines[to]?.find(has)];
+    let near = this.nearText.get(lines);
+    if (!near) {
+      // (each line's own last and first, or the nearest before and after it: once for the text, which can have thousands of empty lines)
+      const last: (TextRun | undefined)[] = [], first: (TextRun | undefined)[] = [];
+      lines.forEach((line, i) => { last[i] = line.filter(has).pop() ?? last[i - 1]; });
+      for (let i = lines.length - 1; i >= 0; i--) first[i] = lines[i].find(has) ?? first[i + 1];
+      this.nearText.set(lines, (near = { last, first }));
+    }
+    const sides = [near.last[p - 1], near.first[p]];
     const same = sides.every((r) => { const x = parseRev(r?.rev); return x?.move === v.move && x?.kind === v.kind; });
     return this.tracked(rev, lineBreakXml(ps), same ? sides[0] : undefined);
   }
@@ -3031,8 +3041,10 @@ class DocxWriter {
           if (walked.has(id)) continue;
           walked.add(id);
           const o = t.objects[id];
-          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, this.fieldCache, 0, this.shown, this.gone));
-          else for (const inner of innerObjects(o)) todo.push(inner);
+          if (o?.kind === 'field' && !this.shown.has(id)) {
+            const out = (this.hfLeftOut ??= hfFieldsLeftOut(t, this.gone)).has(id);
+            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, out ? this.leftOutCache : this.fieldCache, 0, this.shown, out ? undefined : this.gone));
+          } else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
       showFields(runs);
