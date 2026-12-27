@@ -24,6 +24,9 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   return out;
 }
 
+/** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
+const taken = new WeakMap<Doc, ReadonlySet<number>>();
+
 /** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
 export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
@@ -33,6 +36,7 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   if (!leftOut.size) return doc;
   const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
   out.bulk(() => flagEachPart(doc, out));
+  taken.set(out, ids!.atoms);
   return out;
 }
 
@@ -42,7 +46,7 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [];
+  const out: Set<number>[] = [], too = taken.get(from);
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
@@ -53,11 +57,30 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
-      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+      if (!isCut || [...part].some((x) => selected.has(x) || too?.has(x))) parts.push(part);
     }
     pushAll(out, cut ? parts : [whole]);
   }
   return out;
+}
+
+/**
+ * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
+ * its structures into are species of their own, after the rest of it (an ion pair stays one). A structure nothing is selected of is
+ * whole, as in `doc`: the step has it, whatever was clicked out of the selection.
+ */
+export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
+  if (from === doc) return [{ from: doc, atoms: [...atoms] }];
+  const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
+  for (const id of atoms) {
+    if (seen.has(id)) continue;
+    const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
+    for (const x of one) seen.add(x);
+    const [first, ...others] = structuresLeft(doc, from, [one], selected);
+    pushAll(first ? rest : whole, first ?? one);
+    for (const x of others) cut.push([...x]);
+  }
+  return [...(rest.length || !whole.length ? [{ from, atoms: rest }] : []), ...(whole.length ? [{ from: doc, atoms: whole }] : []), ...cut.map((x) => ({ from, atoms: x }))];
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */

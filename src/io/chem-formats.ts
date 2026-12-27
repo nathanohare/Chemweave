@@ -2452,6 +2452,13 @@ function molBox(m: FMol): { x1: number; y1: number; x2: number; y2: number } {
   return m.atoms.length ? { x1, y1, x2, y2 } : { x1: 0, y1: 0, x2: 0, y2: 0 };
 }
 
+/** The same with the brackets of its repeat groups, which reach past its atoms: another molecule inside them would be read as repeated too. */
+function boxWithBrackets(m: FMol): ReturnType<typeof molBox> {
+  const b = molBox(m);
+  for (const r of m.repeats ?? []) for (const [x1, y1, x2, y2] of r.brackets) { b.x1 = Math.min(b.x1, x1, x2); b.y1 = Math.min(b.y1, y1, y2); b.x2 = Math.max(b.x2, x1, x2); b.y2 = Math.max(b.y2, y1, y2); }
+  return b;
+}
+
 /**
  * A reaction with no arrow of its own (an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, then the products, in the file's units with y upwards.
@@ -2459,7 +2466,7 @@ function molBox(m: FMol): { x1: number; y1: number; x2: number; y2: number } {
 function layOutReaction(scene: FScene, unit: number): void {
   const gap = unit * 1.2;
   const moveTo = (m: FMol, left: number, midY: number) => {
-    const b = molBox(m);
+    const b = boxWithBrackets(m);
     const dx = left - b.x1, dy = midY - (b.y1 + b.y2) / 2;
     for (const a of m.atoms) { a.x += dx; a.y += dy; }
     for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
@@ -2477,7 +2484,7 @@ function layOutReaction(scene: FScene, unit: number): void {
   const tail = x;
   let ax = tail + gap * 0.5;
   for (const m of scene.mols.filter((q) => q.role === 'agent')) {
-    const b = molBox(m);
+    const b = boxWithBrackets(m);
     const h = b.y2 - b.y1;
     ax += moveTo(m, ax, unit * 0.8 + h / 2) + gap * 0.5;
   }
@@ -2520,11 +2527,12 @@ function usablePlaces(scene: FScene): boolean {
   const ms = scene.mols.filter((m) => m.atoms.length);
   if (!ms.length || ms.every((m) => m.atoms.every((a) => Math.abs(a.x) < 1e-6 && Math.abs(a.y) < 1e-6))) return false;
   if (ms.some((m) => m.atoms.length > 1 && m.atoms.every((a) => Math.abs(a.x - m.atoms[0].x) < 1e-6 && Math.abs(a.y - m.atoms[0].y) < 1e-6))) return false;
-  const boxes = ms.map(molBox);
+  const boxes = ms.map(molBox), round = ms.map((m, i) => (m.repeats?.length ? boxWithBrackets(m) : boxes[i]));
+  const meet = (p: ReturnType<typeof molBox>, q: ReturnType<typeof molBox>) => p.x1 <= q.x2 && q.x1 <= p.x2 && p.y1 <= q.y2 && q.y1 <= p.y2;
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
-      const p = boxes[i], q = boxes[j];
-      if (p.x1 <= q.x2 && q.x1 <= p.x2 && p.y1 <= q.y2 && q.y1 <= p.y2) return false;
+      // (nor one inside the brackets of the other's repeat group)
+      if (meet(round[i], boxes[j]) || meet(boxes[i], round[j])) return false;
     }
   }
   return true;

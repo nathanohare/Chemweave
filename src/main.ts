@@ -61,7 +61,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { structuresLeft, withoutLeftOut } from './io/extract-drawing';
+import { speciesLeft, structuresLeft, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -4740,21 +4740,22 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const v3Of: [StepSpecies, () => string][] = [];
-  for (const member of stepMembers(doc, step.roles, items, m)) {
-    // (without what a bond Shift+clicked out of the selection cuts off it)
-    const w = from === doc ? member : { ...member, atoms: chemistryLeft(from, [new Set(member.atoms)]).flatMap((x) => [...x]) };
+  // (without what a bond Shift+clicked out of the selection cuts off: a molecule cut in two is two of the step's)
+  const members = stepMembers(doc, step.roles, items, m).flatMap((x) => (from === doc ? [{ ...x, of: doc }]
+    : speciesLeft(doc, from, x.atoms, editor.sel.atoms).map((p, i) => ({ ...x, atoms: p.atoms, of: p.from, ...(i ? { cap: null, species: undefined } : {}) }))));
+  for (const w of members) {
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
     // CXSMILES; the molfile kept for RXN, `file`, is the one Save As MOL writes, V2000 unless it
     // can't be, made only when read below)
-    const sm = speciesMolfiles(from, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    const sm = speciesMolfiles(w.of, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     const engine = sm.engine;
     // (a numbered repeat group too large to draw out: one unit's SMILES or formula would be another
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymers ? polymerForm(from, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
+    const polymer = polymers ? polymerForm(w.of, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -4764,7 +4765,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
-    v3Of.push([rows[rows.length - 1], () => savedMolfile(from, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
+    v3Of.push([rows[rows.length - 1], () => savedMolfile(w.of, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
   // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
@@ -13197,7 +13198,8 @@ function siMenu(): MenuItem | null {
   // (a project open read-only can't take a structure)
   const tabs = ws.tabs.filter((t) => t.si && !t.si.readOnly);
   // (the structures addStructureToSi will take: selectedForLibrary)
-  const from = chemistryFrom(), parts = partsOf(from, new Set(chemistryLeft(from, chosenStructures()).flatMap((f) => [...f])));
+  // (not worked out with no project open to put them in)
+  const from = tabs.length && siMode ? chemistryFrom() : null, parts = from ? partsOf(from, new Set(chemistryLeft(from, chosenStructures()).flatMap((f) => [...f]))) : [];
   const number = parts.length === 1 ? parts[0].label?.trim() : undefined;
   const items: MenuItem[] = [];
   for (const t of siMode ? tabs : []) {
