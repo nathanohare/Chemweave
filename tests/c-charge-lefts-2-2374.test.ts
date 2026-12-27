@@ -53,6 +53,11 @@ describe('the charge of a complex with CO2−, CS2−, SO2− or SO3− typed on
   it('takes a very long run of minus signs', () => {
     expect(() => onIron(`CO2${'⁻'.repeat(100000)}`)).not.toThrow();
     expect(() => labelCharge('⁻'.repeat(200000))).not.toThrow();
+    // (with raised digits among them)
+    for (const run of ['⁰⁻²', '²⁻', '⁻²', '⁹⁹⁹⁻', ' 3⁻', '₂3⁻', '²⁻ ']) {
+      expect(() => onIron(`CO2${run.repeat(30000)}`), run).not.toThrow();
+      expect(() => labelCharge(`CO2${run.repeat(30000)}`), run).not.toThrow();
+    }
   });
 });
 

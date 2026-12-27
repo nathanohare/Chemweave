@@ -726,7 +726,7 @@ function around(label: string, at: number, spans: BracketSpans): string {
 
 export function tokenize(label: string): Token[] {
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
-  const raised = raisedCharge(label), last = raised && !/[+\-−⁺⁻]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
+  const raised = raisedCharge(label), last = raised && !/[+\-−⁺⁻⁰¹²³⁴-⁹]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {
     Object.assign(last[last.length - 1], { charge: raised.charge, chargeAt: raised.at });
     return last;
