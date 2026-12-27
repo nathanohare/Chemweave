@@ -7,7 +7,7 @@
 import type { Contents, Doc } from '../model';
 import type { Pasted } from '../io/clipboard';
 import type { DocStyle } from '../style';
-import type { SiProject, SiSection } from '../si/project';
+import type { Made, SiProject, SiSection } from '../si/project';
 import type { PictureEdit } from '../si/picture-edit';
 import type { SiFolder } from '../si/folder';
 import { journalOf, type UndoStep } from '../si/journal';
@@ -87,7 +87,7 @@ export class SiPictures {
   }
 
   /** A picture chosen with `deferWrite` (`got`: what its method gave), written now: its path in the section's folder. With `made`, which gets the files written, it is kept, to be written again when the save it is part of fails. */
-  writePending(got: string, made?: string[]): Promise<string> {
+  writePending(got: string, made?: Made): Promise<string> {
     const p = this.pending.get(got);
     if (!p) return Promise.reject(new Error('No picture was chosen.'));
     if (!made) this.pending.delete(got);

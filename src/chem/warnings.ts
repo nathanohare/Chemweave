@@ -19,10 +19,9 @@ import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
-import { oneCharge } from '../label-charge';
 import { wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
-import { carboxylateOnMetal, givenPairs } from './given-pairs';
+import { carboxylateOnMetal, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
@@ -243,7 +242,7 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   // (a charge its label says too is one charge: NH3+ with +1 is read as NH3+ is)
-  const a = oneCharge(given);
+  const a = labelOnMetal(doc, given);
   const out: string[] = [];
   // (only where its electrons can be told: not a metal's or a group's)
   const room = pairs > 0 && electronsOf(doc, a.id, true) ? pairCount(doc, a.id) : pairs;
@@ -401,11 +400,13 @@ function pairToMetals(doc: Doc, a: Atom): number {
   // (not one side-on, N₂ or a nitrile whose other atom is on one of those metals too: its π electrons make that bond)
   if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
-  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[0];
+  // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
+  const ends = [...metalEnds(doc, a.id).values()], twice = ends.find((e, i) => e.gives && ends.some((o, j) => j < i && o.k === e.k)), at = twice?.k ?? 0, on = twice ? ends.filter((e) => e.k === at).length : metals.size;
+  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[at];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
   // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
-  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN|NCH)$/.test(a.label) || n.charge || n.dummy || g.atoms.some((x, i) => i && !x.dummy && LONE_PAIR_DONORS.has(x.z))) return 0;
-  return valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? metals.size : 0;
+  if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN|NCH)$/.test(a.label) || n.charge || n.dummy || (!twice && g.atoms.some((x, i) => i !== at && !x.dummy && LONE_PAIR_DONORS.has(x.z)))) return 0;
+  return valenceOfBonds(g.bonds.filter((b) => b.a === at || b.b === at).map((b) => b.order), 7) + (n.hCount ?? 0) === 3 ? on : 0;
 }
 
 /**

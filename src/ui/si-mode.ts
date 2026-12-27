@@ -14,6 +14,7 @@ import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageC
 import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
+import { hasFormatting } from './si-paste-html';
 
 /** Render a static rich field/part label containing `<i>`, `<sub>`, or `<sup>` tags as DOM nodes. */
 export function richLabelNodes(html: string): Node[] {
@@ -80,7 +81,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
+import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -97,7 +98,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable, tableFile } from '../si/tables';
+import { newTable } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -4247,8 +4248,7 @@ export class SiMode {
     await this.commitAll();
     const id = newId('t');
     await this.act(() => p.addObjects(s, [id], async (made) => {
-      await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
-      made.push(await tableFile(p.folder, s.folder, id));
+      await p.writeMadeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' }, made);
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     }));
@@ -6860,7 +6860,12 @@ export class SiMode {
       // (nor the one of a line that has its label)
       const labeled = new Set(partText(then.label) ? [] : lines.flatMap((x) => { const o = JSON.parse(x.now) as Json; return x === was || !partText(o.label) ? [] : [bare(o, true)]; }));
       const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && !labeled.has(bare(x, true)) && bare(x) === bare(then) ? [k] : []));
-      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : named.length === 1 || named.includes(at) ? (named.includes(at) ? at : named[0]) : -1;
+      // (another line with the same text and nothing to tell it by, a label or an ID: a report labeled since is this one's only in its place)
+      const hasTwin = !partText(then.label) && lines.some((x) => { const o = JSON.parse(x.now) as Json; return x !== was && !x.isGone && !partText(o.id) && !partText(o.label) && bare(o) === bare(then); });
+      // (nor in its place once reports were taken out or put in: that can be the other one's)
+      const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
+      const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
+      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
@@ -6877,7 +6882,9 @@ export class SiMode {
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
         const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
-        const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: partText((JSON.parse(shown.now) as Json).text) }, part);
+        const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
+        // (its label too, unless a report has it: a label names one)
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nucleus(shown.now)) ? { label } : {}) }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
@@ -7319,7 +7326,7 @@ export class SiMode {
    * a plain box's own.)
    */
   private holdPlace(): (isDrawn: boolean) => Promise<void> {
-    const top = this.page.scrollTop, typed: (() => void)[] = [], p = this.project;
+    const top = this.page.scrollTop, typed: { again: () => void; el: Element | null; key?: string }[] = [], p = this.project;
     const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
     const boxes = (): [string, HTMLElement][] => {
       const seen = new Map<string, number>();
@@ -7330,10 +7337,13 @@ export class SiMode {
       });
     };
     const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
+    // (what a box is known by once the page is drawn again)
+    const boxOf = (e: Element | null): Element | null => e?.closest('.si-rich, input, textarea') ?? null;
+    const nameOf = (e: Element): string | undefined => [...boxes(), ...focusKeys(this.pane)].find(([, x]) => x === e)?.[0];
     const hold = (e: InputEvent): void => {
       if (!e.cancelable) return;
-      const again = typedAgain(e);
-      if (again) { e.preventDefault(); typed.push(again); }
+      const again = typedAgain(e), el = boxOf(e.target instanceof Element ? e.target : null);
+      if (again) { e.preventDefault(); typed.push({ again, el, key: el ? nameOf(el) : undefined }); }
     };
     this.pane.addEventListener('beforeinput', hold, true);
     return async (isDrawn) => {
@@ -7358,8 +7368,11 @@ export class SiMode {
       } finally {
         this.pane.removeEventListener('beforeinput', hold, true);
         const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
-        if (isBox && this.project === p) for (const f of typed) f();
-        else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
+        // (only in the box they were for: the person may have gone on to another one)
+        const into = isBox && this.project === p ? boxOf(at) : null, name = into && typed.length ? nameOf(into) : undefined;
+        let lost = false;
+        for (const t of typed) if (into && (t.el === into || (t.key !== undefined && t.key === name))) t.again(); else lost = true;
+        if (lost) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone or another one is in use, so the last keys were not put in. Type them again.', 7000);
       }
     };
   }
@@ -9070,7 +9083,7 @@ export function guessSpectrum(name: string): string {
 const boxOfCaret = (): HTMLElement | null => { const n = getSelection()?.anchorNode; return (n instanceof HTMLElement ? n : n?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null; };
 
 /** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
-function typedAgain(e: InputEvent): (() => void) | null {
+export function typedAgain(e: InputEvent): (() => void) | null {
   const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
   const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
   if (simple) return run(simple);
@@ -9079,7 +9092,13 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
-  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { const now = boxOfCaret(); if (now) putHtml(now, html); else run('insertHTML', html)(); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
+  // (cleaned as a paste is: a page's own pictures, links and scripts are not put in)
+  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : null;
+  // (words alone go in as the copied text has them, its lines too, as when pasted)
+  if (clean?.html && (clean.out || !text || hasFormatting(clean.html))) return () => { const to = boxOfCaret(); if (to) putHtml(to, clean.html); else document.execCommand('insertHTML', false, clean.html); };
+  // (nothing left of it, a picture of a page alone: not the browser's own drop either, which would put it in as it is)
+  if (clean && (clean.out || !text)) return () => {};
+  return text ? run('insertText', text) : null;
 }
 
 /**

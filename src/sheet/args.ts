@@ -123,9 +123,9 @@ export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Va
   const tall = full.some((e, k) => e && whole[k] && e.h >= MAX_ROWS), wide = full.some((e, k) => e && whole[k] && e.w >= MAX_COLS);
   if (!tall && !wide) return array(rows);
   // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
-  const known = new Map<number, Value>();
+  const known = new Map<number, Value>(), across = full.reduce((w, e) => Math.max(w, e?.w ?? 0), Math.max(MAX_COLS, W));
   const beyond = (i: number, j: number): Value => {
-    const k = i * MAX_COLS + j;
+    const k = i * across + j;
     let v = known.get(k);
     if (v === undefined) {
       v = one(i, j);
