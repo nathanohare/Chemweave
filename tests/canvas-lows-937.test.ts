@@ -254,6 +254,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const text = 'Menu>Edit>Settings';
     expect(reaction.isReactionSmiles(text)).toBe(true);
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -273,6 +274,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const flashes: string[] = [];
     const doc = new Doc();
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
@@ -766,6 +768,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
     const said: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,

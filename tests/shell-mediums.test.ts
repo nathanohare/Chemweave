@@ -508,6 +508,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
@@ -528,6 +529,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      is3D: () => false, flatten3D: async (m: string) => ({ molblock: m, failed: false }),
       askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
