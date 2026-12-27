@@ -1306,6 +1306,7 @@ class OdtReader {
       number();
       // (counting here starts again after a paragraph outside the list or a table, and the numbers of the levels above would show as 1:
       // where they are others, as the 2 of a heading 2.1 under some text, they are kept as words of the label)
+      // budget: 8 at most (LAST_LEVEL, above)
       const { levels } = schemeOf(ps.scheme), above = [...Array.from({ length: level }, (_, i) => run.n[i] ?? 1), want];
       if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, above)) {
         const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, above)));
