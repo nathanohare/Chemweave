@@ -105,6 +105,8 @@ export interface CharStyle {
   smallCaps?: boolean;
   allCaps?: boolean;
   strike?: boolean;
+  /** Its strikethrough is a double one (TextRun.dstrike), while `strike` is on. */
+  dstrike?: boolean;
   custom?: boolean;
   /** Word's theme colour and font for the style (see NamedStyle.wth). */
   wth?: string;
@@ -589,7 +591,7 @@ export type DocObject =
    * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
    * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; /** What stands before the page numbers where that isn't a comma ('' for nothing). */ sep?: string; /** What stands between two page numbers where that isn't a comma. */ between?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its
@@ -1238,7 +1240,8 @@ export function charStylesOf(t: Pick<DocText, 'charStyles'>): Record<string, Cha
   return { ...defaultCharStyles(), ...(t.charStyles ?? {}) };
 }
 
-const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike'] as const;
+// duplicate-ok: what a character style can set, not every look a run has
+const CHAR_KEYS = ['font', 'size', 'bold', 'italic', 'underline', 'ukind', 'color', 'smallCaps', 'allCaps', 'strike', 'dstrike'] as const;
 
 /** The text formatting a character style gives (only what it sets; off-switches included, so Strong on bold text stays bold). */
 export function charStyleLook(s: CharStyle): Partial<rt.RunStyle> {
@@ -1325,6 +1328,7 @@ export function newCharStyle(t: DocText, name: string, start: number, end: numbe
   if (!!look.italic !== N.italic) s.italic = !!look.italic;
   if (look.color && look.color !== N.color) s.color = look.color;
   for (const k of ['underline', 'smallCaps', 'allCaps', 'strike'] as const) if (look[k]) s[k] = true;
+  if (look.strike && look.dstrike) s.dstrike = true;
   const withIt = { ...t, charStyles: { ...(t.charStyles ?? {}), [id]: s } };
   return { t: end > start ? applyCharStyle(withIt, start, end, id) : withIt, id };
 }
