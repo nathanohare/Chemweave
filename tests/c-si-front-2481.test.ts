@@ -126,6 +126,15 @@ describe('authors that another program changed too', () => {
     expect(joinRows([a, b], [typed, b], [b, d])).toBeNull();
     // (moved on both sides)
     expect(joinRows([a, b, c], [b, a, c], [b, c, a])).toBeNull();
+    // (two rows that changed places and were typed over, which nothing tells from rows typed over where they are)
+    expect(joinRows([a, b], [b, a], [d, author('e')])).toBeNull();
+    // (a lab's shared email does not tell two rows)
+    const lab = (name: string): Json => ({ ...author(name), email: 'lab@example.com' });
+    expect(joinRows([lab('a'), lab('b')], [lab('b'), lab('a')], [lab('x'), lab('y')])).toBeNull();
+    // (typed as the next row is, which that program has once only)
+    expect(joinRows([a, b], [b, b], [b])).toBeNull();
+    // (a blank row filled in on both sides, in lists that differ)
+    expect(joinRows([d, d, b], [d, a, b], [c, d, d])).toBeNull();
     // (two empty rows, one filled in)
     expect(joinRows([a, d, d], [a, d, b], [typed, d, d])).toEqual([typed, d, b]);
   });
@@ -154,6 +163,41 @@ it('text typed in a row that was moved meanwhile, and could not be saved, is in 
   expect([box('Author 1').value, box('Author 2').value]).toEqual(['Another', 'Researcher B']);
   await again.commit();
   expect((json(f).authors as Json[]).map((a) => a.name)).toEqual(['Another', 'Researcher B', 'Third']);
+});
+
+describe('a save refused over one box', () => {
+  it('leaves the others that were changed with it saved', async () => {
+    const { p, f, settle } = await page();
+    await elsewhere(f, (o) => { o.title = 'Theirs'; });
+    inside(p).treeToSave = ((real: () => Promise<Json[]>) => { let n = 0; return async () => { const got = await real.call(p); if (!n++) { set(box("Author 2's email"), 'jdoe@example.com'); set(box('Contents title'), 'Contents'); } return got; }; })(inside(p).treeToSave as () => Promise<Json[]>);
+    set(box('Title'), 'Mine');
+    await settle();
+    await settle();
+    expect([json(f).title, (json(f).authors as Json[])[1].email, (json(f).toc as Json).title]).toEqual(['Theirs', 'jdoe@example.com', 'Contents']);
+  });
+  it('does not save what was still being typed in it over that program’s text', async () => {
+    const { f } = await shown(), [mine, more] = ['Mine', 'Mine and more'];
+    await elsewhere(f, (o) => { o.title = 'Theirs'; });
+    const at = box('Title');
+    set(at, mine);
+    typing(at, more);
+    await tick(1800);
+    expect(json(f).title).toBe('Theirs');
+  });
+});
+
+it('a row moved on one page and typed in on the next is back in its place, with its text, when neither could be saved', async () => {
+  const { p, front } = await page(), full = failing(p, 'project.json');
+  [...document.querySelectorAll('button')].filter((b) => b.textContent === '▲')[1].click();
+  const next = (): SiFrontPage => new SiFrontPage({ project: p, flash: () => {}, label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+  const second = next();
+  front.el.replaceWith(second.el);
+  expect(box('Author 1').value).toBe('Another');
+  set(box("Author 1's email"), 'another@example.com');
+  await second.settled();
+  full();
+  second.el.replaceWith(next().el);
+  expect([1, 2, 3].map((n) => [box(`Author ${n}`).value, box(`Author ${n}'s email`).value])).toEqual([['Researcher', ''], ['Another', 'another@example.com'], ['Third', '']]);
 });
 
 describe('a box that another program changed too', () => {
@@ -230,4 +274,17 @@ it('an X-ray structure that another program took out from under its compound, in
   expect([x.parentId, home.children.includes(x), p.top.includes(x)]).toEqual([home.id, true, false]);
   await p.saveSettings();
   expect((json(f).section_tree as Json[]).find((n) => n.id === home.id)!.children).toMatchObject([{ id: x.id }]);
+});
+
+it('an X-ray structure that another program put into a section not shown here yet stays in it', async () => {
+  const { p, f } = await openProject(), a = p.compounds[0], x = await p.addSection('xray', 'X-ray');
+  x.data.compound = a.id;
+  await p.saveSection(x);
+  await p.setXrayUnderCompound(x.id, true);
+  await elsewhere(f, (o) => { o.anchored = false; }, `${x.folder}/section.json`);
+  // (its sections as IDs alone, as another program can write them)
+  await elsewhere(f, (o) => { (o.section_tree as unknown[]).push({ id: 's-new00001', children: [x.id] }); });
+  await p.changeSection(x, ['caption'], () => { x.data.caption = 'Made up'; });
+  await p.saveSettings();
+  expect((json(f).section_tree as Json[]).find((n) => n.id === 's-new00001')?.children).toMatchObject([{ id: x.id }]);
 });

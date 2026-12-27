@@ -1198,18 +1198,26 @@ export class SiProject {
     let now: unknown;
     try { const text = await this.folder.readText(PROJECT_FILE); now = text === null ? null : parsePyJson(text); } catch { return; /* (at the top, until it can be read) */ }
     const find = (l: unknown, parent: string): { parent: string; before: string[] } | null => {
-      const nodes = (Array.isArray(l) ? l : []).filter(isObj), at = nodes.findIndex((n) => n.id === s.id);
+      // (a section can be its ID alone, as in placeTree)
+      const nodes = (Array.isArray(l) ? l : []).map((n) => (typeof n === 'string' ? { id: n } : n)).filter(isObj), at = nodes.findIndex((n) => n.id === s.id);
       if (at >= 0) return { parent, before: nodes.slice(0, at).map((n) => str(n.id)) };
       for (const n of nodes) { const hit = find(n.children, str(n.id)); if (hit) return hit; }
       return null;
     };
     const there = isObj(now) ? find(now.section_tree, '') : null, at = this.top.indexOf(s);
     const parent = there?.parent ? this.sections.find((x) => x.id === there.parent && x.type === 'text') : null;
-    if (!there || at < 0 || parent === undefined) return;
+    if (!there || at < 0) return;
+    // (in a section that is not shown here yet: at the end until then, which is no move of it, so the next save leaves it in there)
+    if (parent === undefined) {
+      for (const tree of new Set([this.treeRead, ...(this.shownTree ? [this.shownTree] : [])])) if (!find(tree, '')) tree.push({ id: s.id });
+      return;
+    }
     this.top.splice(at, 1);
-    const list = parent ? parent.children : this.top;
-    list.splice(Math.max(-1, ...list.flatMap((x, i) => (there.before.includes(x.id) ? [i] : []))) + 1, 0, s);
-    s.parentId = parent?.id ?? null;
+    // (sections can't be nested deeper: then after the one it was put in, as in placeTree)
+    const deep = !!parent && this.depth(parent) >= MAX_SECTION_DEPTH, under2 = deep ? this.parent(parent) : parent, list = under2 ? under2.children : this.top;
+    const before = deep ? [parent!.id] : there.before;
+    list.splice(Math.max(-1, ...list.flatMap((x, i) => (before.includes(x.id) ? [i] : []))) + 1, 0, s);
+    s.parentId = under2?.id ?? null;
   }
 
   /**

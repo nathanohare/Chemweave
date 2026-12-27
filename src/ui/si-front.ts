@@ -11,6 +11,7 @@ import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
 import { SiRichBox } from './si-rich';
 import { frontSrc } from '../si/source-map';
+import { takeOutside } from '../si/outside-change';
 import { cloneJson } from '../si/pyjson';
 import { addInfo } from './info-tip';
 
@@ -54,6 +55,8 @@ interface FrontSaves {
   failed: Map<string, Typed>;
   /** Texts just refused over another program's change, while the page is drawn again. */
   refused: Typed[];
+  /** The pages that were there since: a move of rows one of them started can be put back while another is shown. */
+  pages: SiFrontPage[];
   /** The page drawn last: another one's save can take in another program's change while this one is typed in. */
   page: SiFrontPage | null;
   /** The page is to be drawn again once a save works. */
@@ -61,8 +64,8 @@ interface FrontSaves {
 }
 const SAVES = new WeakMap<SiProject, FrontSaves>();
 
-/** The same but for spaces and commas: a box shows a value set in order. */
-const reads = (a: string, b: string): boolean => a.replace(/[\s,;]+/g, ' ').trim() === b.replace(/[\s,;]+/g, ' ').trim();
+/** The same but for spaces, and in a box of note marks (`list`) commas: it shows a value set in order. */
+const reads = (a: string, b: string, list: boolean): boolean => { const plain = (x: string): string => x.replace(list ? /[\s,;]+/g : /\s+/g, ' ').trim(); return plain(a) === plain(b); };
 const movedUp = (l: readonly Json[], i: number): Json[] => (i < 1 ? [...l] : l.map((x, k) => (k === i - 1 ? l[i] : k === i ? l[i - 1] : x)));
 type ListKey = 'authors' | 'affiliations';
 const LISTS: readonly ListKey[] = ['authors', 'affiliations'];
@@ -92,6 +95,8 @@ export class SiFrontPage {
     const q = this.saves, before = q.page;
     q.page = this;
     before?.renamed(q);
+    if (before) this.movesOf(before);
+    q.pages.push(this);
     this.build();
   }
   /** The page is drawn again: what is not saved of a row's box goes by the label the box has there. */
@@ -109,12 +114,21 @@ export class SiFrontPage {
     }
   }
 
+  /** This page shows rows that the page before it moved and that are not saved yet: where each goes when they can't be. */
+  private movesOf(before: SiFrontPage): void {
+    for (const [key, was] of before.movedBefore) {
+      const back = rows(this.s[key]).map(() => -1);
+      before.moved.get(key)?.forEach((at, i) => { if (at >= 0) back[at] = was ? was[i] ?? -1 : i; });
+      this.movedBefore.set(key, back);
+    }
+  }
+
   private get p(): SiProject { return this.host.project; }
   private get s(): Json { return this.p.settings; }
 
   private get saves(): FrontSaves {
     let q = SAVES.get(this.p);
-    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: [], page: null, redraw: false });
+    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: [], pages: [], page: null, redraw: false });
     return q;
   }
   private flushers: (() => void)[] = [];
@@ -200,11 +214,12 @@ export class SiFrontPage {
   /** The page's boxes, before another program's change is taken in; called after that, what each says when that changed the value that something not saved yet is being typed over ('': it didn't). */
   private readonly overtyped: (() => () => string)[] = [];
   private overtyping(i: HTMLInputElement, label: string, value: () => string | null, last: () => string): void {
+    const list = i.classList.contains('si-front-marks');
     this.overtyped.push(() => {
       const was = value();
       return () => {
         const now = value();
-        return i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was) || reads(now, i.value) ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
+        return i.value === last() || !this.el.isConnected || was === null || now === null || reads(now, was, list) || reads(now, i.value, list) ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
       };
     });
   }
@@ -248,22 +263,28 @@ export class SiFrontPage {
     for (const [k, was] of before) follow(k, was);
     if (typed) { q.typed.set(typed.label, { ...typed, key: keys[0], was: '' }); q.failed.delete(typed.label); }
     q.waiting++;
-    const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); this.movedBefore.clear(); q.redraw = false; };
+    if (!q.pages.includes(this)) q.pages.push(this);
+    const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); for (const x of q.pages) x.movedBefore.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
     return this.track(async () => {
       q.waiting--;
-      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), moves = [...this.movedBefore.keys()], over: string[] = [];
+      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null;
+      let moves = q.pages.flatMap((x) => x.movesNow());
       // (what is changed since is for the next save)
       const rest = (): void => {
         for (const [label, x] of q.typed) if (sent.has(x)) q.typed.delete(label);
-        for (const k of moves) this.movedBefore.delete(k);
+        // (rows moved once more meanwhile go back to where this save has them)
+        for (const { page, key, at } of moves) if (page.moved.get(key) === at.held) page.movedBefore.delete(key); else page.movedBefore.set(key, at.now);
         for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) });
       };
       try {
         // (as they are taken to be written: a change made while the save was getting ready goes in with it)
-        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); sent = new Set(q.typed.values()); moves = [...this.movedBefore.keys()]; }, () => {
-          const pages = [...new Set([this, q.page ?? this])].map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
+        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); sent = new Set(q.typed.values()); moves = q.pages.flatMap((x) => x.movesNow()); }, () => {
+          const values = (of: (k: string) => Json[string][]): Json => Object.fromEntries([...q.stored.keys()].flatMap((k) => of(k).map((v) => [k, cloneJson(v)])));
+          refused = { prior: values((k) => q.stored.get(k)!.was), mine: values((k) => (Object.hasOwn(s, k) ? [s[k]] : [])) };
+          const pages = q.pages.map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
           return (theirs, file) => {
             over = [...new Set(pages.flatMap((f) => f(file, (key) => rows(q.stored.get(key)?.was[0]))))];
+            for (const { key, at } of moves) { const to = rowsNow(at.rows, rows(theirs[key]), key === 'authors' ? 'name' : 'text'); at.now = (at.now ?? at.rows.map((_, i) => i)).map((i) => (i < 0 ? i : to[i] ?? -1)); }
             going = going.map(([k]) => [k, Object.hasOwn(theirs, k) ? [theirs[k]] : []]);
             // (what comes back when none of this can be saved is that program's)
             for (const [k, x] of q.stored) {
@@ -287,23 +308,58 @@ export class SiFrontPage {
             if (made !== q.made.get(k)) continue;
             putBackKey(s, k, was, order);
             // (and its rows are where they were: what was typed in one meanwhile is for that row)
-            const at = this.movedBefore.get(k as ListKey);
-            if (at) this.moved.set(k as ListKey, at); else if (at === null) this.moved.delete(k as ListKey);
+            for (const x of q.pages) {
+              const at = x.movedBefore.get(k as ListKey);
+              if (at) x.moved.set(k as ListKey, at); else if (at === null) x.moved.delete(k as ListKey);
+            }
             follow(k, made);
           }
           for (const [label, x] of q.typed) { x.was = now(x.key); q.failed.set(label, x); }
         }
         // (a change made while this one was being refused is still there, and goes in with the next save)
-        if (outside && q.waiting) {
+        if (outside) {
           rest();
-          // (that one was made before anyone was told of the other program's change: it doesn't go over it either)
-          this.p.asking(e);
+          let waiting = q.waiting;
+          // (what else this save had, and that program did not change, is saved without the refused one)
+          if (refused && !e.unreadable) this.saveOthers(refused, [...e.told.keys()]);
+          // (nor is what is typed right now, which the page drawn again would save)
+          const before = q.waiting;
+          for (const x of q.pages) x.flush();
+          waiting += q.waiting - before;
+          // (those were made before anyone was told of the other program's change: they don't go over it either)
+          if (waiting) this.p.asking(e);
+          if (!q.waiting) clear();
+          over = over.filter((x) => ![...sent].some((t) => x.startsWith(`Another program changed ${t.label} to `)));
         } else clear();
         this.host.flash([`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, ...over].join(' '), 8000);
         // (the page shows what is saved)
         if (outside) { redraw = true; q.refused = [...sent]; }
       }
       if (redraw) try { this.host.redraw(); } finally { q.refused = []; }
+    });
+  }
+
+  /** The moves of rows here that are not saved yet: the rows as they are now, and where this page's are among them. */
+  private movesNow(): { page: SiFrontPage; key: ListKey; at: { held: number[] | undefined; now: number[] | null; rows: Json[] } }[] {
+    return [...this.movedBefore.keys()].map((key) => { const held = this.moved.get(key); return { page: this, key, at: { held, now: held ?? null, rows: cloneJson(rows(this.s[key])) } }; });
+  }
+
+  /** A save was refused over one value: what was changed here in the others since they were saved (`prior`) is put back in and saved. */
+  private saveOthers({ prior, mine }: { prior: Json; mine: Json }, clashes: readonly string[]): void {
+    const s = this.s, now: Json = Object.fromEntries(Object.keys({ ...prior, ...mine }).flatMap((k) => (Object.hasOwn(s, k) ? [[k, cloneJson(s[k])]] : [])));
+    const was = JSON.stringify(now), before = new Map(Object.entries(now).map(([k, v]) => [k, JSON.stringify(v)]));
+    for (const name of clashes) {
+      // ("cover ▸ heading": that box's value stays that program's, the others of the cover page are put back)
+      const path = name.split(' ▸ '), last = path.pop()!, at = (o: Json): Json => path.reduce((x: Json, k) => dict(x[k]), o), [to, from] = [at(mine), at(now)];
+      if (Object.hasOwn(from, last)) to[last] = cloneJson(from[last]); else delete to[last];
+    }
+    takeOutside(prior, now, mine, { rows: new Set(LISTS) });
+    if (JSON.stringify(now) === was) return;
+    const keys = Object.keys({ ...prior, ...mine }).filter((k) => before.get(k) !== JSON.stringify(now[k]));
+    void this.save(keys, () => {
+      const followed = this.saves.pages.map((x) => x.followRows());
+      for (const k of keys) if (Object.hasOwn(now, k)) s[k] = now[k]; else delete s[k];
+      for (const f of followed) f();
     });
   }
 
@@ -555,13 +611,18 @@ export class SiFrontPage {
     gg.append(el('span', 'si-front-lab', 'Heading'), this.input(heading, 'No heading', 'Text block heading', (v, typed) => {
       // (the contents' switch for it is named by its heading)
       const lab = lists.querySelector<HTMLElement>('[data-si-toc-block]');
-      const named = (x: string): void => { if (lab?.lastChild) lab.lastChild.textContent = x || 'Text block'; paint(); };
-      named(v);
+      const named = (x: string): void => { if (lab?.lastChild) lab.lastChild.textContent = x; paint(); };
+      named(v || 'Text block');
       void this.save(['general_information'], () => {
         const g = { ...dict(this.s.general_information) };
         if (v === 'General Information') delete g.heading; else g.heading = v;
         if (Object.keys(g).length) this.s.general_information = g; else delete this.s.general_information;
-      }, typed).then(() => named(heading()));
+      }, typed).then(() => {
+        const saved = (): void => named(textBlockName(this.s));
+        saved();
+        // (a save still waiting can put this one back as well)
+        void this.settled().then(saved);
+      });
     }));
     gi.append(gg);
     const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('general', v, was).catch((e: unknown) => this.notSaved(text, e))) }, true, 'Materials, instruments and general methods…');

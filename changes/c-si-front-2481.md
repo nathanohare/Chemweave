@@ -7,3 +7,4 @@ Fixed: SI Project: an X-ray structure that another program moved from under its 
 Fixed: SI Project: a change to an author that could not be saved, made as another program's changes came in, no longer goes in with a later save.
 Fixed: SI Project: an author typed in goes in their own row also when the front page was drawn again while another program's authors came in.
 Fixed: SI Project: text typed in an author's row that could not be saved is in that row's box after the row was moved, and is saved later.
+Fixed: SI Project: when one box of the front page is refused because another program changed it, what you changed in other boxes with it is saved all the same.
