@@ -553,7 +553,24 @@ export class Reviewer {
 
   /** What a register was before the first of these entries, and what it is on the page. */
   private before(key: string, l: readonly Entry[]): { old: string | null; now: string | null } {
-    const v = this.s.version(key, l[0].id), was: Ver | undefined = v?.undo ?? v?.over[0];
+    // (someone else's decision about a conflict: what was on this person's page before it came is the version
+    // the decision replaced that was made here, not what both versions were made from; a conflict is named by
+    // the whole thing, so a paragraph or a cell of it is found by the register's own item)
+    // (the last of them that decided it, not the first: the one that replaced the version made here)
+    const item = regOf(key)?.item;
+    const decisions = l.filter((e) => (e.decisions ?? []).some((d) => d.was.key === key || d.was.key === item));
+    // (where none of the decisions replaced a version made here, what was on this person's page is what was
+    // there before these entries came, and not the version a decision of other people's settled between them)
+    let v = this.s.version(key, l[0].id), here: Ver | undefined;
+    // (decisions chain: a second one replaced the first one's version, so the version made here is the one the
+    // earliest of them replaced. Stepping back from the last stops at the first that has a version made here.)
+    // (a version of one's own that was deleted is one too: `undo` alone says which are of taking something back)
+    for (let i = decisions.length - 1; i >= 0 && !here; i--) {
+      const at = this.s.version(key, decisions[i].id);
+      here = at?.over.find((x) => !!x.entry && this.names.isMine(x.entry) && !x.undo);
+      if (here) v = at;
+    }
+    const was: Ver | undefined = here ?? v?.undo ?? v?.over[0];
     // (a reference that is one with another still says what this one of them says)
     const on = this.view.shown(key)?.value ?? null, isOne = !!on?.startsWith('{') && [...this.s.aliases.values()].some((all) => all.includes(key));
     return { old: was?.value ?? null, now: isOne ? on : this.view.val(key) };
