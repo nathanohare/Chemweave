@@ -6,7 +6,7 @@
 import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
-import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
+import { J_ASSIGNED, J_READ, J_VALUE, withoutSigns, withoutUncertainties } from './j-label';
 import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
@@ -68,6 +68,8 @@ export interface PredictedRow {
   j?: number[];
   /** Hydrogens on O, N or S: they exchange, so their shift moves and they may not be seen. */
   exchangeable?: boolean;
+  /** One that exchanged with the solvent's deuterium (D2O, CD3OD): not seen, so no peak is its. */
+  gone?: boolean;
   /** OH/NH/SH: where this kind of group usually appears (ppm, low to high). */
   range?: [number, number];
   /** How the atoms are named in sentences ("H5", "C3, C4", "OH"). */
@@ -296,7 +298,7 @@ function pairedInside(t: string): (at: number) => boolean {
 function guessNucleus(t: string): CheckNucleus {
   // (a coupling constant, "J = 47.5 Hz" or "J = 47.5", a spectrometer frequency, "400.1 MHz" or "400.13-MHz", a width
   // in Hz and a temperature, "298.2 K" or "25.0 °C", is no shift; every pattern is bounded, so a long text is read in one pass)
-  const shifts = withoutFrequencies(plainJSpaces(t)).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
+  const shifts = withoutFrequencies(plainJSpaces(withoutSigns(t))).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}-?\s{0,3}[Mm][Hh][Zz]\b/g, ' ').replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}[Hh][Zz]\b/g, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:°\s{0,3}[CK]|K)\b/g, ' ');
   // (each number read whole, decimals or not, so a long run of digits is one match, not tried again from each digit)
@@ -592,6 +594,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // only when nothing else fits
   const solventPeak = peaks.map((p) => known.some((q) => (q.name === 'Water' || q.name.startsWith('Residual')) && dist(p, q.shift) <= (nuc === '1H' ? 0.02 : 0.2)));
   const cost = (r: PredictedRow, p: MeasuredPeak, pi: number) => {
+    // (one that exchanged with the solvent's deuterium is not seen, so no peak is its)
+    if (r.gone) return BARRED;
     // OH/NH move with concentration and water: almost any peak will do, the integral decides
     let c = r.exchangeable ? 0.5 + 0.1 * (r.range ? Math.max(0, r.range[0] - p.hi, p.lo - r.range[1]) : dist(p, r.shift)) : dist(p, r.shift) / sig(r);
     const a = pattern(r.mult), b = pattern(p.mult);
@@ -637,6 +641,14 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
       }
     }
     return m;
+  });
+  // a part of a row's H on another peak than its own, too far away to be of it, is no match: the peak is an extra one. (The two H of a
+  // CH2, or each half of several, may be up to 1 ppm apart, as diastereotopic ones are)
+  if (nuc === '1H') rows.forEach((r, k) => {
+    if (r.exchangeable) return;
+    flow[k].forEach((u, pi) => {
+      if (u > 0 && pi !== out[k].peak && dist(peaks[pi], r.shift) > Math.max(2 * r.spread, 2 * u === units[k] ? 1 : tol.shift)) flow[k][pi] = 0;
+    });
   });
   // measured peaks with units left over
   const used = peaks.map((_, pi) => rows.reduce((t, _r, k) => t + flow[k][pi], 0));
@@ -698,7 +710,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     const r = rows[k];
     if (x.status === 'off') out.push({ severity: 'warn', row: k, peak: x.peak!, text: `${peakName(list.peaks[x.peak!], nuc)} is ${f2(Math.abs(x.delta), nuc)} ppm from ${r.label}'s prediction (${f2(r.shift, nuc)} ±${f2(r.spread, nuc)}). Check the assignment or the structure.` });
     else if (x.status === 'missing' && !r.exchangeable) out.push({ severity: 'warn', row: k, text: `No peak for ${r.label} (predicted ${f2(r.shift, nuc)}${nuc === '1H' ? `, ${r.n}H` : ''}).` });
-    else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: it exchanges, so it is often broad or not seen.` });
+    else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: ${r.gone ? 'it exchanges with the solvent’s deuterium, so it is not seen' : 'it exchanges, so it is often broad or not seen'}.` });
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
   // (peaks without an integral in a list with integrals: they count as 0 H, so say so)

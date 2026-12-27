@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+//
+// The full code sweep of the NMR panel, Check NMR Data and the Gel window (coordinators #2582).
+import { createRequire } from 'node:module';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { checkData, parsePeakLists, type PredictedRow } from '../src/chem/nmr/check';
+import { predictCouplings, protonGroups, type JGraph } from '../src/chem/nmr/coupling';
+import { envCodes } from '../src/chem/nmr/env';
+import { peakCount } from '../src/chem/nmr/peak-details';
+import { namerGraph, type NamerGraph } from '../src/chem/namer-graph';
+import { couplings } from '../src/si/nmr';
+import type { PlateData } from '../src/design/plates';
+import { checkKey, checkRows, nmrRows, NmrPanel } from '../src/ui/nmr-panel';
+import { askPlate } from '../src/ui/plate-dialog';
+
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+afterEach(() => document.body.replaceChildren());
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 60000);
+const graphOf = (smiles: string): NamerGraph => { const m = RDKit.get_mol(smiles); try { return namerGraph(m); } finally { m.delete(); } };
+const jOf = (smiles: string) => { const g = graphOf(smiles) as unknown as JGraph; return predictCouplings(g).filter((c) => c.kind === 'cis' || c.kind === 'trans'); };
+
+describe('the two halves of a diene, one E and one Z', () => {
+  const rowsOf = (smiles: string) => { const g = graphOf(smiles); return nmrRows(g, g.atoms.map(() => ({ c13: null, h1: { value: 5.5, spread: 0.2, n: 1 } })) as never); };
+  // (2,4-hexadienes: (2E,4E) has the two halves alike, (2E,4Z) has none)
+  const EE = 'C/C=C/C=C/C', EZ = 'C/C=C/C=C\\C';
+  it('are signals of their own, each with its J', () => {
+    expect(rowsOf(EE).map((r) => r.atoms.length)).toEqual([2, 2, 2]);
+    expect(rowsOf(EZ).map((r) => r.atoms.length)).toEqual([1, 1, 1, 1, 1, 1]);
+    // (each group of protons has its own row, so none is written over)
+    const g = graphOf(EZ) as unknown as JGraph, groups = protonGroups(g, g.atoms.map(() => 5.5), envCodes(g).map((c) => c[c.length - 1]));
+    expect(groups.map((x) => x.atoms.length)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+});
+
+describe('a double bond in a ring of eight', () => {
+  it('has the coupling it is drawn with: trans-cyclooctene’s is no cis one', () => {
+    const [trans] = jOf('C1CCC/C=C/CC1'), [cis] = jOf('C1CCC/C=C\\CC1');
+    expect([trans.kind, cis.kind]).toEqual(['trans', 'cis']);
+    // (vicinal trans protons couple by 12 to 18 Hz, cis ones by 6 to 12: Silverstein, Spectrometric Identification of Organic Compounds, 7th ed., ch. 3)
+    expect(trans.j).toBeGreaterThan(14);
+    expect(cis.j).toBeLessThan(12);
+    // (a ring of six has only the cis one)
+    expect(jOf('C1CC/C=C\\C1').every((c) => c.kind === 'cis')).toBe(true);
+  });
+});
+
+describe('Check Data', () => {
+  const read = (text: string) => parsePeakLists(text)[0];
+  it('gives no peak to a hydrogen that exchanged with the solvent’s deuterium', () => {
+    // (ethanol)
+    const g = graphOf('CCO') as unknown as JGraph;
+    const rows = [[0, 1.2, 3], [1, 3.6, 2], [2, 2, 1]].map(([a, value, n]) => ({ atoms: [a], numbers: [a < 2 ? a + 1 : null], label: a < 2 ? String(a + 1) : 'OH', hCount: n, h1: { value, spread: 0.2 }, mult: 's', j: [], c13: null, ...(a === 2 ? { exch: { kind: 'alcohol', name: 'alcohol OH', lo: 1, hi: 4, gone: false } } : {}) }));
+    const extra = (solvent: string) => { const list = read(`1H NMR (400 MHz, ${solvent}) δ 3.60 (s, 2H), 2.50 (s, 1H), 1.20 (s, 3H).`); return checkData(list, checkRows({ rows: rows as never, graph: g }, '1H', solvent).rows); };
+    expect(extra('CDCl3').extras).toEqual([]);
+    for (const solvent of ['CD3OD', 'D2O']) {
+      const r = extra(solvent);
+      expect(r.extras.map((e) => e.peak)).toEqual([1]);
+      expect(r.findings.map((f) => f.text)).toContain('OH not listed: it exchanges with the solvent’s deuterium, so it is not seen.');
+    }
+  });
+  const row = (shift: number, n: number, spread = 0.4): PredictedRow => ({ shift, spread, n, label: 'C1' });
+  it('says a peak that took a part of a signal’s hydrogens and is too far away', () => {
+    const r = checkData(read('1H NMR (400 MHz, CDCl3) δ 3.40 (s, 1H), 2.10 (s, 2H).'), [row(2.1, 3)]);
+    expect([r.rows[0].peak, r.extras.map((e) => e.peak)]).toEqual([1, [0]]);
+    // (the two protons of a CH2 may be that far apart)
+    expect(checkData(read('1H NMR (400 MHz, CDCl3) δ 3.00 (d, 1H), 2.10 (d, 1H).'), [row(2.1, 2)]).extras).toEqual([]);
+  });
+  it('reads an integration with a decimal comma whole', () => {
+    expect(['s, 0,5H', 's,2,97 H', '1,02H, d, J = 8,0 Hz', 'd, J = 8,0 Hz, 2,0H'].map((t) => peakCount(t, 'H'))).toEqual([0.5, 2.97, 1.02, 2]);
+    // (no decimal: a coupling before a count, positions beside a count, a list with points)
+    expect(['d, J = 7.5,2H', 'd, J 7, 2H', 'd, 2H, 3,5H', 'm,2H', 'dd, J = 8, 2,2H'].map((t) => peakCount(t, 'H'))).toEqual([2, 2, 2, 2, 2]);
+  });
+  it('reads a coupling written with a minus sign', () => {
+    const js = (t: string) => read(`1H NMR (400 MHz, CDCl3) δ 2.70 (${t}, 1H).`).peaks[0].j;
+    expect(['dd, J = -12.5, 7.0 Hz', 'dd, J = −12.5 Hz, 7.0 Hz', 'dd, J = 7.0, –12.5 Hz', 'dd, J −12.5, −7.0 Hz'].map(js)).toEqual([[12.5, 7], [12.5, 7], [12.5, 7], [12.5, 7]]);
+    expect(js('d, J(H,F) = −47.5 Hz')).toEqual([47.5]);
+    expect(couplings('δ 2.70 (dd, J = −12.5, 7.0 Hz, 1H)').map((c) => c.value)).toEqual([12.5, 7]);
+  });
+});
+
+describe('a pasted peak report', () => {
+  const mol = (y: number) => ['', '', '', '  4  3  0  0  0  0  0  0  0  0999 V2000', ...[[0, 1], [1, 0], [2, 0], [3, y]].map(([x, h]) => `${x.toFixed(4).padStart(10)}${h.toFixed(4).padStart(10)}    0.0000 C   0  0`), '  1  2  1  0', '  2  3  2  0', '  3  4  1  0', 'M  END'].join('\n');
+  // (2-butene: both methyls on one side, or on opposite ones)
+  const Z = mol(1), E = mol(-1);
+  it('is of one isomer as drawn, and of one drawing', () => {
+    expect(checkKey(Z)).not.toBe(checkKey(E));
+    expect(checkKey(mol(1.4))).toBe(checkKey(Z));
+    const panel = Object.create(NmrPanel.prototype) as { items: object[]; checks: Map<string, unknown>; checkState(i: number, make: boolean): { text: string } | null };
+    const one = {}, two = {};
+    panel.checks = new Map();
+    panel.items = [{ molblock: Z, map: [1, 2, 3, 4], drawing: one }, { molblock: Z, map: [1, 2, 3, 4], drawing: two }, { molblock: E, map: [1, 2, 3, 4], drawing: one }];
+    panel.checkState(0, true)!.text = 'of the first';
+    expect([1, 2].map((i) => panel.checkState(i, false))).toEqual([null, null]);
+    panel.items = [panel.items[0]];
+    expect(panel.checkState(0, false)!.text).toBe('of the first');
+  });
+  it('that comes from the library after another structure was picked goes to the one it was asked for', async () => {
+    const panel = Object.create(NmrPanel.prototype) as { items: object[]; checks: Map<string, unknown>; host: object; checkState(i: number, make: boolean): { text: string } | null; fromLibrary(i: number, d: HTMLElement): Promise<void> };
+    let give: (v: string[]) => void = () => {};
+    const flash = vi.fn();
+    const first = { molblock: Z, map: [1, 2, 3, 4] }, second = { molblock: E, map: [5, 6, 7, 8] };
+    Object.assign(panel, { checks: new Map(), items: [first], host: { flash, savedReports: () => new Promise<string[]>((r) => { give = r; }) } });
+    const asked = panel.fromLibrary(0, document.createElement('div'));
+    panel.items = [second];
+    give(['1H NMR δ 1.60 (d, 6H)']);
+    await asked;
+    expect(panel.checkState(0, false)).toBeNull();
+    panel.items = [first];
+    expect(panel.checkState(0, false)!.text).toBe('1H NMR δ 1.60 (d, 6H)');
+    // (nothing is picked any more)
+    const again = panel.fromLibrary(0, document.createElement('div'));
+    panel.items = [];
+    give(['1H NMR δ 1.61 (d, 6H)']);
+    await expect(again).resolves.toBeUndefined();
+  });
+});
+
+describe('the Gel window', () => {
+  const q = <T extends Element>(s: string) => document.querySelector<T>(`dialog.plate-dialog ${s}`)!;
+  const sizes = () => [...document.querySelectorAll<HTMLInputElement>('dialog.plate-dialog input[data-k=rf]')].map((i) => i.value);
+  const choose = (unit: string) => { const s = q<HTMLSelectElement>('select[name=unit]'); s.value = unit; s.dispatchEvent(new Event('change', { bubbles: true })); };
+  const gel = { kind: 'gel', lanes: [{ label: 'M', marks: '1500, 500 faint', ladder: true }], look: 'etbr', w: 120, h: 100, rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: true } as PlateData;
+  it('converts the band sizes to the unit chosen, or keeps the numbers', async () => {
+    const got = askPlate('gel', gel, 14.4);
+    choose('kb');
+    expect(sizes()).toEqual(['1.5', '0.5']);
+    expect(q('.plate-unit-note').textContent).toBe('The band sizes were converted from bp to kb. Keep the Numbers');
+    q<HTMLButtonElement>('.plate-unit-note button').click();
+    expect(sizes()).toEqual(['1500', '500']);
+    // (kDa and base pairs: no factor)
+    choose('kDa');
+    expect([sizes(), q('.plate-unit-note').textContent]).toEqual([['1500', '500'], 'Sizes in kb can’t be converted to kDa: the numbers are unchanged.']);
+    choose('bp');
+    choose('kb');
+    q<HTMLFormElement>('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(await got).toMatchObject({ unit: 'kb', lanes: [{ label: 'M', marks: '1.5, 0.5 faint', ladder: true }] });
+  });
+});

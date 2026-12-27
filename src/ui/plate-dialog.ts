@@ -7,7 +7,7 @@
 import { addInfo, foldIntoInfo } from './info-tip';
 import { nameFields, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
-import { GEL_LOOKS, LADDERS, LOCK_SPOTS_INFO, SPOT_COLORS, TLC_LOOKS, newPlate, spotColorHex, spotRows, spotSummary, spotText, type PlateData, type PlateKind, type PlateLane, type SpotRow } from '../design/plates';
+import { GEL_LOOKS, LADDERS, LOCK_SPOTS_INFO, SPOT_COLORS, TLC_LOOKS, gelSizeScale, newPlate, scaleBandSizes, spotColorHex, spotRows, spotSummary, spotText, type PlateData, type PlateKind, type PlateLane, type SpotRow } from '../design/plates';
 
 /** How the last plate and gel looked, so a new one starts the same way. */
 const lastLook: Record<PlateKind, Partial<PlateData>> = { tlc: {}, gel: {}, mo: {}, crystal: {} };
@@ -229,6 +229,28 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       tl = toRows(lanes);
       draw();
     });
+    const unitNote = el('p', { className: 'muted small plate-unit-note' });
+    unitNote.setAttribute('role', 'status');
+    unitNote.hidden = true;
+    const unitBox = form.querySelector<HTMLSelectElement>('select[name=unit]');
+    unitBox?.closest('.dlg-periph-bar')?.after(unitNote);
+    let unitWas = start.unit;
+    unitBox?.addEventListener('change', () => {
+      const from = unitWas, to = unitBox.value as PlateData['unit'];
+      unitWas = to;
+      unitNote.hidden = true;
+      if (from === to || !tl.some((l) => l.spots.some((s) => s.rf.trim()))) return;
+      const scale = gelSizeScale(from, to);
+      unitNote.hidden = false;
+      // (base pairs and kDa: no factor between them)
+      if (scale === null) { unitNote.textContent = `Sizes in ${from} can’t be converted to ${to}: the numbers are unchanged.`; return; }
+      const by = (factor: number): void => { closeMenu(); tl = tl.map((l) => ({ ...l, spots: scaleBandSizes(l.spots, factor) })); read(); draw(); };
+      by(scale);
+      // (numbers typed before the unit was chosen are in the new one already)
+      const keep = el('button', { type: 'button', textContent: 'Keep the Numbers' });
+      keep.addEventListener('click', () => { by(1 / scale); unitNote.hidden = true; });
+      unitNote.replaceChildren(`The band sizes were converted from ${from} to ${to}. `, keep);
+    });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
     const ladderNote = el('p', { className: 'muted small plate-ladder-note' });
     ladderNote.setAttribute('role', 'status');
@@ -253,7 +275,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
           return;
         }
         sizes = lad.sizes.map((x) => (cur === 'bp' ? Math.round(x * 1000) : x / 1000));
-      } else if (!banded) unitSel.value = lad.unit;
+      } else if (!banded) unitWas = (unitSel.value = lad.unit) as PlateData['unit'];
       ladderNote.hidden = true;
       lanes.unshift({ label: 'M', marks: sizes.join(', '), ladder: true });
       tl = toRows(lanes);

@@ -182,8 +182,9 @@ export function isExchangeableH(graph: JGraph, atom: number): boolean {
 /**
  * The rows Check Data compares a pasted peak list with: the predicted shifts of the structure's
  * hydrogens (1H) or carbons (13C), one per row of its list, and the index of the list row each came from.
+ * `solvent`: the peak list's, when it names one: it says which hydrogens exchange with it.
  */
-export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleus): { rowIdx: number[]; rows: PredictedRow[] } {
+export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleus, solvent?: string): { rowIdx: number[]; rows: PredictedRow[] } {
   const rowIdx: number[] = [], rows: PredictedRow[] = [];
   s.rows.forEach((r, k) => {
     const a = s.graph.atoms[r.atoms[0]];
@@ -191,7 +192,8 @@ export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleu
     // (a hydrogen on Si, P or B has no predicted pattern, only the broad singlet put on every hydrogen not on a
     // carbon: no multiplicity or J is compared for it, so a P-H doublet is no mismatch; outside review of PR #1250)
     const exchangeable = isExchangeableH(s.graph, r.atoms[0]), patterned = a.el === 'C' || exchangeable;
-    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
+    const exch = r.exch && solvent ? exchangeRange(s.graph, r.atoms[0], solvent) : r.exch;
+    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: exch && !exch.gone ? [exch.lo, exch.hi] : undefined, ...(exch?.gone ? { gone: true } : {}), label: name }); }
     if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
   });
   return { rowIdx, rows };
@@ -205,13 +207,56 @@ export function multSi(r: { mult?: string; j?: number[] }): string {
 
 /**
  * The key Check Data's pasted list is kept under: the structure's atoms on the drawing (`map`, their
- * ids), so two drawn copies of one molecule, or E- and Z-2-butene drawn with no stereo marks, each
- * keep their own, and the molfile without its header lines and atom coordinates, so moving an atom
- * (which changes only the coordinates) keeps the pasted report, while a change of element, charge,
- * bond or stereo mark starts a new one.
+ * ids), so two drawn copies of one molecule each keep their own, and the molfile without its header lines and atom
+ * coordinates, so moving an atom (which changes only the coordinates) keeps the pasted report, while a change of
+ * element, charge, bond or stereo mark starts a new one, and so does one of E- to Z-2-butene, which only the
+ * coordinates tell (doubleBondSides).
  */
 export function checkKey(molblock: string, map: readonly number[] = []): string {
-  return `${map.join(',')}|${chemistryOf(molblock)}`;
+  return `${map.join(',')}|${chemistryOf(molblock)}|${doubleBondSides(molblock)}`;
+}
+
+/** Which side of each double bond its ends' first neighbors are on, as drawn: "2-3c 5-6t" (c: the same side, t: opposite ones). A molfile marks no E or Z itself. */
+function doubleBondSides(molblock: string): string {
+  const lines = molblock.split(/\r?\n/);
+  const xy: [number, number][] = [], bonds: [number, number, number][] = [];
+  const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
+  if (v3 >= 0) {
+    const at = new Map<string, number>();
+    let block = '';
+    for (const l of lines.slice(v3)) {
+      const t = l.trim().split(/\s+/).slice(2);
+      if (t[0] === 'BEGIN' || t[0] === 'END') { block = t[0] === 'BEGIN' ? t[1] : ''; continue; }
+      if (block === 'ATOM') { at.set(t[0], xy.length); xy.push([Number(t[2]), Number(t[3])]); }
+      if (block === 'BOND') bonds.push([at.get(t[2]) ?? -1, at.get(t[3]) ?? -1, Number(t[1])]);
+    }
+  } else {
+    const read = v2000Lines(lines);
+    for (const l of read?.atoms ?? []) xy.push([Number(l.slice(0, 10)), Number(l.slice(10, 20))]);
+    for (const l of read?.bonds ?? []) bonds.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1, Number(l.slice(6, 9))]);
+  }
+  const near = xy.map(() => [] as number[]);
+  for (const [u, v] of bonds) if (near[u] && near[v]) { near[u].push(v); near[v].push(u); }
+  const out: string[] = [];
+  for (const [u, v, o] of bonds) {
+    if (o !== 2 || !near[u] || !near[v]) continue;
+    const side = (i: number, other: number): number => {
+      const n = near[i].filter((x) => x !== other).sort((x, y) => x - y)[0];
+      return n === undefined ? 0 : Math.sign(Number(((xy[v][0] - xy[u][0]) * (xy[n][1] - xy[u][1]) - (xy[v][1] - xy[u][1]) * (xy[n][0] - xy[u][0])).toFixed(3)));
+    };
+    const both = side(u, v) * side(v, u);
+    if (both) out.push(`${u + 1}-${v + 1}${both > 0 ? 'c' : 't'}`);
+  }
+  return out.join(' ');
+}
+
+/** A number for each drawing (Item.drawing), as another tab's atoms have the same ids. */
+const drawingNumbers = new WeakMap<object, number>();
+let drawingCount = 0;
+/** The key of a structure's pasted list among those of every drawing. */
+function itemKey(item: Item): string {
+  if (item.drawing && !drawingNumbers.has(item.drawing)) drawingNumbers.set(item.drawing, ++drawingCount);
+  return `${item.drawing ? drawingNumbers.get(item.drawing) : ''}|${checkKey(item.molblock, item.map)}`;
 }
 
 /** A molfile without its header lines and atom coordinates. */
@@ -734,7 +779,7 @@ export class NmrPanel {
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
         if (t.closest('.ck-cancel')) { this.closeEditor(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
-        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock, item.map)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
+        if (t.closest('.ck-clear')) { this.checks.delete(itemKey(item)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
@@ -833,7 +878,7 @@ export class NmrPanel {
   private checkState(i: number, make: boolean): CheckState | null {
     const item = this.items[i];
     if (!item) return null;
-    const key = checkKey(item.molblock, item.map);
+    const key = itemKey(item);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
     return st;
@@ -889,14 +934,18 @@ export class NmrPanel {
   private async fromLibrary(i: number, d: HTMLElement): Promise<void> {
     const item = this.items[i];
     if (!item || !this.host.savedReports) return;
+    const st = this.checkState(i, true)!, typed = st.text, key = itemKey(item);
     let text: string | undefined;
     try { [text] = await this.host.savedReports(formsOf(item)); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); return; }
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
-    const st = this.checkState(i, true)!;
+    // (another structure may have been picked meanwhile, or this one's list let go of or typed on: the report is this one's alone)
+    if (this.checks.get(key) !== st || st.text !== typed) return;
     st.text = text;
-    const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
+    const now = this.items.findIndex((x) => !!x && itemKey(x) === key);
+    const box = now === i && d.isConnected ? d : document.querySelector<HTMLElement>(`details.nmr[data-item="${now}"]`);
+    const ta = box?.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) ta.value = text;
-    const note = d.querySelector('.ck-read');
+    const note = box?.querySelector('.ck-read');
     if (note) note.textContent = this.readNote(st);
   }
 
@@ -909,7 +958,7 @@ export class NmrPanel {
     if (st) {
       st.editing = false;
       st.text = st.checked ?? st.text;
-      if (!st.results.size && item) this.checks.delete(checkKey(item.molblock, item.map));
+      if (!st.results.size && item) this.checks.delete(itemKey(item));
     }
     this.render(i, d);
     if (st?.results.size) void this.runCheck(i, d, true);
@@ -931,8 +980,8 @@ export class NmrPanel {
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
       const basis = s.rows;
-      const { rowIdx, rows } = checkRows(s, list.nuc);
       const solvent = list.solvent ?? s.solvent;
+      const { rowIdx, rows } = checkRows(s, list.nuc, solvent);
       const known = await knownPeaks(solvent, list.nuc, imported.json);
       const res = checkData(list, rows, known);
       if (imported.note) res.findings.push({ severity: 'info', text: imported.note });
