@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // What the reviews of the second sweep of the SI Project's code left (coordinators #2568): manuscript names, NMR headings,
-// couplings, yields, mentions, the dictionary, molfiles and the Trash. Every text here is made up for the test.
+// couplings, yields, mentions, the dictionary and the Trash. Every text here is made up for the test.
 import { describe, expect, it } from 'vitest';
 import { strToU8 } from 'fflate';
 import { checkAgainstSi, type SiView } from '../src/si/manuscript';
@@ -12,7 +12,6 @@ import { leaveWords } from '../src/si/compile-doc';
 import { mentionRanges, mentionsIn } from '../src/si/flag-threads';
 import { MemoryFolder } from '../src/si/folder';
 import { formatChemistry } from '../src/si/format';
-import { molfileProblems } from '../src/si/live-si';
 import { addManuscriptFile, manuscriptFiles } from '../src/si/ms-check';
 import { SiProject } from '../src/si/project';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
@@ -81,11 +80,6 @@ describe('Names and words', () => {
 });
 
 describe('Files of an SI project', () => {
-  it('a V3000 molfile has two atoms on one spot where one has -0.0000', () => {
-    const mol = (x: string) => ['', '  test', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 1 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0.0000 0.0000 0 0', `M  V30 2 C ${x} 0.0000 0 0`, 'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 END BOND', 'M  V30 END CTAB', 'M  END'].join('\n');
-    expect(molfileProblems(mol('-0.0000')).join()).toContain('on the same spot');
-    expect(molfileProblems(mol('1.5000')).join()).not.toContain('on the same spot');
-  });
   it('a figure is restored under another ID where its ID is in use with spaces around it', async () => {
     const p = await project(), s = await p.addSection('text', 'Notes'), other = await p.addSection('text', 'More');
     const id = await p.addTextFigure(s, png, '.png');

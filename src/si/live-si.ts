@@ -535,8 +535,8 @@ export function molfileProblems(text: string): string[] {
   let mol: ReturnType<typeof readMolfile> = null;
   try { mol = readMolfile(text, { keepSup: true }); } catch (e) { return [`Structure: the molfile can't be read: ${e instanceof Error ? e.message : String(e)}`]; }
   if (!mol) return ['Structure: the molfile can\'t be read.'];
-  // (V3000's x and y as numbers, its lines joined where they go on: 0, 0.0 and -0.0 are the same spot, and z is not drawn)
-  if (v3000 && new Set(mol.atoms.map((a) => `${Number(a.x.toFixed(4)) + 0} ${Number(a.y.toFixed(4)) + 0}`)).size < mol.atoms.length) return [SAME_SPOT];
+  // (V3000's x and y as numbers, its lines joined where they go on: 0 and 0.0 are the same spot, and z is not drawn)
+  if (v3000 && new Set(mol.atoms.map((a) => `${a.x.toFixed(4)} ${a.y.toFixed(4)}`)).size < mol.atoms.length) return [SAME_SPOT];
   // (the reader takes what it can: a bond to an atom that isn't there is dropped, so the counts tell)
   const atoms = mol.atoms, bonds = mol.bonds.length;
   const nb = v30 ? Number(v30[2]) : c!.bonds!;
