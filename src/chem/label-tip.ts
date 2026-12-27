@@ -4,7 +4,7 @@
 
 import { groupFormula } from './group-formula';
 import { implicitHydrogens, isMetal, isMetalLabel, valenceOfBonds } from './elements';
-import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, headDonations, ionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isMetalIonBeside, NICKNAMES, isAcylFirst, isWholeAlone, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniAtom, type MiniGraph, startsWithOxide } from './labels';
 import { labelCharge, oneCharge } from '../label-charge';
@@ -170,6 +170,12 @@ function tipEnds(doc: Doc, a: Atom): ReturnType<typeof metalEnds> {
 const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[] =>
   (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && (!outsideValence(b) || ends.has(b.id)));
 
+/** A label's text and charge as its tooltip reads them: an ion of two atoms of one element on a metal, O2⁻ or [S2]2−, in one spelling (ionOnMetal). */
+export function labelTipText(doc: Doc, a: Atom): { label: string; charge: number } {
+  const { label, charge } = ionOnMetal(doc, a) ?? a;
+  return { label: label ?? '', charge };
+}
+
 /**
  * Which atom of the label's tooltip graph each of its bonds (as labelTipBonds lists them) meets: the
  * later atom a metal's line is drawn to when the label is joined there (the Cl of CH2Cl, the N of
@@ -221,7 +227,7 @@ const readWholeOnly = (label: string): boolean => startsWithOxide(label) ||
  * A label with none is a group on one bond.
  */
 export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
-  const a = oneCharge(drawn);
+  const a = labelOnMetal(doc, drawn);
   const ends = tipEnds(doc, a), bonds = tipBonds(doc, a, ends);
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
   // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an

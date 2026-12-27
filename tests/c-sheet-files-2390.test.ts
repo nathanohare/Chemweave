@@ -208,11 +208,13 @@ describe('chemistry formulas changed in Excel', () => {
     const got = await opened(f, 6, 1);
     expect(got.input).toBe('5');
     expect(got.said).toBe(true);
-    // (a block it reads is where the grid lists it, as before)
+    // (and one that reads a block: sorted there, its block went with it; cut and pasted, it didn't. Excel's value is right for both; coordinators #2570)
     const block = filled({ A1: '3', A2: '4', B5: '=SUM(A1:A2)+SIGMA("Cl","meta")*0' });
     const g = changed(await writeXlsx(block, pictures), (xml, name) => (name === 'xl/workbook.xml' ? xml.replace('Data!$5:$5', 'Data!#REF!') : name === SHEET
       ? xml.replace(/<row r="5"[^>]*>(<c r="B5".*?<\/c>)<\/row>/, (_, c: string) => `<row r="7">${c.replace('B5', 'B7')}</row>`) : xml));
-    expect((await opened(g, 6, 1)).input).toBe('=SUM(A1:A2)+SIGMA("Cl","meta")*0');
+    const sum = await opened(g, 6, 1);
+    expect(sum.input).toBe('7');
+    expect(sum.said).toBe(true);
   });
 });
 

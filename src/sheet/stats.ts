@@ -60,6 +60,8 @@ function belowTop(x: number, y: number, a: number, b: number): { off: number; po
  * nothing is lost where x is all but 1. NaN where it takes too many steps.
  */
 function betaFraction(a: number, b: number, x: number, y: number): number {
+  // (with both past this it is never done in the steps allowed: not begun, as finding an F value asks many times)
+  if (Math.min(a, b) > 1e17) return NaN;
   const c = 1 + (a > b ? (a + b) * y - b : a - (a + b) * x), c0 = b / a, c1 = 1 + 1 / a;
   let p = 1, s = a + 1, an = 0, bn = 1, a1 = 1, b1 = c / c1, r = c1 / c;
   // (large a and b take more steps: about their square root, some times over)
@@ -159,19 +161,31 @@ export function fCdf(f: number, d1: number, d2: number): number {
 export function fPdf(f: number, d1: number, d2: number): number {
   if (f < 0) return 0;
   if (f === 0) return d1 < 2 ? Infinity : d1 === 2 ? 1 : 0;
-  return betaFront((d1 * f) / (d1 * f + d2), d2 / (d1 * f + d2), d1 / 2, d2 / 2) / f;
+  // (by their ratio: their sum can be too large to hold)
+  const q = (d1 / d2) * f;
+  return q === Infinity ? 0 : betaFront(q / (1 + q), 1 / (1 + q), d1 / 2, d2 / 2) / f;
 }
 
 /** The f with a chance p of a value above it (the right tail), 0 < p < 1. */
 export function fInvTail(p: number, d1: number, d2: number): number {
   let lo = 0, hi = 1;
   while (fTail(hi, d1, d2) > p) { lo = hi; hi *= 2; if (hi > 1e300) return Infinity; }
+  // Newton steps between the two, halving where one would leave them: each look costs a million steps with very many degrees of freedom
+  let f = (lo + hi) / 2;
   for (let i = 0; i < 300; i++) {
-    const mid = (lo + hi) / 2;
-    if (fTail(mid, d1, d2) > p) lo = mid; else hi = mid;
-    if (hi - lo <= 1e-15 * hi) break;
+    const over = fTail(f, d1, d2) - p;
+    if (over > 0) lo = f; else hi = f;
+    if (over === 0 || hi - lo <= 1e-15 * hi) break;
+    // (by the logarithm of the chance where it is small: it falls about evenly there, and far out a plain step gets only a little nearer. Halving after
+    // 40 of them, as a chance next to 1 or 0 has too few digits to step by)
+    const tail = over + p;
+    let next = i < 40 ? f + (tail < 0.5 && tail > 0 ? tail * Math.log(tail / p) : over) / fPdf(f, d1, d2) : NaN;
+    const small = Math.abs(next - f) <= 1e-15 * f;
+    if (!small && !(next > lo && next < hi)) next = (lo + hi) / 2;
+    f = next;
+    if (small) break;
   }
-  return (lo + hi) / 2;
+  return f;
 }
 
 /** The regularised lower incomplete gamma function P(a, x). */
