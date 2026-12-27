@@ -18,6 +18,7 @@
 import { kid, kids, NS, bytesHash, sameBytes, type PackageReader, type Package } from './ooxml';
 import { elementXml } from './kept-parts';
 import { vmlElements } from './xlsx-notes';
+import { MAX_COLS, MAX_ROWS } from '../sheet/refs';
 
 const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 const REL_NS = NS.r;
@@ -217,7 +218,8 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
     const a = anchorCells(kept.xml + (kept.drawing ?? ''));
     const v = kept.vml && /<x:Anchor>([^<]*)<\/x:Anchor>/.exec(kept.vml.shape)?.[1].split(',').map((x) => Number(x.trim()));
     const at: [number, number, number, number] | null = a ?? (v && v.length === 8 ? [v[0], v[2], v[4], v[6]] : null);
-    if (at) {
+    // (one off the sheet, in a damaged file, is over no cell; its far corner can be past the edge, where columns put in before it moved it)
+    if (at && at.every((x) => Number.isInteger(x) && x >= 0) && at[0] < MAX_COLS && at[1] < MAX_ROWS) {
       const done = placeholders([kept.xml, kept.vml?.shape, kept.drawing], at);
       if (done) {
         kept.xml = done[0]!;

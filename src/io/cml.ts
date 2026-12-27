@@ -461,6 +461,8 @@ function cmlOrder(b: Element): string {
   const own = b.getAttributeNS(C4W_NS, 'order') ?? b.getAttribute('c4w:order');
   return own === '4' && (o === 'T' || o === '3') ? '4' : o;
 }
+/** What a Word file with a hapto complex or a variable attachment in a Chem4Word structure is said to lose. */
+export const C4W_MULTICENTER_NOTE = 'Chem4Word has no bond to several atoms at once: hapto (η) and variable attachment bonds are left out of Chem4Word structures, a complex of Cp, allyl or another ligand bound by an odd number of atoms written as ions (Cp⁻, Fe²⁺) instead.';
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
 /** A CML bond's order as the number it is read as, for File ▸ Open of a CML file (cmlMolecule in chem-formats.ts): 0.5 for a partial bond, 4 for a quadruple one. */
@@ -885,6 +887,8 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
+  const multi = new Set(c.atoms.filter((a) => a.multi).map((a) => a.id));
+  if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
   c = ionicHapto(c);
   const joined = new Map<number, number>();
   for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));

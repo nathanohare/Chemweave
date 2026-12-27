@@ -7,10 +7,10 @@ import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
-import { reportSolvent, samplesOf } from './known-peaks';
+import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
-import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter } from './frequency';
+import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
 import { outsideBrackets, plainReport, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -156,6 +156,15 @@ export { plainDigits };
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(text).lists;
 
+/** The heading of a DEPT list: "13C DEPT-135 NMR (…)", "DEPT-135 13C NMR (…)", "13C NMR DEPT-135 (…)" or "DEPT-90 δ" (a DEPTQ has every carbon, as a ¹³C list). */
+const DEPT_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\b(DEPT|Dept)(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/g;
+/** The heading of a DEPTQ list, "DEPTQ (…)", "13C DEPTQ NMR (…)" or "DEPTQ-135 13C NMR (…)": it shows every carbon, so it is read as "13C NMR (…)". */
+const DEPTQ_LIST = /(?:\b13C\s{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐-―]{0,3}(?:NMR[\s\-‐-―]{0,3})?)?\bDEPT-?Q(?:[\s\-‐-―]{0,3}(?:45|90|135)°?)?(?:[\s\-‐-―]{0,3}13C\s{0,3}(?:\{[^{}]{0,40}\})?)?(?:[\s\-‐-―]{0,3}NMR)?(?=\s{0,3}(?:\([^()]{0,60}\bMHz|δ|:\s{0,3}δ))/gi;
+/** Where a heading starts: the text's start, a new line or the end of a sentence; not "13C NMR and DEPT NMR" or "from DEPT NMR", which only name it. */
+const HEADS_ITS_LIST = /(?:^|\n|[.;])\s{0,3}$/;
+/** A heading that goes on over a line's end, "13C NMR and⏎DEPT NMR". */
+const GOES_ON = /(?:[&+/]|\b(?:and|or|from|with|by|via|using|the))\s{0,3}$/i;
+
 /** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
 export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
@@ -182,16 +191,26 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
     // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
-    .replace(LITERATURE_SQUARE, ' '))));
+    .replace(LITERATURE_SQUARE, ' '))))
+    .replace(DEPTQ_LIST, (all, at: number, whole: string) => (HEADS_ITS_LIST.test(whole.slice(Math.max(0, at - 4), at)) && !GOES_ON.test(whole.slice(Math.max(0, at - 9), at)) ? '13C NMR' : all));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
   const inside = pairedInside(t);
   const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
+  // (a DEPT leaves some carbons out, so its list is no 13C list, and neither its heading nor the δC right after that starts one)
+  const depts = [...t.matchAll(DEPT_LIST)].filter((d) => !inside(d.index!) && HEADS_ITS_LIST.test(t.slice(Math.max(0, d.index! - 4), d.index!)) && !GOES_ON.test(t.slice(Math.max(0, d.index! - 9), d.index!)));
+  for (const d of depts) {
+    const end = d.index! + d[0].length;
+    for (let k = marks.length - 1; k >= 0; k--) {
+      const m = marks[k];
+      if (m.at >= d.index! && (m.at < end || (m.head && m.nuc === '13C' && m.at - end < 160 && /^\s{0,3}(?:\((?:[^()]|\([^()]{0,40}\)){0,120}\))?[\s:,;=]{0,4}$/.test(t.slice(end, m.at))))) marks.splice(k, 1);
+    }
+  }
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
-  const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
+  const ends = [...[...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')), ...depts].sort((a, b) => a.index! - b.index!);
   // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
   const stops = ends.map((m) => m.index!).filter((x) => !inside(x) || (t[x] === '(' && (!x || !inside(x - 1) || /[)\]}]/.test(t[x - 1]))));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
@@ -285,7 +304,9 @@ function guessNucleus(t: string): CheckNucleus {
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
-function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
+function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
+  // (as the SI Project reads it: no reference's shift in a bracket before the frequency, and no delay's time)
+  const text = withoutEarlyReference(withoutDelays(given));
   const out: MeasuredList = { nuc, peaks: [] };
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
@@ -299,7 +320,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header names
   // the solvent, and plain acetone and methanol-d say so in a note; with no bracketed header, a solvent
   // on its own before the first δ)
-  const named = reportSolvent(plainChars(text));
+  // (the one of a reference in a bracket before it too, "(CDCl3, δ 77.16) (101 MHz)")
+  const named = reportSolvent(plainChars(text)) ?? (head && !head.late ? reportSolvent(plainChars(withoutDelays(given))) : null);
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
     // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a
@@ -346,6 +368,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list)
   if (nuc === '13C') body = body.replace(/((?:\d\.\d{1,3}|(?:^|[\s,;])\d{2,3})\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) ? shift : w; });
+  // (nor are a literature's in the bracket straight after the heading, "(101 MHz, CDCl3) (lit. 77.0)")
+  body = body.replace(/^\s{0,3}\(\s{0,3}(?:cf\.?\s{0,3})?(?:lit|literature|reported)(?![A-Za-z])(?:[^()]|\([^()]{0,40}\)){0,300}\)/i, ' ');
   body = withoutGroupLabels(body, nuc === '1H' ? 'H' : 'C');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
@@ -413,6 +437,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (nor, after the list, the number of a compound or table the text turns to, "See compound 1.2.")
       if (isAcidity(body, m.index) || (out.peaks.length && isCited(body, m.index))) { run = false; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a list of the product's starts again after another's, "170.5. Product 45, 29.70, 22.65")
+      const named = run ? null : /(?:^|[^A-Za-z])((?:Product|Compound)\s{1,3})$/.exec(body.slice(Math.max(0, m.index - 12), m.index));
+      if (named && !isCited(body, m.index) && listStartsAt(body, m.index - named[1].length)) { run = true; runEnd = m.index; }
       // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene")
       const locants = locantsEnd(body, m.index);
       // (and the run of whole numbers goes on past the name, "170, 128, 1,2-Dichloroethane-d4 43, 21")
@@ -460,7 +487,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       runEnd = re.lastIndex;
     }
   }
-  const note = longNumberNote(long, out.peaks.flatMap((p) => [p.lo, p.hi]), leftOut);
+  const note = long.length || leftOut.length ? longNumberNote(long, out.peaks.flatMap((p) => [p.lo, p.hi]), leftOut) : null;
   if (note) out.longNote = note;
   return out;
 }
@@ -470,7 +497,7 @@ const LABELED_START = /^[-−]?\d{1,3}(?:\s{0,3}|\.\d{1,3}\s{0,3}(?=\(C-?\d|\((?
 const COUNT_GAP = /^(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-]))?[\s,;]{0,8}(?:(?:[A-Z][A-Za-z0-9=]{0,5}|Product|Compound)\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

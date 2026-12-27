@@ -46,7 +46,7 @@ async function ruleFile(dxf: string, attrs = ''): Promise<Files> {
 }
 /** The windows' host for a workbook. */
 const hostOf = (book: Workbook) => ({
-  view: { wb: book, sheet: book.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0) }, areas: () => [R(0, 0)], refresh() {}, draw() {}, focus() {} },
+  view: { wb: book, place: () => undefined, sheet: book.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0) }, areas: () => [R(0, 0)], refresh() {}, draw() {}, focus() {} },
   edit: (l: string, fn: (s: Sheet) => void) => { book.edit(l, () => fn(book.sheet)); return true; },
   editSheet: (s: Sheet, l: string, fn: (s: Sheet) => void) => { book.edit(l, () => fn(s)); return true; }, flash() {},
 });
@@ -111,7 +111,7 @@ describe('Excel sheets in the Spreadsheet', () => {
       const { book, warnings } = await reopen(f);
       expect(text(await saved(book), S1)).toContain(`<pageSetup ${attrs} orientation="landscape"/>`);
       expect(/paper sizes not in the list/.test(warnings.join(' '))).toBe(file);
-      const page = new SheetPage({ view: { wb: book, sheet: book.sheet, sel: { range: R(0, 0) } }, edit: (l: string, fn: (s: Sheet) => void) => { book.edit(l, () => fn(book.sheet)); return true; }, flash() {} } as never);
+      const page = new SheetPage({ view: { wb: book, place: () => undefined, sheet: book.sheet, sel: { range: R(0, 0) } }, edit: (l: string, fn: (s: Sheet) => void) => { book.edit(l, () => fn(book.sheet)); return true; }, flash() {} } as never);
       page.set('Scale', { scale: 50 });
       book.edit('Insert', () => { book.sheet.insertRows(0, 1); book.sheet.insertCols(0, 1); });
       expect(text(await saved(book), S1)).toContain('paperWidth=');

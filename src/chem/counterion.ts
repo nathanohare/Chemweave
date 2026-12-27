@@ -65,7 +65,7 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
       const g = members.get(k);
       for (const at of g?.atoms ?? []) {
         if (counted.has(at)) continue;
-        for (const x of doc.fragmentOf(at)) { counted.add(x); q += ionCharge(doc.atoms.get(x)!); }
+        for (const x of doc.fragmentOf(at)) { counted.add(x); q += ionCharge(doc.atoms.get(x)!, doc); }
       }
       for (const n of g?.captions ?? []) if (!caps.has(n)) { caps.add(n); q += chargeOf(n) ?? 0; }
     }
@@ -89,7 +89,7 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
     for (const x of f) {
       const at = doc.atoms.get(x)!;
       if (gone(at)) hidden = true;
-      q += ionCharge(at);
+      q += ionCharge(at, doc);
       d = Math.min(d, gap(at));
     }
     if (hidden || q * charge >= 0 || d > reach || (best && d >= best.d)) continue;
@@ -132,7 +132,7 @@ export function chargedParts(doc: Doc, ids: Iterable<number>): ChargedPart[] {
       seen.add(k);
       const a = d.atoms.get(k)!;
       part.atoms.push(a);
-      part.q += ionCharge(a);
+      part.q += ionCharge(a, d);
       part.grp ??= a.grp;
     }
     if (part.q) out.push(part);

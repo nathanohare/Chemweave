@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -25,14 +25,15 @@ import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
-import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
+import { signIsTheTexts, labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { severalAtoms } from '../chem/typed-charge';
-import { captionSpecies, ionOfOneMass, loneIonAsFiled, readSpecies } from '../chem/species';
+import { chargeBeside, oneCharge } from '../label-charge';
+import { chargeAsUsual, severalAtoms } from '../chem/typed-charge';
+import { aloneGraph, captionSpecies, ionOfOneMass, isListedCation, isLoneCompound, loneIonAsFiled, readSpecies, contactAtom } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1156,6 +1157,7 @@ class CdxmlWriter {
     const n = this.el('n', { id: a.id, p: pt(a) });
     this.nodeCore(n, a, holder);
     this.nodeLabel(n, a, true);
+    this.keepCharge(n, a);
     this.atomStereo(n, a, true);
     this.atomNumber(n, a);
     this.atomGroup(n, a);
@@ -1251,6 +1253,7 @@ class CdxmlWriter {
     }
     if (o.attach) for (const k of ['NodeType', 'ExternalConnectionType', 'ExternalConnectionNum']) n.removeAttribute(k);
     this.patchNodeBody(n, a, o, dx, dy);
+    this.keepCharge(n, a);
     this.atomNumber(n, a);
     this.atomGroup(n, a);
     this.atomEnhanced(n, a);
@@ -1469,7 +1472,7 @@ class CdxmlWriter {
         }
       }
       const body = label;
-      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
+      return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) && oneCharge(a).label === a.label ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
     const sym = a.isotope === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z] ?? '?';
     const h = spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '';
@@ -1499,7 +1502,7 @@ class CdxmlWriter {
   private nodeCore(n: Element, a: Atom, holder?: Element): void {
     const labelled = a.label !== null;
     this.set(n, 'Element', !labelled && a.z !== 6 ? a.z : labelled ? n.getAttribute('Element') : null);
-    this.set(n, 'Charge', (a.hybrid ? hybridFileCharge(a) : a.charge) || null);
+    this.set(n, 'Charge', (a.hybrid ? hybridFileCharge(a) : this.isTexts(a) ? 0 : a.charge) || null);
     this.set(n, 'Isotope', a.isotope || null);
     this.set(n, 'color', this.colorAttr(a.color));
     this.set(n, 'LabelSize', a.s && a.s !== 1 ? f2(a.s * this.doc.style.labelSize) : null);
@@ -1516,6 +1519,25 @@ class CdxmlWriter {
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
     this.set(n, 'HDash', a.hDot === 'dash' ? 'yes' : null);
     this.set(n, 'xyz', a.xyz ? a.xyz.map(f2).join(' ') : null);
+  }
+
+  /** A label's charge left to the atoms inside its node (isTexts) goes on the node after all where those written don't add up to it: a label ChemDraw couldn't read has none, and a kept fragment can have its own. */
+  private keepCharge(n: Element, a: Atom): void {
+    if (!a.charge || !a.label || a.hybrid || n.hasAttribute('Charge')) return;
+    const inner = this.child(n, 'fragment'), atoms = inner ? descendants(inner).filter((e) => e.nodeName === 'n') : [];
+    if (atoms.reduce((t, e) => t + (Number(e.getAttribute('Charge')) || 0), 0) !== a.charge) this.set(n, 'Charge', a.charge);
+  }
+
+  /** Whether an atom's charge is the one its label's text has on a later atom, the N of CH2NH3+: on the node it would be read as the CH2's. */
+  private isTexts(a: Atom): boolean {
+    if (!a.label || a.group || chargeBeside(a) === a.charge) return false;
+    // (nor one whose atoms in the file have no charge, kept as they are)
+    const k = a.cdxInner;
+    if (k?.xml && k.label === a.label && (k.charge ?? a.charge) === a.charge && !/\sCharge=["']-?[1-9]/.test(k.xml)) return false;
+    const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
+    // (nor a listed ion alone, NO2−, written with every atom; nor one with no structure, whose node keeps its charge: MnO4− on a bond)
+    if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
+    return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m) => [m.z, m.charge] as const));
   }
 
   /**
@@ -1566,15 +1588,19 @@ class CdxmlWriter {
 
   /** What a text label means chemically, in ChemDraw's terms. */
   private labelChemistry(n: Element, a: Atom): void {
-    const label = a.label!;
+    // (O2(-) with a − beside it is superoxide with one charge, O2 with that −: oneCharge)
+    const label = chargeAsUsual(oneCharge(a).label!);
     // one ChemDraw couldn't interpret, as the file had it, while it is unchanged
-    if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
+    if (a.cdxInner?.type === 'Unspecified' && a.cdxInner.label === a.label) { n.setAttribute('NodeType', 'Unspecified'); n.removeAttribute('Element'); return; }
     if (this.keptInner(n, a)) return;
+    // (and with that one charge from here on, where the text and the charge beside it say the same)
+    const drawn = a;
+    a = oneCharge(a);
     const toks = tokenize(label);
     // (a contracted label is written as its own group, whatever its name means elsewhere)
     if (!a.group && (isGenericLabel(label) || (toks.length === 1 && toks[0].kind === 'generic'))) {
       n.setAttribute('NodeType', 'GenericNickname');
-      n.setAttribute('GenericNickname', label);
+      n.setAttribute('GenericNickname', drawn.label!);
       return;
     }
     const donations = headDonations(this.doc, a);
@@ -1584,13 +1610,17 @@ class CdxmlWriter {
     // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
     // coordinators #1346)
     const joins = new Map<number, { k: number; dative: boolean }>(), ends = a.group ? new Map<number, { k: number; gives: boolean }>() : metalEnds(this.doc, a.id);
-    if (!a.group) {
-      const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
-      const all = valenceOfBonds(own.map((b) => b.order));
+    // (a contracted label too, where its group is its text read as written: the N of a contracted CH2CH2NH2)
+    const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const all = valenceOfBonds(own.map((b) => b.order)), group = a.group ? atomLabelGraph(a, all, this.doc.degree(a.id)) : null;
+    const kept = group && group.atoms.length > 1 && readAsWritten(labelGraph(label, all, this.doc.degree(a.id)), group) ? group : null;
+    if (!a.group || kept) {
       for (const b of own) {
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         if (!at || donations.has(b.id)) continue;
-        const j = labelJoinAt(label, all, at, joinValence(b), otherIsMetal(this.doc, b, a.id));
+        const metal = otherIsMetal(this.doc, b, a.id);
+        // (a contracted label's line to a metal is an ordinary bond, as in a molfile)
+        const j = kept && metal ? { k: laterAtom(label, all, all, at, joinValence(b), metal, kept), gives: false } : labelJoinAt(label, all, at, joinValence(b), metal, kept);
         if (j.k) joins.set(b.id, { k: j.k, dative: j.gives });
       }
       // (a line whose atom one line at a time can't tell, the O of PhCH2OH or acetone or the S of PhCH2SMe
@@ -1604,17 +1634,17 @@ class CdxmlWriter {
       .filter((b) => !outsideValence(b) && !donations.has(b.id) && !joins.get(b.id)?.dative).map((b) => b.order));
     // (a hand-drawn dative, hydrogen or ionic bond meeting a later atom of the label joins that atom
     // too, taking none of its valence, as the molfile writer's endOf joins it)
-    if (!a.group) {
+    if (!a.group || kept) {
       for (const bid of this.doc.adj.get(a.id) ?? []) {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
         // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
-        const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
+        const start = !a.group && !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
         if (start) joins.set(b.id, { k: start, dative: false });
         // (nor one whose donor was found above, the O of PhCH2OH for an arrow at its first character)
         if (!at || !outsideValence(b) || donations.has(b.id) || ends.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
-        const { k } = labelJoinAt(label, ext, at, 0, metal);
+        const { k } = labelJoinAt(label, ext, at, 0, metal, kept);
         // (a dative one to a metal is that atom's lone pair, as one at the label's first atom is, headDonations)
         const dative = b.display === 'dative' && metal;
         if (k || dative) joins.set(b.id, { k: k ?? 0, dative });
@@ -1633,7 +1663,7 @@ class CdxmlWriter {
     if (ion) {
       n.removeAttribute('Element');
       n.setAttribute('NodeType', 'Fragment');
-      n.insertBefore(this.innerFragment(a, ion, donations), n.firstChild);
+      n.insertBefore(this.innerFragment(a, ion, donations, this.contactJoins(a, label, ion)), n.firstChild);
       return;
     }
     const bonds = readingBonds(label, ext - later, a.charge);
@@ -1643,11 +1673,18 @@ class CdxmlWriter {
     // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
     // (and O2⁻ and [O2]−, whose label reading alone has one atom or a hydrogen on the ion)
     if ((!g || severalAtoms(label)) && this.typedChain(n, a, label, donations)) return;
+    // (a listed compound or an abbreviated cation whose text reads atom by atom as another thing, DBUH or HAuCl4: as the molfile writer has it)
+    const lone = !a.charge && onContactsOnly(this.doc, a.id) && isLoneCompound(a) ? aloneGraph(a, 0) : null;
+    // (nor one that is the same molecule in another order, MeOH: what is drawn to one of its letters, a hydrogen bond, keeps its atom)
+    // (nor one of the same elements with such a bond drawn to a letter, the Cl of AgCl, which only the text's own reading has)
+    const elements = (x: MiniGraph) => x.atoms.map((m) => m.z).filter((z) => z !== 1).sort((p, q) => p - q).join();
+    const toLetter = () => !isListedCation(label) && (this.doc.adj.get(a.id) ?? []).some((bid) => { const b = this.doc.bonds.get(bid)!; return !!(b.a1 === a.id ? b.beginAttach : b.endAttach); });
+    if (lone && !(g && (readAsWritten(lone, g) || sameMolecule(lone, g) || (elements(lone) === elements(g) && toLetter()))) && this.typedChain(n, a, label, donations, lone)) return;
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
-    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && this.raisedIon(n, a, label)) return;
+    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && !unreadIon(label, 0, 0) && this.raisedIon(n, a, label)) return;
     // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
     if (!g && label.includes('[') && this.typedChain(n, a, label, donations, true)) return;
-    if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
+    if (!g) { if (!this.keptInner(n, drawn, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
@@ -1691,15 +1728,24 @@ class CdxmlWriter {
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
   }
 
-  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion, or with `neutral` a whole compound; false for any other. */
-  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2], neutral = false): boolean {
-    if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion, or with `neutral` a whole compound (this one, when its atoms are given); false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2], neutral: boolean | MiniGraph = false): boolean {
+    if (a.group || a.charge || isOwnName(label) || !onContactsOnly(this.doc, a.id)) return false;
     const chain = readSpecies(label, { fragments: true });
-    if (!chain || !!chain.charge === neutral || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
+    if (!chain || (typeof neutral === 'boolean' && (!!chain.charge === neutral || chain.expected !== undefined)) || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
-    n.insertBefore(this.innerFragment(a, chain.drawn ?? chain.graph, donations), n.firstChild);
+    const g = typeof neutral === 'boolean' ? chain.drawn ?? chain.graph : neutral;
+    n.insertBefore(this.innerFragment(a, g, donations, this.contactJoins(a, label, g)), n.firstChild);
     return true;
+  }
+
+  /** The atom of a lone cation that each hydrogen or ionic bond to it meets, DBUH's N with the +; none for any other. */
+  private contactJoins(a: Atom, label: string, g: MiniGraph): Map<number, { k: number; dative: boolean }> {
+    const joins = new Map<number, { k: number; dative: boolean }>();
+    const k = contactAtom(label, g);
+    if (k) for (const bid of this.doc.adj.get(a.id) ?? []) joins.set(bid, { k, dative: false });
+    return joins;
   }
 
   /**

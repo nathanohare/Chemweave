@@ -266,16 +266,23 @@ function escape(text: string): string {
   return out;
 }
 
+/**
+ * Whether a link's id can be written in SI text: a mention's, a citation's or an inline structure's
+ * ends at its brace and is on one line, so an id with a brace, a line break or another control character in it (pasted from a
+ * page that isn't an SI text) would end the link early and put lines of its own in the text. One
+ * with no id, or of another kind, is no link at all.
+ */
+export const isWritableRef = (ref: string): boolean => /^(?:c:|struct:|cite:)[\s,]*[^\s,]/.test(ref) && !/[{}\\\p{Cc}\u2028\u2029]/u.test(ref);
+
 const mentionOf = (r: Run): string => (r.ref?.startsWith(MENTION) ? r.ref.slice(MENTION.length) : '');
 const structOf = (r: Run): string => (r.ref?.startsWith(STRUCT) ? r.ref.slice(STRUCT.length) : '');
 /** The reference ids a run cites. */
 export const citationsOf = (r: Run): string[] => (r.ref?.startsWith(CITE) ? r.ref.slice(CITE.length).split(',').map((x) => x.trim()).filter(Boolean) : []);
 
 function linkText(r: Run): string {
-  const m = mentionOf(r);
-  if (m) return `@{${m}}`;
-  const s = structOf(r);
-  if (s) return `@struct{${s}}`;
+  // (a link typed by hand with nothing in it stays what it is, @{} or @struct{})
+  if (r.ref?.startsWith(MENTION)) return `@{${mentionOf(r)}}`;
+  if (r.ref?.startsWith(STRUCT)) return `@struct{${structOf(r)}}`;
   return `@cite{${citationsOf(r).join(',')}}`;
 }
 
@@ -294,8 +301,10 @@ function writeParagraph(p: Paragraph): string {
   merged.forEach((r, k) => {
     let text = r.ref ? linkText(r) : escape(r.text);
     if (k === 0 && !p.heading && !obj && !r.ref && (text.startsWith('#') || OBJECT_STARTS.some((s) => text.startsWith(s)))) text = '\\' + text;
-    // close a superscript or subscript first (braces nest), then bold and italic
-    if (valign !== vOf(r) && valign !== 'normal') { out.push('}'); valign = 'normal'; }
+    // (after an alignment, spaces before a figure's marker are read over)
+    else if (k === 0 && align && !p.heading && !obj && !r.ref && OBJECT_STARTS.some((s) => text.trimStart().startsWith(s))) text = text.replace('!', '\\!');
+    // close a superscript or subscript first (braces nest: it is opened again after what changes inside it), then bold and italic
+    if (valign !== 'normal' && (valign !== vOf(r) || bold !== !!r.bold || italic !== !!r.italic || underline !== !!r.underline)) { out.push('}'); valign = 'normal'; }
     if (bold !== !!r.bold) { out.push('**'); bold = !!r.bold; }
     if (italic !== !!r.italic) { out.push('*'); italic = !!r.italic; }
     if (underline !== !!r.underline) { out.push('__'); underline = !!r.underline; }

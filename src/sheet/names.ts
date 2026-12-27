@@ -4,9 +4,9 @@
 // A name belongs to the whole workbook or to one sheet; a sheet's own name wins on that sheet.
 
 import type { Sheet } from './workbook';
-import { formulaRefs, isRelativeRef, nameParts, tokenize, untokenize } from './formula';
+import { formulaRefs, isRelativeRef, nameParts, tokenize, untokenize, type Token } from './formula';
 import { Range, parseRange, typedRange, quoteSheet, colName } from './refs';
-import { boundNameTokens } from './array-formulas';
+import { BUILT_IN, boundNameTokens } from './array-formulas';
 
 export interface DefinedName {
   name: string;
@@ -107,6 +107,18 @@ export function renameInFormula(formula: string, from: string, to: string, calls
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;
+}
+
+/** A formula with this sheet written before the names that need it (`needs`), but for LET's and LAMBDA's own and those with a sheet already: Loc as Data!Loc. */
+export function qualifyNames(formula: string, sheet: string, needs: (name: string) => boolean): string {
+  let toks;
+  try { toks = tokenize(formula.slice(1)); } catch { return formula; }
+  // (a LAMBDA one called as a function too; a built-in function goes before a name of its spelling)
+  const takes = (t: Token): boolean => (t.t === 'name' || (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()))) && !t.v.includes('!') && needs(t.v);
+  if (!formula.startsWith('=') || !toks.some(takes)) return formula;
+  let bound: Set<number>;
+  try { bound = boundNameTokens(toks); } catch { bound = new Set(); }
+  return '=' + toks.map((t, i) => (!bound.has(i) && takes(t) ? `${quoteSheet(sheet)}!${t.s}` : t.t === 'ref' ? untokenize([t]) : t.s)).join('');
 }
 
 /** A label from a cell made into a name, as Create from Selection does: "Yield (%)" → Yield__. */

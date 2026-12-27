@@ -202,6 +202,11 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
     }
     return sectionNames.get(c.sectionId)!;
   };
+  /** The marks of a flag and of warnings, after what the cell shows. */
+  const addMarks = (td: HTMLElement, cell: Cell | undefined): void => {
+    const marks = (cell?.flag ? '⚑' : '') + (cell?.warnings.length ? '⚠' : '');
+    if (marks) td.append(el('span', 'si-dc-ic', marks));
+  };
   for (const r of rows) {
     const tr = el('tr');
     const cellTd = (cell: Cell | undefined, key: string, cls = '', withText = true): HTMLTableCellElement => {
@@ -209,10 +214,9 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
       if (!cell) return td;
       paint(td, cellStatus(cell), o.colors);
       td.title = cellTip(cell);
-      const marks = (cell.flag ? '⚑' : '') + (cell.warnings.length ? '⚠' : '');
       if (withText && !compact && cell.summary) {
         td.append(el('span', 'si-dc-t', cell.summary));
-        if (marks) td.append(el('span', 'si-dc-ic', marks));
+        addMarks(td, cell);
       } else td.append(el('span', 'si-dc-ic', cellIcons(cell)));
       td.tabIndex = 0;
       td.dataset.key = key;
@@ -221,7 +225,7 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
     if (showPic) {
       const td = cellTd(r.cells.get('structure'), 'structure', 'si-dc-pic', false);
       const pic = o.picture(r.compound);
-      if (pic) { td.replaceChildren(); td.insertAdjacentHTML('beforeend', pic); }
+      if (pic) { td.replaceChildren(); td.insertAdjacentHTML('beforeend', pic); addMarks(td, r.cells.get('structure')); }
       tr.append(td);
     }
     const id = el('td', 'si-dc si-dc-id');
@@ -232,6 +236,7 @@ export function dashboardGrid(o: GridOptions): HTMLElement {
     tr.append(id);
     const name = cellTd(r.cells.get('name'), 'name', 'si-dc-name', false);
     name.replaceChildren(document.createTextNode(r.name || 'unnamed compound'));
+    addMarks(name, r.cells.get('name'));
     if (!r.name) name.classList.add('muted');
     tr.append(name);
     if (showSec) tr.append(el('td', 'si-dc-sec', sectionOf(r.compound)));

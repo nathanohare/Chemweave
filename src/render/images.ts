@@ -6,7 +6,7 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
+import { dibAsBmp, pictureTurn, pngChunk, pngTurns, shownPictureSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -354,6 +354,19 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
+/** A PNG one pixel across and two down, black, whose Exif orientation (6) shows it lying down: PNG, third edition, 11.3.4.5. */
+const LYING = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAAAAAC86un7AAAAGmVYSWZNTQAqAAAACAABARIAAwAAAAEABgAAAAAAANZnS2kAAAAMSURBVHicY2BgYAAAAAQAAfYXOFUAAAAASUVORK5CYII=';
+
+/** Sees whether this browser turns a PNG as its Exif orientation says (Chrome does), so what is saved looks as it does on the page. */
+export async function askPngTurns(): Promise<void> {
+  try {
+    const img = new Image();
+    img.src = LYING;
+    await img.decode();
+    pngTurns.on = img.naturalWidth > img.naturalHeight;
+  } catch { /* as Chrome does */ }
+}
+
 /** The resolutions a picture's file is believed at, in dots per inch: from a coarse banner's to well above a film or drum scan's (6400, 9600, 12,000). */
 const DPI_LEAST = 10, DPI_MOST = 30_000;
 /**
@@ -365,11 +378,30 @@ export function believableDpi(dpi: number): number | null {
   return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
 }
 
+/**
+ * The resolution a picture's file gives, in dots per inch across and down the picture as it is shown (a PNG's pHYs chunk in
+ * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter); null when it gives none, or
+ * one no picture has. The file gives them for the pixels as stored: a picture shown turned a quarter has its rows across.
+ */
+export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } | null {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let got: [number, number] | null = null;
+  if (mime === 'image/png') {
+    const c = pngChunk(b, 'pHYs');
+    if (c && c.end - c.at === 17 && b[c.at + 16] === 1) got = [dv.getUint32(c.at + 8) * 0.0254, dv.getUint32(c.at + 12) * 0.0254];
+  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+    const k = b[13] === 1 ? 1 : b[13] === 2 ? 2.54 : 0;
+    if (k) got = [dv.getUint16(14) * k, dv.getUint16(16) * k];
+  }
+  const [x, y] = (got ?? []).map(believableDpi);
+  return !x || !y ? null : pictureTurn(b) >= 5 ? { x: y, y: x } : { x, y };
+}
+
 /** A picture's size in pixels as it is shown, from its header (a photo turned by its Exif orientation: its size upright). */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = mime === 'image/jpeg' ? shownJpegSize(b) : rasterSize(b, mime);
+    const raster = shownPictureSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch

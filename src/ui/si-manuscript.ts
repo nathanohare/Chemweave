@@ -98,8 +98,9 @@ export class SiManuscriptPage {
       void readDropped(files).then(({ got, failed }) => {
         // (the files that could be read are added; the others are named in one message)
         const why = dropFailureMessage(failed);
-        if (why) this.host.flash(why, 8000);
-        return this.add(got);
+        const note = [this.leftOutOf(dropped), why].filter(Boolean).join(' ');
+        if (why) this.host.flash(note, 8000);
+        return this.add(got, false, note);
       });
     });
     this.draw();
@@ -221,11 +222,17 @@ export class SiManuscriptPage {
     if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return []; }
     const ok = files.filter((f) => MS_EXTS.includes(extOf(f.name).slice(1)));
     const not = files.filter((f) => !ok.includes(f));
-    if (not.length) this.host.flash(`${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is' : 'are'} not a PDF, Word or ChemDraw file.`, 6000);
+    if (not.length) this.host.flash(this.leftOutOf(files), 6000);
     return ok;
   }
+  /** What is said of files of other kinds ('' when there are none). */
+  private leftOutOf(files: { name: string }[]): string {
+    const not = files.filter((f) => !MS_EXTS.includes(extOf(f.name).slice(1)));
+    return not.length ? `${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is not a PDF, Word or ChemDraw file' : 'are not PDF, Word or ChemDraw files'}.` : '';
+  }
 
-  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
+  /** `note`: what is to be said with it, of the files that could not be added. */
+  private async add(files: { name: string; bytes: Uint8Array }[], replace = false, note = ''): Promise<void> {
     const ok = this.addable(files);
     if (!ok.length) return;
     const added: string[] = [];
@@ -233,7 +240,7 @@ export class SiManuscriptPage {
       for (const f of ok) added.push(await addManuscriptFile(this.p, f.name, f.bytes, replace));
     });
     // (when one could not be added, the reason stays on the screen)
-    if (added.length && added.length === ok.length) this.host.flash(`Added ${added.join(', ')}.`);
+    if (added.length && added.length === ok.length) this.host.flash(`Added ${added.join(', ')}.${note && ` ${note}`}`, note ? 8000 : undefined);
     if (added.length) { this.state.file = added[added.length - 1]; await this.check(false); }
   }
 

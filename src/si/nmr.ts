@@ -20,10 +20,10 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, isAcidity } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, withoutDelays, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
-import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
+import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutEarlyReference, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -333,6 +333,8 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   // (and a heading "RMN 13C" as "13C NMR")
   // (and with no literature's shifts after the measured ones, as in Check NMR Data)
   text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text)))).replace(LITERATURE_SQUARE, ' ')));
+  // (nor a reference's in a bracket before the frequency, or a delay's time, as in Check NMR Data)
+  text = withoutEarlyReference(withoutDelays(text));
   // (labels right after the header, "13C NMR (101 MHz, CDCl3) C=O (176.0), CH3 (23.2)", with the δ left out)
   if (!text.includes('δ')) text = text.replace(/(NMR\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?\s{0,3})(?=[A-Z][A-Za-z\d=]{0,8}\s{0,3}\(\s{0,3}\d{1,3}\.\d)/, '$1δ ');
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
@@ -348,7 +350,6 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   text = withoutLiteratureList(text);
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
   const head = reportHeader(text), read = text;
-  const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   if (head) text = text.slice(0, head.index) + ' '.repeat(head.length) + text.slice(head.index + head.length);
   // (a bracket of the preamble with a δ in it and no frequency, "13C NMR (δ, ppm, DMSO, 25 °C): 170.5", is the header
   // too: blanked, so its temperature is no shift)
@@ -357,25 +358,30 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   let d = text.indexOf('δ');
   const second = d > 0 && head && !head.late ? text.lastIndexOf('NMR', d) : -1;
   if (second > (head?.index ?? 0) && /\d\.\d|\d\s{0,3}\(/.test(text.slice(head!.index + head!.length, second))) d = -1;
-  // (with no δ, what follows the preamble: not a compound's number, "13C NMR of 3 (101 MHz, CDCl3): 170.5, 21.0"; but
-  // from the header's end when a peak list starts there that the scanner did not read as one: "(101 MHz, CDCl3) 170,
-  // 128.4", "C=O 170, CH 128.4" or "C1 (170.5)" (listStartsAt). Never when the preamble ends at a colon: what stands
-  // before it, "of 3:", ", 1024 scans:", "3 signals:", is no shift)
-  let e = preambleEnd(text);
-  const headEnd = head && !head.late ? head.index + head.length : -1;
-  // (also when nothing ends the preamble, "13C NMR of 3 (101 MHz, CDCl3) C=O 170, CH 128": the list after the header is
-  // read, never the compound's number before it)
-  if (headEnd >= 0 && headEnd < e && text[e] !== ':' && listStartsAt(text, headEnd)) e = headEnd;
-  // (a header after the shifts with the preamble's end after it, "7 (ArH), 2 (CH3) (400 MHz, CDCl3).": the shifts stand
-  // before it, so they are read from the NMR label on (never a compound's number or a melting point before the label,
-  // "Compound 1: 1H NMR 7 (ArH), …", "mp 85. 13C NMR 171 (C=O), …"), and the list ends at the header, as in Check NMR Data)
-  if (head?.late && e >= head.index) {
-    const label = /NMR\s{0,3}:?/i.exec(text.slice(0, head.index));
-    e = label ? label.index + label[0].length : 0;
+  let data: string;
+  if (d >= 0) data = text.slice(d + 1);
+  else {
+    // (with no δ, what follows the preamble: not a compound's number, "13C NMR of 3 (101 MHz, CDCl3): 170.5, 21.0"; but
+    // from the header's end when a peak list starts there that the scanner did not read as one: "(101 MHz, CDCl3) 170,
+    // 128.4", "C=O 170, CH 128.4" or "C1 (170.5)" (listStartsAt). Never when the preamble ends at a colon: what stands
+    // before it, "of 3:", ", 1024 scans:", "3 signals:", is no shift)
+    let e = preambleEnd(text);
+    const headEnd = head && !head.late ? head.index + head.length : -1;
+    // (also when nothing ends the preamble, "13C NMR of 3 (101 MHz, CDCl3) C=O 170, CH 128": the list after the header is
+    // read, never the compound's number before it)
+    if (headEnd >= 0 && headEnd < e && text[e] !== ':' && listStartsAt(text, headEnd)) e = headEnd;
+    // (a header after the shifts with the preamble's end after it, "7 (ArH), 2 (CH3) (400 MHz, CDCl3).": the shifts stand
+    // before it, so they are read from the NMR label on (never a compound's number or a melting point before the label,
+    // "Compound 1: 1H NMR 7 (ArH), …", "mp 85. 13C NMR 171 (C=O), …"), and the list ends at the header, as in Check NMR Data)
+    if (head?.late && e >= head.index) {
+      const label = /NMR\s{0,3}:?/i.exec(text.slice(0, head.index));
+      e = label ? label.index + label[0].length : 0;
+    }
+    // (a label's bracket that ends the preamble, "C1 (170.5), C2 (60.5)", is read with its label)
+    if (text[e] === '(') e -= LABEL_JUST_BEFORE.exec(text.slice(Math.max(0, e - 14), e))?.[0].length ?? 0;
+    const start = e < text.length ? e : /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(read)?.[0].length ?? 0;
+    data = text.slice(start);
   }
-  // (a label's bracket that ends the preamble, "C1 (170.5), C2 (60.5)", is read with its label)
-  if (text[e] === '(') e -= LABEL_JUST_BEFORE.exec(text.slice(Math.max(0, e - 14), e))?.[0].length ?? 0;
-  let data = d >= 0 ? text.slice(d + 1) : e < text.length ? text.slice(e) : m ? text.slice(m[0].length) : text;
   // (a header after the shifts with only conditions after it, "7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25 °C" or ", 2019":
   // the list ends at the header, as in Check NMR Data)
   if (head?.late && lastNumberEnd(read) < head.index + head.length) {
@@ -539,6 +545,8 @@ const OTHER_NUCLEUS = /^\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt
 const LATER_NUCLEUS = /δ\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt)\}?(?=[−-]?\d+(?:\.\d|\s*\((?!\s*[−-]?\d+\.\d)))/g;
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
+// (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
+const PEAK_NUMBER = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
 
 /** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
 const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
@@ -553,18 +561,21 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const long: LongNumber[] = [], leftOut: string[] = [];
   const data = dataPart(text, long);
   const out: Peak[] = [];
-  // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
+  const normalized = plainHeading(plainDigits(text));
   // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbon = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
+  const carbonHeading = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(normalized) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
-  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text.replace(/\[[^\]]{0,1000}\]/g, ' '))), headings = [...whole.matchAll(HEADING)];
+  const later = data.includes('NMR') ? [...plainDigits(data).matchAll(HEADING)] : [];
+  const whole = text.includes('[') ? plainHeading(plainDigits(text.replace(/\[[^\]]{0,1000}\]/g, ' '))) : normalized;
+  const headings = [...whole.matchAll(HEADING)];
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
+  // (a list with no heading of its own is of the nucleus the report is kept under)
+  const carbon = carbonHeading || (!headings.length && isCarbon(plainDigits(nucleus)));
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
@@ -575,8 +586,8 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   let started = first ? nextBegun(first[1]) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
   let pos = 0, base = 0, counted = 0, depth = 0, lastEnd = 0;
   for (;;) {
-    pattern.lastIndex = pos;
-    const m = pattern.exec(data);
+    PEAK_NUMBER.lastIndex = pos;
+    const m = PEAK_NUMBER.exec(data);
     if (!m) break;
     const mEnd = m.index + m[0].length;
     pos = mEnd;
@@ -600,8 +611,10 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     // (and a later list's heading with no brackets may end in its temperature, "…. 13C NMR, 101 MHz, CDCl3, 25 C, 171.4", as the first one's does: dataPart)
-    if (next > 0 && ofCarbon && !started && out.length === before && !data.startsWith('(', mEnd) && labeledCarbon(data, m.index, m.index + m[0].trimEnd().length)) continue;
-    if (temperatureTwice(data, m.index, m.index + m[1].length) || !data.startsWith('(', mEnd) && (ofCarbon ? isCarbonCondition(data, m.index, m.index + m[0].trimEnd().length, started || out.length > before) : isCondition(data, m.index, m.index + m[0].trimEnd().length))) continue;
+    const numberEnd = m.index + (m[2] ? m[0].trimEnd().length : m[1].length);
+    const hasDetails = data.startsWith('(', mEnd);
+    if (next > 0 && ofCarbon && !started && out.length === before && !hasDetails && labeledCarbon(data, m.index, numberEnd)) continue;
+    if (temperatureTwice(data, m.index, m.index + m[1].length) || !hasDetails && (ofCarbon ? isCarbonCondition(data, m.index, numberEnd, started || out.length > before) : isCondition(data, m.index, numberEnd))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
     if (isAcidity(data, m.index) || (out.length && isCited(data, m.index))) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
@@ -609,14 +622,13 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
     // (nor a number with more digits than a shift has, as Check NMR Data reads it)
     const overlong = tooManyDigits(m[1]);
-    if (overlong) leftOut.push(leftOutAt(data, m.index, m.index + m[0].trimEnd().length));
+    if (overlong) leftOut.push(leftOutAt(data, m.index, numberEnd));
     // (nor a mass spectrum's fragments after a 13C list, "…, 21.0; 310, 105, 77": the list ends there, as in Check NMR Data)
-    const numberEnd = m.index + m[0].trimEnd().length;
     const large = carbon && !m[2] ? largeShift(num(m[1]), !m[1].includes('.'), data.slice(lastEnd, m.index), data.slice(numberEnd, numberEnd + 24), out[0]?.shift, out[out.length - 1]?.shift) : 'shift';
     if (large === 'end') break;
     if (large === 'skip') { lastEnd = numberEnd; continue; }
     let details = '';
-    if (data.startsWith('(', mEnd)) {
+    if (hasDetails) {
       const close = closes(mEnd);
       // (a bracket never closed, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)": its details are what follows its "(" up to the next peak,
       // a bare decimal (bracketStop) or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review
@@ -629,7 +641,8 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
     if (!overlong && !(carbon && Math.abs(num(m[1])) > MAX_CARBON)) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
   }
-  return { peaks: out, note: longNumberNote(long, out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end])), leftOut) };
+  const note = long.length || leftOut.length ? longNumberNote(long, out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end])), leftOut) : null;
+  return { peaks: out, note };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
@@ -696,7 +709,7 @@ export function couplings(text: string): Coupling[] {
     // (but "(s, 1JPtP 2012 Hz)" and "(d, J 2012, 35 Hz)" are: a value with its Hz, or one in a peak's bracket or after a comma)
     if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
     // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
-    const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].search(/hz(?![^]*hz)/i);
+    const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].toLowerCase().lastIndexOf('hz');
     // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", as Check NMR Data reads it)
     const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(\d{1,3}(?:[.,]\d{1,2})?)\s{0,3}Hz\s{0,3}[,;]\s{0,3}$/.exec(text.slice(Math.max(0, m.index - 50), m.index));
     if (bareJ) out.push({ value: Number(bareJ[1].replace(',', '.')), written: bareJ[1], which: '' });

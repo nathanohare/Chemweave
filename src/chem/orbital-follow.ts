@@ -75,6 +75,7 @@ export function sigmaBonds(doc: Doc): void {
     const { order } = asHybrid(b);
     if (order > 1 && order <= 3 && atoms.has(b.a1) && atoms.has(b.a2)) want.add(id);
   }
+  if (!want.size && !doc.hasSigmaBonds) return;
   for (const b of doc.bonds.values()) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
 }
 

@@ -6,7 +6,7 @@ import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, ty
 import { atomLabelGraph, labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { chargeBeside } from '../label-charge';
-import { laterJoinValence } from './later-joins';
+import { laterFits, laterJoinValence, laterKept } from './later-joins';
 import type { Vec } from '../geom';
 import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
@@ -17,13 +17,17 @@ export { ringsThroughBond };
  * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
  * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
  * atom whose element has no top valence listed takes any number. With the drawing, a bond that meets
- * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's.
+ * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's. `takesOf`: the
+ * valence a drawn bond takes, when it is about to be another.
  */
-export function takesBonds(a: Atom, bonds: number, doc?: Doc): boolean {
+export function takesBonds(a: Atom, bonds: number, doc?: Doc, takesOf?: (b: Bond) => number): boolean {
   if (a.label) {
     if (a.group || isMetalAtom(a)) return true;
-    const later = doc ? laterJoinValence(doc, a.id, a.label, bonds) : 0;
-    return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0;
+    const at = new Map<number, number>(), now = new Map<number, number>(), later = doc ? laterJoinValence(doc, a.id, a.label, bonds, undefined, at, takesOf) : 0;
+    if (labelOverValent(a.label, bonds - later, chargeBeside(a)).length) return false;
+    if (!doc || !takesOf) return true;
+    laterJoinValence(doc, a.id, a.label, bonds, undefined, now);
+    return laterKept(doc, a.id, a.label, bonds, takesOf) && laterFits(a.label, bonds - later, at, now);
   }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;

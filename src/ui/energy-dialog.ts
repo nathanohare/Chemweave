@@ -131,6 +131,13 @@ function commaValue(s: string): boolean {
 /** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
 const OPEN = '\uE000', CLOSE = '\uE001';
 
+/** Where the quote that closes the one at `at` is, a doubled one inside standing for one; -1 where it isn't closed. */
+function closingQuote(line: string, at: number): number {
+  // bounded: end goes up by one or two each time
+  for (let end = at + 1; end < line.length; end++) if (line[end] === '"') { if (line[end + 1] !== '"') return end; end++; }
+  return -1;
+}
+
 /**
  * A line read as a table of comma-separated values writes a cell with a comma in it between double quotes
  * ("\"1,2-diol\",0.0"); a doubled quote inside stands for one. Null when no cell opens with a quote (a
@@ -144,13 +151,10 @@ function quotedCells(line: string): string[] | null {
   let masked = '', atStart = true;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === '"' && atStart) {
-      let cell = '';
-      i++;
-      for (; i < line.length; i++) {
-        if (line[i] !== '"') cell += line[i];
-        else if (line[i + 1] === '"') { cell += '"'; i++; } else break;
-      }
+    const end = ch === '"' && atStart ? closingQuote(line, i) : -1;
+    if (end > 0) {
+      let cell = line.slice(i + 1, end).replaceAll('""', '"');
+      i = end;
       // (text after the closing quote, up to the comma, stays with the cell)
       for (i++; i < line.length && line[i] !== ','; i++) cell += line[i];
       masked += OPEN + held.length + CLOSE;
@@ -170,7 +174,14 @@ function quotedCells(line: string): string[] | null {
   return split.flatMap((c) => (c.includes(OPEN) && c.includes(',') ? joinNames(c.split(',').map((x) => x.trim())).cells : [c])).map(back);
 }
 
-/** A line cut at its semicolons, but for those in a cell between double quotes ("\"TS; anti\";12,5"); at all of them where a quote isn't closed. */
+/** A cell without the double quotes a spreadsheet copies round one with a quote in it, a doubled quote inside standing for one; any other as it is. */
+function unquoted(cell: string): string {
+  if (cell.length < 2 || cell[0] !== '"' || !cell.endsWith('"')) return cell;
+  const inside = cell.slice(1, -1), single = inside.replaceAll('""', '');
+  return single.includes('"') ? cell : inside.replaceAll('""', '"');
+}
+
+/** A line cut at its semicolons, but for those in a cell between double quotes ("\"TS; anti\";12,5"); a quote that isn't closed is a letter as any other. */
 function semicolonCells(line: string): string[] {
   const out: string[] = [];
   // (`blank`: nothing but spaces in the cell so far, so a quote opens it)
@@ -178,12 +189,8 @@ function semicolonCells(line: string): string[] {
   for (let i = 0; i <= line.length; i++) {
     if (line[i] === '"' && blank) {
       blank = false;
-      // (to the closing quote: a doubled one inside stands for one)
-      let end = i + 1;
-      // bounded: end goes up by one or two each time
-      while (end < line.length && (line[end] !== '"' || line[end + 1] === '"')) end += line[end] === '"' ? 2 : 1;
-      if (end >= line.length) return line.split(';');
-      i = end;
+      const end = closingQuote(line, i);
+      if (end > 0) i = end;
     } else if (i === line.length || line[i] === ';') { out.push(line.slice(from, i)); from = i + 1; blank = true; }
     else if (line[i].trim()) blank = false;
   }
@@ -324,7 +331,7 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
  * a number when what follows can only be one number ("TS1,0,1 Eh"; "TS1,0,1" is three cells).
  */
 export function splitPasteLine(ln: string): string[] {
-  if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
+  if (ln.includes('\t')) return ln.split('\t').map((s) => unquoted(s.trim()));
   const clean = ln.trim();
   // (semicolons between the cells, as a CSV file has them where the comma is the decimal mark: "TS;0,1"; a name
   // with a semicolon in it and no energy beside it stays whole)

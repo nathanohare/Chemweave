@@ -38,7 +38,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor, wedgeEnd } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -127,7 +127,7 @@ import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, orig
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, smallHead, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
-import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
+import { chargesBack, chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
@@ -3652,9 +3652,11 @@ export class Editor {
         const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
         // (a ligand's drawing keeps its bond as it was)
         const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
+        // (nor two bonds in a straight line, or wedges that say the same or contradict each other: those made plain are counted when it is done)
+        const drawn = [...(doc.adj.get(id) ?? [])].filter((b) => wedgeEnd(doc, doc.bonds.get(b)!)?.at === id);
         const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
-        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += wedges; }
+        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += template ? wedges : Math.max(wedges, drawn.filter((b) => doc.bonds.get(b)?.display === 'solid').length); }
       }
     });
     if (!n) return 0;
@@ -7343,12 +7345,13 @@ export class Editor {
   /**
    * Give the selected highlights a look (a saved one): its style, and its colour when it has
    * one. With a colour, atoms and bonds that aren't highlighted yet are highlighted too.
+   * `on`: what was selected when a window asked for the look, in place of what is selected now.
    */
-  highlightLook(colour: string | undefined, style: HighlightStyle | undefined): boolean {
+  highlightLook(colour: string | undefined, style: HighlightStyle | undefined, on: { atoms: Iterable<number>; bonds: Iterable<number> } = this.sel): boolean {
     const doc = this.doc;
     const lit = (x: { highlight?: string }) => !!colour || !!x.highlight;
-    const atoms = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
-    const bonds = [...this.sel.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
+    const atoms = [...on.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
+    const bonds = [...on.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
     if (!atoms.length && !bonds.length) return false;
     const hl = style && tidyStyle(style);
     doc.edit('Highlight Style', () => {
@@ -9133,8 +9136,9 @@ export class Editor {
   setMethylStyle(style: MethylStyle, chosen?: Iterable<number>): number {
     this.options.methylStyle = style;
     // (nothing selected: the structures that are shown; none shown, nothing to rewrite, as an empty list means every atom)
-    const ids = chosen ?? (this.sel.atoms.size ? this.sel.atoms : this.shownAtoms());
-    if (![...ids].length) return 0;
+    // (nor do atoms deleted since they were chosen stand for every atom)
+    const ids = [...(chosen ?? (this.sel.atoms.size ? this.sel.atoms : this.shownAtoms()))].filter((id) => this.doc.atoms.has(id));
+    if (!ids.length) return 0;
     let n = 0;
     this.doc.edit(`Terminal Methyls as ${style === 'CH3' ? 'CH₃' : style}`, () => { n = setMethylStyle(this.doc, ids, style); });
     if (n) this.changed();
@@ -9176,8 +9180,12 @@ export class Editor {
     if (!missing.length && !gone.length) return drawn.length ? 'Every lone pair here has an arrow starting from it, so none were hidden.' : picked ? 'These atoms have no lone pairs to draw.' : WHY.pairs;
     let added = 0;
     doc.edit('Show/Hide Lone Pairs', () => {
+      const bare = gone.map((s) => pairOwner(doc, s)!);
       for (const s of gone) doc.removeShape(s.id);
-      const m = this.measure();
+      // (with the labels measured however many atoms are selected: measure() leaves them out for a big selection)
+      const m = this.fullMeasure();
+      // (and the charges that made way for the pairs go back in their labels)
+      chargesBack(doc, m, bare);
       for (const id of missing) added += drawPairs(doc, m, id, pairsMissing(doc, id)).length;
       if (missing.length) chargesByAtoms(doc, m, missing);
     });
@@ -10916,8 +10924,8 @@ export class Editor {
         if (c.inBox?.anchor === anchor) continue;
         const { anchor: _was, ...room } = c.inBox ?? { l: 0, t: 0, r: 0, b: 0, dy: this.topOfText(c) };
         doc.dirtyRects.push(this.r.captionBox(c));
-        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was)
-        if (!anchor && !c.pbox && !room.l && !room.t && !room.r && !room.b) {
+        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was; a title made smaller to stay on its template's band keeps its place in its box)
+        if (!anchor && !c.pbox && !(c.ph === 'title' && c.fit === 'shrink') && !room.l && !room.t && !room.r && !room.b) {
           const a = ((c.rot ?? 0) * Math.PI) / 180, by = this.topOfText({ ...c, inBox: undefined }) - room.dy;
           doc.updateCaption(c.id, { x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: undefined });
           continue;

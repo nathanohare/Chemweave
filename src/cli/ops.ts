@@ -19,7 +19,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, withoutStates, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, withoutIons, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -925,7 +925,7 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
   const merged = mergeGroupedIons(doc, sets);
   const of = new Map<number, number>();
   merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
-  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
+  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a, doc); } return q; };
   // (two still alike, the Na⁺ and K⁺ of one oxide: the heavier, then by their atoms, never by which was drawn first)
   const mass = (ids: Set<number>) => { let z = 0; for (const id of ids) z += doc.atoms.get(id)?.z ?? 0; return z; };
   const atomsOf = (ids: Set<number>) => [...ids].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}${a.charge}` : ''; }).sort().join(' ');
@@ -962,8 +962,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
   };
   const out: StructureInfo[] = [];
-  // (as the Analysis panel counts them: brackets marked ‡ or • repeat nothing)
-  const groups = withoutStates(repeatGroups(doc));
+  // (as the Analysis panel counts them: brackets marked ‡ or •, or with a charge, repeat nothing)
+  const groups = withoutIons(repeatGroups(doc));
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {

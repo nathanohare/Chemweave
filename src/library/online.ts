@@ -67,6 +67,14 @@ function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; who
   return { ids, whole: rest.test(line) };
 }
 
+/** A list whose lines are each only its own number, [1], 1.) or #1, and an id, without those numbers when they count up; any other text as it is. */
+function listed(text: string): string {
+  const lines = text.split(/\r\n?|\n/).filter((l) => l.trim());
+  const rows = lines.map((l) => /^\s*(?:\[(\d{1,4})\]|(\d{1,4})\.\)|#(\d{1,4})[.:)]?)\s{1,8}(\d{1,9})\s{0,8}[.,;]?\s*$/.exec(l));
+  const number = (r: RegExpExecArray | null) => Number(r?.[1] ?? r?.[2] ?? r?.[3]);
+  return lines.length > 1 && rows.every((r, i) => r && number(r) === number(rows[0]) + i) ? rows.map((r) => r![4]).join('\n') : text;
+}
+
 /**
  * PubMed ids in text: "31234567", "PMID: 31234567", "PMIDs 31234567 and 31234568", "PubMed ID
  * 31234567", a pubmed.ncbi.nlm.nih.gov or ncbi.nlm.nih.gov/pubmed link (or ?pmid=), several at once.
@@ -75,7 +83,8 @@ function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; who
  * ids, nor the number of the next record in a list. Unmarked text gives a list of bare
  * numbers, or else only the numbers long enough to be a PMID (7 to 9 digits).
  */
-export function parsePmids(text: string): string[] {
+export function parsePmids(textIn: string): string[] {
+  const text = listed(textIn);
   const out = new Set<string>();
   const add = (id: string) => out.add(id);
   /** Whether the ids after a mark can go on in the next line. */

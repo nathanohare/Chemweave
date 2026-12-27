@@ -102,8 +102,8 @@ const CENTRED_REACH = 1.1;
  * is on none of them in particular, and a bond from the I's side stops at the I. Letters
  * further out than CENTRED_REACH are left out, as a bond of the usual length would be cut to nothing by them.
  */
-export function ownInk(layout: LabelLayout, margin: number): Ink[] {
-  const inks = labelInk(layout), { runs, boxes } = layout, sign = layout.charge ?? layout.typedCharge;
+export function ownInk(layout: LabelLayout, margin: number, inks: readonly (Ink | null)[] = labelInk(layout)): Ink[] {
+  const { runs, boxes } = layout, sign = layout.charge ?? layout.typedCharge;
   const on = (i: number, m: number) => { const b = boxes[i]; return !!inks[i] && i !== sign && b.x1 <= m && b.x2 >= -m && b.y1 <= m && b.y2 >= -m; };
   const all = runs.map((_, i) => i), full = Math.max(0, ...runs.map((r) => r.size));
   const near = (i: number) => !!layout.centred && !!inks[i] && i !== sign && Math.max(-boxes[i].x1, boxes[i].x2) <= CENTRED_REACH * full;

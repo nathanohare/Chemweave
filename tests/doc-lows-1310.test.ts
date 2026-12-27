@@ -58,7 +58,8 @@ describe('a first page without its number, whose footer is a table', () => {
     const at = s.indexOf('{\\footerf');
     const first = s.slice(at, s.indexOf('\\row', at));
     expect(first).toContain('NUMPAGES');
-    expect(first).toContain('{Page }');
+    // (with the document's font and size written out)
+    expect(first).toMatch(/\{(?:\\f\d+)?(?:\\fs\d+)? ?Page \}/);
     expect(count(first, ' PAGE ')).toBe(0);
     expect(count(s, ' PAGE ')).toBe(1);
   });

@@ -868,7 +868,7 @@ export function readNetcdfVariables(content: Uint8Array): [Record<string, unknow
       if (numrecs && (per * size > recsize || s.begin + (numrecs - 1) * recsize + per * size > content.length)) throw new ReportReadError('This netCDF file is damaged (its records don’t fit).');
       arr = [];
       // budget: no more records than the file has room for (fit, above)
-      for (let k = 0; k < numrecs; k++) append(arr, read(s.type, per, s.begin + k * recsize));
+      if (per) for (let k = 0; k < numrecs; k++) append(arr, read(s.type, per, s.begin + k * recsize));
     } else {
       const count = shape.reduce((a, b) => a * b, 1);
       if (s.begin + count * size > content.length) throw new ReportReadError('This netCDF file is damaged (a variable is cut off).');
@@ -890,7 +890,7 @@ export function readNetcdf(content: Uint8Array): ReportData {
   };
   const mz = scaled('mass_values'), inten = scaled('intensity_values');
   const index = vars.get('scan_index')![0].map(Math.trunc);
-  const counts = vars.has('point_count') ? vars.get('point_count')![0].map(Math.trunc) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s);
+  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s).map((n) => Math.max(0, n));
   const kind = String(gatts.experiment_type ?? '').toLowerCase();
   const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
@@ -910,6 +910,10 @@ const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index
   ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
     && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
   : !/[\w./+-]/.test(s[m.index - 1])));
+/** The m/z numbers of a line or a cell. (Most lines and cells of a long report have none, which a plain look tells in much less time.) */
+const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [...text.matchAll(MZ_TEXT)] : []);
+/** The first plausible m/z of a cell, which is most often nothing but the number. */
+const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
@@ -1016,9 +1020,7 @@ function headerNames(line: string): [number, number, string][] {
 
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
 export function headerColumns(line: string): string[] | null {
-  MZ_TEXT.lastIndex = 0;
-  if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
-  MZ_TEXT.lastIndex = 0;
+  if (!/[A-Za-z]/.test(line) || (/\d\d\.\d{3}/.test(line) && !line.matchAll(MZ_TEXT).next().done)) return null;
   const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
@@ -1066,6 +1068,7 @@ function rowCells(line: string, n: number): string[] | null {
 
 /** For each number of a line of running text: "calc" or "found" after the nearest such word before it, else "". */
 function labeled(line: string, numbers: [number, number][]): string[] {
+  if (!/[A-Za-z]/.test(line)) return numbers.map(() => '');
   const words = [...line.matchAll(KEYWORD)];
   return numbers.map(([pos]) => { const before = words.filter((w) => (w.index ?? 0) + w[0].length <= pos); return before.length ? groupOf(before[before.length - 1]) : ''; });
 }
@@ -1081,6 +1084,7 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
  * "Calculated m/z (Da)", "Calcd for C8H9O2+"), else null.
  */
 function loneHeading(line: string): 'calc' | 'meas' | null {
+  if (!/[A-Za-z]/.test(line)) return null;
   let t = line.trim().replace(/\s*:$/, '');
   // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind; a number
   // in brackets after the ion, "Calcd for C8H9O2 (137.0597)", is the value itself: no lone heading then)
@@ -1118,7 +1122,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     // ends it, so a peak list further down is not all taken as calculated)
     const lone = loneHeading(line);
     if (lone) { under = { kind: lone, got: false }; continue; }
-    const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
+    const numbers = mzIn(line).map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
     if (under) {
       if (!line.trim()) { if (under.got) under = null; continue; }
       if (numbers.length && onlyNumbers(line)) {
@@ -1138,7 +1142,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const cells = kinds && !labels.some(Boolean) ? rowCells(line, kinds.length) : null;
     if (kinds && cells) {
       kinds.forEach((k, c) => {
-        const v = k ? [...cells[c].matchAll(MZ_TEXT)].map((m) => Number(m[1])).find(inRange) : undefined;
+        const v = k ? mzOfCell(cells[c]) : undefined;
         if (v !== undefined) (k === 'calc' ? calculated : measured).push(v);
       });
       continue;
@@ -1499,9 +1503,11 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
         continue;
       }
       const cells = new Map<number, string>();
+      // (a cell with no address stands after the last column so far)
+      let last = -1;
       for (const c of elements(row.inner, 'c')) {
         const ref = attr(c.attrs, 'r') ?? '';
-        const col = ref ? columnIndex(ref) : cells.size ? maxOf([...cells.keys()]) + 1 : 0;
+        const col = ref ? columnIndex(ref) : last + 1;
         if (col < 0 || col >= XLSX_MAX_COLUMN) continue;
         const t = attr(c.attrs, 't') ?? '';
         const vm = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(c.inner);
@@ -1510,6 +1516,7 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
         else if (t === 'inlineStr') text = cellString(c.inner);
         else { text = vm ? xmlText(vm[1]) : ''; if (!['str', 'b', 'e'].includes(t) && text) text = excelNumber(text); }
         cells.set(col, text);
+        last = Math.max(last, col);
       }
       if (!cells.size) continue;
       sparse.push(cells);

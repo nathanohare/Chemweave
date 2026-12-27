@@ -47,7 +47,7 @@ describe('Whole rows typed in a window', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.edit('t', () => { s.setInput(2, 0, 'Run'); s.setInput(2, 1, 'mL'); s.setInput(3, 0, '1'); s.setInput(3, 1, '5'); });
     asked.answer = { range: '3:4', header: 'true' };
-    const view = { sheet: s, sel: { range: R(2, 0), active: { r: 2, c: 0 } }, areas: () => [R(2, 0)] };
+    const view = { sheet: s, place: () => undefined, sel: { range: R(2, 0), active: { r: 2, c: 0 } }, areas: () => [R(2, 0)] };
     await new SheetFormatting({ view, edit: (l: string, fn: (x: Sheet) => void) => wb.edit(l, () => fn(s)), flash: () => {} } as never).formatAsTable('TableStyleMedium2');
     expect(s.tables.map((t) => t.range)).toEqual([R(2, 0, 3, 1)]);
     expect(s.cells.size).toBe(4);
@@ -56,7 +56,7 @@ describe('Whole rows typed in a window', () => {
   it('are copied by Advanced Filter only as wide as the columns in use', () => {
     const wb = new Workbook(), s = wb.sheet, lists: Range[] = [];
     wb.edit('t', () => { ['Run', '1', '2'].forEach((x, r) => s.setInput(r, 0, x)); s.setInput(0, 1, 'mL'); s.setInput(1, 1, '5'); });
-    const ui = new SheetData({ view: { sheet: s, commitEdit() {} }, table: () => null, flash: () => {}, edit: (l: string, fn: (x: Sheet) => void, sel?: () => Range) => { wb.edit(l, () => fn(s)); if (sel) lists.push(sel()); } } as never);
+    const ui = new SheetData({ view: { wb, sheet: s, commitEdit() {} }, table: () => null, flash: () => {}, edit: (l: string, fn: (x: Sheet) => void, sel?: () => Range) => { wb.edit(l, () => fn(s)); if (sel) lists.push(sel()); } } as never);
     ui.advancedFilter();
     const d = document.querySelector<HTMLDialogElement>('dialog.sd-adv')!;
     const box = (label: string) => [...d.querySelectorAll('label.ask-row')].find((x) => x.querySelector('span')?.textContent?.startsWith(label))!.querySelector('input')!;

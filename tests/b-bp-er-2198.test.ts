@@ -35,8 +35,8 @@ describe('Physical Constants boiling points at other pressures', () => {
     for (const t of ['50 °C at 100 microns', '100 °C at 100 micrometers Hg']) expect(at(t)[0], t).toBeUndefined();
   });
   it('a pressure written before the temperature is its pressure', () => {
-    // 120 °C at 10 mmHg by hand from Trouton's rule, as tests/kb-value-notes.test.ts has it: 247.9 °C at 1 atm
-    const want = [248, true];
+    // 120 °C at 10 mmHg by hand from Trouton's rule, as tests/kb-value-notes.test.ts has it: 248.7 °C at 1 atm
+    const want = [249, true];
     for (const t of ['bp10 120 °C', 'bp₁₀ 120 °C', 'at 10 mm Hg: 120 °C']) expect(at(t), t).toEqual(want);
     expect(at('bp760 100 °C')).toEqual([100, false]);
     expect(at('760 mm Hg: 245 °C, 10 mm Hg: 118 °C')).toEqual([245, false]);

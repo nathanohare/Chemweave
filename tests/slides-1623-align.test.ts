@@ -8,6 +8,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Caption } from '../src/model';
 import { Deck, placeholderRect, textStyles } from '../src/deck/deck';
 import { Renderer } from '../src/render/renderer';
+import { SLIDE_TEMPLATES, applyTemplate } from '../src/deck/templates';
 import { Editor } from '../src/editor/editor';
 import { SlideTextRibbon } from '../src/ui/slide-text-ribbon';
 import { buildSelectGalleries } from '../src/ui/select-gallery';
@@ -283,5 +284,24 @@ describe('Align Text', () => {
     ribbon.refresh();
     expect([select.value, select.disabled]).toEqual(['top', true]);
     expect(select.title).toContain('AutoFit');
+  });
+});
+
+describe('Align Text ▸ a long title on the Steel Band template', () => {
+  it('is where it was in its box after Middle and then Top', () => {
+    const d = deck();
+    d.setMaster(applyTemplate(d.master, SLIDE_TEMPLATES.find((t) => t.id === 'steel-band')!));
+    d.addSlide('title-content');
+    const ed = editorOf(d.host), title = [...d.host.captions.values()].find((c) => c.ph === 'title')!;
+    d.host.edit('Type', () => d.host.updateCaption(title.id, { runs: [{ text: 'Palladium-catalyzed cross-coupling of aryl halides with boronic acids in water at room temperature, and its scope' }] }));
+    const was = d.host.captions.get(title.id)!;
+    // (a title made smaller to fit starts at the top of its box, one on a new slide too)
+    expect(was.inBox).toBeDefined();
+    pick(ed, { captions: [title.id] });
+    ed.setTextBox({ kind: 'align', at: 'middle' });
+    ed.setTextBox({ kind: 'align', at: 'top' });
+    const now = d.host.captions.get(title.id)!;
+    expect(now.y).toBeCloseTo(was.y, 3);
+    expect(now.inBox).toEqual(was.inBox);
   });
 });

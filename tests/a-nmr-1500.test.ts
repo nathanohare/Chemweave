@@ -46,19 +46,19 @@ describe('a boiling point and its pressure', () => {
   });
 
   it('works out the value at 1 atm from one under vacuum, in any unit', () => {
-    // By hand: T = 391.15 K, L = ln(760/10) = 4.3307, ΔS/R = 88/8.314 + 0.63 L = 13.313, so
-    // Tb = 391.15 (1 + 4.3307/13.313) = 518.4 K = 245.2 °C (Trouton's rule and Clausius–Clapeyron).
+    // By hand: T = 391.15 K, L = ln(760/10) = 4.3307, ΔS/R = 88/8.314 + 0.61 L = 13.226, so
+    // Tb = 391.15 (1 + 4.3307/13.226) = 519.2 K = 246.1 °C (Trouton's rule and Clausius–Clapeyron).
     // 10 mmHg = 1.333 kPa = 13.33 hPa = 0.01316 atm (NIST SP 811, appendix B.8: 1 atm = 760 mmHg = 101.325 kPa).
     for (const p of ['10 mmHg', '10 mm Hg', '10 Torr', '13.33 mbar', '13.33 hPa', '1.333 kPa', '1333 Pa', '0.01316 atm', '0.01333 bar']) {
       const got = read([`118 °C at ${p}`])!;
       expect(got.measured, p).toBe(false);
-      expect(got.v, p).toBeCloseTo(245.2, 0);
+      expect(got.v, p).toBeCloseTo(246.1, 0);
       expect(got.from, p).toEqual({ c: 118, pressure: p });
     }
     // a range: 118 °C goes with 10 mmHg, its first end
-    expect(read(['118-122 °C at 10-12 mm Hg'])!.v).toBeCloseTo(245.2, 0);
-    expect(read(['118 °C (10–10 Torr)'])!.v).toBeCloseTo(245.2, 0);
-    expect(read(['At 10 mm Hg: 118 °C'])!.v).toBeCloseTo(245.2, 0);
+    expect(read(['118-122 °C at 10-12 mm Hg'])!.v).toBeCloseTo(246.1, 0);
+    expect(read(['118 °C (10–10 Torr)'])!.v).toBeCloseTo(246.1, 0);
+    expect(read(['At 10 mm Hg: 118 °C'])!.v).toBeCloseTo(246.1, 0);
     // of two under vacuum, the one nearer 1 atm
     expect(read(['80 °C at 1 mm Hg', '118 °C at 10 mm Hg'])!.from).toEqual({ c: 118, pressure: '10 mm Hg' });
   });
@@ -68,8 +68,8 @@ describe('a boiling point and its pressure', () => {
     expect(read(['1 mm Hg: 80 °C, 10 mm Hg: 118 °C'])!.from).toEqual({ c: 118, pressure: '10 mm Hg' });
   });
   it('reads a pressure as a power of ten, against "bp", and in other units of mercury', () => {
-    // 20 mmHg written as a power of ten; by hand, as above: L = ln(760/20) = 3.6376, ΔS/R = 12.876, Tb = 391.15 × 1.28251 = 501.7 K = 228.5 °C
-    for (const p of ['2.00E+01 mm Hg', '2X10+1 mm Hg', '20 mm of Hg', '2 cm Hg']) expect(read([`118 °C at ${p}`])!.v, p).toBeCloseTo(228.5, 0);
+    // 20 mmHg written as a power of ten; by hand, as above: L = ln(760/20) = 3.6376, ΔS/R = 12.803, Tb = 391.15 × 1.28421 = 502.3 K = 229.1 °C
+    for (const p of ['2.00E+01 mm Hg', '2X10+1 mm Hg', '20 mm of Hg', '2 cm Hg']) expect(read([`118 °C at ${p}`])!.v, p).toBeCloseTo(229.1, 0);
     for (const t of ['bp10 118 °C', 'b.p.10: 118 °C', 'bp₁₀ 118 °C']) expect(read([t]), t).toMatchObject({ measured: false, from: { c: 118, pressure: '10 mmHg' } });
     for (const p of ['760 mm of Hg', '1 atmosphere', '29.92 inHg', '76 cm Hg']) expect(read([`245 °C at ${p}`]), p).toEqual({ v: 245, measured: true });
     // (10 inHg is 254 mmHg, half an atmosphere 380 mmHg: an estimate above the reading)
@@ -102,7 +102,7 @@ describe('a boiling point and its pressure', () => {
     const bench = benchValues(r, c);
     expect(bench.bp).toMatchObject({ measured: false, from: { c: 118, pressure: '10 mm Hg' } });
     const html = analysisHtml(r, 0, '[M+H]+', { bench, prefs: DEFAULT_ANALYSIS });
-    expect(html).toMatch(/<i>245(?:\.\d)? °C<\/i><span class="an-est" title="Measured: 118(?:\.0)? °C at 10 mm Hg \(PubChem\)\. Shown: estimated at 1 atm/);
+    expect(html).toMatch(/<i>246(?:\.\d)? °C<\/i><span class="an-est" title="Measured: 118(?:\.0)? °C at 10 mm Hg \(PubChem\)\. Shown: estimated at 1 atm/);
     const row = ribbonRow('bp', r, '[M+H]+', DEFAULT_ANALYSIS, bench)!;
     expect(row.label).toContain('est.');
     expect(row).toMatchObject({ italic: true, title: expect.stringMatching(/^Measured: 118(?:\.0)? °C at 10 mm Hg \(PubChem\)\. Shown: estimated at 1 atm/) });

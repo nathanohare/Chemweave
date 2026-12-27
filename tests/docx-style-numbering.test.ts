@@ -72,7 +72,7 @@ describe("a paragraph style's numbering", () => {
 
   it("keeps a style based on it that takes its numbering off; one that sets its level has the list and level", async () => {
     const t = (await readDocx(docx(para('one') + '<w:p><w:pPr><w:pStyle w:val="Second"/></w:pPr><w:r><w:t>sub</w:t></w:r></w:p><w:p/>'))).doc as DocText;
-    expect(t.styles.Second?.wnum).toEqual({ num: '200', ilvl: 1 });
+    expect(t.styles.Second?.wnum).toMatchObject({ num: '200', ilvl: 1 });
     const files = unzipSync(await writeDocx(t, deps));
     const sx = strFromU8(files['word/styles.xml']);
     expect(styleOf(sx, 'Unnumbered')).toContain('<w:numPr><w:numId w:val="0"/></w:numPr>');

@@ -1408,6 +1408,9 @@ export function drawTransition(ctx: CanvasRenderingContext2D, from: CanvasImageS
   }
 }
 
+/** The animations a slide has played: its steps, and the clicks of each of its triggers (by the trigger's key). */
+export interface Played { done: number; fired?: [string, number][] }
+
 /**
  * Plays a deck on a canvas: a click plays the slide's next animations, or goes on to the next
  * slide with its transition. A click while something is moving finishes it at once.
@@ -1556,10 +1559,10 @@ export class Player {
   /**
    * Zoom into slide i from a box on the canvas (CSS pixels), or (`out`) back out of the slide
    * showing to slide i, shrinking into its box there: where the zoom (shape `id`) is on the slide as it
-   * comes back, at its keyframe and with its animations played, not where it was when clicked (a canvas
-   * looked around in, a zoom moved since).
+   * comes back, at its keyframe and with the animations it had played (`played`; all but the triggers', where not given), as PowerPoint
+   * comes back, not where it was when clicked (a canvas looked around in, a zoom moved since).
    */
-  zoom(i: number, rect: Rect, out = false, id?: number): void {
+  zoom(i: number, rect: Rect, out = false, id?: number, played: Played = { done: Infinity }): void {
     this.halt(true);
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
@@ -1572,11 +1575,12 @@ export class Player {
     this.framesBy.clear();
     this.keyNow = 0;
     this.away = null;
-    this.fired = new Map();
-    this.done = out ? this.current.stepCount : 0;
+    this.fired = new Map(out ? played.fired?.map(([k, done]) => [k, { done }]) : []);
+    this.done = out ? Math.min(played.done, this.current.stepCount) : 0;
     this.timeUp = false;
     const back = out && id !== undefined ? this.deck.docOf(i).shapes.get(id) : undefined;
-    if (back) rect = this.current.boxShown(back, this.done);
+    // (one a trigger had moved: where the trigger left it, as the slide is drawn)
+    if (back) rect = this.current.boxShown(back, this.done, this.idleFired());
     const d = this.dpr;
     this.moving = { kind: 'transition', from, t: { kind: 'fade', dur: 1 }, t0: performance.now(), zoom: { rect: { x1: rect.x1 * d, y1: rect.y1 * d, x2: rect.x2 * d, y2: rect.y2 * d }, out } };
     this.paint();
@@ -2464,12 +2468,19 @@ export class Player {
     return true;
   }
 
-  /** How far each trigger's sequence has played at a time (for drawing). */
+  /** The animations played on the slide showing, one still playing counted: what coming back to it from a zoom gives zoom(). */
+  get played(): Played {
+    const fired = new Map([...this.fired].map(([k, f]) => [k, f.done])), m = this.moving;
+    if (m?.kind === 'trigger') fired.set(m.key, (fired.get(m.key) ?? 0) + 1);
+    return { done: this.reached, ...(fired.size ? { fired: [...fired] } : {}) };
+  }
+
   /** The triggers' clicks played so far, for asking what is showing with nothing moving. */
   private idleFired(): Map<string, { done: number; t: number }> | undefined {
     return this.fired.size ? new Map([...this.fired].map(([k, f]) => [k, { done: f.done, t: -1 }])) : undefined;
   }
 
+  /** How far each trigger's sequence has played at a time (for drawing). */
   private firedAt(now: number): Map<string, { done: number; t: number }> {
     const out = new Map<string, { done: number; t: number }>();
     for (const [k, f] of this.fired) out.set(k, { done: f.done, t: -1 });

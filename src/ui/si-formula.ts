@@ -3,6 +3,7 @@
 // <sup> where they are. Bold, italic and underline round the text stay as they were.
 
 import { chemPieces, type Piece } from '../sheet/cell-text';
+import { lookAround } from './si-look';
 
 type Look = Pick<Piece, 'pos' | 'italic'>;
 
@@ -19,10 +20,8 @@ export function raisedAt(text: Node): 'sub' | 'sup' | null {
   return null;
 }
 
-function italicAt(text: Node): boolean {
-  for (let n = text.parentElement; n; n = n.parentElement) if (italicBy(n)) return true; // bounded: up to the top of the page
-  return false;
-}
+/** Whether text is in italics by the elements around it (the nearest that says so: one set back to normal inside an <i> isn't). */
+const italicAt = (text: Node): boolean => lookAround(text.parentElement, () => false).italic;
 
 /** The selected part of each text node in `range`, in order. */
 function selectedText(range: Range): { node: Text; from: number; to: number }[] {

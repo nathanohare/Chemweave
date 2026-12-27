@@ -242,7 +242,7 @@ describe('A sheet\'s own name used from another sheet', () => {
   };
   it('is that sheet\'s, and follows its cells', () => {
     const { wb, data, out } = book();
-    expect([out.value(0, 0), out.value(1, 0), isError(out.value(2, 0))]).toEqual([37, 1000, true]);
+    expect([out.value(0, 0), out.value(1, 0), out.value(2, 0)]).toEqual([37, 1000, 1000]); // (Out has no Mass of its own: the workbook's, as Excel reads it, #2255)
     wb.edit('t', () => data.setInput(0, 0, '8'));
     expect(out.value(0, 0)).toBe(38);
   });

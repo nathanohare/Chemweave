@@ -384,26 +384,104 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
   const image = styleDecl(e, 'background-image'), color = styleDecl(e, 'background-color', 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old);
-  // (a gradient lies over the color)
-  return (image && /gradient\(/i.test(image) ? fillIn(image) : null) ?? fillIn(color ?? '');
+  // (a gradient lies over the color, and each is read on its own, so a long gradient can't cut off the color under it)
+  return fillIn([image ?? '', color ?? '']);
 }
 
-/** Whether the first color in a CSS background is dark or pale, and a gradient dark where any of its colors is; null with none, or a see-through one. */
-function fillIn(background: string): 'dark' | 'pale' | null {
-  // (a picture written in the style, however long, is no color)
-  const isBlend = /gradient\(/i.test(background);
-  let first: 'pale' | null | undefined;
-  const css = background.split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500)
-    .replace(/[a-z-]{0,30}gradient\(/gi, ' ');
-  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/)]+/gi)) {
-    const c = colorChannels(word);
-    // (one more see-through than not leaves the page behind it to go by)
-    if (!c) continue;
-    const got = c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
-    if (got === 'dark' || !isBlend) return got;
-    if (first === undefined) first = got;
+/** `s` with what stands inside brackets blanked, the length kept: a share of the mixture is told from a percentage of a color's own (hsl(), rgb()). */
+function outsideBrackets(s: string): string {
+  let deep = 0, out = '';
+  // bounded: one pass over the value
+  for (const ch of s) {
+    if (ch === ')' && deep) { deep--; out += ' '; continue; }
+    out += deep || ch === '(' ? ' ' : ch;
+    if (ch === '(') deep++;
   }
-  return first ?? null;
+  return out;
+}
+
+/** A color mixed in the style (color-mix(), light-dark()) as its colors mixed by their shares; null where none of it can be read. */
+function mixedColor(word: string): [number, number, number, number] | null {
+  const inside = word.slice(word.indexOf('(') + 1).replace(/\)$/, '').replace(/^\s*in\s+[^,]{1,40},?/i, '');
+  const parts: { c: [number, number, number, number]; share: number | null }[] = [];
+  // bounded: one pass for each part of the value, which is cut to 500 characters
+  for (const part of inside.split(/,(?![^()]*\))/)) {
+    const share = /(\d{1,3}(?:\.\d+)?)%/.exec(outsideBrackets(part));
+    const text = share ? part.slice(0, share.index) + part.slice(share.index + share[0].length) : part;
+    const c = colorChannels(text.trim());
+    if (c) parts.push({ c, share: share ? Number(share[1]) : null });
+  }
+  if (!parts.length) return null;
+  // (what is left over goes evenly to the colors given no share of their own, as CSS has it; light-dark()'s two,
+  // which are a theme's choice rather than a mixture, then stand for the middle of the two)
+  const named = parts.reduce((t, p) => t + (p.share ?? 0), 0), rest = parts.filter((p) => p.share === null).length;
+  const each = rest ? Math.max(0, 100 - named) / rest : 0;
+  const shares = parts.map((p) => p.share ?? each);
+  const whole = shares.reduce((t, x) => t + x, 0);
+  const at = (i: number): number => (whole ? parts.reduce((t, p, k) => t + p.c[i] * shares[k], 0) / whole
+    : parts.reduce((t, p) => t + p.c[i], 0) / parts.length);
+  return [at(0), at(1), at(2), at(3)];
+}
+
+/** A background's layers: the parts of the value at its own level, each cut to 500 characters, up to fifty of them. */
+function layers(value: string): string[] {
+  // (a layer cut in the middle of a gradient is closed again, so that what it cannot read doesn't swallow the layers after it)
+  const cut = (s: string): string => {
+    const t = s.slice(0, 500);
+    let open = 0;
+    // bounded: one pass over the cut layer
+    for (const ch of t) open += ch === '(' ? 1 : ch === ')' && open ? -1 : 0;
+    return t + ')'.repeat(open);
+  };
+  const out: string[] = [];
+  let deep = 0, now = '';
+  // bounded: one pass over the value
+  for (const ch of value) {
+    if (ch === ',' && !deep) { out.push(cut(now)); now = ''; continue; }
+    deep += ch === '(' ? 1 : ch === ')' && deep ? -1 : 0;
+    if (now.length < 600) now += ch;
+  }
+  out.push(cut(now));
+  return out.slice(0, 50);
+}
+
+/** An address in a CSS value, in quotes or not. */
+const ADDRESS = /url\(\s*(?:"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|[^)"']*)[^)]*\)?/gi;
+
+/**
+ * Whether a CSS background is dark or pale; null with no color, or a see-through one. A gradient lies over the color: it is
+ * dark where any of its colors is, and pale where all of them are; where one is see-through, the color under it says.
+ */
+function fillIn(background: readonly string[]): 'dark' | 'pale' | null {
+  // (a picture written in the style, however long, is no color; each layer is cut on its own, so a long gradient
+  // can't cut off the color under it)
+  const css = background.flatMap((part) => layers(part.replace(ADDRESS, ' '))).join(', ');
+  const blend: ('dark' | 'pale' | null)[] = [];
+  let under: 'dark' | 'pale' | null | undefined, inBlend = 0;
+  const words = /[a-z-]{0,40}\(|\)|[^\s,()/]+/gi;
+  // bounded: each pass takes at least one character of css, each part of which is cut to 500
+  for (let m = words.exec(css); m; m = words.exec(css)) {
+    let word = m[0];
+    if (word === ')') { if (inBlend) inBlend--; continue; }
+    if (/gradient\($/i.test(word)) { inBlend++; continue; }
+    if (word.endsWith('(')) {
+      // (any other function is one word up to its own closing bracket: rgb(0 0 0 / 50%), color-mix(in srgb, white, rgb(0, 0, 0)))
+      let deep = 1, end = words.lastIndex;
+      // bounded: to the end of css
+      for (; end < css.length && deep; end++) deep += css[end] === '(' ? 1 : css[end] === ')' ? -1 : 0;
+      word = css.slice(m.index, end);
+      words.lastIndex = end;
+    }
+    // (a color mixed in the style, which colorChannels can't read: the one most of the mixture is)
+    const c = colorChannels(word) ?? (/^(?:color-mix|light-dark)\(/i.test(word) ? mixedColor(word) : null);
+    if (!c) continue;
+    // (one more see-through than not leaves what is behind it to go by)
+    const got = c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+    if (inBlend) blend.push(got);
+    else if (under === undefined) under = got;
+  }
+  if (blend.includes('dark')) return 'dark';
+  return blend.length && !blend.includes(null) ? 'pale' : under ?? null;
 }
 
 /**
