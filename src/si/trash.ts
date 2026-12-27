@@ -16,13 +16,14 @@ import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
 import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
-import { ChangedOutsideError, COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
+import { ChangedOutsideError, COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TEXT_CONTENT_FILE, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type Made, type SiCompound, type SiProject, type SiScheme } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 import { CAPTION_KEY, leadMarkerKept, storedCaption } from './object-captions';
 import { parseMarkup } from './markup';
 import { trimEndNewlines } from '../text/space-runs';
+import { pushAll } from '../io/min-max';
 
 export interface TrashEntry {
   /** The entry's folder name (trash/<id>). */
@@ -194,16 +195,24 @@ const RESTORE: Record<string, Restore> = {
       await p.reload();
       return `Restored X-ray structure “${e.name}” under its compound.`;
     }
+    let asKept = async (): Promise<void> => {};
     if (anchored) {
       // its compound is gone: it goes in the tree
       const path = join(SECTIONS_DIR, item, SECTION_FILE);
       await orBack(p, moves, async () => {
-        const data = await readTrashedJson(p, path);
+        const data = await readTrashedJson(p, path), raw = await p.folder.readBytes(path);
+        if (raw) asKept = () => p.folder.writeBytes(path, raw);
         data.anchored = false;
         await p.folder.writeText(path, dumpPyJson(data));
       });
     }
-    const note = await orBack(p, moves, () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
+    const note = await orBack(p, moves, async () => {
+      try { return await p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)); } catch (err) {
+        // (it goes back to the Trash as it was there: still under its compound)
+        await asKept().catch(() => {});
+        throw err;
+      }
+    });
     const subs = present.length - 1;
     return `Restored section “${e.name}”${subs ? ` with ${subs} sub-section${subs > 1 ? 's' : ''}` : ''}.${note}`;
   },
@@ -233,9 +242,10 @@ const RESTORE: Record<string, Restore> = {
     if (k && k.kind === 'scheme') {
       const now = p.schemes.find((x) => x.id === k.id);
       if (now && editorData(now).steps.length) {
+        const order = [...now.children];
         syncChildren(now);
-        // (the compound is back already: it is not reported as still in the Trash over this)
-        await p.saveScheme(now).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); });
+        // (the compound is back already: it is not reported as still in the Trash over this; the order shown is the one saved)
+        await p.saveScheme(now).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); else { now.children.length = 0; pushAll(now.children, order); } });
       }
     }
     return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
@@ -477,11 +487,12 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const refill = inText && !hasFile;
   // (nor one whose table's file is there, though no text shows it: it would be written over)
   if (!refill && (!id || used.has(id) || hasFile)) id = newId(kind === 'figure' ? 'f' : 't');
-  const restored = [item], made: string[] = [];
+  const restored = [item], made: Made = [];
   const align = str(e.info.align);
   const body = trimEndNewlines(text);
   const withIt = `${body ? body + '\n' : ''}${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
   let entry: Json | null = null;
+  const content = join(s.folder, TEXT_CONTENT_FILE), raw = await p.folder.readBytes(content);
   // (nothing of it stays in the section when it can't all be saved: the next try would add it again. The Trash keeps its files until then)
   try {
     if (kind === 'figure') {
@@ -513,13 +524,13 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
       table.id = id;
       // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
       if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
-      await p.writeTable(s, table);
-      made.push(await tableFile(p.folder, s.folder, id));
+      await p.writeMadeTable(s, table, made);
     }
-    if (!refill) await p.writeSectionText(s, withIt);
+    // (not over what another program wrote in it while the files were copied)
+    if (!refill) await p.writeSectionText(s, withIt, [text]);
     if (entry) await p.setFigureEntry(s, id, entry);
   } catch (err) {
-    if (!refill && (await p.readSectionText(s).catch(() => null)) === withIt) await p.writeSectionText(s, text).catch(() => {});
+    if (!refill && (await p.readSectionText(s).catch(() => null)) === withIt) await (raw ? p.folder.writeBytes(content, raw) : p.writeSectionText(s, text)).catch(() => {});
     await p.removeMade(made);
     throw err;
   }

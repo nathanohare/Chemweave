@@ -97,7 +97,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable, tableFile } from '../si/tables';
+import { newTable } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -4241,8 +4241,7 @@ export class SiMode {
     await this.commitAll();
     const id = newId('t');
     await this.act(() => p.addObjects(s, [id], async (made) => {
-      await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
-      made.push(await tableFile(p.folder, s.folder, id));
+      await p.writeMadeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' }, made);
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     }));
