@@ -300,8 +300,7 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   }, async () => {
     if (entry) for (const x of own.picture) await p.untrash(entry, x);
     await earlier();
-  });
-  p.structureSaved(join(k.folder, rel));
+  }).finally(() => p.structureSaved(join(k.folder, rel)));
 }
 
 /** A MOL file's text as it is stored: with a line end. */

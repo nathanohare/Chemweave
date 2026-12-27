@@ -141,9 +141,10 @@ const sameText = (a: string, b: string): boolean => a === b || a.replace(ONE_LIN
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-/** A structure's ChemDraw picture no longer used; whether it had one. */
+/** Whether a structure shows a ChemDraw picture, and the picture no longer used; whether it had one. */
+const hasChemDraw = (s: Json): boolean => !!s.image_override && s.image_source === 'chemdraw';
 function offChemDraw(s: Json): boolean {
-  if (!s.image_override || s.image_source !== 'chemdraw') return false;
+  if (!hasChemDraw(s)) return false;
   s.image_override = '';
   s.image_source = '';
   return true;
@@ -1158,7 +1159,7 @@ export class SiProject {
     };
     const withKids = (n: Json): Json => ({ ...n, children: kids(n).map((k) => { const got = takeOut(tree, str(k.id)); return got ? joined(got, k) : withKids(k); }) });
     const joined = (now: Json, was: Json): Json => {
-      for (const k of kids(was)) { const here = find(tree, str(k.id)) ?? find(kids(now), str(k.id)); if (here) joined(here, k); else { const whole = withKids(k); now.children = [...kids(now), whole]; } }
+      for (const k of kids(was)) { const here = find(tree, str(k.id)) ?? find(kids(now), str(k.id)); if (here) { joined(here, k); continue; } const whole = withKids(k), list = [...kids(now)]; putAfter(list, kids(was).map((x) => (x === k ? whole : list.find((y) => y.id === x.id) ?? x)), whole); now.children = list; }
       return now;
     };
     const there = find(tree, str(node.id));
@@ -1227,7 +1228,15 @@ export class SiProject {
       // (their entries can't be taken out either: the files they name stay)
       const out = Object.keys(next).length === Object.keys(now).length
         || await this.exclusive(() => this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, had || Object.keys(next).length ? next : null)));
-      if (out) await this.removeMade(made);
+      if (out) {
+        await this.removeMade(made);
+        // (a copied figure's own place on the page is in the project's settings: it goes too)
+        const placed = ids.filter((id) => !had?.has(id) && Object.keys(ownPlacement(this.settings, figureKey(id))).length);
+        if (placed.length) {
+          for (const id of placed) storeOwnPlacement(this.settings, figureKey(id), null);
+          await this.savedQuietly(PROJECT_FILE, () => this.saveSettings());
+        }
+      }
       throw e;
     }
   }
@@ -1747,7 +1756,13 @@ export class SiProject {
         copyFloats(t, next);
         const path = await tableFile(this.folder, s.folder, c.id);
         await this.writeJson(path, next);
-        restore.push(() => this.writeJson(path, t));
+        // (its caption only: what another program changed in it since stays)
+        restore.push(async () => {
+          const now = await this.readTable(s, c.id);
+          if (!now) return;
+          putBackKey(now, CAPTION_KEY, Object.hasOwn(t, CAPTION_KEY) ? [t[CAPTION_KEY]] : [], Object.keys(t));
+          await this.writeJson(path, now);
+        });
       }
       if (formatText !== null && raw !== null) {
         await this.folder.writeText(PREVIEW_FORMAT_FILE, formatText);
@@ -2333,7 +2348,9 @@ export class SiProject {
     } catch (e) {
       const left = lines.filter((l) => !placesObject(l, kind, id)).join('\n');
       // (as it was to the byte; one that can't be written back doesn't show it any more, and it stays in the Trash)
-      const shown = left === text || !raw || (await this.readSectionText(s).catch(() => null)) !== left || await this.folder.writeBytes(content, raw).then(() => true, () => false);
+      // (a text that can't be read now isn't known to show it)
+      const now = left === text ? text : await this.readSectionText(s).catch(() => null);
+      const shown = now !== null && (left === text || now !== left || (!!raw && await this.folder.writeBytes(content, raw).then(() => true, () => false)));
       const back = !trashed || (shown && await this.untrash(trashed, gone[0], gone.slice(1)));
       // (a drawing or an original beside the picture that is open in another program: Restore puts it back beside it)
       const beside: string[] = [];
@@ -2830,7 +2847,7 @@ export class SiProject {
   }
 
   /** Whether what is shown of chemweave-flags.json came from a file. */
-  private get hasFlagFile(): boolean { return [this.flagFile.threads, this.flagFile.notes].some((x) => Object.keys(x).length > 0); }
+  private get hasFlagFile(): boolean { const { threads, notes, other } = this.flagFile; return [threads, notes, other?.top ?? {}, other?.threads ?? {}, other?.notes ?? {}].some((x) => Object.keys(x).length > 0); }
 
   private flagFileToChange(): FlagFile {
     if (this.flagFileUnread) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
@@ -2841,7 +2858,8 @@ export class SiProject {
   private async changeFlagFile(f: (file: FlagFile) => void): Promise<void> {
     // (from the file as it is now, so what another program put in it stays)
     this.flagFileToChange();
-    const text = await this.folder.readText(FLAGS_FILE), now = parseFlagFile(text);
+    // (one that another program deleted is written again as it is here, not with this change alone)
+    const text = await this.folder.readText(FLAGS_FILE), now = text === null ? this.flagFile : parseFlagFile(text);
     if (!now) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
     if (text === null && this.hasFlagFile) this.writtenAgain(FLAGS_FILE);
     const next = JSON.parse(JSON.stringify(now)) as FlagFile;
@@ -2932,7 +2950,14 @@ export class SiProject {
         await this.saveCompound(c);
         // (a ChemDraw picture another program saved for its own structure meanwhile came in with that save: it isn't this one's)
         const now = valuesOf(c).structure;
-        if (isObj(now) && offChemDraw(now)) await this.saveCompound(c);
+        if (!isObj(now) || !hasChemDraw(now)) return;
+        // (one with no structure file of its own, where there was none when this was drawn, is all that program's structure is)
+        if (was !== undefined && drawn === null) {
+          const path = join(c.folder, COMPOUND_FILE);
+          throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Draw it again to replace that picture.`);
+        }
+        offChemDraw(now);
+        await this.saveCompound(c);
       });
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
@@ -2942,8 +2967,8 @@ export class SiProject {
         if (drawn !== null) await this.folder.writeBytes(path, drawn).catch(() => {});
         else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       }
-      // (what was agreed to is over; not while the compound's own file is asked about, which makes this change again)
-      if (!(e instanceof ChangedOutsideError)) this.structureSaved(path);
+      // (what was agreed to is over: a later drawing is asked about again)
+      this.structureSaved(path);
       throw e;
     }
     this.structureSaved(path);
@@ -3330,7 +3355,10 @@ export class SiProject {
     if (c.schemeId) throw new SiProjectError('This compound is already part of a scheme page.');
     const [sectionId, , index] = this.position(c);
     const name = compoundName(c);
+    const { startWithCompound } = await import('./scheme-edit');
     const k = await this.addSchemeNow(sectionId, index, name ? `Scheme: ${name}` : '');
+    // (its step is saved with the compound: no scheme page has one without the other)
+    startWithCompound(k, c);
     try { await this.moveCompoundNow(c.id, sectionId, 0, k.id); } catch (e) {
       // (the compound is a page of its own still: no empty scheme page is left beside it)
       const s = this.section(sectionId);
@@ -3341,8 +3369,6 @@ export class SiProject {
       }
       throw e;
     }
-    const { startWithCompound } = await import('./scheme-edit');
-    await this.savedOr([[k.data, ['editor']]], () => startWithCompound(k, c), () => this.saveScheme(k));
     return k;
   }
 
