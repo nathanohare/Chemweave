@@ -34,6 +34,9 @@ describe('Check Against SI: isolated yields of something else', () => {
     for (const t of [' as an oil in 80% isolated yield (65% isolated after recrystallization).', ' as an oil in 95% NMR yield with the ketone (10% isolated).', ' in 95% NMR yield, and a ketone (10% isolated).', ' in 95% NMR yield, 12% ketone (10% isolated).']) expect(noted(t, '80'), t).toEqual([]);
     // (another compound's further on)
     for (const t of [' in 95% NMR yield, while 3b was obtained in 40% isolated yield.', ' in 95% NMR yield, and the ketone was recovered in 30% isolated yield.']) expect(noted(t, '80'), t).toEqual([]);
+    for (const t of [' in 95% NMR yield, while 3b gave 40% isolated yield.', ' as an oil in 95% NMR yield, while 3b gave 40% isolated yield.', ' as an oil, 95% yield (NMR at 99% conversion).', ' as an oil, 95% yield (NMR, using pure mesitylene).']) expect(noted(t, '80'), t).toEqual([]);
+    // (one isolated of a yield not said to be by NMR is another figure, and not the one noted)
+    for (const t of [' in 80% overall yield (65% isolated after recrystallization).', ' as an oil in 80% overall yield (65% isolated after recrystallization).']) expect(noted(t, '80'), t).toEqual([]);
     // (with an NMR yield in brackets, or by a note, before it)
     for (const t of [' as an oil; 95% yield determined by NMR (80% isolated).', ' as an oil, 95% yield (NMR) (80% isolated).', ' in 95% NMR yield (80% isol.).', ' in 95% yield, by NMR against an internal standard (80% isolated).', ' was isolated as a white solid in 80% yield (HPLC).', ' in 95% NMR yield, 80% isolated yield of dimer 2a.', ' in 95% NMR yield, 80% isolated yield of 1,2-diol.', ' in 95% NMR yield, 80% isolated yield of product free of dimer.', ' as an oil, 80% yield (HPLC-purified).', ' as an oil, 80% yield (HPLC, 99% purity).']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
   });

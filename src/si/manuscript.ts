@@ -717,12 +717,14 @@ const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUN
 function ofTheSame(before: string): boolean {
   if (/(?:desired|title|target)\s(?:product|compound)\s?\($/i.test(before)) return true;
   if (/(?:(?:by-?|side[\s-]?)products?|dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\s?\($/i.test(before)) return false;
-  const since = before.slice(before.lastIndexOf('%') + 1);
-  return /NMR|GC|HPLC|yield|conv|ratio|standard/i.test(since) && !/\b(?:and|while|whereas|plus|along|together)\b|;|,\s?(?!(?:as|by|determined|measured|based)\b)[a-z]|\bwith\b(?![^()]{0,40}\b(?:standard|reference)\b)/i.test(since);
+  // (a bracket of its own, "(NMR, 99% conversion)", as one word)
+  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? 'NMR' : ''));
+  const since = plain.slice(plain.lastIndexOf('%') + 1);
+  return /NMR|GC|HPLC|standard/i.test(since) && !/\b(?:and|while|whereas|plus|along|together)\b|;|,\s?(?!(?:as|by|determined|measured|based)\b)[a-z]|\bwith\b(?![^()]{0,40}\b(?:standard|reference)\b)/i.test(since);
 }
 
-/** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
-const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?![A-Za-z]|-(?!yield)|[^()]{0,24}\bpur|[^(),;]{0,24}\b(?:ratio|conv))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
+/** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", " (HPLC, 99% purity)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
+const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC(?![^()]{0,24}\bpur))(?![A-Za-z]|-(?!yield)|\s?(?:spectroscopic\s)?(?:purity|ratio))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
 
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
@@ -757,7 +759,7 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
     else {
       const more = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 160));
-      const later = [...more.matchAll(ISOLATED)].find((x) => (more[x.index - 1] === '(' ? ofTheSame(more.slice(0, x.index)) : x.index < after.length) && ownAfter(text.slice(a.end + x.index + x[0].length), a.id));
+      const later = [...more.matchAll(ISOLATED)].find((x) => more[x.index - 1] === '(' && ofTheSame(more.slice(0, x.index)) && ownAfter(text.slice(a.end + x.index + x[0].length), a.id));
       if (later) out.push({ m, value: later[1] });
     }
   });
