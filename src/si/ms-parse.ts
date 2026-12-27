@@ -249,7 +249,8 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
       else if (key === 'loading') v = `${v} mol%`;
       const end = m.index + m[0].length;
-      if (key === 'yield_nmr') own ??= isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
+      // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
+      if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
       spans.push([m.index, m.index + m[0].length]);
     }

@@ -55,6 +55,10 @@ describe('Manuscript Check: an isolated yield in brackets after an NMR yield', (
     // (beside another yield that is given, or after something else than the NMR yield)
     expect(parseValues('3a, 90% yield, 95% NMR yield (85% isolated)')).toMatchObject({ yield: '90', alternative_results: ['85% isolated'] });
     expect(parseValues('3a 95% (NMR) (85% isolated), 82% yield')).toMatchObject({ yield: '82' });
+    // (the bracket after a second NMR yield is another product's)
+    expect(parseValues('The reaction gave 2a in 95% NMR yield, along with the dimer in 10% NMR yield (8% isolated).')).toMatchObject({ yield_nmr: '95', alternative_results: ['8% isolated'] });
+    expect(parseValues('The reaction gave 2a in 95% NMR yield, along with the dimer in 10% NMR yield (8% isolated).')).not.toHaveProperty('yield');
+    expect(parseValues('2a in 95% NMR yield (85% isolated), dimer in 10% NMR yield (8% isolated)')).toMatchObject({ yield: '85', yield_nmr: '95' });
     expect(parseValues('3a, 95% NMR yield, 10% dimer (8% isolated)').yield).not.toBe('8');
     // (the one right after the NMR yield, whatever stands before it)
     expect(parseValues('3a, 10% dimer (8% isolated), 95% NMR yield (85% isolated)')).toMatchObject({ yield: '85', yield_nmr: '95', alternative_results: ['8% isolated'] });
