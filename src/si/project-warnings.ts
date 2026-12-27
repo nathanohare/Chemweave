@@ -16,10 +16,10 @@ import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, textObjects, type SiLabels } from './labels';
 import { ownValue, tableFile } from './tables';
-import { readCif, type CifBlock } from '../chem/cif';
+import type { CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
-import { xrayTableRows } from './xray';
+import { xrayBlock, xrayTableRows } from './xray';
 import { splitAuthors, surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 import { pushAll } from '../io/min-max';
@@ -317,10 +317,10 @@ async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; n
   if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note, block: hit.block };
   let error = '', note = '', block: CifBlock | null = null;
   try {
-    const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
-    if (!blocks.length) error = `${name} holds no structure (no _atom_site_ table).`;
+    const got = xrayBlock(cif, wanted);
+    if (!got.block) error = `${got.error.replace(/^its CIF/, () => name)}.`;
     else {
-      block = blocks.find((b) => b.name === wanted) ?? blocks[0];
+      block = got.block;
       const st = structureFromCif(block);
       grow(st);
       note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps, sharedSites: st.sharedSites }) ?? '';
