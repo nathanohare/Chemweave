@@ -209,7 +209,7 @@ function pyStr(v: unknown): string {
 export const parseValues = (text: string): Values => valuesWithPlaces(text).found;
 
 /** A bracket that gives an isolated yield and nothing else. */
-const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|isol\.)\s?$|^\s?(?:isolated(?:\syield)?|isol\.)[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%\s?$/i;
+export const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|isol\.)\s?$|^\s?(?:isolated(?:\syield)?|isol\.)[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%\s?$/i;
 
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
@@ -218,8 +218,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
-  /** The first isolated yield in brackets, where it starts and as it is kept among the other results. */
-  let isolated: { v: string; at: number; inner: string } | undefined;
+  /** The isolated yields in brackets by where they start, as they are kept among the other results; and the one right after an NMR yield. */
+  const isolated = new Map<number, { v: string; inner: string }>();
+  let own: { v: string; inner: string } | undefined;
   // a bracketed second result ("97% (58%: Pd = 3 mol %)") is kept whole as an alternative
   for (const m of all(/\((?=[^()]*%)[^()]*\)/g, t)) {
     const inner = m[0].slice(1, -1);
@@ -229,11 +230,10 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
       spans.push([m.index, m.index + m[0].length]);
-      const own = ISOLATED_ONLY.exec(inner);
-      if (own) isolated ??= { v: own[1] ?? own[2], at: m.index, inner: inner.trim() };
+      const is = ISOLATED_ONLY.exec(inner);
+      if (is) isolated.set(m.index, { v: is[1] ?? is[2], inner: inner.trim() });
     }
   }
-  let nmrEnd = -1;
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
   for (const [key, rx] of COMPILED) {
     for (const m of all(rx, t)) {
@@ -248,15 +248,17 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
       else if (key === 'loading') v = `${v} mol%`;
-      if (key === 'yield_nmr' && isolated && !t.slice(m.index + m[0].length, isolated.at).trim()) nmrEnd = isolated.at;
+      const end = m.index + m[0].length;
+      if (key === 'yield_nmr') own ??= isolated.get(t[end] === ' ' ? end + 1 : end);
       if (!(key in found)) found[key] = v;
       spans.push([m.index, m.index + m[0].length]);
     }
   }
   // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
-  if (isolated && nmrEnd === isolated.at && !('yield' in found)) {
-    found.yield = isolated.v;
-    const others = (found.alternative_results as string[]).filter((_, i, l) => i !== l.indexOf(isolated.inner));
+  if (own && !('yield' in found)) {
+    const { v, inner } = own;
+    found.yield = v;
+    const others = (found.alternative_results as string[]).filter((_, i, l) => i !== l.indexOf(inner));
     if (others.length) found.alternative_results = others; else delete found.alternative_results;
   }
   for (const m of all(PCT(), t)) {
