@@ -31,6 +31,8 @@ function rounded(whole: string, decimals: string): string {
 /** A peak list (its decimal commas already points) with each shift of too many digits, once its leading zeros are gone of at most five
  *  before its point, rounded to two decimals; `long` gets those numbers. Any other is left as it is, for the readers to leave out. */
 export function shortenLongNumbers(list: string, long: LongNumber[]): string {
+  // Exceeding either limit (six whole digits or eight fractional digits) requires a run of at least seven.
+  if (!/\d{7}/.test(list)) return list;
   return list.replace(/\d+(?:\.\d+)?/g, (typed, at: number) => {
     if (!tooManyDigits(typed)) return typed;
     const before = list.slice(Math.max(0, at - 12), at), end = at + typed.length;
