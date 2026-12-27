@@ -24,6 +24,12 @@ updates:
       interval: monthly
     # src-tauri/ counts as part of the app to the changelog check; an update needs no release note
     labels: [dependencies, no changelog]
+    # these must be the versions Tauri's WebView2 bindings use (src/print.rs passes values
+    # between them), so they move only together with Tauri
+    ignore:
+      - dependency-name: windows
+      - dependency-name: windows-core
+      - dependency-name: webview2-com
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
