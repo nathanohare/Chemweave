@@ -2159,7 +2159,7 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 const RADICAL_FIRST = ['I', 'Br', 'F', 'Cl'];
 
 /** The charges that atoms bonded to nonmetals only, and none known yet, have by their number of bonds: NH4+ and R4N+, R3O+, R4P+ and R3S+; BF4-. */
-function plainCharges(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>): number[] {
+function plainCharges(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>): Map<number, number> {
   const order = atoms.map(() => 0), odd = new Set<number>();
   for (const b of bonds) for (const [k, to] of [[b.i, b.j], [b.j, b.i]]) {
     order[k] += b.order;
@@ -2167,7 +2167,33 @@ function plainCharges(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<numbe
     if (b.partial || isMetal(elementNumber(atoms[to].el) ?? 0) || (/^[PS]$/.test(atoms[k].el) && !/^[CH]$/.test(atoms[to].el))) odd.add(k);
   }
   const over: Record<string, [number, number]> = { N: [4, 1], O: [3, 1], P: [4, 1], S: [3, 1], B: [4, -1] };
-  return atoms.flatMap((a, k) => (!known.has(k) && !odd.has(k) && over[a.el]?.[0] === order[k] ? [over[a.el][1]] : []));
+  return new Map(atoms.flatMap((a, k): [number, number][] => (!known.has(k) && !odd.has(k) && over[a.el]?.[0] === order[k] ? [[k, over[a.el][1]]] : [])));
+}
+
+/**
+ * Whether the unpaired electrons are all accounted for with every lone halogen an ion: the other species with an odd
+ * number of electrons are then radicals, but for as many cations as there is charge left (`rest`), each with a nitrogen,
+ * oxygen, phosphorus or sulfur to carry it, as pyridinium and an iminium ion have. `charges`: those known.
+ */
+function ionsAccountFor(atoms: QmAtom[], bonds: QmBond[], charges: ReadonlyMap<number, number>, alone: ReadonlyMap<number, number>, rest: number, unpaired: number): boolean {
+  const near = atoms.map((): number[] => []), seen = new Set<number>(alone.keys());
+  for (const b of bonds) { near[b.i].push(b.j); near[b.j].push(b.i); }
+  let odd = 0, able = 0;
+  atoms.forEach((_, i) => {
+    if (seen.has(i)) return;
+    const all = [i];
+    seen.add(i);
+    let electrons = 0, holds = false;
+    for (const k of all) { // bounded: by the atoms, each once
+      electrons += (elementNumber(atoms[k].el) ?? 0) - (charges.get(k) ?? 0);
+      holds ||= /^[NOPS]$/.test(atoms[k].el);
+      for (const to of near[k]) if (!seen.has(to)) { seen.add(to); all.push(to); }
+    }
+    if (electrons % 2 === 0) return;
+    odd++;
+    if (holds) able++;
+  });
+  return able >= rest && odd - rest === unpaired;
 }
 
 /**
@@ -2189,7 +2215,9 @@ function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, n
   // (a geometry that is one halogen atom: its charge is the geometry's, Cl+ too)
   if (atoms.length === 1 && out.get(0) === -1) return state[0] ? new Map([[0, state[0]]]) : new Map();
   // (what is left for the other atoms with every one of these an ion)
-  let rest = [...known.values(), ...out.values(), ...plainCharges(atoms, bonds, known)].reduce((n, q) => n - q, state[0]), unpaired = state[1] - 1;
+  const plain = plainCharges(atoms, bonds, known);
+  let rest = [...known.values(), ...out.values(), ...plain.values()].reduce((n, q) => n - q, state[0]), unpaired = state[1] - 1;
+  if (rest > 0 && ionsAccountFor(atoms, bonds, new Map([...known, ...plain]), out, rest, unpaired)) return out;
   const halogens = [...out].filter(([, q]) => q < 0).map(([i]) => i).sort((i, j) => RADICAL_FIRST.indexOf(atoms[i].el) - RADICAL_FIRST.indexOf(atoms[j].el));
   for (const i of halogens) if (unpaired-- > 0 && rest > 0) { out.delete(i); rest--; }
   return out;

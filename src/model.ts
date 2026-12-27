@@ -498,7 +498,8 @@ export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: read
 export function enhancedCenters<T extends Pick<Atom, 'enhStereo'>>(atoms: Iterable<T>): { type: EnhancedStereo['type']; atoms: T[] }[] {
   const out = new Map<string, { type: EnhancedStereo['type']; atoms: T[] }>();
   for (const a of atoms) {
-    if (!a.enhStereo) continue;
+    // (one with no type, as a damaged file can have, is in no group)
+    if (!a.enhStereo?.type) continue;
     const { type, group } = a.enhStereo, key = type === 'abs' ? type : `${type} ${group ?? 1}`, g = out.get(key);
     if (g) g.atoms.push(a); else out.set(key, { type, atoms: [a] });
   }

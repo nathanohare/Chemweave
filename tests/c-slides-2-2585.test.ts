@@ -129,6 +129,9 @@ describe('a halogen or metal atom on its own in a calculated geometry', () => {
     const at = (dz: number, atoms: readonly (readonly [string, number, number, number])[]) => atoms.map(([el, x, y, z]) => [el, x, y, z + dz] as const);
     const NH4 = at(9, CH4.map(([el, x, y, z]) => [el === 'C' ? 'N' : el, x, y, z] as const));
     expect(texts([['Cl', 0, 0, 4], ...NH4, ...CH3], [0, 2])).toEqual(['Cl−']);
+    // (and beside an iminium ion, CH2=NH2+, whose charge its bonds don't say; C=N 1.28 Å, a usual imine length: CRC Handbook)
+    const iminium = at(9, [['C', 0, 0, 0], ['N', 1.28, 0, 0], ['H', -0.55, 0.93, 0], ['H', -0.55, -0.93, 0], ['H', 1.8, 0.87, 0], ['H', 1.8, -0.87, 0]] as const);
+    expect(texts([['Cl', 0, 0, 4], ...iminium, ...CH3], [0, 2])).toEqual(['Cl−']);
     expect(texts([['Cl', 0, 0, 0]], [0, 2])).toEqual(['Cl']);
     expect(texts([['Cl', 0, 0, 0]], [-1, 1])).toEqual(['Cl−']);
     expect(texts([['Cl', 0, 0, 0]], [1, 3])).toEqual(['Cl+']);
@@ -169,6 +172,14 @@ describe('unlocking layout items', () => {
 
   it('leaves the slide\'s own AND and OR groups apart from the layout\'s', () => {
     expect(groupsOf(unlocked().host).sort()).toEqual(['113 and2', '125 and2', '313 and1', '325 or1']);
+  });
+
+  it('locks one whose stereo a damaged file holds no type of', () => {
+    const d = withLayout((h) => { diol(h, 100, 100, { enhStereo: {} as never }, {}); });
+    d.setOwnItems([1], true);
+    d.docOf(1).edit('Mark', () => { for (const a of d.docOf(1).atoms.values()) if (a.enhStereo && !a.enhStereo.type) d.docOf(1).updateAtom(a.id, { enhStereo: undefined }); });
+    expect(() => d.setOwnItems([1], false)).not.toThrow();
+    expect(d.docOf(1).atoms.size).toBe(0);
   });
 
   it('and one of the slide\'s own in the same place stays when the layout\'s is locked again', () => {
@@ -254,6 +265,11 @@ describe('Compare Slides: enhanced stereochemistry', () => {
     expect(slideDifferences(pair(1), pair(2))).toEqual(['Stereo groups changed']);
     expect(slideDifferences(pair(2), pair(5))).toEqual([]);
     expect(slideDifferences(pair(1), pair(1, 3))).toEqual(['Structure changed']);
+    // (and where another structure was added meanwhile; a group is not said to change by the structure it is shared with being taken away)
+    const third = (n: number) => slide((d) => { diol(d, 100, 100, group('and', 1), group('and', 1)); diol(d, 300, 100, group('and', n), group('and', n)); d.addBond(d.addAtom(500, 100).id, d.addAtom(512.5, 107.2).id); });
+    expect(slideDifferences(pair(1), third(2))).toEqual(['Structure added', 'Stereo groups changed']);
+    expect(slideDifferences(pair(1), third(1))).toEqual(['Structure added']);
+    expect(slideDifferences(pair(1), slide((d) => { diol(d, 100, 100, group('and', 1), group('and', 1)); }))).toEqual(['Structure removed']);
   });
 
   it('of the same molecule turned over is no change', () => {

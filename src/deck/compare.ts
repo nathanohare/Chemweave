@@ -471,11 +471,14 @@ function stereoGroups(atoms: Atom[], is: ReadonlyMap<number, string>, apart: Rea
   }).sort().join(';')}`).sort().join('');
 }
 
-/** The AND and OR groups that centers of more than one structure are in, by the structures and centers in each. */
-function sharedGroups(c: Contents, keys: ReturnType<typeof structureKeys>): string {
+/** The AND and OR groups that centers of more than one structure are in, by the structures and centers in each: of the structures that `others`, the slide's on the other side, have as many of. */
+function sharedGroups(c: Contents, keys: ReturnType<typeof structureKeys>, others: ReturnType<typeof structureKeys>): string {
+  const more = new Map<string, number>();
+  for (const k of keys) more.set(k.key, (more.get(k.key) ?? 0) + 1);
+  for (const k of others) more.set(k.key, (more.get(k.key) ?? 0) - 1);
   const of = new Map<number, number>();
-  keys.forEach((k, i) => { for (const id of k.told.keys()) of.set(id, i); });
-  return enhancedCenters(c.atoms).filter((g) => g.type !== 'abs' && new Set(g.atoms.map((a) => of.get(a.id))).size > 1)
+  keys.forEach((k, i) => { if (!more.get(k.key)) for (const id of k.told.keys()) of.set(id, i); });
+  return enhancedCenters(c.atoms.filter((a) => of.has(a.id))).filter((g) => g.type !== 'abs' && new Set(g.atoms.map((a) => of.get(a.id))).size > 1)
     .map((g) => `${g.type}:${g.atoms.map((a) => { const k = keys[of.get(a.id)!]; return `${k.key} ${k.told.get(a.id)}`; }).sort().join(';')}`).sort().join('|');
 }
 
@@ -772,8 +775,8 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   const sa = structureKeys(a.contents), sb = structureKeys(b.contents);
   const s = diffLists(sa, sb, () => 'Structure', () => 'Structure changed');
   out.push(...s.lines);
-  // (one & or or group over two structures, or a group in each: said where the structures are otherwise the same)
-  if (!s.lines.length && sharedGroups(a.contents, sa) !== sharedGroups(b.contents, sb)) out.push('Stereo groups changed');
+  // (one & or or group over two structures, or a group in each: said of the structures that are the same on both)
+  if (sharedGroups(a.contents, sa, sb) !== sharedGroups(b.contents, sb, sa)) out.push('Stereo groups changed');
   const recolored = lookChanges(sa, sb);
   if (recolored) out.push(`Structure colors or highlights changed (${recolored} structure${recolored > 1 ? 's' : ''})`);
   // pictures, charts, tables, shapes
