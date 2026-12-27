@@ -125,6 +125,12 @@ export function headerEnd(t: string, at: number): number {
   return -1;
 }
 
+/** A nucleus's letters with the one it is decoupled from, C{1H}, that one's mass number raised. */
+function nucleusRuns(t: string, look: Partial<Run>): Run[] {
+  const m = /^([A-Z][a-z]?\s?\{)(\d{1,3})([A-Z][a-z]?\})$/.exec(t);
+  return m ? [R(m[1], look), R(m[2], { ...look, valign: 'super' }), R(m[3], look)] : [R(t, look)];
+}
+
 /** One peak report as a sentence, starting with its bold "¹H NMR". */
 export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string; field: string }): Run[] {
   const paras = parseMarkup(partText(report.text));
@@ -147,7 +153,7 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   } else {
     const n = partText(report.nucleus) || '1H';
     const digits = /^\d*/.exec(n)![0];
-    const header = [...(digits ? [R(digits, { bold: true, valign: 'super', link: link ?? undefined })] : []), R(n.slice(digits.length) + ' NMR', { bold: true, link: link ?? undefined })];
+    const header = [...(digits ? [R(digits, { bold: true, valign: 'super', link: link ?? undefined })] : []), ...nucleusRuns(n.slice(digits.length), { bold: true, link: link ?? undefined }), R(' NMR', { bold: true, link: link ?? undefined })];
     runs = [...header, ...(label ? [R(` (${label})`)] : []), R(' '), ...runs];
   }
   return src ? tag(endSentence(runs), src.field) : endSentence(runs);

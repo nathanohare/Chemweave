@@ -205,7 +205,8 @@ export const atomKind = (a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: st
  * and another element.
  */
 export function isotopeClash(p: string, q: string): boolean {
-  const a = /^(\d+)(?:\^(\d+))?$/.exec(p), b = /^(\d+)(?:\^(\d+))?$/.exec(q);
+  // (a mass is held to on a carbon with its deuterium too, "6^13+2,2,2" of 13CD3)
+  const a = /^(\d+)(?:\^(\d+))?(?:\+[\d,]+)?$/.exec(p), b = /^(\d+)(?:\^(\d+))?(?:\+[\d,]+)?$/.exec(q);
   if (!a || !b) return false;
   return a[1] === b[1] ? (a[2] ?? '') !== (b[2] ?? '') : !!(a[2] || b[2]);
 }
