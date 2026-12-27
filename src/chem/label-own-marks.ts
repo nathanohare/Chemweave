@@ -162,5 +162,6 @@ function species(g: MiniGraph): string {
     const c = near[k].length === 1 ? near[k][0].to : -1;
     if (m.charge && HALOGENS.has(m.z) && c >= 0 && !HALOGENS.has(g.atoms[c].z)) { charge[c] += charge[k]; charge[k] = 0; }
   });
-  return g.atoms.map((m, k) => `${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
+  // (the first atom, which joins the rest, is told from the others: the N of NHC6H4NH3+ with the + from the one without)
+  return g.atoms.map((m, k) => `${k ? '' : '*'}${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
 }

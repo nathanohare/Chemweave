@@ -5797,18 +5797,35 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
-/** A graph with each ring of six carbons that has its double and single bonds by turns, as the Ligand Library's have, as an aromatic one. */
+/** A graph with each ring of six carbons that has its double and single bonds by turns, as the Ligand Library's have, as an aromatic one, and so each ring joined to one along a bond where the double bonds of the two share out (naphthyl). */
 function ringsAromatic(g: MiniGraph): MiniGraph {
   const near = g.atoms.map(() => [] as { to: number; b: number; order: number }[]), ring = new Set<number>();
   g.bonds.forEach((b, i) => { near[b.a].push({ to: b.b, b: i, order: b.order }); near[b.b].push({ to: b.a, b: i, order: b.order }); });
   // (a carbon of such a ring has one double bond and two single ones, so a walk of six has two ways to go at most at each)
   const can = g.atoms.map((a, i) => a.z === 6 && near[i].length <= 3 && near[i].filter((n) => n.order === 2).length === 1);
-  const walk = (at: number, path: number[], bonds: number[]): boolean => near[at].some(({ to, b, order }) => {
-    if (order !== (path.length % 2 ? 2 : 1) || !can[to]) return false;
-    if (path.length === 6) { if (to !== path[0]) return false; for (const x of [...bonds, b]) ring.add(x); return true; }
-    return !path.includes(to) && walk(to, [...path, to], [...bonds, b]);
+  const sixes: { atoms: number[]; bonds: number[] }[] = [];
+  const walk = (at: number, path: number[], bonds: number[]): void => near[at].forEach(({ to, b }) => {
+    if (!can[to] || to < path[0]) return;
+    // (each ring once, from its first atom, one way round)
+    if (path.length === 6) { if (to === path[0] && path[1] < path[5]) sixes.push({ atoms: path, bonds: [...bonds, b] }); return; }
+    if (!path.includes(to)) walk(to, [...path, to], [...bonds, b]);
   });
   can.forEach((ok, i) => { if (ok) walk(i, [i], []); });
+  // (a ring counts once each of its atoms has its double bond in it, or is in a ring that counts)
+  const within = new Set<number>(), double = new Set(g.bonds.flatMap((b, i) => (b.order === 2 ? [i] : [])));
+  let left = sixes;
+  // bounded: every turn takes at least one ring off the list
+  while (left.length) {
+    const next = left.filter((x) => {
+      const own = new Set(x.bonds.flatMap((i) => (double.has(i) ? [g.bonds[i].a, g.bonds[i].b] : [])));
+      if (!x.atoms.every((i) => own.has(i) || within.has(i))) return true;
+      for (const i of x.atoms) within.add(i);
+      for (const i of x.bonds) ring.add(i);
+      return false;
+    });
+    if (next.length === left.length) break;
+    left = next;
+  }
   return ring.size ? { ...g, bonds: g.bonds.map((b, i) => (ring.has(i) ? { ...b, order: 1.5 } : b)) } : g;
 }
 
