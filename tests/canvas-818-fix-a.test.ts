@@ -5,6 +5,8 @@
 // a drag the browser calls off saving nothing), the hover after what it named was deleted, a
 // freeform being drawn when the drawing goes away, and the watch on an opened text file.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no disk here'); } }));
@@ -297,7 +299,12 @@ describe('window and pane drags (batch #818 review)', () => {
       const pane = document.createElement('div');
       document.body.replaceChildren(pane);
       pane.getBoundingClientRect = rect(0, 0, 1000, 700);
-      const g: HTMLElement = priv(SiMode.prototype).treeGrip.call({ pane, live: { view: null } });
+      // (the list itself is the left-hand 260 px of the pane: a drag measures from its left edge)
+      const tree = document.createElement('div');
+      tree.className = 'si-tree';
+      tree.getBoundingClientRect = rect(0, 0, 260, 700);
+      pane.append(tree);
+      const g: HTMLElement = priv(SiMode.prototype).treeGrip.call({ pane, tree, live: { view: null } });
       pane.append(g);
       return { pane, g };
     };
@@ -319,6 +326,49 @@ describe('window and pane drags (batch #818 review)', () => {
       g.dispatchEvent(ptr('pointercancel'));
       expect(pane.style.getPropertyValue('--si-tree-w')).toBe('');
       expect(localStorage.getItem('si.treeWidth')).toBeNull();
+    });
+
+    it('takes a touch drag, instead of letting it scroll the page away', () => {
+      onMac(false);
+      const { g } = grip();
+      expect(g.style.touchAction).toBe('none');
+      // (and it is not drawn as if it were being dragged before anyone has touched it)
+      expect(g.classList.contains('on')).toBe(false);
+    });
+
+    it('is drawn where the list ends, with the Reviewing Pane open', () => {
+      const css = readFileSync(join(__dirname, '..', 'src', 'app.css'), 'utf8');
+      const value = (line: string, name: string): string => {
+        const at = css.split('\n').find((l) => l.startsWith(line)) ?? '';
+        const from = at.indexOf(`${name}:`);
+        return from < 0 ? '' : at.slice(from + name.length + 1, at.indexOf(';', from)).trim();
+      };
+      // (the pane keeps the Reviewing Pane's width as padding, which the list's own width is measured inside)
+      expect(value('#si-pane.si-reviewing {', 'padding-right')).toBe('var(--si-review-pad)');
+      expect(value('#si-pane.si-reviewing {', '--si-review-pad')).toBe('min(var(--si-review-w, 320px), 40%)');
+      // (the grip is placed against the pane itself, padding and all, so its own width says the same as the
+      // list's only when the padding is taken off: without that it is drawn over the page)
+      for (const [line, tree] of [['.si-tree-grip {', '#si-pane {'], ['#si-pane.si-live-off > .si-tree-grip {', '#si-pane.si-live-off {']] as const) {
+        const left = value(line, 'left');
+        expect(left).toContain('var(--si-review-pad, 0px)');
+        expect(`calc(${value(tree, '--si-tree').replace('100%', '100% - var(--si-review-pad, 0px)')} - 3px)`).toBe(left);
+      }
+    });
+
+    it('moves by the arrow keys, with Home for the usual width and End for the widest it goes', () => {
+      onMac(false);
+      const { pane, g } = grip();
+      expect([g.tabIndex, g.getAttribute('role'), g.getAttribute('aria-valuemin')]).toEqual([0, 'separator', '160']);
+      const press = (key: string): void => { g.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); g.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true })); };
+      // (the list is to the left of its edge, so the right arrow makes it wider)
+      press('ArrowRight');
+      expect([pane.style.getPropertyValue('--si-tree-w'), localStorage.getItem('si.treeWidth')]).toEqual(['276px', '276px']);
+      press('PageUp');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('212px');
+      press('End');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('640px');
+      press('Home');
+      expect(pane.style.getPropertyValue('--si-tree-w')).toBe('');
     });
   });
 });
