@@ -273,7 +273,7 @@ describe('Save a Copy Without History', () => {
   /** The command as it is in main.ts, with the disk and the questions made here. */
   const command = (o: Record<string, unknown>) => {
     const main = readFileSync('src/main.ts', 'utf8'), cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-    const js = ts.transpileModule((cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const js = ts.transpileModule((main.match(/^const siStampOf = .*$/m)![0] + '\n' + cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
     const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {

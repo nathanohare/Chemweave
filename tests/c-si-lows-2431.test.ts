@@ -307,6 +307,31 @@ it('typing over an NMR report that another program deleted leaves the edited one
   expect(await typed([{ nucleus: '1H', text: 'six' }], [{ id: 'n-7', nucleus: '13C', text: 'put in' }, { ...minor, id: 'n-8' }, { ...minor, id: 'n-9', label: 'major' }])).toEqual(['n-7 put in', 'n-8 six', 'n-9 six', ' typed']);
 });
 
+/** What typing in line `at` of the reports `shown` leaves, once another program made them `then`. */
+const typedOver = async (shown: Json[], at: number, then: Json[]): Promise<Json[]> => {
+  const { p } = await openProject(), c = p.compounds[0], mode = makeMode();
+  show(mode, tabOf(p));
+  await tick(20);
+  await p.setValue(c, 'nmr', shown);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const box = (inside(mode).boxes as unknown as SiRichBox[]).at(at - shown.length)!;
+  await p.setValue(c, 'nmr', then);
+  box.el.textContent = 'typed';
+  box.commit();
+  await tick(40);
+  return valuesOf(c).nmr as Json[];
+};
+it('typing over one of two NMR reports with the same text does not change the other one, which another program labeled', async () => {
+  const same: Json = { nucleus: '1H', text: 'one' };
+  // (the first was taken out, and the second, in its place now, got a label and an ID with something put in before it)
+  const got = await typedOver([same, same], 0, [{ id: 'n-1', nucleus: '13C', text: 'put in' }, { ...same, id: 'n-2', label: 'major' }]);
+  expect(got.map((r) => `${String(r.id ?? '')} ${String(r.text)}`)).toEqual(['n-1 put in', 'n-2 one', ' typed']);
+});
+it('an NMR report typed in after another program took it out keeps its label', async () => {
+  const again = await typedOver([{ nucleus: '1H', text: 'one', label: 'major' }], 0, [{ id: 'n-3', nucleus: '13C', text: 'theirs' }]);
+  expect(again.at(-1)).toEqual({ nucleus: '1H', text: 'typed', label: 'major' });
+});
+
 describe('text pasted or dropped into an SI text', () => {
   const dropped = (html: string): SiRichBox => { const b = new SiRichBox('', { label: (r) => r, changed: () => {} }, true); b.el.innerHTML = `<div>${html}</div>`; return b; };
   it('keeps the words of a link that is another page’s or names nothing', () => {

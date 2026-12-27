@@ -398,6 +398,7 @@ export class Session {
       if (isOff?.()) return off();
       const now = await this.store.stamp();
       if (now !== this.stamp || !this.isSure(now)) add(await this.takeIn(true, isOff), true);
+      if (isOff?.()) return off();
       const copies = await this.takeCopies();
       if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)

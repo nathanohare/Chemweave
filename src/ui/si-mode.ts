@@ -6835,9 +6835,10 @@ export class SiMode {
       const bare = (x: Json, isNamed = !!partText(then.label)): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || isNamed)).sort().map((k) => [k, x[k]]));
       // (not one that another line shows, and of several only the one in its place)
       const others = new Set(lines.flatMap((x) => (x === was ? [] : [partText((JSON.parse(x.now) as Json).id)])));
-      // (nor the one of a line that has its label)
+      // (nor the one of a line that has its label; of two lines with the same text, one without a label takes a report with one only in its own place)
       const labeled = new Set(partText(then.label) ? [] : lines.flatMap((x) => { const o = JSON.parse(x.now) as Json; return x === was || !partText(o.label) ? [] : [bare(o, true)]; }));
-      const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && !labeled.has(bare(x, true)) && bare(x) === bare(then) ? [k] : []));
+      const hasTwin = !partText(then.label) && lines.some((x) => x !== was && bare(JSON.parse(x.now) as Json) === bare(then));
+      const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && !labeled.has(bare(x, true)) && (k === at || !partText(x.label) || !hasTwin) && bare(x) === bare(then) ? [k] : []));
       const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : named.length === 1 || named.includes(at) ? (named.includes(at) ? at : named[0]) : -1;
       f(list, i);
       return p.setValue(c, 'nmr', list);
@@ -6855,7 +6856,7 @@ export class SiMode {
         const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
         const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
-        const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: partText((JSON.parse(shown.now) as Json).text) }, part);
+        const { id: _id, ...shownNow } = JSON.parse(shown.now) as Json, next = Object.assign(to ?? shownNow, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
