@@ -10,6 +10,7 @@ import { readRtf } from '../src/io/rtf';
 import { writeOdt } from '../src/io/odt';
 import { applyCharStyle, newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
 import { revText } from '../src/document/revisions';
+import { TextEditing } from '../src/text/editing';
 import type { TextRun } from '../src/model';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -122,5 +123,34 @@ describe('a SYMBOL field that gives a full-width space', () => {
     expect(xml).toContain('\u3000</w:t>');
     expect(xml).not.toContain('<w:vanish');
     expect(Object.values((await read(saved)).objects).map((o) => (o.kind === 'field' ? o.text : ''))).toEqual(['\u3000']);
+  });
+});
+
+describe('index entries of a paragraph with new lines put in before its text, Track Changes on', () => {
+  const editor = () => {
+    const e = new TextEditing({ runs: [{ text: 'one\ntwo' }], paras: [{}, { xe: [{ main: 'gold' }] }], justify: 'left' }, {}, (x) => x.length, 10);
+    e.track = () => ({ author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+    e.select(4, 4);
+    return e;
+  };
+  const entries = (e: TextEditing) => e.t.paras.map((p) => p?.xe?.[0].main ?? '');
+  it('go down with it after Shift+Enter, a paste of several lines, and Enter over part of the new words', async () => {
+    const soft = editor(); soft.type('new'); soft.enter(true, true);
+    expect(entries(soft)).toEqual(['', '', 'gold']);
+    const xml = strFromU8(unzipSync(await writeDocx({ ...newDocument(), runs: soft.t.runs, paras: soft.t.paras }, deps))['word/document.xml']);
+    expect(xml).toContain('XE &quot;gold');
+    expect(/<w:ins [^>]*[^/]>(?:(?!<\/w:ins>).)*XE &quot;gold/.test(xml)).toBe(false);
+    const paste = editor(); paste.pastePlain('new\nnewer\n');
+    expect(entries(paste)).toEqual(['', '', '', 'gold']);
+    const over = editor(); over.type('newer'); over.select(7, 9); over.enter(false, true);
+    expect(entries(over)).toEqual(['', '', 'gold']);
+  });
+  it('stay where some of its own text is before the new line, or none after it', () => {
+    const mid = editor(); mid.select(5, 5); mid.enter(false, true);
+    expect(entries(mid)).toEqual(['', 'gold', '']);
+    const over = editor(); over.select(4, 6); over.enter(false, true);
+    expect(entries(over)).toEqual(['', 'gold', '']);
+    const end = editor(); end.select(7, 7); end.pastePlain('\nmore');
+    expect(entries(end)).toEqual(['', 'gold', '']);
   });
 });

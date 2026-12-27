@@ -29,6 +29,21 @@ export interface RichText {
   lineSpacing?: number;
 }
 
+/**
+ * A text with a new line or more put in up to `caret`, with Track Changes on, in the paragraph at `start`: where all that is before the last of them
+ * is put in too, those lines are new, and the paragraph's bookmarks, index entries and marked citations go down with its own text.
+ */
+function withMarksBelow(t: RichText, start: number, caret: number): RichText {
+  const text = rt.plainText(t.runs), p = paraAt(text, start), { marks, xe, ta, ...rest } = t.paras[p] ?? {}, q = paraAt(text, caret);
+  if (q === p || !(marks || xe || ta)) return t;
+  const isNew = (r: TextRun) => !r.text || (r.rev !== undefined && parseRev(r.rev)?.kind === 'ins'), last = paraRange(text, q);
+  if (!rt.sliceRuns(t.runs, paraRange(text, p).start, last.start).every(isNew) || rt.sliceRuns(t.runs, last.start, last.end).every(isNew)) return t;
+  const paras = t.paras.slice(), own = paras[q] ?? {}, both = <T>(a?: T[], b?: T[]) => (a || b ? [...(a ?? []), ...(b ?? [])] : undefined);
+  paras[p] = rest;
+  paras[q] = cleanPara({ ...own, marks: both(marks, own.marks), xe: both(xe, own.xe), ta: both(ta, own.ta) });
+  return { ...t, paras };
+}
+
 /** Indent added by each press of Tab in a paragraph that isn't in a list (points). */
 export const INDENT_STEP = 18;
 
@@ -320,6 +335,7 @@ export class TextEditing {
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
+      if (runs.some((r) => r.text.includes('\n'))) got.t = withMarksBelow(got.t, start, got.caret);
       const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
       if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       const made = this.commit(kind, got.t, got.caret);
@@ -400,10 +416,7 @@ export class TextEditing {
     const style = this.typingStyle();
     const before = this.t;
     // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
-    // (and so does Enter after words put in before its own with Track Changes on: those words are the new paragraph)
-    const isNew = (r: TextRun) => !r.text || (r.rev !== undefined && parseRev(r.rev)?.kind === 'ins');
-    const marked = !soft && this.collapsed && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
-    const down = marked && (this.start <= this.pastAnchors(range.start, 1) || (!!this.track?.() && rt.sliceRuns(this.t.runs, range.start, this.start).every(isNew) && !rt.sliceRuns(this.t.runs, this.start, range.end).every(isNew)));
+    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     if (down) {
