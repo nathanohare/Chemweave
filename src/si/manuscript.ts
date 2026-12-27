@@ -700,8 +700,6 @@ const BY_NMR = /^\s?(?:\(|by\s|yield\s?\(|yield\sby\s)?(?:(?:[¹³⁹]{1,2}|\d{1
 /** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%"; after a note in brackets too, " (CH2Br2 as standard) (85% isolated)"; not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "isolated 10% of the dimer". */
 const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%(?!\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))|\s?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|(?:homo|hetero)?dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\b(?!-free)))/i;
 
-/** An isolated yield anywhere, the number first. */
-const ISOLATED = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))/ig;
 /** "of the dimer", "of a minor byproduct" after a yield: another product's. */
 const OF_BYPRODUCT = /^\s?(?:yields?\s?)?of\s(?:(?!(?:after|from|over|by|with|without|free|of|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|(?:homo|hetero)?dimers?|trimers?|oligomers?|starting\smaterial)\b(?!-free)/i;
 /** The compound number after a yield: "of 3a", "of alcohol 7." "of ent-3b", "of 3 as an oil" (not "of the product over 2 steps", "of 99% purity", "of 2-phenylindole" or "of 1,2-diol"). */
@@ -709,16 +707,6 @@ const OF_COMPOUND = /^\s?(?:yields?\s)?of\s(?:(?!(?:after|from|over|by|with|and|
 
 /** Whether a yield is compound `id`'s, by the words `after` it: not "10% isolated yield of the dimer" or "of 3a". */
 const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUND.exec(after)?.[1]; return of ? normId(of) === normId(id) : !OF_BYPRODUCT.test(after); };
-/** The only words that may stand between a yield of the mixture and the isolated one in brackets after it: "95% yield by NMR against an internal standard (". */
-const YIELD_WORDS = /^(?:[\s,]{0,3}(?:yield|crude|as|determined|measured|by|vs\.?|with|against|using|an?|the|internal|external|standard|spectroscopy|analysis|(?:[¹³⁹]{1,2}|\d{1,2})[HCFP]|q?NMR|GC(?:-(?:MS|FID))?|HPLC)(?![a-z])){1,12}\s?\($/i;
-/** Whether an isolated yield in brackets, "(85% isolated)", comes straight after the yield of the mixture that it goes with: the one percentage before it, and nothing but YIELD_WORDS since. */
-function ofTheSame(before: string): boolean {
-  // (a bracket of its own, "(NMR, 99% conversion)", as one word)
-  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? ' NMR' : ' ?')), at = plain.indexOf('%'), since = plain.slice(at + 1);
-  // (a second percentage, as in "in 95% NMR yield, while 3b formed in 40% NMR yield (35% isolated)", can be another compound's)
-  return at >= 0 && !since.includes('%') && /NMR|GC|HPLC/i.test(since) && YIELD_WORDS.test(since);
-}
-
 /** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", " (HPLC, 99% purity)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
 const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC(?![^()]{0,24}\bpur))(?![A-Za-z]|-pur|\s?(?:spectroscopic\s)?(?:purity|ratio))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
 
@@ -753,11 +741,6 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
     const own = next && ownAfter(text.slice(a.end + near[0].length + byNmr![0].length + next[0].length), a.id) ? next : null;
     if (own) out.push({ m, value: own[1] ?? own[2] });
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
-    else {
-      const more = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 160));
-      const later = [...more.matchAll(ISOLATED)].find((x) => more[x.index - 1] === '(' && ofTheSame(more.slice(0, x.index)) && ownAfter(text.slice(a.end + x.index + x[0].length), a.id));
-      if (later) out.push({ m, value: later[1] });
-    }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     // (one that says it was measured in the reaction mixture, or whose byproduct's it is, is passed over)
@@ -769,15 +752,8 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
     const ofMixture = (x: RegExpMatchArray, after: string): boolean => MIXTURE_YIELD.test(after) && !(/^[^)]{0,12}HPLC/.test(after) && /\b(?:was|were)\sisolated\b/i.test(text.slice(Math.max(0, x.index! - 160), x.index)));
     const y = first(/(\d+(?:\.\d+)?|quant\.?)\s?%?(?=\s?yield)/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id))
       ?? first(/yield\sof\s(\d+(?:\.\d+)?)\s?%/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id));
-    // (in brackets, after one of the mixture; "80% isolated yield (65% isolated after recrystallization)" gives another before it, and none is noted)
-    let earlier = false;
-    const isolated = first(ISOLATED, (x, after) => {
-      const inBrackets = text[x.index! - 1] === '(', is = inBrackets && !earlier && ownAfter(after, ms[0].id) && x.index! <= 600 && ofTheSame(text.slice(0, x.index));
-      earlier ||= !inBrackets;
-      return is;
-    });
-    if (isolated && (!y || nmrYield(text))) out.push({ m: ms[0], value: isolated[1] });
-    else if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
+    // (an isolated one elsewhere in the sentence can be anything's: with one of the mixture alone, none is noted)
+    if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
   return out;
 }
