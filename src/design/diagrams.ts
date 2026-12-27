@@ -2134,6 +2134,20 @@ export function applyDiagramStructures(
  */
 export function movedLines(was: string, now: string): Map<number, number> {
   const a = linesOf(was).map((l) => l.trim()), b = linesOf(now).map((l) => l.trim());
+  // (the lines before the first change and after the last are the same lines: only those between are looked at, as
+  // the table below grows with the product of the two)
+  let from = 0, end = 0;
+  while (from < Math.min(a.length, b.length) && a[from] === b[from]) from++; // bounded: up to the shorter text's lines
+  while (end < Math.min(a.length, b.length) - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++; // bounded: up to the shorter text's lines
+  const out = new Map<number, number>();
+  for (let k = 1; k <= from; k++) out.set(k, k);
+  for (const [k, to] of movedBetween(a.slice(from, a.length - end), b.slice(from, b.length - end))) out.set(k + from, to + from);
+  for (let k = end - 1; k >= 0; k--) out.set(a.length - k, b.length - k);
+  return out;
+}
+
+/** movedLines for the lines between the first change and the last. */
+function movedBetween(a: string[], b: string[]): Map<number, number> {
   const n = a.length, m = b.length;
   // lcs[i][j]: the longest common run of a[i…] and b[j…]
   const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
@@ -2209,7 +2223,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const then = prior?.diagram && prior.frame ? prior : frame;
     const shapeThen = (id: number) => (before.has('s' + id) ? (before.get('s' + id) as Shape | null) : doc.shapes.get(id));
     // the items held before keep their structures when lines were added or taken out above them (review F060)
-    const was = then !== frame && then.diagram!.text !== frame.diagram!.text ? movedLines(then.diagram!.text, frame.diagram!.text) : null;
+    const was = structures.length && then !== frame && then.diagram!.text !== frame.diagram!.text ? movedLines(then.diagram!.text, frame.diagram!.text) : null;
     const heldThen = prior === null
       ? []
       : [...holders(doc, itemSlots(then, shapeThen), structures, (a) => !justMoved(a), then)].flatMap(([line, atoms]): [number, Set<number>][] => {

@@ -17,7 +17,7 @@ import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
+import { Doc, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -1321,10 +1321,16 @@ function copyContents(d: Doc, lists: Contents[], front: number): void {
   for (const c of lists) {
     const place = new Map(shapeOrder(c.shapes).map((x) => [x.id, z++]));
     const atoms = new Map<number, number>();
-    for (const a of c.atoms.filter((x) => !x.multi)) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, (({ id: _i, ...rest }) => rest)(structuredClone(a))).id);
+    // (its AND and OR groups are its own, as a paste's are: they don't join the slide's of the same number)
+    const groups = enhancedGroupsFor(d, c.atoms.map((a) => a.enhStereo));
+    const copied = (a: Atom): Partial<Atom> => {
+      const { id: _i, ...rest } = structuredClone(a), e = rest.enhStereo;
+      return e && e.type !== 'abs' ? { ...rest, enhStereo: { ...e, group: groups(e.type, e.group ?? 1) } } : rest;
+    };
+    for (const a of c.atoms.filter((x) => !x.multi)) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, copied(a)).id);
     for (const a of c.atoms.filter((x) => x.multi)) {
       const multi = a.multi!.map((x) => atoms.get(x)).filter((x): x is number => x !== undefined);
-      if (multi.length >= 2) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, { ...(({ id: _i, ...rest }) => rest)(structuredClone(a)), multi }).id);
+      if (multi.length >= 2) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, { ...copied(a), multi }).id);
     }
     for (const id of atoms.values()) added.atoms.add(id);
     // a turn step's hand pairing names the copies of its atoms (or is let go)
@@ -1375,7 +1381,7 @@ function copyContents(d: Doc, lists: Contents[], front: number): void {
 
 /**
  * What tells a copy of a layout item from a slide's own thing in the same place: what it is and
- * what it shows (its picture, design shape, symbol, text, media). A shape's look is left out (a
+ * what it shows (its picture or picture fill, design shape, symbol, text, media). A shape's look is left out (a
  * file saved and opened again gives it fields in another order). A table's cell fills and borders
  * and an arrow's style, color and sizes are in: a drawing style (applyStyle) never changes them, so
  * a copy whose look differs from the layout's was changed by hand on the slide and is the slide's own.
@@ -1414,7 +1420,7 @@ const tableKey = (t: TableData | undefined) => t ? [
   t.edges?.map((row) => row.map((e) => [num(e.left), num(e.top), num(e.bottom), num(e.right)])) ?? null,
   marginsKey(t.pad), t.width ? JSON.stringify(t.width) : '',
 ] : null;
-const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
+const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.picFill?.src ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
 const nearly = (a: number, b: number): boolean => Math.abs(a - b) < 0.01;
 /** The copy of a layout's shape among a slide's: the same thing in the same place. */
 function copyOf(shapes: Iterable<Shape>, x: Shape): Shape | undefined {
@@ -1457,6 +1463,26 @@ function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
 }
 
 /**
+ * Takes from `matched` the slide's atoms whose AND or OR group was changed by hand since a layout's structures (`items`,
+ * each atom's copy in `copies`) were put on the slide: a copy's groups may have other numbers (copyContents), but
+ * each is still one group, of the same centers and no others.
+ */
+function dropRegrouped(d: Doc, items: readonly Atom[], copies: ReadonlyMap<number, number>, matched: Set<number>): void {
+  const key = (a: Atom | undefined) => (a?.enhStereo && a.enhStereo.type !== 'abs' ? `${a.enhStereo.type}${a.enhStereo.group ?? 1}` : '');
+  if (!items.some((x) => key(x))) return;
+  const there = new Map<string, Set<string>>(), back = new Map<string, Set<string>>();
+  const add = (to: Map<string, Set<string>>, k: string, v: string) => { const l = to.get(k); if (l) l.add(v); else to.set(k, new Set([v])); };
+  const ours = new Set(copies.values());
+  for (const x of items) { const y = copies.get(x.id); if (key(x) && y !== undefined) { const k = key(d.atoms.get(y)); add(there, key(x), k); add(back, k, key(x)); } }
+  for (const a of d.atoms.values()) if (key(a) && !ours.has(a.id)) add(back, key(a), '');
+  for (const x of items) {
+    const y = copies.get(x.id), k = y === undefined ? '' : key(d.atoms.get(y));
+    // (one still numbered as the layout's is as it was put there, by an earlier version too)
+    if (key(x) && k !== key(x) && (there.get(key(x))!.size > 1 || back.get(k)!.size > 1)) matched.delete(y!);
+  }
+}
+
+/**
  * The copies of the master's and layout's items on a slide's drawing taken off (Lock Layout
  * Items): those still where the layout has them and showing the same thing (picture, shape, text);
  * ones moved, or given other content, on the slide stay as its own.
@@ -1481,10 +1507,11 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
         && (s.attach ?? '') === (x.attach ?? '') && (s.attachNum ?? 0) === (x.attachNum ?? 0)
         && (s.hDot ?? '') === (x.hDot ?? '') && !!s.variable === !!x.variable
         && (s.group ?? '') === (x.group ?? '') && (s.mapNo ?? 0) === (x.mapNo ?? 0)
-        && sameData(s.enhStereo, x.enhStereo)
+        && s.enhStereo?.type === x.enhStereo?.type
         && near(s.x, x.x) && near(s.y, x.y));
       if (y) { copies.set(x.id, y.id); matchedAtoms.add(y.id); }
     }
+    dropRegrouped(d, c.atoms, copies, matchedAtoms);
     const matchedBonds = new Set<number>();
     for (const b of c.bonds) {
       const a1 = copies.get(b.a1), a2 = copies.get(b.a2);

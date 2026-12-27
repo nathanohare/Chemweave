@@ -17,6 +17,7 @@ import { isInkId } from './geo';
 import { isPenInk } from './ink';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
+import { elementNumber } from '../chem/elements';
 import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
@@ -45,6 +46,8 @@ export interface EnergyPoint {
   drawn?: Contents;
   /** How its file's geometry is drawn, when set for it on its own (Structure ▸ Geometry View…). */
   view?: GeomView;
+  /** The whole charge of its file's geometry, when the file gave it: tells a chlorine atom on its own (Cl) from a chloride (Cl⁻). */
+  geomCharge?: number;
   /** The level of theory of the file its energy was read from (for the caption an import fills in, and the note when files differ). */
   theory?: string;
 }
@@ -796,7 +799,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
         const parts = flat2d
-          ? drawSkeleton(doc, m, q.geom!, bonds, q.flat, at2(top), L, ts && !!d.distances, geomHidden(q.geom!, bonds, q.view))
+          ? drawSkeleton(doc, m, q.geom!, bonds, q.flat, at2(top), L, ts && !!d.distances, geomHidden(q.geom!, bonds, q.view), q.geomCharge)
           : drawBalls(doc, m, q.geom!, bonds, at2(top), ts && !!d.distances, q.view, d.look3d);
         taken.push(at2(top));
         out.captions.push(...parts.captions);
@@ -2145,12 +2148,34 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 }
 
 /**
+ * The charge of each atom with no bond at all (made, broken or whole) that is an ion: F⁻ coming in, Cl⁻
+ * leaving, Na⁺. With the geometry's whole charge known (`charge`), one of them is the atom itself, Cl and not
+ * Cl⁻, when the electrons are an odd number, so that something is a radical, and the rest then has less charge to
+ * account for: Cl beside CH4 with no charge, but Cl⁻ beside CH3 with one of −1. `known`: the charges the bonds give.
+ */
+function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>, charge?: number): Map<number, number> {
+  const out = new Map<number, number>();
+  const bonded = new Set(bonds.flatMap((b) => [b.i, b.j]));
+  atoms.forEach((a, i) => {
+    if (bonded.has(i)) return;
+    if (/^(F|Cl|Br|I)$/.test(a.el)) out.set(i, -1); else if (/^(Li|Na|K|Rb|Cs)$/.test(a.el)) out.set(i, 1);
+  });
+  if (!out.size || charge === undefined || !Number.isInteger(charge)) return out;
+  const electrons = atoms.reduce((n, a) => n + (elementNumber(a.el) ?? NaN), -charge);
+  if (Math.abs(electrons) % 2 !== 1) return out;
+  // (what is left for the other atoms with every one of these an ion)
+  const rest = [...known.values(), ...out.values()].reduce((n, q) => n - q, charge);
+  for (const [i, q] of out) if (Math.abs(rest + q) < Math.abs(rest)) { out.delete(i); break; }
+  return out;
+}
+
+/**
  * A geometry as a 2-D structure in box `r`: heavy atoms (carbons as corners, the rest
  * labelled with their hydrogens), multiple bonds from their lengths, the bonds being made or
  * broken dashed (with their lengths when asked). Laid out by `flat` (the engine's 2-D layout)
- * when given, else the geometry seen from its best side.
+ * when given, else the geometry seen from its best side. `charge`: the geometry's whole charge, when known.
  */
-export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set()): Drawn {
+export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set(), charge?: number): Drawn {
   const out: Drawn = { captions: [], shapes: [] };
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
   const stranded = strandedHydrogens(atoms, bonds);
@@ -2181,7 +2206,7 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
   const labelled = new Set<number>();
   const labelOf = new Map<number, number>();
   // (a nitro group's or an azide's N⁺ and O⁻ or N⁻)
-  const charges = qmCharges(atoms, bonds);
+  const charges = qmCharges(atoms, bonds), ions = loneIons(atoms, bonds, charges, charge);
   for (const i of idx) {
     const el = atoms[i].el;
     // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
@@ -2195,11 +2220,8 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
     const p = at.get(i)!;
     const nbr = drawn.filter((b) => b.i === i || b.j === i).map((b) => at.get(b.i === i ? b.j : b.i)!);
     const before = !!hs && ((nbr.length === 1 && nbr[0].x > p.x + 0.2 * bl) || (nbr.length === 0 && /^(O|S|Se|F|Cl|Br|I)$/.test(el)));
-    // an atom on its own (no bond, made, broken or whole) is an ion: F⁻ coming in, Cl⁻ leaving, Na⁺
-    const lone = !nH && !bonds.some((b) => b.i === i || b.j === i);
-    const q = charges.get(i) ?? 0;
-    const charge = q < 0 || (lone && /^(F|Cl|Br|I)$/.test(el)) ? '^−' : q > 0 || (lone && /^(Li|Na|K|Rb|Cs)$/.test(el)) ? '^+' : '';
-    const text = (before ? hs + el : el + hs) + charge;
+    const q = charges.get(i) ?? ions.get(i) ?? 0;
+    const text = (before ? hs + el : el + hs) + (q < 0 ? '^−' : q > 0 ? '^+' : '');
     const c = doc.addCaption({ x: 0, y: 0, runs: chemRuns(text).map((run) => ({ ...run, size })), justify: 'left' });
     const b = m.captionBox(c);
     // centred on the atom's symbol
@@ -2454,7 +2476,8 @@ const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedg
 
 /**
  * What makes one drawn structure another species than a second: its atoms (element, charge, isotope,
- * radical, label) and where they sit from its corner, and its bonds (order and look, a wedge's
+ * radical, label, the hydrogen mark on a ring fusion), which of them are one enhanced stereo group (abs, and each
+ * AND or OR group, whatever its number: a copy on the diagram takes the next free one) and where they sit from its corner, and its bonds (order and look, a wedge's
  * direction), so ethane and ethene, or the two ways round a stereocenter, drawn on the same points
  * differ, and what its repeat brackets say and hold: CH3-[CH2]4-CH3 is not CH3-[CH2]6-CH3. With `labels` false
  * the labels and the brackets are left out (finding a structure in a drawing again: a file
@@ -2464,7 +2487,7 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Con
   if (!c.atoms.length) return '';
   const x0 = minOf(c.atoms.map((a) => a.x)), y0 = minOf(c.atoms.map((a) => a.y));
   // (the label is written with its length, so a ',' or '|' in it can't run into the next field)
-  const key = (a: Contents['atoms'][number]) => `${a.z}:${a.charge ?? 0}:${a.isotope ?? 0}:${a.radical ?? ''}:${labels ? `${(a.label ?? '').length}=${a.label ?? ''}` : ''}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
+  const key = (a: Contents['atoms'][number]) => `${a.z}:${a.charge ?? 0}:${a.isotope ?? 0}:${a.radical ?? ''}${a.hDot ? `.${a.hDot}` : ''}:${labels ? `${(a.label ?? '').length}=${a.label ?? ''}` : ''}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
   const at = new Map(c.atoms.map((a) => [a.id, key(a)]));
   const bonds = c.bonds.flatMap((b) => {
     const p = at.get(b.a1), q = at.get(b.a2);
@@ -2473,7 +2496,14 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Con
     return [`${ends}:${b.order}:${b.display}`];
   });
   const repeats = labels ? repeatsIn(c).map((g) => `${g.text.length}=${g.text}:${g.inner.map((id) => at.get(id)).sort().join(',')}`) : [];
-  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',') + (repeats.length ? '|' + repeats.sort().join('|') : '');
+  const groups = new Map<string, string[]>();
+  for (const a of c.atoms) {
+    if (!a.enhStereo) continue;
+    const { type, group } = a.enhStereo, of = type === 'abs' ? type : `${type}${group ?? 1}`;
+    (groups.get(of) ?? groups.set(of, []).get(of)!).push(at.get(a.id)!);
+  }
+  const stereo = [...groups].map(([of, of1]) => `${of.replace(/\d+$/, '')}=${of1.sort().join(',')}`).sort();
+  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',') + (stereo.length ? `|~${stereo.join('~')}` : '') + (repeats.length ? '|' + repeats.sort().join('|') : '');
 }
 
 /** How near (points) an atom must sit to where a structure's stored atom was drawn to be that atom. */

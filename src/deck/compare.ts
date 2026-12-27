@@ -5,7 +5,7 @@
 // to insert, a slide only in this one is one to delete, and a matched slide that differs lists
 // what differs: its title, text, structures, pictures, charts, shapes, layout and notes.
 
-import type { Contents, Caption, Atom, Bond, Shape, Arrow, ParaStyle, TextRun } from '../model';
+import type { Contents, Caption, Atom, Bond, Media, Shape, Arrow, ParaStyle, TextRun } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
 import type { NotesKept, SlideHF } from './deck';
@@ -61,6 +61,18 @@ export function slideTitle(c: Contents): string {
 
 /** Pairs of indices the two lists share, in order (the longest common run of equal keys); empty keys never match. */
 function commonRun(a: string[], b: string[]): [number, number][] {
+  // (what the two begin and end with alike is told without the table, which grows with the product of the two: two copies of a long deck)
+  let from = 0, end = 0;
+  while (from < Math.min(a.length, b.length) && a[from] === b[from]) from++; // bounded: up to the shorter list
+  while (end < Math.min(a.length, b.length) - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++; // bounded: up to the shorter list
+  if (from || end) {
+    const alike = (k: number, d: number): [number, number][] => (a[k] ? [[k, k + d]] : []);
+    return [
+      ...a.slice(0, from).flatMap((_, k) => alike(k, 0)),
+      ...commonRun(a.slice(from, a.length - end), b.slice(from, b.length - end)).map(([i, j]): [number, number] => [i + from, j + from]),
+      ...a.slice(a.length - end).flatMap((_, k) => alike(a.length - end + k, b.length - a.length)),
+    ];
+  }
   const n = a.length, m = b.length;
   const L: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
@@ -429,9 +441,24 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     };
     let key = first.key;
     if (first.left && frag.length <= 400) { try { key = deepest([], first); } catch { key = first.key; } }
+    key += stereoGroups(frag, told);
     out.push({ key, look: structureLook(c, frag, bonds, told), x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
   }
   return out;
+}
+
+/**
+ * A structure's enhanced stereo (abs, and each AND or OR group) by what the centers in each are (`told`), not by
+ * the groups' numbers, which say only which centers go together.
+ */
+function stereoGroups(atoms: Atom[], told: Map<number, string>): string {
+  const groups = new Map<string, string[]>();
+  for (const a of atoms) {
+    if (!a.enhStereo) continue;
+    const k = a.enhStereo.type === 'abs' ? 'abs' : `${a.enhStereo.type} ${a.enhStereo.group ?? 1}`, l = groups.get(k);
+    if (l) l.push(told.get(a.id)!); else groups.set(k, [told.get(a.id)!]);
+  }
+  return [...groups].map(([k, of]) => `|${k.split(' ')[0]}:${of.sort().join(',')}`).sort().join('');
 }
 
 /** A color as compared: black is a drawing's usual one, however it is said. */
@@ -539,10 +566,18 @@ function tableLine(s: Shape): string | undefined {
   return !usual || line === usual.toLowerCase() ? undefined : line;
 }
 
-/** The things on a slide that are compared by what they are: pictures (by their image), charts (by their data), other shapes. */
+/** A video or sound as compared: its file and how it plays, with what is as usual left out (its length too: a file may not say it). */
+function mediaKey(v: Media): string {
+  const { src, length: _l, start, vol, ...plays } = v;
+  return `${keptHash(v, 'src', src)}${rounded({ ...plays, start: start === 'click' ? start : undefined, vol: vol === undefined || vol >= 1 ? undefined : vol > 0 ? vol : 'none' })}`;
+}
+
+/** The things on a slide that are compared by what they are: pictures, videos and sounds (by their image), charts (by their data), other shapes. */
 function shapeKey(s: Shape): string {
   if (s.chart) return `chart:${stable(s.chart.chart)}:${stable(s.chart.cells)}`;
   if (s.math) return `math:${s.math.tex}`;
+  // (a video or sound by its file and how it plays, and by its picture)
+  if (s.kind === 'picture' && s.video) return `${s.video.audio ? 'audio' : 'video'}:${s.src ? keptHash(s, 'src', s.src) : ''}:${mediaKey(s.video)}`;
   // (by all of its data: an edited picture can be as long as the one before and end as it did)
   if (s.kind === 'picture') return `picture:${s.src ? keptHash(s, 'src', s.src) : ''}`;
   // (with its line color: a style's lines are drawn in it)
@@ -560,7 +595,7 @@ function lookKey(s: Shape): string {
   return `${shapeKey(s)}${shown ? `:${shown}` : ''}`;
 }
 
-const shapeName = (key: string) => (key.startsWith('chart:') ? 'Chart' : key.startsWith('math:') ? 'Equation' : key.startsWith('picture:') ? 'Picture' : key.startsWith('table:') ? 'Table' : 'Shape');
+const shapeName = (key: string) => (key.startsWith('chart:') ? 'Chart' : key.startsWith('math:') ? 'Equation' : key.startsWith('picture:') ? 'Picture' : key.startsWith('video:') ? 'Video' : key.startsWith('audio:') ? 'Audio' : key.startsWith('table:') ? 'Table' : 'Shape');
 
 /** Things of the two lists with the same key, paired: first those at the same place (the nearest in size), then the nearest to each other. */
 function pairUp<T extends { key: string; x: number; y: number; w?: number; h?: number }>(a: T[], b: T[], alike: (x: T, y: T) => boolean): Map<T, T> {
@@ -836,9 +871,9 @@ function keptNotesLook(v: SlideView): string {
 /** A slide's own look for its reference lines, or null for none (an empty one is none). */
 const ownLook = (l: unknown): unknown => (l && typeof l === 'object' && Object.keys(l).length ? l : null);
 
-/** The changes from this deck (`mine`) to another version (`theirs`), in this deck's order. */
-export function compareDecks(mine: SlideView[], theirs: SlideView[]): SlideChange[] {
-  const { pairs, onlyMine, onlyTheirs } = matchSlides(mine, theirs);
+/** The changes from this deck (`mine`) to another version (`theirs`), in this deck's order. `matched`: their slides matched up already. */
+export function compareDecks(mine: SlideView[], theirs: SlideView[], matched = matchSlides(mine, theirs)): SlideChange[] {
+  const { pairs, onlyMine, onlyTheirs } = matched;
   const out: (SlideChange & { order: number })[] = [];
   // (a link to a slide is the same one when the two slides are: each version numbers its slides itself)
   const idHere = new Map(pairs.map(([i, j]) => [theirs[j].id, mine[i].id]));

@@ -346,6 +346,12 @@ export function reversePath(path: string): string {
 
 // ---------------------------------------------------------------- paragraphs
 
+/** Each paragraph's text in a text box, for playing it a paragraph at a time (none for a turned text box, which plays whole). */
+export function captionParas(doc: Doc, id: number): string[] | null {
+  const c = doc.captions.get(id);
+  return c && !c.rot ? plainText(c.runs).split('\n') : null;
+}
+
 /**
  * The animations with each one that plays text a paragraph at a time made into one for each
  * paragraph that has text (`paras` gives the paragraphs' text for a text box), each starting
