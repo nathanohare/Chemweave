@@ -16,7 +16,6 @@ const ALLOWED: Record<string, number> = {
   // PLACEHOLDER: the lines Import SI has just written for itself, before they are a section's text
   'src/si/si-import-apply.ts': 1,
   // every ID named anywhere in the texts, in text that only looks like a marker too, so a restored figure's new ID is none of them
-  'src/si/trash.ts': 1,
 };
 
 const LOOKS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'split', 'search', 'match']);
