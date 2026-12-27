@@ -1411,7 +1411,8 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
  * leaves out (`gone`) is left out with all it holds, but for its paragraph breaks.
  */
 export function flatRuns(t: Pick<DocText, 'runs' | 'objects'>, cellBreaks = false, gone?: (r: TextRun) => boolean): TextRun[] {
-  if (!gone && !Object.values(t.objects).some((o) => o.kind === 'table' || o.kind === 'textbox' || o.kind === 'note')) return t.runs;
+  // (only those in these runs: a document can have thousands of others, and thousands of headers to ask for)
+  if (!gone && !t.runs.some((r) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note'; })) return t.runs;
   const out: TextRun[] = [];
   const seen = new Set<number>();
   const add = (runs: TextRun[]) => {
@@ -1727,15 +1728,32 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
     else if (o?.kind === 'si') all.set(id, o.text || '??');
     else if (o?.kind === 'seq' && o.text) all.set(id, o.text);
   }
-  const doc = { ...t, shown: all };
-  for (const words of [false, true]) {
-    const cache = {};
-    for (const [id, para] of theirs) {
-      const o = objects[id];
-      if (o?.kind === 'field' && (o.code === 'ref') === words) all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
-    }
+  const doc = { ...t, shown: all }, cache = {}, refs: [number, FieldObj, number][] = [];
+  for (const [id, para] of theirs) {
+    const o = objects[id];
+    if (o?.kind !== 'field') continue;
+    if (o.code === 'ref') refs.push([id, o, para]);
+    else all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
   }
+  refWords(refs, doc, pages, pageCount);
   return all;
+}
+
+/** Stands for the words of a reference that are not known yet (a code no text can have). */
+const NOT_YET = '\uFDD0';
+/**
+ * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
+ * reference, whose words are part of them, so they are worked out again until every one is known. (One within itself is left out.)
+ */
+function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
+  for (const [id] of refs) t.shown.set(id, NOT_YET);
+  // bounded: one within another is seldom more than two or three deep
+  for (let round = 0; round < 8; round++) {
+    const cache = {}, now = refs.map(([, o, para]) => fieldText(o, t, para, pages, pageCount, cache));
+    refs.forEach(([id], i) => t.shown.set(id, now[i]));
+    if (!now.some((x) => x.includes(NOT_YET))) return;
+  }
+  for (const [id] of refs) t.shown.set(id, t.shown.get(id)!.split(NOT_YET).join('').trim());
 }
 
 /**
@@ -1817,19 +1835,18 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts({ ...t, runs: top }, gone)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    let doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown };
-    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
-    for (const words of [false, true]) {
-      const refs = words && order.some((id) => { const o = t.objects[id]; return o?.kind === 'field' && o.code === 'ref'; });
-      if (refs) doc = { ...doc, shown: withHfFields(doc, pages, pageCount) };
-      const cache = {};
-      for (const id of order) {
-        const o = t.objects[id];
-        if (o?.kind !== 'field' || (o.code === 'ref') !== words) continue;
-        const text = fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : '');
-        shown.set(id, text);
-        doc.shown.set(id, text);
-      }
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, hf: t.hf, props: t.props, gone, shown }, cache = {}, refs: [number, FieldObj, number][] = [];
+    for (const id of order) {
+      const o = t.objects[id], para = at.get(id) ?? 0;
+      if (o?.kind !== 'field') continue;
+      if (o.code === 'ref') refs.push([id, o, para]);
+      else shown.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+    }
+    // (a reference to a bookmark's words last, with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
+    if (refs.length) {
+      const all = withHfFields(doc, pages, pageCount);
+      refWords(refs, { ...doc, shown: all }, pages, pageCount);
+      for (const [id] of refs) shown.set(id, all.get(id)!);
     }
   }
   return shown;
