@@ -2822,6 +2822,7 @@ function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): { g: M
   // (a metal's or nonmetal's oxygens, ReO4 and VO3: the ion, its charge on an O)
   const known = read || last ? null : halogenOxide(inside) ?? oxoMetalate(inside.map(itemText).join(''), -1), ion = known?.atoms.some((x) => x.z === 8 && x.charge) ? known : null;
   let anion = new LabelBuilder(0);
+  anion.given = -1;
   if (!ion) anion.seq(read ?? own);
   let built = ion ? null : anion.finish(), group = ion || read || (built && anion.whole() && !anion.overValent().length && !carbonFirst(built) && !(!isBond(own[0]) && 'group' in own[0] && own[0].hang)) ? null : anionGroup(text);
   if (group) { group.atoms[0].charge -= 1; }
@@ -2921,6 +2922,8 @@ class LabelBuilder {
   g: MiniGraph = { atoms: [], bonds: [] };
   /** The atom the next part of the label bonds to. */
   backbone = -1;
+  /** A charge of the whole label that its text doesn't say, the − of the anion in K[CrO3(Cl)]. */
+  given = 0;
   private pendingH = 0;
   /** The charge written on hydrogens before any atom (H+, H−). */
   private pendingCharge = '';
@@ -3326,9 +3329,11 @@ class LabelBuilder {
         }
         // (and the three of MoO3(py)3 or ReO3(OSiMe3) and the four of OsO4(py), before ligands in brackets that the metal has places for)
         if (z === 8 && (n === 3 || n === 4) && more && !t.charge && this.g.atoms.length === 1) {
-          const ligands = items.slice(k + 1).map((x) => (!isBond(x) && 'group' in x && !x.order ? { name: x.group.map(itemText).join(''), count: Math.max(1, x.count) } : { name: '', count: 1 }));
+          // (a halide without brackets too, the Cl of ReO3Cl(py))
+          const ligands = items.slice(k + 1).map((x) => (isBond(x) ? { name: '', count: 1 } : 'group' in x ? { name: x.order ? '' : x.group.map(itemText).join(''), count: Math.max(1, x.count) }
+            : { name: x.tok.kind === 'el' && oneBond(elementNumber(x.tok.text) ?? 0) && !isH(x) ? x.tok.text : '', count: Math.max(1, x.tok.count) }));
           const charge = [this.g.atoms[b].charge, ...items.slice(k + 1).map((x) => (!isBond(x) && 'group' in x && x.charge ? signedCharge(x.charge) : 0))].reduce((x, y) => x + y, 0);
-          if (besideOxides(ligands, (HIGHEST_STATE[SYMBOLS[this.g.atoms[b].z]] ?? 0) - 2 * n - charge - this.ext)) {
+          if (besideOxides(ligands, (HIGHEST_STATE[SYMBOLS[this.g.atoms[b].z]] ?? 0) - 2 * n - charge - this.given - this.ext - (this.g.atoms[b].hCount ?? 0))) {
             for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
             made();
             return;
@@ -3517,6 +3522,7 @@ class LabelBuilder {
     // (the bond written first in its brackets takes its first atom's room: the O of C(=NOH) is no oxo)
     const sub = new LabelBuilder(it.order ?? 0);
     sub.inner = true;
+    if (this.backbone < 0 && it.count <= 1) sub.given = this.given;
     sub.link = it.count > 1 && !it.order && isMethyleneLink(it.group) && this.linksHere(more);
     // (an aryl written with its ring last, the (4-MeC6H4) of P(4-MeC6H4)3: joined by the ring)
     const last = it.group[it.group.length - 1];
@@ -6949,6 +6955,18 @@ export const isMetalIonBeside = (a: { label?: string | null; charge?: number; gr
   !a.group && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0);
 
 /**
+ * A metal with three or four oxides and ligands after them whose charge is not in its text, CrO3(Cl) with a − from the charge tool or in
+ * a salt: read as [CrO3(Cl)]−, as the charge says how many places the metal has (besideOxides). The charge is the caller's to add. Null for any other.
+ */
+export function oxideIon(label: string, charge: number, ext = 0): MiniGraph | null {
+  const text = label.trim(), n = Math.abs(charge);
+  if (n > 4 || !/^[A-Z][a-z]?(?:O[34]|\(O\)[34])(?=[(CBFI])[^+\-−⁺⁻]+$/.test(text) || leadingMetal(text) === null) return null;
+  const g = labelGraph(`[${text}]${['', '', '²', '³', '⁴'][n]}${charge > 0 ? '⁺' : '⁻'}`, ext);
+  if (!g || g.atoms[0].charge !== charge || !isMetal(g.atoms[0].z) || g.atoms.some((x) => x.dummy)) return null;
+  return { ...g, atoms: g.atoms.map((x, i) => (i ? x : { ...x, charge: 0 })) };
+}
+
+/**
  * What an atom's label stands for: a contracted label's own group (the SMILES kept on the atom
  * when it was contracted, whatever nicknames this session has), otherwise the label read as
  * text (see labelGraph). Null when it can't be read.
@@ -6983,6 +7001,8 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   if (a.charge === -1 && ext === 0 && a.label) { const r = buildLabel(a.label, 0, -1); if (r.oxyanion) return r.g; }
   // (a phosphate's 2−, one on each of two oxygens: the graph carries its charges, negativeChargeSite adds none)
   if (a.charge === -2 && a.label) { const r = buildLabel(a.label, ext, -2); if (r.dianion) return r.g; }
+  const oxides = a.label && a.charge ? oxideIon(a.label, a.charge, ext) : null;
+  if (oxides) return oxides;
   // (a metal's label, its charge beside it: AlCl2OMe2 with a − has two methoxides, as AlCl2OMe2− has)
   const read = a.label && a.charge && !NICKNAMES[a.label] && leadingMetal(a.label) !== null ? countedInBrackets(a.label, ext, a.charge) : a.label;
   return read ? labelGraph(read, ext, a.charge ? undefined : bonds) : null;

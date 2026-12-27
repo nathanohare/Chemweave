@@ -701,13 +701,15 @@ const AFTER_LIGAND = /(?:Cl|Br|I|F|[^NOSCBP]H|[)\]]|Cp\*?)\d?$/;
 /** Whether a ligand written straight after this start of a metal's formula is one of its own. */
 const onMetal = (start: string): boolean => { const last = /[A-Z][a-z]?$/.exec(start)?.[0]; return namesTransition(start) && (AFTER_LIGAND.test(start) || (!!last && namesTransition(last))); };
 /** Neutral ligands known by name, as they stand in brackets after a CO or an oxide. */
-const NEUTRAL_LIGAND = /^(?:CO|N2|NO|py|pyridine|C5H5N|NC5H5|NH3|H3N|N(?:Me|Et)3|(?:Me|Et)3N|bpy|bipy|phen|en|H2O|OH2|THF|thf|DMSO|dmso|DMF|dmf|SMe2|Me2S|MeCN|CH3CN|NCMe|NCCH3|PhCN|NCPh|CNt-?Bu|dpp[a-z]{1,2}|dmp[a-z]|cod|COD|nbd|NBD|C2H4|P(?:F|Cl|R)3)$/;
+const NEUTRAL_LIGAND = /^(?:CO|N2|NO|py|pyridine|C5H5N|NC5H5|NH3|H3N|N(?:Me|Et)3|(?:Me|Et)3N|bpy|bipy|phen|en|H2O|OH2|THF|thf|DMSO|dmso|DMF|dmf|SMe2|Me2S|S\(Me\)2|MeCN|CH3CN|NCMe|NCCH3|PhCN|NCPh|CNt-?Bu|t-?BuNC|BINAP|binap|[Xx]antphos|XPhos|SPhos|RuPhos|JohnPhos|DavePhos|S?I(?:Pr|Mes)|tmeda|TMEDA|dpp[a-z]{1,2}|dmp[a-z]|cod|COD|nbd|NBD|C2H4|P(?:F|Cl|R)3)$/;
 /** A ligand that takes one place, in brackets after a CO: a carboxylate, an alkoxide or a chelate; and a halide or hydride where more follows it, as alone it can be an acyl chloride's or a formyl's. */
 const ANION_LIGAND = /^\((?:(?:OAc|O2C(?:Me|Et|Ph|CF3|CH3|H)|acac|OTf|CN|NCS)\)|(?:Cl|Br|I|F|H)\)\d?(?=[(A-Z]))/;
+/** Whether a name is one of those, or a phosphine or phosphite. */
+const neutralLigand = (name: string): boolean => NEUTRAL_LIGAND.test(name) || phosphorusLigand(name) !== null;
 /** Whether brackets at the start of this rest of a metal's formula hold a ligand of the metal's own. */
 function ownLigand(rest: string): boolean {
   const end = closing(rest, 0), name = rest.slice(1, end);
-  return end > 0 && end < 40 && (NEUTRAL_LIGAND.test(name) || isPhosphine(name) || ANION_LIGAND.test(rest));
+  return end > 0 && end < 40 && (neutralLigand(name) || ANION_LIGAND.test(rest));
 }
 /**
  * A metal's formula with these ligands in brackets of their own, which without them would run into the ones beside them: a carbonyl before
@@ -723,7 +725,7 @@ function apartLigands(t: string): string {
     .replace(/(Me|Et|Ph)(?=O2C(?:Me|Et|Ph|CF3|CH3|H)(?:$|[(\]]|[+\-−]$))/g, (all, _r, at: number, text: string) => (outside(text, at) && onMetal(text.slice(0, at)) ? `(${all})` : all))
     .replace(/^(\[?)([A-Z][a-z]?)H(?=O2C(?:Me|Et|Ph|CF3|CH3|H)(?:$|[(\]]))/, (all, open: string, metal: string) => (namesTransition(metal) ? `${open}${metal}(H)` : all))
     .replace(/^(Cp\*?2?)([A-Z][a-z]?)OCH3(?=$|\()/, (all, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(OCH3)` : all))
-    .replace(/^(\[?)([A-Z][a-z]?)\(O\)([2-4])(?=\(|(?:Cl|Br|F|I)(?![a-z]))/, (all, open: string, metal: string, n: string) => ((n === '2' ? /^(?:V|Cr|Mo|W|Tc|Re|Ru|Os|U)$/ : n === '3' ? /^(?:Cr|Mo|W|Tc|Re|Os|U)$/ : /^(?:Ru|Os)$/).test(metal) ? `${open}${metal}O${n}` : all));
+    .replace(/^(\[?)([A-Z][a-z]?)\(O\)([2-4])(?=\(|(?:Cl|Br|F|I)(?![a-z]))/, (all, open: string, metal: string, n: string) => ((n === '2' ? /^(?:Cr|Mo|W|Tc|Re|Ru|Os|U)$/ : n === '3' ? /^(?:Cr|Mo|W|Tc|Re|Os|U)$/ : /^(?:Ru|Os)$/).test(metal) ? `${open}${metal}O${n}` : all));
 }
 /**
  * Whether what follows three or four oxides on a metal, OsO4(py) or ReO3(OSiMe3), is on the metal beside them: ligands in brackets that are neutral, or
@@ -733,8 +735,10 @@ function apartLigands(t: string): string {
 export function besideOxides(ligands: readonly { name: string; count: number }[], room: number): boolean {
   let places = 0;
   for (const { name, count } of ligands) {
-    if (NEUTRAL_LIGAND.test(name) || name === 'NMO' || isPhosphine(name)) continue;
-    if (!/^(?:O(?:H|Me|Et|Ph|Ac|Tf|CH3|C2H5|[int]-?(?:Pr|Bu)|Si(?:Me|Et|Ph)3|TMS|TBS|TES|TIPS)|O2C(?:Me|Et|Ph|CF3|CH3|H)|TFA|Cl|Br|I|F|CN|Me|Et|Ph|CH3)$/.test(name)) return false;
+    // (a nitrosyl's places are not known from its text)
+    if (name === 'NO') return false;
+    if (neutralLigand(name)) continue;
+    if (!/^(?:O(?:H|Me|Et|Ph|Ac|Tf|CH3|C2H5|[int]-?(?:Pr|Bu)|Si(?:Me|Et|Ph)3|TMS|TBS|TES|TIPS)|O2C(?:Me|Et|Ph|CF3|CH3|H)|OCO(?:Me|Et|Ph|CF3|CH3)|OCHO|TFA|Cl|Br|I|F|CN|Me|Et|Ph|CH3)$/.test(name)) return false;
     places += count;
   }
   return ligands.length > 0 && places <= room;

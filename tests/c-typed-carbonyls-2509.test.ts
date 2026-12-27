@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
+import { labelGraph } from '../src/chem/labels';
 import { countElectrons } from '../src/chem/electrons';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,6 +31,9 @@ describe('a metal complex with ligands typed without brackets', () => {
     // (an acyl and a carbamoyl are as they were: one group with their CO; no source needed: the formula written out)
     expect(read('Pd(PPh3)2CO(Me)')).toContain('C[C](=O)[Pd]');
     expect(read('PdCO(NMe2)Cl')).toContain('CN(C)[C](=O)');
+  });
+  it('has a named phosphine or carbene and a phosphite after a CO on the metal', () => {
+    for (const [bare, whole] of [['IrClCO(BINAP)', 'IrCl(CO)(BINAP)'], ['RhHCO(Xantphos)', 'RhH(CO)(Xantphos)'], ['IrClCO(IPr)', 'IrCl(CO)(IPr)'], ['IrClCO(P(OMe)3)2', 'IrCl(CO)(P(OMe)3)2'], ['IrClCO(Me2S)2', 'IrCl(CO)(Me2S)2']]) { expect(read(bare), bare).toBe(read(whole)); expect(read(bare), bare).toContain(CO); }
   });
   it('has a methyl, phenyl or hydride before a carboxylate beside it', () => {
     same('PdMeO2CMe', 'C[Pd]OC(C)=O');
@@ -67,8 +71,20 @@ describe('an oxo complex', () => {
     same('ReO3(Me)', 'C[Re](=O)(=O)=O');
     same('[CrO3(Cl)]-', 'O=[Cr-](=O)(=O)Cl');
     // (past the metal's highest state they are not: vanadium has five; no source needed: a structure it must not have)
-    for (const text of ['CrO3(Cl)', 'MoO3(OMe)2']) expect(read(text) ?? '', text).not.toMatch(/\[(Cr|Mo)\]\(=\[O\]\)\(=\[O\]\)=\[O\]|=\[(Cr|Mo)\]\(=\[O\]\)\(=\[O\]\)/);
-    expect(read('VO3(OMe)')).not.toContain('[V](=[O])(=[O])=[O]');
+    for (const text of ['CrO3(Cl)', 'MoO3(OMe)2', 'VO3(OMe)', 'MoHO3(py)', 'CrO3(NO)']) expect([labelGraph(text, 0)!.bonds.filter((b) => b.a === 0 && b.order === 2).length, text]).toEqual([2, text]);
+  });
+  it('has the ligands so whatever way its charge or a ligand is written', () => {
+    const beside = (text: string, charge: number) => { const doc = new Doc(); let id = 0; doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text, charge }).id; }); return canon(toMolfile(doc, [id]).molblock); };
+    expect(beside('CrO3(Cl)', -1)).toBe(canon('O=[Cr-](=O)(=O)Cl'));
+    expect(beside('MoO3(Cl)2', -2)).toBe(canon('O=[Mo-2](=O)(=O)(Cl)Cl'));
+    same('[MoO3(Cl)2]2-', 'O=[Mo-2](=O)(=O)(Cl)Cl');
+    same('K[CrO3(Cl)]', '[K+].O=[Cr-](=O)(=O)Cl');
+    // (potassium osmate(VIII), K2[OsO4(OH)2]: Greenwood and Earnshaw, chapter 25)
+    same('K2[OsO4(OH)2]', '[K+].[K+].O=[Os-2](=O)(=O)(=O)(O)O');
+    same('ReO3(O2CEt)', 'CCC(=O)O[Re](=O)(=O)=O');
+    same('ReO3(O2CPh)', 'O=C(O[Re](=O)(=O)=O)c1ccccc1');
+    same('OsO4(Me2S)', 'O=[Os](=O)(=O)=O.CSC');
+    same('ReO3Cl(py)', `O=[Re](=O)(=O)Cl.${PY}`);
   });
 });
 
