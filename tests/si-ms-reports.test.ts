@@ -85,16 +85,22 @@ describe('reading report files as SI Assistant does', () => {
   const storedSheets = (n: number, sizes?: { packed?: number; unpacked?: number }): Uint8Array => {
     const parts: Record<string, Uint8Array> = {};
     for (let i = 1; i <= n; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheetXml;
-    // (a packed size past the end of the file is refused by fflate itself: an unread part after
-    // the sheets makes the file long enough for the sizes claimed)
-    if (sizes?.packed !== undefined) parts['xl/media/pad.bin'] = new Uint8Array(sizes.packed + MB);
-    const zip = zipSync(parts, { level: 0 });
+    let zip = zipSync(parts, { level: 0 });
     if (!sizes) return zip;
+    // (fflate itself refuses a packed size past the end of the file, so empty space before the list of
+    // contents makes the file long enough; its "where the list starts" moves with it)
+    if (sizes.packed !== undefined) {
+      const end = zip.length - 22, list = new DataView(zip.buffer, zip.byteOffset).getUint32(end + 16, true), gap = sizes.packed + MB;
+      const long = new Uint8Array(zip.length + gap);
+      long.set(zip.subarray(0, list));
+      long.set(zip.subarray(list), list + gap);
+      new DataView(long.buffer).setUint32(end + gap + 16, list + gap, true);
+      zip = long;
+    }
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     let patched = 0;
-    for (let o = 0; o + 46 <= zip.length; o++) {
+    for (let o = view.getUint32(zip.length - 22 + 16, true); o + 46 <= zip.length; o++) {
       if (view.getUint32(o, true) !== 0x02014b50) continue;
-      if (new TextDecoder().decode(zip.subarray(o + 46, o + 46 + view.getUint16(o + 28, true))).endsWith('pad.bin')) continue;
       if (sizes.packed !== undefined) view.setUint32(o + 20, sizes.packed, true);
       if (sizes.unpacked !== undefined) view.setUint32(o + 24, sizes.unpacked, true);
       patched++;
