@@ -118,6 +118,34 @@ function ownedFolders(paths: readonly string[]): Map<string, string> {
   return new Map([...found].map(([id, folder]) => [folder, id]));
 }
 
+/** Every folder that has one of these files somewhere in it. */
+export function foldersWith(paths: Iterable<string>): Set<string> {
+  const all = new Set<string>();
+  // bounded: a folder and those above it once each
+  for (const p of paths) for (let i = p.lastIndexOf('/'); i > 0 && !all.has(p.slice(0, i)); i = p.lastIndexOf('/', i - 1)) all.add(p.slice(0, i));
+  return all;
+}
+/**
+ * Where files that are not the project's content (hidden ones) belong in a project that has the files `now`:
+ * `to` follows a folder with an ID that was renamed, moved or put in the Trash; `isGone` when a folder that
+ * had content as the file came (`had`, of foldersWith) has none any more, so was deleted.
+ */
+export function besideContent(now: readonly string[], had: ReadonlySet<string>): (p: string) => { to: string; isGone: boolean } {
+  const there = foldersWith(now), owned = new Map([...ownedFolders(now)].map(([folder, id]) => [id, folder]));
+  return (p) => {
+    const parts = p.split('/'), end = parts.findIndex((x) => x.startsWith('.')), dirs = parts.slice(0, end < 0 ? -1 : end), own = dirs.indexOf(PRIVATE_DIR);
+    let to = p, isGone = false;
+    for (let i = 0, at = ''; i < dirs.length; i++) {
+      at = i ? `${at}/${dirs[i]}` : dirs[i];
+      const was = parts.slice(0, i + 1).join('/'), id = own >= 0 && i >= own ? undefined : ENTITY.exec(dirs[i])?.[1], folder = id && !there.has(at) ? owned.get(id) : undefined;
+      // (a folder with an ID inside one that is empty now is where it was moved: a section's compounds folder goes with its last compound)
+      if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = false; }
+      if (had.has(was) && !there.has(at)) isGone = true;
+    }
+    return { to, isGone };
+  };
+}
+
 /** Whether a path is one a project's piece can have: inside the project, and nothing that is left out of it. */
 export const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p);
 /** Whether a piece read from a history is one that itemsOf could have made (an entry is another person's, and names files that are written). */

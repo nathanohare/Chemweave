@@ -770,10 +770,13 @@ describe('#1139 outside review: a change asked for while the project is read aga
     for (const name of ['private async pasteStructure(', 'private async structureFromName(', 'private editStructure(']) {
       const a = src.indexOf(name);
       const body = src.slice(a, src.indexOf('\n  }\n', a));
-      const act = body.slice(body.indexOf('this.act('));
-      expect(act.indexOf('this.stillIn(p, c)'), name).toBeGreaterThan(0);
-      expect(act.indexOf('this.stillIn(p, c)'), name).toBeLessThan(act.indexOf('p.setStructure('));
+      // (each saves through the one way in, which looks)
+      expect(body, name).toContain('this.putStructure(p, c, ');
+      expect(body, name).not.toContain('p.setStructure(');
     }
+    const a = src.indexOf('private async putStructure('), body = src.slice(a, src.indexOf('\n  }\n', a)), act = body.slice(body.indexOf('this.act('));
+    expect(act.indexOf('this.stillIn(p, c)')).toBeGreaterThan(0);
+    expect(act.indexOf('this.stillIn(p, c)')).toBeLessThan(act.indexOf('p.setStructure('));
   });
 });
 

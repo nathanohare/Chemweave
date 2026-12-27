@@ -291,7 +291,7 @@ describe('Save As of a web SI project that became read-only while open', () => {
     const p = { readOnly: true, stoppedSaving: true, file: '/w/Example.chemsi' }, tab = { si: p, name: 'Example.chemsi' };
     const st = { counter: { saved: 0, changes: 3 } };
     const as = run<(tab: unknown) => Promise<boolean>>(body('async function saveSiFileAs(').replaceAll(/import\('[^']*'\)/g, 'Promise.resolve({ SI_FILE_EXT: "chemsi" })'), {
-      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f,
+      siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, saveFileDialog: async () => ({ name: 'Copy.chemsi', ref: { kind: 'path', path: '/w/Copy.chemsi' } }), siTarget: async (f: string) => f, siSettled: async () => {},
       saveSiFile: async () => { st.counter.saved = st.counter.changes; return true; }, rememberFile: () => {}, flash: () => {}, baseName: (f: string) => f,
     });
     expect(await as(tab)).toBe(true);
