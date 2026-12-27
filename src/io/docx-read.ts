@@ -4097,8 +4097,9 @@ class DocxReader {
       for (const r of p.runs) {
         const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
         if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
-        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
-        else if (kind === 'seq' || kind === 'ref') whole = false;
+        // (another reference too, which is not known yet itself: what it showed is part of what this one did)
+        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') pieces.push('');
+        else if (kind === 'seq') whole = false;
       }
       for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
     }

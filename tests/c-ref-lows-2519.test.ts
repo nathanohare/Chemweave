@@ -7,6 +7,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { fieldTexts, flatRuns, newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { revText } from '../src/document/revisions';
 import { writeDocumentFile } from '../src/io/doc-files';
+import { readDocx } from '../src/io/docx-read';
 import type { TextRun } from '../src/model';
 
 const ref = (target: string): DocObject => ({ kind: 'field', code: 'ref', target }) as never;
@@ -28,7 +29,7 @@ describe('a Reference to words that hold another Reference', () => {
     expect([...fieldTexts(around(5)).values()]).toEqual(Array(5).fill('See  for more'));
     // (two that hold each other, and one that points at them)
     const t = doc({ runs: [{ text: 'One ' }, objectRun(1, {}), { text: '\nTwo ' }, objectRun(2, {}), { text: '\nThree ' }, objectRun(3, {})], paras: [{ marks: ['A'] }, { marks: ['B'] }, {}], objects: { 1: ref('B'), 2: ref('A'), 3: ref('A') } });
-    expect([1, 2, 3].map((n) => fieldTexts(t).get(n))).toEqual(['Two', 'One', 'One Two']);
+    expect([1, 2, 3].map((n) => fieldTexts(t).get(n))).toEqual(['Two', 'One', 'One']);
   });
   it('shows them however deep they are, also through a header', () => {
     const n = 12, chain = doc({
@@ -51,6 +52,27 @@ describe('a Reference to words that hold another Reference', () => {
     });
     expect(Math.max(...[...fieldTexts(t).values()].map((x) => x.length))).toBeLessThanOrEqual(100_000);
   });
+  it('is quick with thousands of them in one bookmark, or to it, and shows a limited length in all', () => {
+    const n = 5000, many = (runs: TextRun[], paras: DocText['paras'], to: (i: number) => string) => {
+      const from = performance.now(), got = [...fieldTexts(doc({ runs, paras, objects: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ref(to(i))])) })).values()];
+      return { ms: performance.now() - from, size: got.reduce((sum, x) => sum + x.length, 0) };
+    };
+    const refs = Array.from({ length: n }, (_, i) => objectRun(i + 1, {}));
+    // (all in the bookmark they show; and all but one to a long one that holds the last)
+    const inside = many([{ text: 'See ' }, ...refs], [{ marks: ['A'] }], () => 'A'), to = many([{ text: 'word '.repeat(2000) }, refs[n - 1], { text: '\nEnd\n' }, ...refs.slice(0, -1)], [{ marks: ['A'] }, { marks: ['B'] }, {}], (i) => (i === n - 1 ? 'B' : 'A'));
+    expect([inside.ms < 3000, to.ms < 3000, inside.size < 50_000]).toEqual([true, true, true]);
+  });
+  it('shows the same in a circle whichever comes first', () => {
+    // (A holds B and C, B holds A, and C holds B: one circle)
+    const texts = (order: string[]) => { const t = doc({ runs: [{ text: 'a ' }, objectRun(1, {}), objectRun(2, {}), { text: '\nb ' }, objectRun(3, {}), { text: '\nc ' }, objectRun(4, {}), { text: '\n' }, ...order.map((_, i) => objectRun(5 + i, {}))], paras: [{ marks: ['A'] }, { marks: ['B'] }, { marks: ['C'] }, {}], objects: { 1: ref('B'), 2: ref('C'), 3: ref('A'), 4: ref('B'), ...Object.fromEntries(order.map((x, i) => [5 + i, ref(x)])) } }), got = fieldTexts(t); return Object.fromEntries(order.map((x, i) => [x, got.get(5 + i)])); };
+    for (const order of [['A', 'B', 'C'], ['C', 'B', 'A'], ['B', 'C', 'A']]) expect(texts(order), order.join()).toEqual({ A: 'a', B: 'b', C: 'c' });
+  });
+  it('stays one in a Word file saved and opened again', async () => {
+    const t = doc({ runs: [{ text: 'One ' }, objectRun(1, {}), { text: ' end\nTwo\nSee ' }, objectRun(2, {})], paras: [{ marks: ['A'] }, { marks: ['B'] }, {}], objects: { 1: ref('B'), 2: ref('A') } });
+    const file = await writeDocumentFile(t, 'a.docx', { picture: async () => null as never, svgToPng: async () => new Uint8Array() } as never), { doc: back } = await readDocx(file);
+    expect(Object.values(back.objects).map((o) => (o as { code?: string; target?: string }).target)).toEqual(['B', 'A']);
+    expect([...fieldTexts(back).values()]).toEqual(['Two', 'One Two end']);
+  }, 60000);
 });
 
 describe('a deleted Reference in a header', () => {

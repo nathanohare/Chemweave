@@ -1741,31 +1741,66 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
 
 /** A reference among a bookmark's words, before those are known: its ID between two codes that no text can have. */
 const REF_AT = /\uFDD0(\d+)\uFDD1/g;
+/** The most that references holding others show in all: past this, one shows its words without those in it (a small made-up file could ask for more than fits in memory). */
+const MOST_REF_WORDS = 2_000_000;
 /**
  * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
- * reference, whose words are part of them. One that comes back to itself shows its words without the references in them.
+ * reference, whose words are part of them. Worked out once for each bookmark. Where bookmarks hold one another in a circle, each
+ * shows its words without the references that go round in it.
  */
 function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
+  const markOf = new Map(refs.map(([id, o]) => [id, (o.target ?? '').toLowerCase()])), plain = new Map<string, string>(), cache = {};
   for (const [id] of refs) t.shown.set(id, `\uFDD0${id}\uFDD1`);
-  const cache = {}, plain = new Map(refs.map(([id, o, para]) => [id, fieldText(o, t, para, pages, pageCount, cache)]));
-  const done = new Map<number, string>(), open: number[] = [], round = new Set<number>();
-  const words = (id: number): string => {
-    const got = done.get(id), at = got === undefined ? open.indexOf(id) : -1;
-    if (got !== undefined) return got;
-    // (it holds itself: so does each on the way back to it)
-    if (at >= 0) { for (const x of open.slice(at)) round.add(x); return ''; }
-    // bounded: one within another is seldom more than two or three deep
-    if (open.length >= 200) return '';
-    open.push(id);
-    let room = MOST_WORDS;
-    const text = plain.get(id) ?? '', whole = text.replace(REF_AT, (_, n: string) => { const w = words(Number(n)).slice(0, room); room -= w.length; return w; });
-    open.pop();
-    const now = (round.has(id) ? text.replace(REF_AT, '') : whole).slice(0, MOST_WORDS).trim();
-    done.set(id, now);
-    return now;
+  for (const [id, o, para] of refs) if (!plain.has(markOf.get(id)!)) plain.set(markOf.get(id)!, fieldText(o, t, para, pages, pageCount, cache));
+  const within = (mark: string): string[] => [...new Set([...(plain.get(mark) ?? '').matchAll(REF_AT)].flatMap((m) => markOf.get(Number(m[1])) ?? []))];
+  const done = new Map<string, string>(), bare = new Map<string, string>();
+  let left = MOST_REF_WORDS;
+  /** The words of a bookmark with those of the references in them, but for the ones `round` in a circle with it. */
+  const words = (mark: string, round: ReadonlySet<string>): string => {
+    const text = plain.get(mark)!, own = text.replace(REF_AT, (at, n: string) => (markOf.has(Number(n)) ? '' : at));
+    if (own === text) return text;
+    bare.set(mark, own.trim());
+    let room = Math.max(0, Math.min(MOST_WORDS, left) - own.length);
+    const all = text.replace(REF_AT, (at, n: string) => {
+      const of = markOf.get(Number(n));
+      if (of === undefined) return at;
+      if (round.has(of)) return '';
+      // (cut before the half of a character that takes two)
+      const w = (done.get(of) ?? '').slice(0, room).replace(/[\uD800-\uDBFF]$/, '');
+      room -= w.length;
+      return w;
+    }).trim();
+    left -= all.length;
+    return all;
   };
-  for (const [id] of refs) words(id);
-  for (const [id] of refs) t.shown.set(id, done.get(id)!);
+  // (Tarjan's strongly connected components, without recursion: each circle of bookmarks comes after all that it holds)
+  const index = new Map<string, number>(), low = new Map<string, number>(), open: string[] = [], isOpen = new Set<string>();
+  const begin = (mark: string): { mark: string; next: string[]; at: number } => { index.set(mark, index.size); low.set(mark, index.size - 1); open.push(mark); isOpen.add(mark); return { mark, next: within(mark), at: 0 }; };
+  for (const start of plain.keys()) {
+    if (index.has(start)) continue;
+    // bounded: each bookmark begins once, and each one within it is looked at once
+    for (const path = [begin(start)]; path.length;) {
+      const here = path[path.length - 1], { mark } = here, next = here.next[here.at++];
+      if (next !== undefined) {
+        if (!index.has(next)) path.push(begin(next));
+        else if (isOpen.has(next)) low.set(mark, Math.min(low.get(mark)!, index.get(next)!));
+        continue;
+      }
+      path.pop();
+      const up = path[path.length - 1]?.mark;
+      if (up !== undefined) low.set(up, Math.min(low.get(up)!, low.get(mark)!));
+      if (low.get(mark) !== index.get(mark)) continue;
+      const circle = new Set(open.splice(open.lastIndexOf(mark)));
+      for (const m of circle) { isOpen.delete(m); done.set(m, words(m, circle)); }
+    }
+  }
+  // (many references to one bookmark share its words, and count each time: they are all laid out)
+  let shows = MOST_REF_WORDS;
+  for (const [id] of refs) {
+    const mark = markOf.get(id)!, all = done.get(mark) ?? '', own = bare.get(mark);
+    if (own !== undefined) shows -= all.length;
+    t.shown.set(id, own !== undefined && shows < 0 ? own : all);
+  }
 }
 
 /**
