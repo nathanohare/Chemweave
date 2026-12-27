@@ -2460,6 +2460,28 @@ function boxWithBrackets(m: FMol): ReturnType<typeof molBox> {
 }
 
 /**
+ * A bracket moved nearer its molecule, where it is farther than `out` from every atom, and cut where it reaches farther past the
+ * molecule's box. It keeps its slant (a slanted chain's stands across the chain) and its side of the atoms.
+ */
+function bracketNear(m: FMol, [x1, y1, x2, y2]: [number, number, number, number], out: number): [number, number, number, number] {
+  const long = Math.hypot(x2 - x1, y2 - y1);
+  if (!long) return [x1, y1, x2, y2];
+  const ux = (x2 - x1) / long, uy = (y2 - y1) / long, off = m.atoms.map((a) => (a.y - y1) * ux - (a.x - x1) * uy);
+  const by = minOf(off) > out ? minOf(off) - out : maxOf(off) < -out ? maxOf(off) + out : 0;
+  const x = x1 - by * uy, y = y1 + by * ux, b = molBox(m);
+  // how much of it, from 0 to `long` along it, is within the box and `out` round it
+  let from = 0, to = long;
+  for (const [at, step, lo, hi] of [[x, ux, b.x1 - out, b.x2 + out], [y, uy, b.y1 - out, b.y2 + out]]) {
+    if (Math.abs(step) < 1e-9) continue;
+    const p = (lo - at) / step, q = (hi - at) / step;
+    from = Math.max(from, Math.min(p, q));
+    to = Math.min(to, Math.max(p, q));
+  }
+  if (from >= to) { from = 0; to = long; }
+  return [x + from * ux, y + from * uy, x + to * ux, y + to * uy];
+}
+
+/**
  * A reaction with no arrow of its own (an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, then the products, in the file's units with y upwards.
  */
@@ -2468,9 +2490,7 @@ function layOutReaction(scene: FScene, unit: number): void {
   // (a molecule at a larger scale than the rest has its brackets as far out as its own bonds are long: drawn in to where the
   // arrow and the + signs, set out by the scene's bond length, still reach the molecule itself)
   for (const m of scene.mols) {
-    const b = molBox(m), out = 1.5 * unit;
-    const x = (n: number) => Math.max(b.x1 - out, Math.min(b.x2 + out, n)), y = (n: number) => Math.max(b.y1 - out, Math.min(b.y2 + out, n));
-    for (const r of m.repeats ?? []) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x(x1), y(y1), x(x2), y(y2)]);
+    if (m.atoms.length) for (const r of m.repeats ?? []) r.brackets = r.brackets.map((k) => bracketNear(m, k, 1.5 * unit));
   }
   const moveTo = (m: FMol, left: number, midY: number) => {
     const b = boxWithBrackets(m);
@@ -2504,8 +2524,10 @@ function layOutReaction(scene: FScene, unit: number): void {
   const beside = boxes(false), own = boxes(true);
   if (!beside.length || !own.length) return;
   const x1 = minOf(own.map((b) => b.x1)), x2 = Math.max(x, maxOf(own.map((b) => b.x2))), y1 = Math.min(0, minOf(own.map((b) => b.y1))), y2 = Math.max(0, maxOf(own.map((b) => b.y2)));
-  if (!beside.some((b) => b.x1 < x2 + gap && b.x2 > x1 - gap && b.y1 < y2 + gap && b.y2 > y1 - gap)) return;
-  const dx = x1 - minOf(beside.map((b) => b.x1)), dy = y1 - gap - maxOf(beside.map((b) => b.y2));
+  // (farther below or above the arrow than what is read as its conditions stands)
+  const clear = 2.5 * unit;
+  if (!beside.some((b) => b.x1 < x2 + gap && b.x2 > x1 - gap && b.y1 < y2 + clear && b.y2 > y1 - clear)) return;
+  const dx = x1 - minOf(beside.map((b) => b.x1)), dy = y1 - clear - maxOf(beside.map((b) => b.y2));
   for (const m of scene.mols) {
     if (m.role) continue;
     for (const a of m.atoms) { a.x += dx; a.y += dy; }

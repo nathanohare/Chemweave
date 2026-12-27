@@ -115,5 +115,16 @@ describe('a Marvin reaction with no arrow', () => {
     const cl = [...doc.atoms.values()].find((x) => x.z === 17)!, others = [...doc.atoms.values()].filter((x) => x !== cl);
     expect(repeatGroups(doc).map((g) => g.inner.length).sort()).toEqual([2, 4]);
     expect(cl.y).toBeGreaterThan(Math.max(...others.map((x) => x.y)));
+    // (nor among the conditions of a step of single atoms, whose arrow is right above it)
+    const atom = (id: string, el: string, x: number) => `<molecule molID="${id}"><atomArray><atom id="a1" elementType="${el}" x2="${x}" y2="0"/></atomArray></molecule>`;
+    const { doc: d } = sceneToDoc(readMrv(`<cml><MDocument><MChemicalStruct><reaction><reactantList>${atom('m1', 'Na', 0)}</reactantList><productList>${atom('m2', 'K', 0)}</productList></reaction>${chain('m3', 5, false, 1)}</MChemicalStruct></MDocument></cml>`)!, ACS_1996);
+    expect(reactionSteps(d, schemeItems(d, plainMeasure(d))).map((x) => [x.roles.reactants.length, x.roles.products.length, x.roles.above.length + x.roles.below.length])).toEqual([[1, 1, 0]]);
+    // (a larger molecule's brackets, drawn in, have the slant they have in one of the others' size)
+    const slants = (size: number) => {
+      const turned = chain('m1', 6, false, size, groups).replace(/x2="([^"]+)" y2="([^"]+)"/g, (_, x, y) => `x2="${(Number(x) - Number(y)) * Math.SQRT1_2}" y2="${(Number(x) + Number(y)) * Math.SQRT1_2}"`);
+      const { doc: t } = sceneToDoc(readMrv(`<cml><MDocument><MChemicalStruct><reaction><reactantList>${turned}</reactantList><productList>${chain('m6', 12, false, 1)}${chain('m7', 12, false, 1)}</productList></reaction></MChemicalStruct></MDocument></cml>`)!, ACS_1996);
+      return [...t.shapes.values()].map((x) => (Math.atan2(x.y2 - x.y1, x.x2 - x.x1) * 180) / Math.PI);
+    };
+    slants(1).forEach((x, i) => expect(slants(6)[i]).toBeCloseTo(x, 3));
   });
 });
