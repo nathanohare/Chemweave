@@ -13,6 +13,7 @@ import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
+import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
@@ -366,7 +367,7 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 }
 
 /** Figures pasted in a box: their IDs, and what puts those that `text` still shows in the project (the files it makes go in `made`). */
-export interface PastedFigures { ids: readonly string[]; add: (text: string, made: string[]) => Promise<void> }
+export interface PastedFigures { ids: readonly string[]; add: (text: string, made: Made) => Promise<void> }
 
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
