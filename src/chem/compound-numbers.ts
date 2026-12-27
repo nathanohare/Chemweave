@@ -10,12 +10,14 @@ import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from '
 import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
-import { drawnOutMolfile } from './molfile';
-import { repeatGroups } from './polymer';
+import { drawnOutMolfile, type MolfileOptions } from './molfile';
+import { repeatGroups, type RepeatGroup } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
-import { ionCharge } from './species';
+import { ionCharge, placeSpecies } from './species';
+import { assistantIonsEach } from './assistant-smiles';
+import { differentIsomers, leftOutStereo } from './left-out-stereo';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -433,13 +435,25 @@ const ionsOf = (key: string): string[] => {
  */
 const joinKeys = (keys: readonly string[]): string => keys.flatMap(ionsOf).sort().join(ION_JOIN);
 
+/** What parts a structure's SMILES in its key from what its drawing says of its isomer (leftOutStereo): cisplatin and transplatin have one SMILES. */
+const ISOMER = ' isomer ';
+/** Can the ions (or the whole structures) of these two keys be the same one? Two of one SMILES are, unless both drawings say which isomer it is and they differ. */
+const sameIon = (p: string, q: string): boolean => {
+  const [a, x] = p.split(ISOMER), [b, y] = q.split(ISOMER);
+  return a === b && !differentIsomers(x, y);
+};
+
 /**
  * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt
  * of it (the counterion may be left out of a drawing).
  */
 const mayBeOne = (p: string, q: string): boolean => {
-  const ionOf = (one: string, salt: string) => !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
-  return p === q || ionOf(p, q) || ionOf(q, p);
+  if (p === q) return true;
+  const a = p.split(ION_JOIN), b = q.split(ION_JOIN);
+  // (each ion of one salt with one of the other's)
+  if (a.length === b.length) { const left = [...b]; return a.every((x) => { const i = left.findIndex((y) => sameIon(x, y)); if (i >= 0) left.splice(i, 1); return i >= 0; }); }
+  const [one, salt] = a.length < b.length ? [a, b] : [b, a];
+  return one.length === 1 && salt.some((x) => sameIon(one[0], x));
 };
 
 /**
@@ -480,8 +494,10 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const all = [...new Set(known.map((l) => l.key!))];
     const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
-    // (an ion drawn alone and a salt that holds it are one of the structures counted)
-    const count = Math.max(2, all.filter((k) => k.includes(ION_JOIN) || !all.some((x) => x !== k && mayBeOne(k, x))).length);
+    // (an ion drawn alone and a salt that holds it are one of the structures counted, and so are two drawings of which only one shows the isomer)
+    const told = (k: string) => (k.includes(ION_JOIN) ? 2 : 0) + (k.includes(ISOMER) ? 1 : 0), counted: string[] = [];
+    for (const k of [...all].sort((x, y) => told(y) - told(x))) if (!counted.some((x) => mayBeOne(k, x))) counted.push(k);
+    const count = Math.max(2, counted.length);
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
@@ -489,6 +505,11 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
 
 /** The chemistry engine's analysis of molfiles (ChemClient.analyze), as far as structure keys need it. */
 export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles?: string; error?: string }[] }>;
+
+/** What a structure's drawing says of its isomer that its SMILES leaves out, '' for nothing. */
+function isomerDrawn(doc: Doc, f: Set<number>, flagOwners: MolfileOptions['flagOwners'], groups: RepeatGroup[]): string {
+  try { return leftOutStereo(drawnOutMolfile(doc, f, { files: true, flagOwners }, groups).molblock); } catch { return ''; }
+}
 
 /**
  * Each structure's key for "the same structure, the same ID" (Number Compounds, Add ID Label, the
@@ -498,8 +519,12 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
  * as its "*" atom's isotope ([1*], [2*]): a structure with R1 is then not the same as one with R2,
  * while copies, and the same group written in another label (OR1 and O–R1), still are.
  * `genericKeys`: shared by calls whose keys are compared (two drawings), so R1 is the same number in both.
+ * An ion typed as text and grouped with a structure is one of its salt's, as a drawn one is. Isomers that SMILES
+ * can't tell apart (cis and trans on a metal, allenes, biaryls) have different keys where their drawings say so.
+ * `compared`: the keys are for labelClashes and pastedLabelClashes, which can also take a drawing that doesn't show
+ * which isomer it is as either one; otherwise such a drawing has the key of the first one.
  */
-export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
+export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>(), compared = false): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   // (numbered repeat groups drawn out, so CH3–[CH2]4–CH3 is keyed as hexane, never as the propane
   // drawn; one too large to draw out has no key, as its one unit would be another compound)
@@ -511,7 +536,7 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
-  const mine: { from: number; groups?: string[] }[] = [];
+  const mine: { from: number; groups?: string[]; isomer: string; ions: number[] }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
@@ -519,17 +544,30 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     list.push(f);
     // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
     const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
-    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}) });
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}), isomer: poly ? '' : isomerDrawn(doc, f, owners, groups), ions: [] });
     if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
     else mols.push({ molblock: ex.molblock, map: ex.map });
   }
   if (!mols.length) return out;
+  const drawn = mols.length;
+  // (each ion typed as text on its own, after the structures: a stereo group's atom numbers would count through it)
+  assistantIonsEach(doc, list).forEach((caps, i) => {
+    for (const sp of placeSpecies(doc, caps)) { mine[i].ions.push(mols.length); mols.push({ molblock: drawnOutMolfile(doc, [], { species: [sp] }, []).molblock, map: [] }); }
+  });
   const res = await analyze(mols).catch(() => null);
+  const read = (res?.results ?? []).map((r) => (r.error ? '' : r.smiles ?? '')), isomers = new Map<string, string[]>();
   list.forEach((f, i) => {
-    const { from, groups: said } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
+    const { from, groups: said, isomer, ions } = mine[i], got = read.slice(from, mine[i + 1]?.from ?? drawn);
     if (!got.length || got.includes('')) return;
     const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
-    for (const a of f) out.set(a, key);
+    let which = isomer;
+    if (isomer && !compared) {
+      const known = isomers.get(key) ?? [], same = known.findIndex((x) => !differentIsomers(x, isomer));
+      if (same < 0) isomers.set(key, [...known, isomer]);
+      which = same < 0 ? (known.length ? isomer : '') : same ? known[same] : '';
+    }
+    const whole = joinKeys([which ? key + ISOMER + which : key, ...ions.flatMap((n) => read[n] || [])]);
+    for (const a of f) out.set(a, whole);
   });
   return out;
 }
@@ -607,7 +645,7 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const frags = (side: Map<string, number[][][]>) => shared.flatMap((t) => side.get(t)!).flat().map((atoms) => new Set(atoms));
   // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
   const generic = new Map<string, number>();
-  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
+  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic, true), structureKeys(src, frags(pasted), analyze, generic, true)]);
   return shared.filter((t) => {
     const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
     return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));

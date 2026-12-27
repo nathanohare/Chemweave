@@ -20,8 +20,8 @@ import { askLabelClash, pasteQuestions } from '../src/ui/stereo-group-ask';
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** A function of main.ts, run with stand-ins for what it uses. */
 const fromMain = <T>(name: string, deps: Record<string, unknown>): T => {
-  const at = mainText.indexOf(`async function ${name}(`);
-  expect(at, name).toBeGreaterThan(-1);
+  const at = Math.max(mainText.indexOf(`\nasync function ${name}(`), mainText.indexOf(`\nfunction ${name}(`)) + 1;
+  expect(at, name).toBeGreaterThan(0);
   const js = ts.transpileModule(mainText.slice(at, mainText.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
 };
@@ -60,9 +60,12 @@ describe('Lock Structures', () => {
     expect(ed.hitTest({ x: 214.4, y: 0 })).toBeNull();
     doc.undo();
     expect(ed.hitTest({ x: 214.4, y: 0 })?.kind).toBe('atom');
-    // (locked again: held as well)
+    // (a tab with no slides shown meanwhile: still to be gone on with)
     ed.structuresLocked = false;
     ed.structuresLocked = true;
+    expect(ed.hitTest({ x: 214.4, y: 0 })?.kind).toBe('atom');
+    // (locked again with the button: held as well)
+    ed.lockAnew();
     expect(ed.hitTest({ x: 214.4, y: 0 })).toBeNull();
   });
   it('holds every structure of another slide shown meanwhile', () => {
@@ -139,13 +142,22 @@ describe('A pasted compound label', () => {
   const clashes = async (here: Doc, src: Doc) => { const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs)); return words(src).filter((t) => words(here).includes(t)); };
   it('is compared with every slide when asked for', async () => {
     const slides = [labeled('1'), labeled('2'), labeled('3')], deck = { index: 0, slides, docOf: (i: number) => slides[i] };
-    const run = fromMain<(src: Doc, found: Set<string>, over: () => boolean) => Promise<void>>('clashesOnSlides', { ws: { active: { deck } }, plainText, plainMeasure, chem: {}, pastedLabelClashes: clashes });
-    const found = new Set<string>();
-    await run(labeled('3'), found, () => false);
+    const active: { deck: typeof deck | null } = { deck }, others = fromMain<(src: Doc) => Doc[]>('otherSlides', { ws: { active }, plainText });
+    const run = fromMain<(docs: Doc[], src: Doc, found: Set<string>, over: () => boolean) => Promise<void>>('clashesOnSlides', { plainText, plainMeasure, pastedLabelClashes: clashes });
+    const found = new Set<string>(), src = labeled('3'), docs = others(src);
+    // (another tab in front while the engine reads: the slides are still those of the file pasted into)
+    active.deck = null;
+    await run(docs, src, found, () => false);
     // (the slide showing is looked at on its own)
-    await run(labeled('1'), found, () => false);
+    active.deck = deck;
+    await run(others(labeled('1')), labeled('1'), found, () => false);
     expect([...found]).toEqual(['3']);
-    expect(mainText).toContain('else if (pasteQuestions.allSlides) await clashesOnSlides(src, found, over);');
+  });
+  it('asks nothing over another file that came to the front meanwhile', async () => {
+    const first = { deck: null }, ws = { active: first as unknown }, asked: string[][] = [];
+    const allow = fromMain<(src: Doc) => Promise<boolean>>('labelsAllowPaste', { chem: { ready: true }, labelsWarned: () => true, doc: labeled('1'), ws, cellEdit: null, checkedDocs: new Map(), pasteQuestions, otherSlides: () => [], readOnce: () => null, clashesOnSlides: () => Promise.resolve(), clashesInFile: () => Promise.resolve(), editor: { measure: () => null }, plainMeasure, pastedLabelClashes: clashes, withinSeconds: async (_s: number, work: (o: () => boolean) => Promise<void>) => { await work(() => false); ws.active = {}; }, askLabelClash: (l: string[]) => { asked.push(l); return Promise.resolve(false); } });
+    expect(await allow(labeled('1'))).toBe(true);
+    expect(asked).toEqual([]);
   });
   it('is said to be used in the presentation then, and in the drawing otherwise', async () => {
     const said: string[] = [];
@@ -163,10 +175,11 @@ describe('A pasted compound label', () => {
     expect(parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, pasteLabelsAllSlides: 'x' }))!.pasteLabelsAllSlides).toBe(false);
   });
   it('added through the live link is said to be used already', async () => {
-    const note = (warned = true) => fromMain<(before: Doc, src: Doc) => Promise<string>>('linkedLabelsNote', { chem: { ready: true }, labelsWarned: () => warned, plainMeasure, pasteQuestions, clashesOnSlides: (_s: Doc, found: Set<string>) => { found.add('9'); return Promise.resolve(); }, pastedLabelClashes: clashes, withinSeconds: (_s: number, work: (o: () => boolean) => Promise<void>) => work(() => false) });
+    const note = () => fromMain<(before: Doc | null, src: Doc) => Promise<string>>('linkedLabelsNote', { chem: { ready: true }, labelsWarned: () => true, ws: { active: {} }, otherSlides: () => [], readOnce: () => null, plainMeasure, pasteQuestions, clashesOnSlides: (_d: Doc[], _s: Doc, found: Set<string>) => { if (pasteQuestions.allSlides) found.add('9'); return Promise.resolve(); }, pastedLabelClashes: clashes, withinSeconds: (_s: number, work: (o: () => boolean) => Promise<void>) => work(() => false) });
     expect(await note()(labeled('1'), labeled('1'))).toBe(' The label “1” is already used here by a different compound.');
     expect(await note()(labeled('1'), labeled('2'))).toBe('');
-    expect(await note(false)(labeled('1'), labeled('1'))).toBe('');
+    // (no drawing as it was: labels are not looked at)
+    expect(await note()(null, labeled('1'))).toBe('');
     pasteQuestions.allSlides = true;
     expect(await note()(labeled('1'), labeled('1'))).toBe(' Labels already used here by different compounds: “1”, “9”.');
   });

@@ -622,7 +622,7 @@ describe('Lock messages ▸ ribbon and toolbox tooltips give the reason a click 
   });
   it('does not call a command locked when there is no structure on the page', () => {
     const lockedCommand = (atoms: number) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false }, doc: { atoms: { size: atoms } },
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, wholeDrawingFragments: () => [] }, doc: { atoms: { size: atoms } },
     });
     expect(lockedCommand(0)('clean-up')).toBe(false);
     expect(lockedCommand(0)('clean-up-reaction')).toBe(false);

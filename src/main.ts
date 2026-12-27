@@ -292,7 +292,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
-import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
+import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type AnalyzeMols, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -4585,6 +4585,7 @@ function toggleStructureLock(): void {
   // only slides lock their structures: elsewhere it is not turned on, and says why (review F311)
   if (!slides && !structuresLocked) { flash('Lock Structures works on slides, where clicks can pass through structures to the text and pictures near them.'); return; }
   structuresLocked = !structuresLocked;
+  editor.lockAnew();
   editor.structuresLocked = slides && structuresLocked;
   $('#rb-lock-structures').setAttribute('aria-pressed', String(structuresLocked));
   if (structuresLocked) {
@@ -5049,8 +5050,8 @@ const liveHost: LiveHost = {
       at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     }
     // (the drawing as it was, without what is replaced, for its labels: looked at once the new one is in)
-    const gone = new Set(old), goneIons = new Set(ions.map((c) => c.id)), had = doc.contents();
-    const before = structureDoc({ ...had, atoms: had.atoms.filter((a) => !gone.has(a.id)), bonds: had.bonds.filter((x) => !gone.has(x.a1) && !gone.has(x.a2)), captions: had.captions.filter((k) => !goneIons.has(k.id)) }, doc.style);
+    const gone = new Set(old), goneIons = new Set(ions.map((c) => c.id)), had = linkedLabelsRead(src) ? doc.contents() : null;
+    const before = had && structureDoc({ ...had, atoms: had.atoms.filter((a) => !gone.has(a.id)), bonds: had.bonds.filter((x) => !gone.has(x.a1) && !gone.has(x.a2)), captions: had.captions.filter((k) => !goneIons.has(k.id)) }, doc.style);
     // (one step of Undo; anything that fails on the way is taken back whole)
     doc.begin(`${old.length ? 'Replace' : 'Add'} (${who})`);
     try {
@@ -5432,40 +5433,50 @@ const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: t
 async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'): Promise<boolean> {
   if (!chem.ready || !labelsWarned()) return true;
   // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id)
-  const found = new Set<string>();
+  // (the file and the other slides as they are now: another tab can come to the front while the engine reads)
+  const found = new Set<string>(), tab = ws.active, edited = cellEdit, others = !edited && pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
   await withinSeconds(5, async (over) => {
-    for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+    for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), smiles)) found.add(t);
     // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
-    if (cellEdit) await clashesInFile(ws.active, [src], (p) => p.doc === checkedDocs.get(cellEdit?.from ?? p), found, over);
-    else if (pasteQuestions.allSlides) await clashesOnSlides(src, found, over);
+    if (edited) await clashesInFile(tab, [src], (p) => p.doc === checkedDocs.get(edited.from ?? p), found, over);
+    else await clashesOnSlides(others, src, found, over, smiles);
   });
+  // (nothing is asked over another file: what called this says that the paste did not go in)
+  if (ws.active !== tab) return true;
   return askLabelClash([...found], what);
 }
 
-/** Adds to `found` each compound label of `src` that a different compound on another slide has (Settings ▸ Structure Drawing: only when asked for). */
-async function clashesOnSlides(src: Doc, found: Set<string>, over: () => boolean): Promise<void> {
+/** The drawings of a presentation's or design's other slides that `src`, about to be pasted, may share a compound label with (the slide showing is looked at already). */
+function otherSlides(src: Doc): Doc[] {
   const deck = ws.active.deck;
+  if (!deck || ![...src.captions.values()].some((c) => plainText(c.runs).trim())) return [];
+  return deck.slides.flatMap((_s, i) => { const d = i === deck.index ? null : deck.docOf(i); return d ? [d] : []; });
+}
+
+/** Adds to `found` each compound label of `src` that a different compound on another slide (`docs`) has (Settings ▸ Structure Drawing: only when asked for). */
+async function clashesOnSlides(docs: Doc[], src: Doc, found: Set<string>, over: () => boolean, smiles: AnalyzeMols): Promise<void> {
   const words = new Set([...src.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean));
-  if (!deck || !words.size) return;
-  // (the slides as they are now: the slide showing is looked at already)
-  const docs = deck.slides.map((_s, i) => (i === deck.index ? null : deck.docOf(i)));
   for (const d of docs) {
-    if (!d || ![...d.captions.values()].some((c) => { const t = plainText(c.runs).trim(); return words.has(t) && !found.has(t); })) continue;
-    for (const t of await pastedLabelClashes(d, src, plainMeasure(d), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+    if (![...d.captions.values()].some((c) => { const t = plainText(c.runs).trim(); return words.has(t) && !found.has(t); })) continue;
+    for (const t of await pastedLabelClashes(d, src, plainMeasure(d), plainMeasure(src), smiles)) found.add(t);
     if (over()) return;
   }
 }
 
+/** Whether the labels of a drawing the live link adds are looked at. */
+const linkedLabelsRead = (src: Doc): boolean => chem.ready && labelsWarned() && src.captions.size > 0;
+
 /** The labels of a drawing the live link adds that a different compound here has, for the note after it (nothing is asked: the one asking is another program). */
-async function linkedLabelsNote(before: Doc, src: Doc): Promise<string> {
-  if (!chem.ready || !labelsWarned() || !src.captions.size) return '';
-  const used = new Set<string>();
+async function linkedLabelsNote(before: Doc | null, src: Doc): Promise<string> {
+  if (!before) return '';
+  const used = new Set<string>(), tab = ws.active, others = pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
   await withinSeconds(5, async (over) => {
-    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), (mols) => chem.analyze(mols))) used.add(t);
-    if (pasteQuestions.allSlides) await clashesOnSlides(src, used, over);
+    for (const t of await pastedLabelClashes(before, src, plainMeasure(before), plainMeasure(src), smiles)) used.add(t);
+    await clashesOnSlides(others, src, used, over, smiles);
   });
   const found = [...used];
-  if (!found.length) return '';
+  // (another file is in front by now: "here" would be that one)
+  if (!found.length || ws.active !== tab) return '';
   const some = found.slice(0, 5).map((t) => `“${t}”`).join(', ');
   return found.length === 1 ? ` The label ${some} is already used here by a different compound.` : ` Labels already used here by different compounds: ${some}${found.length > 5 ? ` and ${found.length - 5} more` : ''}.`;
 }
@@ -5477,17 +5488,14 @@ async function withinSeconds(s: number, work: (over: () => boolean) => Promise<v
   over = true;
 }
 
-/** Adds to `found` each compound label of `srcs` that a different compound in the document or spreadsheet has (every drawing showing in it, but those `skip` names). */
-async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => boolean, found: Set<string>, over: () => boolean): Promise<void> {
-  const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
-  const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
-  if (!wanted.length || (!tab.book && !tab.document)) return;
+/** The SMILES of molfiles for comparing labels. */
+function readOnce(): AnalyzeMols {
   // (each structure read once, however many drawings share its label; one whose reading failed is read again)
   const read = new Map<string, Promise<{ smiles?: string; error?: string }>>();
-  const analyze = async (mols: { molblock: string; map: number[] }[]) => {
+  return async (mols: { molblock: string; map: number[] }[]) => {
     const fresh = mols.filter((x, i) => !read.has(x.molblock) && mols.findIndex((y) => y.molblock === x.molblock) === i);
     if (fresh.length) {
-      const answer = chem.analyze(fresh);
+      const answer = chem.smiles(fresh);
       fresh.forEach((x, i) => {
         const one = answer.then((a) => a.results[i]);
         read.set(x.molblock, one);
@@ -5496,13 +5504,21 @@ async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => 
     }
     return { results: await Promise.all(mols.map((x) => read.get(x.molblock)!)) };
   };
+}
+
+/** Adds to `found` each compound label of `srcs` that a different compound in the document or spreadsheet has (every drawing showing in it, but those `skip` names). */
+async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => boolean, found: Set<string>, over: () => boolean): Promise<void> {
+  const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
+  const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
+  if (!wanted.length || (!tab.book && !tab.document)) return;
+  const smiles = readOnce();
   for (const p of placedDrawings(tab)) {
     // (only the drawings with one of its texts are read: a sheet can hold thousands)
     const here = words(p.doc);
     if (!here.length || skip(p)) continue;
     for (const { src, labels } of wanted) {
       if (!here.some((t) => labels.has(t) && !found.has(t))) continue;
-      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), analyze)) found.add(t);
+      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), smiles)) found.add(t);
       if (over()) return;
     }
   }
@@ -5550,7 +5566,7 @@ pasteQuestions.file = () => { const st = answersStyle(); return st && (cleanAnsw
 pasteQuestions.remember = setFileAnswers;
 
 /** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
-async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
+async function structureKeys(only?: Iterable<number>, compared = false): Promise<Map<number, string>> {
   if (!chem.ready) return new Map();
   // (only the structures asked about: the others are not written out and sent to the engine)
   let frags = doc.fragments().filter((f) => f.size);
@@ -5561,7 +5577,7 @@ async function structureKeys(only?: Iterable<number>): Promise<Map<number, strin
     for (const a of only) { const f = owner.get(a); if (f) hit.add(f); }
     frags = frags.filter((f) => hit.has(f));
   }
-  return structureKeysOf(doc, frags, (mols) => chem.analyze(mols));
+  return structureKeysOf(doc, frags, (mols) => chem.analyze(mols), undefined, compared);
 }
 
 /** Space left between things set out in a row, column or grid: as last chosen, or one and a half bonds. */
@@ -6036,7 +6052,7 @@ async function checkLabels(): Promise<void> {
     // (the structures that have a label to compare, not every fragment of the drawing; a salt's grouped ions as
     // one, as Number Compounds numbers them, so the same salt drawn with its ions the other way round is no clash)
     const parts = saltParts(doc, items);
-    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).flatMap(([it]) => (parts.get(it) ?? []).map((p) => p[0])));
+    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).flatMap(([it]) => (parts.get(it) ?? []).map((p) => p[0])), true);
     if (doc.version !== version) { scheduleLabelCheck(); return; }
     const list: { caption: number; text: string; key?: string }[] = [];
     for (const [it, caps] of labels) {
@@ -15644,8 +15660,9 @@ function lockedCommand(name: string): boolean {
   if (name === 'smart-clean') return !editor.hasSelection();
   // (with one structure drawn, these take it without its being selected)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
-  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like'
-    || ((name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
+  // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
+  return name === 'match-focal-points' || name === 'orient-like'
+    || ((name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */

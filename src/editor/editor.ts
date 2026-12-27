@@ -11620,11 +11620,12 @@ export class Editor {
   /** Structures ignore clicks and box selection, so text near them is easy to work on (Slides). */
   get structuresLocked(): boolean { return this.lockOn && !this.relockAfter; }
   set structuresLocked(on: boolean) {
-    if (on !== this.lockOn) { this.lockMarks = new WeakMap(); this.sinceLock = null; }
     this.lockOn = on;
     this.lastHit = null;
     if (on) this.lockMark();
   }
+  /** Lock Structures chosen (not only a tab with no slides shown and left again): what was drawn since the last time is held too. */
+  lockAnew(): void { this.lockMarks = new WeakMap(); this.sinceLock = null; this.lastHit = null; this.lockMark(); }
   /**
    * For each slide shown since the structures were locked, the number its next atom had then: atoms numbered from there
    * on were drawn since, and the lock doesn't hold them, on this slide or on coming back to it. One brought back by Undo
