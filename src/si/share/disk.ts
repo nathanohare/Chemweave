@@ -38,10 +38,12 @@ export class DiskStore implements Store {
     // (kept only once it is this project's: one that is refused leaves what the project here has)
     return { files: folder.files, stamp, accept: () => { this.hidden = folder.keptHidden; this.renamed = folder.renamed; this.renamedRoot = folder.renamedRoot; } };
   }
-  async writeProject(files: Files, over: string | null): Promise<string | null> {
+  async writeProject(files: Files, over: string | null, isOff?: () => boolean): Promise<string | null> {
     const folder = new MemoryFolder(this.path);
     folder.files = new Map(files); folder.keptHidden = new Set(this.hidden);
-    return send<string | null>(this.invoke, 'si_share_replace', await packMemoryInTurns(folder), { project: this.path, over });
+    const bytes = await packMemoryInTurns(folder);
+    // (packing a large project takes a while: Don't Save may have been chosen meanwhile)
+    return isOff?.() ? null : send<string | null>(this.invoke, 'si_share_replace', bytes, { project: this.path, over });
   }
 
   private async list(): Promise<{ changes: [string, string][]; files: string[]; copies: string[] }> { return this.invoke('si_share_list', { project: this.path }); }

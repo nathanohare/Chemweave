@@ -136,7 +136,26 @@ export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolea
     }
     return kind;
   };
-  const kind = withStereo(settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`)), all), all);
+  const plain = settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`)), all);
+  // (first out: the mark at a center with two groups that are alike and have no marks of their own, at CHMe2. It tells nothing, nor then does one
+  // at the CH(CHMe2)2 it is in)
+  const marks = new Set(g.atoms.flatMap((a, k) => (a.chiral || a.dbl?.length ? [k] : [])));
+  const unmarked = (from: number, not: number): boolean => {
+    const seen = new Set([not, from]), queue = [from];
+    for (const k of queue) {
+      if (marks.has(k) && !dropped.has(k)) return false;
+      for (const x of next[k]) if (!seen.has(x.to)) { seen.add(x.to); queue.push(x.to); }
+    }
+    return true;
+  };
+  for (let had = -1, n = 0; n < MOST_ROUNDS && had !== dropped.size; n++) {
+    had = dropped.size;
+    for (const k of marks) if (g.atoms[k].chiral && !g.atoms[k].dbl?.length && !dropped.has(k)) {
+      const round = next[k].map((x) => x.to), two = round.filter((x, a) => round.some((y, b) => a !== b && plain[x] === plain[y]));
+      if (two.length > 1 && two.filter((x) => unmarked(x, k)).some((x, a, clear) => clear.some((y, b) => a !== b && plain[x] === plain[y]))) dropped.add(k);
+    }
+  }
+  const kind = withStereo(plain, all);
   const keys = groups.map((n) => `${order(at, n)}:${kind[n.to]}`);
   if (!settled) return true;
   // (and by the stereo between two centers of a ring that is the same both ways round, cis and trans 4-methylcyclohexyl: each way round is numbered
@@ -229,8 +248,8 @@ export function wedgeNote(doc: Doc, a: Atom): string | null {
   return unsaidWedges(doc, a, null, true).length ? UNSAID_WEDGE : ALIKE_WEDGE;
 }
 
-/** Of one whose groups are the same but for the charge they share, PO2⁻. */
-export const ALIKE_WEDGE = "The groups on this label's atom are alike, since they share its charge, so its wedge or hash shows no R or S. Draw a plain bond instead.";
+/** Of one with two groups that are the same but for the charge they share, PO2⁻ or PO3H⁻. */
+export const ALIKE_WEDGE = "Two groups on this label's atom are alike, since they share its charge, so its wedge or hash shows no R or S. Draw a plain bond instead.";
 
 /** Of any other. */
 export const UNSAID_WEDGE = 'This label has different groups on its atom and does not say which side each is on, so its wedge or hash shows no R or S. Draw the groups out to show one.';

@@ -11,7 +11,7 @@ export function bracketsFor(frags: readonly Element[], root: Element): Element[]
   if (!atoms.size) return [];
   const groups = [...root.getElementsByTagName('bracketedgroup')].filter((g) => (g.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).some((id) => atoms.has(id)));
   if (!groups.length) return [];
-  const graphics = new Set(groups.flatMap((g) => [...g.getElementsByTagName('bracketattachment')].map((a) => a.getAttribute('GraphicID') ?? '')));
+  const graphics = new Set(groups.flatMap((g) => [...g.getElementsByTagName('bracketattachment')].map((a) => a.getAttribute('GraphicID') ?? '').filter(Boolean)));
   const shapes = [...root.getElementsByTagName('graphic')].filter((el) => graphics.has(el.getAttribute('id') ?? ''));
   return [...shapes, ...groups];
 }

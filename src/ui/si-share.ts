@@ -5,12 +5,15 @@
 // The Review tab (si-review.ts) shows conflicts and who changed what. To look into a problem without
 // sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
 
-import { DiskFolder } from '../si/folder';
-import { ChangeCounter, type SiWorking } from '../si/packed';
+import { pushAll } from '../io/min-max';
+import { DiskFolder, type SiFolder } from '../si/folder';
+import { isEarlier, isFromManuscript, plainFiles, READ_BEFORE } from '../si/merge/history';
+import { ChangeCounter, packSkips, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
 import { CHANGE_FILE_EXT } from '../si/share/change-file';
-import type { Got, Me, Problem } from '../si/share/session';
+import { lowered, type Got, type Me, type Problem } from '../si/share/session';
+import type { Files } from '../si/merge/items';
 import type { Beside } from '../si/share/working';
 
 type Call = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
@@ -44,15 +47,48 @@ export async function recoverShared(path: string, w: SiWorking, call: Call, devi
   return live ? { live, counter, renamed: [], renamedRoot: '' } : 'alone';
 }
 /** Share a project that was just saved to `path` from this working copy. */
-export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string): Promise<LiveProject | null> {
-  return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true });
+export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string, /** The counter when the copy was saved: what was changed since stays. */ saved: { changes: number; files?: Files | null; who?: string }): Promise<LiveProject | null> {
+  return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true, saved });
 }
-/** Save As: the project and its history to another file. False when something else was written there meanwhile. */
-export function saveSharedTo(live: LiveProject, path: string, call: Call): Promise<boolean> {
+/** Save As: the project and its history to another file (`isPlain`: without the history). False when something else was written there meanwhile. */
+export function saveSharedTo(live: LiveProject, path: string, call: Call, isPlain = false): Promise<boolean> {
   const to = new DiskStore(path, call), from = live.session.store;
   // (the hidden files its project file was opened with go along)
   if (from instanceof DiskStore) to.hidden = from.hidden;
-  return live.saveTo(to);
+  return live.saveTo(to, isPlain);
+}
+/** Whether the project file at `path` has others' changes in the folder beside it (also one that is not there any more). */
+export async function hasChangesBeside(path: string, call: Call): Promise<boolean> {
+  const at = new DiskStore(path, call);
+  return (await at.changeFiles()).length > 0 || (await at.files()).length > 0;
+}
+/**
+ * Save a copy without its history of a project that is open by itself (a .zip of a shared one, say). False when
+ * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format
+ * only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared.
+ */
+export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>): Promise<boolean> {
+  const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
+  const made: string[] = [];
+  for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) pushAll(made, (await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
+  // (findings dismissed stay in the project: a copy that leaves them out is written another way, below)
+  const isOnlyRead = made.every((p) => p === READ_BEFORE);
+  // (what was read of a manuscript, maybe one deleted since: it is read again when it is needed)
+  // (emptied past the change counter: nothing of the project is changed by it)
+  if (isOnlyRead && made.length) await new DiskFolder(w.root, call).writeBytes(READ_BEFORE, new TextEncoder().encode('{}'));
+  const own = await folder.readBytes('project.json'), was: Files = new Map(own ? [['project.json', own]] : []);
+  // (as it is: nothing in it has to be left out or written another way)
+  if (isOnlyRead && lowered(was) === was && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) { await pack(w.root, path, skip); return true; }
+  const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = await to.stamp();
+  try {
+    await pack(w.root, from.path, skip);
+    const got = await from.project();
+    if (!got) throw new Error('it could not be read again');
+    got.accept();
+    to.hidden = from.hidden;
+    return await to.writeProject(plainFiles(lowered(got.files)), over) !== null;
+    // (emptied: it goes with the working copy when the project closes)
+  } finally { await beside.writeBytes(name, new Uint8Array()).catch(() => {}); }
 }
 
 /**

@@ -63,6 +63,26 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
   if (pin) doc.updateShape(s.id, { pin });
 }
 
+/**
+ * In `cut`, a copy of `doc` with some of its bonds taken out (ids kept), each part of a structure that had a chiral flag
+ * has that flag: it said what the stereocenters of all of them mean, and is stuck to one atom only. An atom on its own gets none.
+ */
+export function flagEachPart(doc: Doc, cut: Doc): void {
+  for (const [first, flag] of flagOwners(doc)) {
+    if (!cut.shapes.has(flag.id)) continue;
+    const seen = new Set<number>(), parts: Set<number>[] = [];
+    for (const id of doc.fragmentOf(first)) {
+      if (seen.has(id) || !cut.atoms.has(id)) continue;
+      const part = cut.fragmentOf(id);
+      for (const x of part) seen.add(x);
+      if (part.size > 1) parts.push(part);
+    }
+    // (in one piece still: as it was)
+    if (parts[0]?.size === doc.fragmentOf(first).size) continue;
+    parts.forEach((part, i) => { stickFlag(cut, i ? cut.addShape({ ...structuredClone(flag), id: undefined }) : cut.shapes.get(flag.id)!, part); });
+  }
+}
+
 // (minOf and maxOf, not a spread into Math.min or Math.max: a structure of a few hundred thousand
 // atoms would overflow the stack)
 

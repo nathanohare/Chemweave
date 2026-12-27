@@ -200,7 +200,8 @@ In a Canvas, right-click a structure and choose **Add to SI Project** to add it 
 
 ## Trash and snapshots
 
-- **Project ▸ Trash…** lists what was deleted from the project, newest first, and puts items back. The Trash is kept inside the project.
+- **Project ▸ Trash…** lists what was deleted from the project, newest first, and puts items back. The Trash is kept inside the project. In a project that keeps a history (one opened in the desktop app), what is deleted from the Trash is still in the history.
+- **Project ▸ Save a Copy Without History…** (desktop app) saves the project as it is now in another file, without its earlier versions, who changed what, or what was deleted from the Trash for good. Use it for a file you send to a journal or to people outside the group. Comments and what is still in the Trash are part of the project, so they are in the copy.
 - **Project ▸ Save Snapshot…** zips the whole project into a *(file name) Snapshots* folder beside the project file. Use it at milestones such as the submitted version. The Word snapshot is left out of the zip (it is made again from the project).
 
 Next: [Getting started](getting-started.md) · [Canvas](drawing.md) · [Document](documents.md) · [Libraries](libraries.md) · [Files and sharing](files-and-sharing.md) · [Feedback](feedback.md)

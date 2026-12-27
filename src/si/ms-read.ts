@@ -25,7 +25,7 @@ import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 import { placesOf } from '../io/far-places';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
@@ -858,7 +858,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
     const nodes = kids(f).filter((c) => c.tagName === 'n');
     if (!b) {
       const pts = nodes.map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
-      if (pts.length) b = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+      if (pts.length) b = [minOf(pts.map((p) => p[0])), minOf(pts.map((p) => p[1])), maxOf(pts.map((p) => p[0])), maxOf(pts.map((p) => p[1]))];
     }
     if (b && nodes.length) frags.push({ id: String(f.getAttribute('id')), box: b, el: f });
   }
