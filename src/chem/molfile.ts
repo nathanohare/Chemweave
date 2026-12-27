@@ -1228,7 +1228,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const took = new Map<number, number>();
   // (those drawn as dative from a label to a main-group metal first, so no other label gives that metal its pair again)
   const drawnPairs = new Set<number>();
-  if (!files) for (const b of doc.bonds.values()) {
+  // (only the bonds of the atoms written: a look through the whole drawing for each structure is slow in a large one)
+  if (!files) for (const id of inSet) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 !== id) continue;
     const m = doc.atoms.get(b.a2)!, d = doc.atoms.get(b.a1)!;
     if (b.display !== 'dative' || b.beginAttach || !inSet.has(b.a1) || !inSet.has(b.a2) || !d.label || d.group || !isMetalAtom(m) || !isMainGroup(metalZ(m))) continue;
     if (!metalBonds(d.id).some((x) => x.id !== b.id)) continue;
