@@ -47,7 +47,7 @@ import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitP
 import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
-import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
+import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
@@ -290,8 +290,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
   const from = apart.from;
   // (a paragraph that starts a new page starts at its first column here, also with Start a New Column on: Word would take its text to the second)
-  const one = apart.t.paras.some((p) => p?.pageBreak && p.colBreak) ? { ...apart.t, paras: apart.t.paras.map((p) => (p?.pageBreak && p.colBreak ? { ...p, colBreak: undefined } : p)) } : apart.t;
-  return new DocxWriter(marksOnce(one), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
+  return new DocxWriter(marksOnce(atFirstColumn(apart.t)), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 
 /**
@@ -397,7 +396,7 @@ class DocxWriter {
   private wordNames = new Map<string, string>();
   /** The new names of contents bookmarks kept from a file whose name another paragraph's gets here (in lower case): links to them go on to them. */
   private oldToc = new Map<string, string>();
-  private placeMark(name: string): string { return this.oldToc.get(name.toLowerCase()) ?? this.wordMark(name); }
+  private placeMark(name: string): string { return this.wordMark(this.oldToc.get(name.toLowerCase()) ?? name); }
   private wordMark(name: string): string { return this.wordNames.get(name.toLowerCase()) ?? name; }
   private model: DocxModel;
   private textW: number;
@@ -1879,7 +1878,9 @@ class DocxWriter {
     // (the stand-in of an embedded part kept, where that part can't be written: its words)
     if (chunkKey(o)) { if (!this.t.kept?.chunks?.[chunkKey(o)!]) this.deps.warn?.(CHUNK_GONE_NOTE); return run(rPr, shown); }
     // (a SYMBOL field that showed nothing, or only spaces, had a hidden result: with none, Word and the reader show its sign)
-    if (o.kind === 'field' && o.code === 'word' && !shown.trim() && symbolSign(o.instr ?? '', '')) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
+    // (but for one whose sign is a blank itself, a full-width space)
+    const sign = o.kind === 'field' && o.code === 'word' && !shown.trim() ? symbolSign(o.instr ?? '', '') : null;
+    if (o.kind === 'field' && sign && (!shown || sign.ch !== shown)) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.placeMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
@@ -2652,7 +2653,19 @@ class DocxWriter {
   private withoutOldToc(t: DocText): DocText {
     const old = (m: string, at: number) => { const p = tocMarkPara(m); return p >= 0 && p !== at && this.tocTargets.has(p); };
     if (!allTexts(t).some(({ paras }, k) => paras?.some((p, i) => p?.marks?.some((m) => old(m, k ? -1 : i))))) return t;
-    const renamed = (paras: ParaStyle[], body = false) => paras.map((p, i) => (p?.marks?.some((m) => old(m, body ? i : -1)) ? { ...p, marks: p.marks.map((m) => { if (!old(m, body ? i : -1)) return m; const name = `${m}_kept`; this.oldToc.set(m.toLowerCase(), name); return name; }) } : p));
+    const taken = new Set([...allTexts(t)].flatMap(({ paras }) => (paras ?? []).flatMap((p) => (p?.marks ?? []).map((m) => m.toLowerCase()))));
+    // (and form fields' names, which Word keeps as bookmarks)
+    for (const o of Object.values(t.objects)) if (o?.kind === 'form') taken.add(formName(o).toLowerCase());
+    const freeName = (m: string): string => {
+      const had = this.oldToc.get(m.toLowerCase());
+      if (had) return had;
+      let name = `${m}_kept`;
+      for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${m}_kept${k}`; // bounded: one more name than there are taken
+      taken.add(name.toLowerCase());
+      this.oldToc.set(m.toLowerCase(), name);
+      return name;
+    };
+    const renamed = (paras: ParaStyle[], body = false) => paras.map((p, i) => (p?.marks?.some((m) => old(m, body ? i : -1)) ? { ...p, marks: p.marks.map((m) => (old(m, body ? i : -1) ? freeName(m) : m)) } : p));
     const out = innerMapped(t, (x) => (x.paras ? { ...x, paras: renamed(x.paras) } : x));
     return { ...out, paras: renamed(out.paras, true) };
   }

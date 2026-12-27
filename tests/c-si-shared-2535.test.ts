@@ -119,7 +119,9 @@ describe('Save As of a shared project', () => {
 
   it('leaves out of the new file, not of the project, what was deleted for good', async () => {
     const { a } = await two(), rest = (): string[] => [...(a.live.session as unknown as { rest: Files }).rest.keys()];
-    (a.live.session as unknown as { rest: Files }).rest.set('.trash/x.txt', enc('x'));
+    // (in the project file it was opened with, and not in the working copy any more)
+    const s = a.live.session as unknown as { rest: Files; opened: Set<string> };
+    s.rest.set('.trash/x.txt', enc('x')); s.opened.add('.trash/x.txt');
     const other = new Computer(new Cloud(), 'LAPTOP');
     expect(await a.live.saveTo(other)).toBe(true);
     expect([(await other.project())!.files.has('.trash/x.txt'), rest().includes('.trash/x.txt')]).toEqual([false, true]);
@@ -271,14 +273,14 @@ describe('Save a Copy Without History', () => {
   /** The command as it is in main.ts, with the disk and the questions made here. */
   const command = (o: Record<string, unknown>) => {
     const main = readFileSync('src/main.ts', 'utf8'), cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-    const js = ts.transpileModule((cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm)!.join('\n') + '\n' + cut('isLinkTo') + cut('saveSiWithoutHistory')).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const said: string[] = [], packed: string[] = [], tab = { name: 'Example SI.zip' };
     const st = { counter: { entries: async () => [] }, working: { root: '/w' }, saving: null };
     const deps = {
       siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
-      baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siCall: async () => null,
+      ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
-      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
+      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,
     };
     const run = new Function(...Object.keys(deps), `${js}; return saveSiWithoutHistory;`)(...Object.values(deps)) as (p: unknown) => Promise<void>;
@@ -296,16 +298,16 @@ describe('Save a Copy Without History', () => {
     const link = command({ siCall: async () => '10:20' });
     await link.run('/d/Example SI.chemsi');
     expect([link.said.at(-1), link.packed]).toEqual([expect.stringContaining('is the project itself'), []]);
-    const beside = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => true }) });
+    const beside = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, hasChangesBeside: async () => true }) });
     await beside.run('/d/Example SI.chemsi');
     expect([beside.said.at(-1), beside.packed]).toEqual([expect.stringContaining('has a folder of changes beside it'), []]);
     // (nor where it can't be told)
-    const unread = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => { throw new Error('no'); } }) });
+    const unread = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, hasChangesBeside: async () => { throw new Error('no'); } }) });
     await unread.run('/d/Example SI.chemsi');
     expect([unread.said.at(-1), unread.packed]).toEqual([expect.stringContaining('could not be read'), []]);
   });
   /** A project open by itself, its working copy at /w/x, saved as /d/Copy.chemsi: what is written where. */
-  const alone = async (own: Record<string, string>, o: { isTaken?: boolean } = {}) => {
+  const alone = async (own: Record<string, string>, o: { isTaken?: boolean; comes?: boolean } = {}) => {
     const folder = new MemoryFolder('P'), packs: string[] = [], sent: { at?: string; bytes: Uint8Array }[] = [];
     folder.files = new Map(Object.entries(own).map(([p, x]) => [p, enc(x)]));
     let zip = new Uint8Array();
@@ -317,13 +319,15 @@ describe('Save a Copy Without History', () => {
       if (cmd === 'si_share_replace') { sent.push({ at: opts?.headers.project, bytes: args as Uint8Array }); return o.isTaken ? null : '1:2'; }
       return null;
     }) as Parameters<typeof share.savePlainTo>[3];
-    const pack = async (_root: string, file: string, skip: string[]): Promise<void> => {
+    const pack = async (_root: string, file: string, skip: string[], over?: string | null): Promise<void> => {
       packs.push(file);
+      // (what the desktop app says when another file is there by then)
+      if (o.comes && over !== undefined) throw 'Another program saved a file there, so /d/Copy.chemsi was left as it was.';
       const left = new MemoryFolder('P'); left.files = new Map([...folder.files].filter(([p]) => !skip.includes(p.split('/')[0])));
       zip = new Uint8Array(await packMemoryInTurns(left));
     };
-    const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack);
-    return { done, packs, folder, sent: sent.length, files: unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files };
+    const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack, o.comes ? '1:1' : undefined);
+    return { done, packs, folder, sent: sent.length, files: done || sent.length ? unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files : (new Map() as Files) };
   };
   it('gives a copy of a project that is open by itself the format of one that isn’t shared, in one write', async () => {
     const at = await alone({ 'project.json': '{"format_version": 2}', 'notes.txt': 'x', [HISTORY_FILE]: '{}', 'snapshots/a.zip': 'x' });
@@ -332,6 +336,9 @@ describe('Save a Copy Without History', () => {
     expect((await alone({ 'project.json': '{"format_version": 2}' }, { isTaken: true })).done).toBe(false);
     // (one with that format already is packed as any other is)
     expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' })).packs).toEqual(['/d/Copy.chemsi']);
+  });
+  it('is not written over a file that comes to its place while the copy is packed', async () => {
+    expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' }, { comes: true })).done).toBe(false);
   });
   it('leaves out what was read of a manuscript, one deleted for good too', async () => {
     const files = { 'manuscript/check.json': '{"sources": [{"file": "Draft.docx"}]}', 'manuscript/Draft 2.docx': 'x' };

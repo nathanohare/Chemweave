@@ -13,6 +13,7 @@ import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
+import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
@@ -76,6 +77,15 @@ export interface FigureCopy { from: string; id: string; caption: string }
  */
 export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string) => boolean {
   return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
+}
+
+/** Each box's host and whether it holds several lines, by its element. */
+const BOXES = new WeakMap<Element, { host: SiRichHost; multiline: boolean }>();
+
+/** HTML from outside as a box takes it when pasted: plain text with only its bold, italic, underline, raised and lowered text and the links it keeps. */
+export function htmlFor(el: Element, html: string): { html: string; /** A structure this box can't hold was left out: its plain text, which still names it, must not go in instead. */ out: boolean } {
+  const box = BOXES.get(el), left = { out: false };
+  return { html: cleanPastedHtml(html, box?.multiline ?? false, refKeeper(box?.host ?? {}), left), out: left.out };
 }
 
 export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
@@ -314,6 +324,18 @@ export function selectionIn(box: HTMLElement): BoxSelection | null {
   };
   return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
 }
+/** The box or button that has the keys now, with what is selected in it: call it to give them back there, if it is still on the page. */
+export function keysNow(): () => void {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === document.body) return () => {};
+  const at = selectionIn(el);
+  return () => {
+    if (!el.isConnected) return;
+    el.focus({ preventScroll: true });
+    if (at) selectIn(el, at);
+  };
+}
+
 /** The selection put back in a box that was drawn again with the same text. */
 export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
   const sel = getSelection(), r = document.createRange();
@@ -344,13 +366,17 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
   sel?.addRange(r);
 }
 
+/** Figures pasted in a box: their IDs, and what puts those that `text` still shows in the project (the files it makes go in `made`). */
+export interface PastedFigures { ids: readonly string[]; add: (text: string, made: Made) => Promise<void> }
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;
   private last: string | null;
   /** The texts the box knows its file by: as it was read, and as saved from here since. */
   knew: string[];
-  /** Saves the box's text with what a paste put in it (figures), until that is saved: the text alone would name figures that aren't there. */
+  /** What was pasted in the box (figures) and isn't saved yet, and what saves, until that is saved: the text alone would name figures that aren't there. */
+  pasted: PastedFigures[] = [];
   withPasted: ((text: string, knew: readonly string[]) => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private menu: HTMLDivElement | null = null;
@@ -366,6 +392,7 @@ export class SiRichBox {
     el.spellcheck = true;
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
+    BOXES.set(el, { host, multiline });
     if (multiline) el.setAttribute('aria-multiline', 'true');
     this.knew = [text];
     this.show(text);
@@ -791,7 +818,7 @@ export class SiRichBox {
     if (this.unread) { this.unread = false; this.el.contentEditable = this.editable(); this.el.removeAttribute('title'); }
     if (text === this.last) { this.know(text); return; }
     this.knew = [text];
-    this.withPasted = null;
+    this.dropPasted();
     this.show(text);
     this.last = this.text;
     this.empty();
@@ -884,7 +911,8 @@ export class SiRichBox {
   }
 
   /** What was typed is given up (the person chose the other version): nothing of it is saved. */
-  giveUp(): void { this.withPasted = null; if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
+  private dropPasted(): void { this.pasted = []; this.withPasted = null; }
+  giveUp(): void { this.dropPasted(); if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }

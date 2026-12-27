@@ -16,6 +16,10 @@ updates:
         update-types: [minor, patch]
       npm-major:
         update-types: [major]
+    # onnxruntime-web and the native runtime the desktop app downloads
+    # (scripts/fetch-onnxruntime.mjs) move together, by hand
+    ignore:
+      - dependency-name: onnxruntime-web
 
   - package-ecosystem: cargo
     directory: /src-tauri
@@ -24,6 +28,12 @@ updates:
       interval: monthly
     # src-tauri/ counts as part of the app to the changelog check; an update needs no release note
     labels: [dependencies, no changelog]
+    # these must be the versions Tauri's WebView2 bindings use (src/print.rs passes values
+    # between them), so they move only together with Tauri
+    ignore:
+      - dependency-name: windows
+      - dependency-name: windows-core
+      - dependency-name: webview2-com
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]

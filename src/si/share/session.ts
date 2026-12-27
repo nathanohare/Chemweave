@@ -22,8 +22,8 @@
 
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
-import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, plainFiles, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
-import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
+import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, plainFiles, rankAll, record, recordOutside, SameEntryError, stateAt, stateOf, withoutHistory, type History } from '../merge/history';
+import { besideContent, filesOf, foldersWith, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
 import { FORMAT_VERSION } from '../project';
@@ -50,6 +50,8 @@ const COPY_AGAIN_MS = 60_000;
 
 /** The shared folder. Reading gives null for what is not there (yet), and throws for what can't be read now. */
 export interface Store {
+  /** Which of the files that are not the project's content (hidden ones) it writes; not there: all. */
+  hidden?: ReadonlySet<string>;
   /** The project file as it is now: `stamp` changes when it does. */
   project(): Promise<{ files: Files; stamp: string; /** It is gone on with (called only once it was found to be this project's, and could be read). */ accept?(): void } | null>;
   /** The project file's stamp alone; null when it isn't there. */
@@ -75,6 +77,13 @@ export interface Store {
   putAway(name: string): Promise<void>;
 }
 
+/** Which of these are in the working copy (some at a time: each is asked of the disk). */
+async function hasFiles(copy: Copy, paths: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < paths.length; i += 64) await Promise.all(paths.slice(i, i + 64).map(async (p) => { if (await copy.hasFile!(p)) out.add(p); }));
+  return out;
+}
+
 /** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now; `clash`: it can't hold two files whose names differ only in capitals). */
 export interface Copy { read(): Promise<Files>; /** Whether a file of any kind, a hidden one too, is there. */ hasFile?(path: string): Promise<boolean>; backUp(files: Files): Promise<string | null>; /** `backup`: the name of the backup that has `before` in it. */ apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files, who: string): Promise<void> }
 
@@ -91,7 +100,11 @@ export interface Got {
   /** Files that nobody has the bytes of here: the one there before stays. */
   missing: string[];
   problems: Problem[];
+  /** Nothing of this person's was saved (Don't Save, or something typed since), but this had come in from others by then: it is to be told. */
+  isOff?: boolean;
 }
+/** What a save that was stopped has to say: what came from others by then, if anything did. */
+const stopped = (got: Got): Got | null => (got.isChanged || got.brought.length || got.missing.length || got.problems.length ? { ...got, isOff: true } : null);
 export interface Saved extends Got { saved: boolean; /** Whether the copies beside the project file were read this time (only a save reads them). */ sawCopies: boolean }
 
 /** One thing a person does in a review: decide a conflict, take back what an entry changed (`keys`: only these registers of it), or say something about a change. */
@@ -220,7 +233,7 @@ export class Session {
    * file as it was saved (Save As), which someone else may have saved again by now: it is gone on from that one.
    * `known`: the changes that were in the file as it was saved, for one saved without its files being at hand.
    */
-  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date; isTyped?: boolean; saved?: Files | null; known?: ReadonlySet<string> }): Promise<{ session: Session; files: Files; /** With `isTyped`: the working copy's files as they were read. */ typed: Files | null; got: Got } | null> {
+  static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date; isTyped?: boolean; saved?: Files | null; known?: ReadonlySet<string>; /** The working copy has the project's files already. */ isThere?: boolean }): Promise<{ session: Session; files: Files; /** With `isTyped`: the working copy's files as they were read. */ typed: Files | null; got: Got } | null> {
     // (when the reading starts, not when it ends: the stamp is of the file as it was then, and a large project takes a while to read)
     const read = (o.now ?? (() => new Date()))().getTime();
     const at: { files: Files; stamp: string | null; accept?(): void } | null = o.isTyped && o.saved ? { files: o.saved, stamp: null } : await store.project();
@@ -228,15 +241,17 @@ export class Session {
     const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
     const s = new Session(store, copy, me, o.who, history, blobs, its, o.now ?? (() => new Date()));
     at.accept?.();
-    s.keepRest(at.files); s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id)); s.readAt = read;
+    s.keepRest(at.files); s.opened = await s.inCopy(!!o.isThere); s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id)); s.readAt = read;
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
     // (typed in since, and someone else saved the file again before it was read here: what was typed was typed on the one
     // before theirs, and is noted as that, so that the two are put together and neither takes back the other)
     const before = o.isTyped && !o.saved && o.known ? history.state.entries.findIndex((e) => !o.known!.has(e.id) && !isOutside(e)) : -1;
     if (before >= 0) {
-      s.shared = new Set(history.state.entries.slice(0, before).map((e) => e.id));
-      s.history = { ...history, state: stateAt(history.state, before), ranks: new Map([...history.ranks].filter(([id]) => s.shared.has(id))) };
+      // (a change known here can stand after one that isn't: every known one is kept)
+      const had = history.state.entries.filter((e, i) => o.known!.has(e.id) || (i < before && isOutside(e)));
+      s.shared = new Set(had.map((e) => e.id));
+      s.history = { ...history, state: stateOf(history.state.start, had), ranks: new Map([...history.ranks].filter(([id]) => s.shared.has(id))) };
       s.stamp = null;
     }
     if (o.isTyped) await s.record();
@@ -251,7 +266,10 @@ export class Session {
     const s = new Session(store, copy, me, o.who, history, blobs, files, now);
     await s.fetch(history.state.entries);
     await s.remember();
-    return { session: s, got: await s.takeIn(true) };
+    const got = await s.takeIn(true);
+    // (which of them were in the working copy before the crash isn't known: one that isn't there now counts as deleted)
+    s.opened = await s.inCopy(false);
+    return { session: s, got };
   }
 
   /** For a project file with no history: the history it had, as far as the change files know it. */
@@ -338,17 +356,20 @@ export class Session {
     return this.inTurn(() => this.unlessOff(isOff, async () => {
       if (!(await this.record(isOff)) || isOff?.()) return null;
       await this.writeOwn(isOff);
-      return isOff?.() ? null : this.takeIn(true, isOff);
+      if (isOff?.()) return null;
+      const got = await this.takeIn(true, isOff);
+      // (Don't Save chosen while others' changes came in)
+      return isOff?.() ? stopped(got) : got;
     }));
   }
 
   /** What `run` does; one that `isOff` stopped leaves this person's change file as it was before it. */
-  private async unlessOff<T>(isOff: (() => boolean) | undefined, run: () => Promise<T | null>): Promise<T | null> {
+  private async unlessOff<T extends Got>(isOff: (() => boolean) | undefined, run: () => Promise<T | null>): Promise<T | null> {
     if (!isOff) return run();
     const name = this.ownFile, was = await this.store.readChange(name).catch(() => undefined);
     let got: T | null = null;
     try { got = await run(); } finally {
-      if (got === null && isOff() && was !== undefined) {
+      if ((got === null || got.isOff) && isOff() && was !== undefined) {
         const now = await this.store.readChange(name).catch(() => null);
         if (now && !was) await this.store.removeChange(name).catch(() => {});
         else if (now && was && hashOf(now) !== hashOf(was)) await this.store.writeChange(name, was).catch(() => {});
@@ -357,7 +378,7 @@ export class Session {
     return got;
   }
 
-  /** Save: as AutoSave, and then the project file with everyone's changes in it. Null: `isOff` said meanwhile that this is not to be done any more, and nothing was written after that. */
+  /** Save: as AutoSave, and then the project file with everyone's changes in it. Null, or `isOff` in what is given: `isOff` said meanwhile that this is not to be done any more, and nothing was written after that. */
   save(): Promise<Saved>;
   save(isOff: (() => boolean) | undefined): Promise<Saved | null>;
   save(isOff?: () => boolean): Promise<Saved | null> { return this.inTurn(() => this.unlessOff(isOff, () => this.saveNow(isOff))); }
@@ -372,22 +393,25 @@ export class Session {
       const where = new Set(more.problems.map((p) => p.where).filter(Boolean));
       got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where) && (!isRead || p.what === 'older' || (p.where && p.what !== 'later'))), ...more.problems] };
     };
+    const off = (): Saved | null => { const g = stopped(got); return g && { ...g, saved: false, sawCopies: false }; };
     for (let i = 0; i < TRIES; i++) {
-      if (isOff?.()) return null;
+      if (isOff?.()) return off();
       const now = await this.store.stamp();
       if (now !== this.stamp || !this.isSure(now)) add(await this.takeIn(true, isOff), true);
+      if (isOff?.()) return off();
       const copies = await this.takeCopies();
       if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
-      if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return { ...got, saved: false, sawCopies: true };
+      if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return isOff?.() ? off() : { ...got, saved: false, sawCopies: true };
       // (nothing new for it: not read nor written, so the folder has nothing to send, nor to make a second version of)
       if (this.made && !copies.names.length && this.made.stamp === this.stamp && this.isSure(this.stamp) && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
+        if (isOff?.()) return off();
         await this.tidy(this.whole(this.history, null)).catch(() => {});
         return { ...got, saved: true, sawCopies: true };
       }
       const read = this.now().getTime();
       const at = await this.store.project().catch(() => null);
-      if (isOff?.()) return null;
+      if (isOff?.()) return off();
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
@@ -406,7 +430,7 @@ export class Session {
       await this.tidy(whole).catch(() => {});
       return { ...got, saved: true, sawCopies: true };
     }
-    if (isOff?.()) return null;
+    if (isOff?.()) return off();
     return { ...got, saved: false, sawCopies: true };
   }
 
@@ -422,21 +446,34 @@ export class Session {
   /** What the last Save As wrote, for going on in that file. */
   savedAs: Files | null = null;
 
-  /** Save As: the project and its history in another project file, which then goes its own way. `isPlain`: without its history, as it is shown here. False when something else was written there meanwhile. */
-  saveTo(store: Store, isPlain = false): Promise<boolean> {
+  /** Save As: the project and its history in another project file, which then goes its own way. `isPlain`: without its history, as it is shown here. `over`: what was there when it was chosen (looked at now when not given). False when something else was written there meanwhile. */
+  saveTo(store: Store, isPlain = false, over?: string | null): Promise<boolean> {
     return this.inTurn(async () => {
       // (without the history, the copy is read only: this project's own history gets nothing new by it)
       const plain = isPlain ? await this.copy.read() : null;
       if (!plain) await this.record();
       // (a hidden file taken out of the project since it was opened is not put back)
       // (only of this file: undoing Empty Trash brings it back into the project)
+      // (one that came with someone else's save is not in the working copy, which only takes the project's own content: it goes along)
       const { copy } = this, rest = new Map(this.rest);
-      if (copy.hasFile) await Promise.all([...rest.keys()].map(async (p) => { if (!(await copy.hasFile!(p))) rest.delete(p); }));
-      const over = await store.stamp();
-      if (plain) return (await store.writeProject(plainFiles(new Map([...rest, ...plain])), over)) !== null;
+      // (but not one in the folder of something that was deleted here since; one in a folder that was moved is in it there)
+      const beside = besideContent([...(plain ?? this.files).keys()], this.restFolders), mine = [...rest.keys()].filter((p) => this.opened.has(p));
+      const isThere = copy.hasFile ? await hasFiles(copy, [...new Set(mine.flatMap((p) => [p, beside(p).to]))]) : null;
+      let hidden: Set<string> | null = null;
+      for (const [p, bytes] of [...rest]) {
+        const { to, isGone, isOrphan } = beside(p), isMine = this.opened.has(p);
+        // (one of something deleted for good before the project was opened came back with the project file)
+        if (isOrphan || (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone)) { rest.delete(p); continue; }
+        if (to === p || rest.has(to)) continue;
+        rest.delete(p); rest.set(to, bytes);
+        if (store.hidden?.has(p)) (hidden ??= new Set(store.hidden)).add(to);
+      }
+      if (hidden) store.hidden = hidden;
+      const was = over === undefined ? await store.stamp() : over;
+      if (plain) return (await store.writeProject(plainFiles(new Map([...rest, ...plain])), was)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
       const id = copyId(this.history.id);
-      const whole = this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null, rest), isSaved = (await store.writeProject(whole, over)) !== null;
+      const whole = this.whole(rankAll({ ...this.history, id, ranks: new Map(this.history.ranks) }), null, rest), isSaved = (await store.writeProject(whole, was)) !== null;
       this.savedAs = isSaved ? whole : null;
       return isSaved;
     });
@@ -444,19 +481,24 @@ export class Session {
 
   /** Put in what the project file and the change files have that is not here. */
   private async takeIn(isOpen: boolean, isOff?: () => boolean): Promise<Got> {
-    const { id } = this.history, had = this.shared, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
+    const { id } = this.history, had = this.shared;
+    let isStopped = false;
+    const got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); isStopped = !!isOff?.(); if (!isStopped) await this.takeChanges(problems); }, () => isStopped);
     // (also when something is not in the project file any more: it may have left the change file long ago)
     if (this.history.id !== id || [...had].some((x) => !this.shared.has(x))) await this.writeOwn(isOff);
     return got;
   }
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
-  private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>): Promise<Got> {
-    const { history, stamp, shared, start, who, readAt } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+  private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>, isStopped?: () => boolean): Promise<Got> {
+    const { history, stamp, shared, start, who, readAt } = this, looked = this.looked.get(''), problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
     // (`readAt` with the rest: a take that was rolled back read nothing that stands, so the next look asks again)
     const back = (): void => { Object.assign(this, { history, stamp, shared, start, who, readAt }); };
     try {
       await take(problems);
+      // (stopped before it was all read: nothing comes into the working copy)
+      // (nor does the next look take the project file for looked at)
+      if (isStopped?.()) { back(); if (looked === undefined) this.looked.delete(''); else this.looked.set('', looked); return { isChanged: false, brought: [], missing: [], problems }; }
       const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
       if (isOpen && this.history === history) return { isChanged: false, brought, missing: [], problems };
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);
@@ -569,7 +611,22 @@ export class Session {
 
   /** What the project file has that is not the project's content (hidden files, the Word snapshot): it goes along when the project is saved to another file. */
   private rest: Files = new Map();
-  private keepRest(files: Files): void { this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p))); }
+  /** Those of them that the project was opened with, so that are in the working copy unless taken out there. */
+  private opened = new Set<string>();
+  private async inCopy(isThere: boolean): Promise<Set<string>> {
+    const all = [...this.rest.keys()], { copy } = this;
+    if (!isThere || !copy.hasFile) return new Set(all);
+    // (saved again by someone else before it was opened here: a file that came with it is not in the working copy)
+    return hasFiles(copy, all);
+  }
+  /** The folders that had content as those came. */
+  private restFolders: ReadonlySet<string> = new Set();
+  private keepRest(files: Files): void {
+    this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p)));
+    // (the hidden files of a folder that was deleted stay in the project file: that the folder had content is still known)
+    const had = this.restFolders;
+    this.restFolders = new Set([...foldersWith([...files.keys()].filter(isContent)), ...[...foldersWith(this.rest.keys())].filter((x) => had.has(x))]);
+  }
 
   /** Another version of the project file, read as one of this history. */
   private async openShared(raw: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {

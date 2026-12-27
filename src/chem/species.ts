@@ -273,6 +273,10 @@ function counterAnion(text: string): { graph: MiniGraph; count: number; charge: 
  * brackets, [NBu4][PF6]. Null for any other formula.
  */
 function readComplexSalt(body: string): Species | null {
+  // (a phosphonium with brackets of its own first, [P(tBu)3H][BF4] or [HP(Cy)3]Cl, as [PtBu3H][BF4]; not a phosphine on a metal, [Pd(P(tBu)3H)2])
+  const own3 = /^([[(])(?:(H)P\(([A-Za-z]{1,6})\)3|P\(([A-Za-z]{1,6})\)3H)(?=[\])][2-4]?[A-Z[(])/.exec(body);
+  const flat = own3 && `${own3[1]}${own3[2] ?? ''}P${own3[3] ?? own3[4]}3${own3[2] ? '' : 'H'}${body.slice(own3[0].length)}`, salt3 = flat && (readComplexSalt(flat) ?? readSalt(flat));
+  if (salt3) return { ...salt3, body };
   // (a cation in square brackets of its own, [NBu4][PF6] or [NBu4]2[PtCl4], as in round ones)
   const own = /^\[([^[\]]+)\]([2-4]?)(?=\[)/.exec(body), as = body;
   // (and with its count before an anion with no brackets, [DBUH]2SO4)

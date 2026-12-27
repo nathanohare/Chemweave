@@ -28,11 +28,12 @@ import { docCellAlign } from '../document/doc-layout';
 import { DEFAULT_MARGINS, cellMargins, resolveTable, type CellText, type ResolvedTable } from '../document/table-styles';
 import { linkFromTarget, linkKind, officeTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
+import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeLabel, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
@@ -1261,7 +1262,8 @@ class OdtReader {
     const p = look.para;
     const written = this.levels.get(ctx.list?.style ?? '')?.get((ctx.list?.level ?? 0) + 1);
     // (a level with no number at all: its paragraphs are plain ones, indented as the level is)
-    const list = ctx.list?.none ? null : ctx.list;
+    // (nine levels here, as in Word, of ODF's ten and any list deeper in others: those are at the last, with their own numbers)
+    const list = ctx.list?.none ? null : ctx.list && ctx.list.level > LAST_LEVEL ? { ...ctx.list, level: LAST_LEVEL } : ctx.list;
     const scheme = list?.kind === 'number' ? this.schemes.get(list.style ?? '') : undefined;
     const bullet = list?.kind === 'bullet' && written?.bullet && written.bullet !== defaultBullet(list.level) ? written.bullet : undefined;
     // (the border's room is inside the margins in ODF, and outside the indents here)
@@ -1305,7 +1307,8 @@ class OdtReader {
       number();
       // (counting here starts again after a paragraph outside the list or a table, and the numbers of the levels above would show as 1:
       // where they are others, as the 2 of a heading 2.1 under some text, they are kept as words of the label)
-      const { levels } = schemeOf(ps.scheme), above = Array.from(run.n, (x) => x ?? 1);
+      // budget: 8 at most (LAST_LEVEL, above)
+      const { levels } = schemeOf(ps.scheme), above = [...Array.from({ length: level }, (_, i) => run.n[i] ?? 1), want];
       if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, above)) {
         const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, above)));
         const kept = ownSchemeId(levels.map((l, i) => (i === level ? { ...l, text } : l)));
@@ -1786,7 +1789,7 @@ class OdtReader {
     const colEls: Element[] = [], colStyles: (string | null)[] = [];
     const tableFill = this.lookOf('table', attr(el, 'table', 'style-name')).fill;
     /** Each cell's look, by the cell as it was read (a copy a repeat makes has its own cell with the same). */
-    const looks = new WeakMap<TableCell, CellLook>();
+    const looks = new WeakMap<TableCell, CellLook>(), styleLooks = new Map<string, CellLook>();
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
     // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
@@ -1838,14 +1841,20 @@ class OdtReader {
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         // (its own style, else its row's or its column's for their cells: table:default-cell-style-name, ODF 1.3 Part 3, 19.615)
-        const styleName = attr(c, 'table', 'style-name') ?? attr(r.el, 'table', 'default-cell-style-name') ?? colStyles[row.length] ?? null;
-        const look = this.lookOf('table-cell', styleName), dir = this.cellDir(styleName);
-        looks.set(cell, look);
-        // (a cell with no shading of its own shows its row's, and a row its table's)
-        const fill = look.fill ?? this.lookOf('table-row', attr(r.el, 'table', 'style-name')).fill ?? tableFill;
-        if (fill) cell.fill = fill;
-        if (look.valign) cell.valign = look.valign;
-        if (dir) { cell.textDir = dir; if (cell.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); }
+        const ownStyle = attr(c, 'table', 'style-name') ?? attr(r.el, 'table', 'default-cell-style-name');
+        const dress = (to: TableCell, styleName: string | null): void => {
+          const key = styleName ?? '';
+          let look = styleLooks.get(key);
+          if (!look) styleLooks.set(key, (look = this.lookOf('table-cell', styleName)));
+          const dir = this.cellDir(styleName);
+          looks.set(to, look);
+          // (a cell with no shading of its own shows its row's, and a row its table's)
+          const fill = look.fill ?? this.lookOf('table-row', attr(r.el, 'table', 'style-name')).fill ?? tableFill;
+          if (fill) to.fill = fill; else delete to.fill;
+          if (look.valign) to.valign = look.valign; else delete to.valign;
+          if (dir) { to.textDir = dir; if (to.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); } else delete to.textDir;
+        };
+        dress(cell, ownStyle ?? colStyles[row.length] ?? null);
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
         // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
@@ -1856,7 +1865,12 @@ class OdtReader {
         this.objectRoom -= (copies - 1) * objects;
         rowObjects += copies * objects;
         own.push(cell);
-        for (let i = 0; i < copies; i++) { const one = i ? this.cloneCell(cell) : cell; looks.set(one, look); row.push(one); }
+        for (let i = 0; i < copies; i++) {
+          const one = i ? this.cloneCell(cell) : cell;
+          // (repeated over columns with looks of their own, each copy has its column's)
+          if (i) dress(one, ownStyle ?? colStyles[row.length] ?? null);
+          row.push(one);
+        }
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
         for (let i = copies; i < times; i++) row.push({ runs: [{ text: '' }] });
         this.tableRoom -= text + (copies - 1) * copy;
@@ -1891,18 +1905,24 @@ class OdtReader {
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
     const cellLooks = table.rows.map((row) => row.map((c) => looks.get(c)));
     this.tableLook(table, cellLooks);
-    // (the margins most cells have are the table's, and a cell with others keeps its own)
-    const pads = cellLooks.flat().filter((l) => l?.pad).map((l) => ({ ...DEFAULT_MARGINS, ...l!.pad })), counts = new Map<string, number>();
-    for (const p of pads) counts.set(JSON.stringify(p), (counts.get(JSON.stringify(p)) ?? 0) + 1);
+    // (the margins most cells have are the table's, and a cell with others keeps its own; written out once for each look, as very many cells have the same)
+    const keys = new Map<CellLook, string>(), counts = new Map<string, number>();
+    for (const row of cellLooks) for (const l of row) {
+      if (!l) continue;
+      let key = keys.get(l);
+      if (key === undefined) keys.set(l, (key = JSON.stringify({ ...DEFAULT_MARGINS, ...l.pad })));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
     const most = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (most) {
-      const usual = JSON.parse(most) as CellMargins;
+      const usual = JSON.parse(most) as CellMargins, others = new Map<CellLook, Partial<CellMargins>>();
       if (SIDES.some((s) => Math.abs(usual[s] - DEFAULT_MARGINS[s]) > 0.01)) table.pad = usual;
-      table.rows.forEach((row, r) => row.forEach((c, k) => {
-        const l = cellLooks[r][k], p = l && { ...DEFAULT_MARGINS, ...l.pad };
-        const other = p ? SIDES.filter((s) => Math.abs(p[s] - usual[s]) > 0.01) : [];
-        if (other.length) c.pad = Object.fromEntries(other.map((s) => [s, p![s]]));
-      }));
+      for (const [l, key] of keys) {
+        if (key === most) continue;
+        const p = { ...DEFAULT_MARGINS, ...l.pad }, other = SIDES.filter((s) => Math.abs(p[s] - usual[s]) > 0.01);
+        if (other.length) others.set(l, Object.fromEntries(other.map((s) => [s, p[s]])));
+      }
+      if (others.size) table.rows.forEach((row, r) => row.forEach((c, k) => { const own = others.get(cellLooks[r][k]!); if (own) c.pad = { ...own }; }));
     }
     if (!into) {
       // (the page whose number it starts again, by its own style or its title's; a page break alone is before it: blocksIn)
@@ -2294,6 +2314,8 @@ const linesBetween = (paras: ParaStyle[]): ParaStyle[] => paras.map((p, i) => {
 
 /** How far each list level is further in than the one above, and its number or bullet hangs (points). */
 const LIST_STEP = 18;
+/** The last list level there is here (0 the first). */
+const LAST_LEVEL = 8;
 
 /** A numbered level's label as ODF has it: what goes before and after its number, and how many levels' numbers it shows, with dots between them. */
 function levelLabel(l: SchemeLevel, level: number): { before: string; after: string; shown: number; fmt: string } {
@@ -2985,6 +3007,8 @@ class OdtWriter {
 
   /** The looks of table cells so far (their lines, shading, margins and the way their text runs), each a style of its own. */
   private cellStyles = new Map<string, string>();
+  /** Whether the lines along a table's joined cells' edges are the same all along (cellStyle). */
+  private evenEdges = new WeakMap<ResolvedTable, Map<string, boolean>>();
   private cellStyle(tb: TableData, res: ResolvedTable, r: number, c: number, owner: Owners): string {
     const cell = tb.rows[r]?.[c], dir = cell?.textDir, flow = dir && Object.hasOwn(CELL_FLOWS, dir) ? CELL_FLOWS[dir] : '';
     const down = Math.min(tb.rows.length, r + Math.max(1, Math.floor(cell?.rowSpan ?? 1))), across = Math.min(tb.cols.length, c + Math.max(1, Math.floor(cell?.span ?? 1)));
@@ -2996,12 +3020,20 @@ class OdtWriter {
       return ` fo:border-${side}="${pt(b.style === 'double' ? 3 * w : w)} ${b.style === 'single' ? 'solid' : b.style} ${/^#[0-9a-f]{6}$/i.test(b.color) ? b.color.toLowerCase() : '#000000'}"${b.style === 'double' ? ` style:border-line-width-${side}="${pt(w)} ${pt(w)} ${pt(w)}"` : ''}`;
     };
     // (beside a joined cell, an edge that is not the same all along it is its neighbors', each with its part)
-    const as = (b: BorderLine | null | undefined) => (b && b.style !== 'none' ? `${b.style} ${b.w} ${b.color}` : '');
-    const evenTop = (y: number, x0: number, x1: number) => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; };
-    const evenLeft = (x: number, y0: number, y1: number) => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; };
-    const under = down < tb.rows.length ? owner?.get(down * tb.cols.length + c) : undefined, beside = across < tb.cols.length ? owner?.get(r * tb.cols.length + across) : undefined;
+    const as = (b: BorderLine | null | undefined) => (b && b.style !== 'none' ? `${b.style} ${b.w} ${b.color.toLowerCase()}` : '');
+    // (each edge looked along once: a tall cell is beside every row it spans)
+    let known = this.evenEdges.get(res);
+    if (!known) this.evenEdges.set(res, (known = new Map()));
+    const once = (key: string, look: () => boolean): boolean => { let is = known.get(key); if (is === undefined) known.set(key, (is = look())); return is; };
+    const evenTop = (y: number, x0: number, x1: number) => x1 - x0 < 2 || once(`h${y} ${x0} ${x1}`, () => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; });
+    // duplicate-ok: the same along a column, where the lines are kept the other way round
+    const evenLeft = (x: number, y0: number, y1: number) => y1 - y0 < 2 || once(`v${x} ${y0} ${y1}`, () => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; });
+    // (any of the cells along the edge can be the one whose own edge isn't the same all along it, where this one's is)
+    const unevenUnder = () => { for (let x = c, to; x < across; x = to) { const o = owner?.get(down * tb.cols.length + x); to = Math.max(x + 1, o?.c1 ?? 0); if (o && !evenTop(down, o.c, o.c1)) return x === c || evenTop(down, c, across); } return false; }; // bounded: x grows to across
+    // duplicate-ok: the same along a column, where the lines are kept the other way round
+    const unevenBeside = () => { for (let y = r, to; y < down; y = to) { const o = owner?.get(y * tb.cols.length + across); to = Math.max(y + 1, o?.r1 ?? 0); if (o && !evenLeft(across, o.r, o.r1)) return y === r || evenLeft(across, r, down); } return false; }; // bounded: y grows to down
     const top = r === 0 || evenTop(r, c, across) ? res.h[r]?.[c] : null, left = c === 0 || evenLeft(c, r, down) ? res.v[r]?.[c] : null;
-    const bottom = down === tb.rows.length || (under && !evenTop(down, under.c, under.c1)) ? res.h[down]?.[c] : null, right = across === tb.cols.length || (beside && !evenLeft(across, beside.r, beside.r1)) ? res.v[r]?.[across] : null;
+    const bottom = down === tb.rows.length || unevenUnder() ? res.h[down]?.[c] : null, right = across === tb.cols.length || unevenBeside() ? res.v[r]?.[across] : null;
     const pad = cellMargins(tb, r, c), fill = res.fill[r]?.[c];
     const props = SIDES.map((s) => ` fo:padding-${s}="${pt(Math.max(0, boxLen(pad[s], 0, 0)))}"`).join('') +
       edge('top', top) + edge('bottom', bottom) + edge('left', left) + edge('right', right) +
@@ -3085,7 +3117,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   let pages = deps.pages;
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); const from = parasAfterCuts(t.runs); pages = pagesApart(pages, from); deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount) }; t = decideEverywhere(t, true); }
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); deps = { ...deps, pageCount: pagesLeft(t, deps.pages, deps.pageCount, deps.innerPages?.sheets?.text) }; t = decideEverywhere(t, true); }
   // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
   t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)

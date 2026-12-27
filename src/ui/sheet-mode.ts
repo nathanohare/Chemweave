@@ -13,7 +13,7 @@ import { SheetView, type SheetPlace, colShut, rowShut, popupMenu, selectionName,
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
-import { isFromColumn, markFromColumn, Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput, type SortMade } from '../sheet/workbook';
+import { isFromColumn, markFromColumn, Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, shownBorders, moveFits, filterConditionError, copyRange, valueInput, type SortMade } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, rangeName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
@@ -1410,7 +1410,7 @@ export class SheetMode {
 
   /** Format Painter: give the cells just clicked or dragged over the formats picked up. */
   paintFormats(block: CellBlock): void {
-    let target = this.view.sel.range, whole = true;
+    let target = this.view.sel.range, whole = true, covers = false;
     if (!this.edit('Format Painter', (sh) => {
       target = paintCells(sh, block, target);
       // (conditional formatting is painted too, and merged cells, as in Excel, when the block fits a whole number of times)
@@ -1419,9 +1419,9 @@ export class SheetMode {
       const down = all.rows ? 1 : (target.r2 - target.r1 + 1) / block.rows, across = all.cols ? 1 : (target.c2 - target.c1 + 1) / block.cols;
       // (whole columns painted from a row down take the same rows of those picked up, as their cells' formats do)
       const same = block.colStyles && all.rows && target.r1 > 0;
-      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}) }, { merges: true, conditional: true });
+      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}), covers: () => { covers = true; } }, { merges: true, conditional: true });
     }, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -2997,7 +2997,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string; indent?: number; paint?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -3053,12 +3053,13 @@ export class SheetMode {
     const marks = fit ? cellMarks(s, r, c, fit.w, fit.h, fit.limits) : '';
     if (marks) css.push(`background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${n2(fit!.w)}" height="${n2(fit!.h)}">${marks}</svg>`)}")`, 'background-repeat:no-repeat', 'background-position:0 0');
     if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
+    const edges = shownBorders(s, r, c);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-      const b = st?.borders?.[side];
+      const b = edges?.[side];
       if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${safeColor(b.color) ?? '#000'}`);
     }
     // numbers sit on the right unless set otherwise, as on screen
-    if (num && !st?.align) css.push(`text-align:${formatValue(v, st?.numFmt).align === 'center' ? 'center' : 'right'}`);
+    if (num && !st?.align) css.push(`text-align:${formatValue(v, st?.numFmt).align}`);
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       // (a number's lines are given: broken anywhere else it would read as two)
@@ -3076,7 +3077,10 @@ export class SheetMode {
     const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
     const drawn = picture();
     let shown = rich ?? esc(text).replace(/\n/g, '<br>');
-    if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
+    // (moved in from the side it is set to, as in the grid; wrapped text keeps that room on both sides, so its lines break where the grid's do)
+    const side = st?.align ?? formatValue(v ?? null, st?.numFmt).align;
+    const pad = fit && st?.indent && !st.rotate && side !== 'center' && drawn === null && text ? Math.min(textPad(st, side), Math.floor(fit.w / (st.wrap && !num ? 2 : 1))) : 0;
+    if (pad) css.push(st?.wrap && !num ? `padding:0 ${pad}px` : `padding-${side === 'right' ? 'right' : 'left'}:${pad}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it
       const line = turnedLine(text), stacked = st.rotate === 255;
@@ -3086,7 +3090,7 @@ export class SheetMode {
       shown = `<span class="sp-turned" style="${own.join(';')}">${stacked ? [...line].map(esc).join('<br>') : esc(line)}</span>`;
     }
     // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
-    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border)/.test(x))) } : {};
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: Math.max(0, pad - 3) } : {}), paint: quoted(css.filter((x) => /^(?:background:|border-)/.test(x))) } : {};
     return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: drawn ?? shown };
   }
 
@@ -3095,7 +3099,7 @@ export class SheetMode {
     const m = s.mergeAt(r, c) ?? { r1: r, c1: c, r2: r, c2: c }, grid = s.pageSetup?.gridlines ? 1 : 0;
     const wide = (rr: number, cc: number, side: 'top' | 'right' | 'bottom' | 'left') => {
       if (rr < 0 || cc < 0) return 0;
-      const b = (s.mergeAt(rr, cc) ?? null), style = s.shownStyleAt(b ? b.r1 : rr, b ? b.c1 : cc)?.borders?.[side]?.style;
+      const b = (s.mergeAt(rr, cc) ?? null), style = shownBorders(s, b ? b.r1 : rr, b ? b.c1 : cc)?.[side]?.style;
       return style === 'thick' ? 3 : style === 'medium' ? 2 : style ? 1 : 0;
     };
     // (the next cell that shows, past hidden columns and rows)
@@ -3277,12 +3281,17 @@ export class SheetMode {
     covered = merged();
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
-    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
+    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true, passed = 0, covers = false;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
-      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; });
+      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; }, () => { passed++; }, () => { covers = true; });
     }, R, false, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    const said = [
+      whole ? '' : TOO_MANY_PIECES,
+      whole && passed ? `${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: only numbers can be added, subtracted, multiplied or divided.` : '',
+      covers ? VALUES_UNDER : '',
+    ].filter(Boolean).join(' ');
+    if (said) this.host.flash(said, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3412,7 +3421,7 @@ export class SheetMode {
       if (!to) return;
     }
     const { cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
-    let whole = true;
+    let whole = true, covers = false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
@@ -3427,9 +3436,9 @@ export class SheetMode {
         if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what, again);
       }
       sh.takeColumns(again);
-      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined }, { merges: true, conditional: true, validation: what === 'all' });
+      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
-    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       sh.clear(cutClip.range, 'all');
@@ -4226,6 +4235,7 @@ function keepExtras(block: CellBlock, s: Sheet, R: Range, full?: Range): CellBlo
   return Object.defineProperty(block, 'extras', { value: blockExtras(s, R, full), enumerable: false });
 }
 
+const VALUES_UNDER = 'Some merged cells now cover other values, which formulas still count, as in Excel. Unmerge them (Home ▸ Merge) to see the values.';
 const TOO_MANY_PIECES = 'The merged cells or rules were not pasted, because they would be in too many pieces. Those already there stay.';
 
 /** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, (for cells with pictures placed in them) its print, and the places of a property column's cells. */

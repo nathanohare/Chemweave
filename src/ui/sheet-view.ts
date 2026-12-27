@@ -8,7 +8,7 @@
 // structures and wrapped text in them unless their height has been set by hand.
 
 import { clipboardChemistryText } from '../chem/text-molfile';
-import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, shownBorders, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, TOO_LARGE, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
@@ -2215,7 +2215,8 @@ export class SheetView {
         });
         // (after the row's texts, which can run over this cell from either side)
         marks.push(() => {
-        if (style?.borders) borders.push(() => this.drawBorders(style.borders!, x, y, w, h));
+        const lines = m ? shownBorders(s, rr, cc) : style?.borders;
+        if (lines) borders.push(() => this.drawBorders(lines, x, y, w, h));
         // a value typed over a property column's own: a small mark in the corner
         if (s.isOverride(rr, cc)) {
           ctx.fillStyle = '#d07a00';
@@ -3711,7 +3712,7 @@ export class SheetView {
               else {
                 const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
-                s.typeInput(r, c, own && (own === '@' || isPercent(own)) ? text : raw, runs);
+                s.typeInput(r, c, own && (own === '@' || isPercent(own, raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined)) ? text : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 const now = s.styleAt(r, c)?.numFmt;

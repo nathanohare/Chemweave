@@ -70,7 +70,7 @@ export class LiveProject {
     const kept = o.isThere && !o.saved?.files ? await at.folder.readBytes(HISTORY_FILE).catch(() => null) : null;
     let known = new Set<string>();
     if (kept) try { known = new Set((JSON.parse(new TextDecoder().decode(kept)) as { entries: { id: string }[] }).entries.map((e) => e.id)); } catch { /* not one that can be read: opening the file says so */ }
-    const open = () => Session.open(at.store, copy, at.me, { who, now: at.now, isTyped: isTyped(), saved: o.saved?.files, known });
+    const open = () => Session.open(at.store, copy, at.me, { who, now: at.now, isTyped: isTyped(), saved: o.saved?.files, known, isThere: o.isThere });
     let got = await open();
     if (!got) return null;
     if (o.isThere) {
@@ -137,7 +137,7 @@ export class LiveProject {
     const at = this.at.changes(), got = await this.session.keep(isOver);
     if (!got) return null;
     this.after(got, at);
-    return { ...got, saved: this.isWhole, sawCopies: false };
+    return { ...got, saved: !got.isOff && this.isWhole, sawCopies: false };
   }
 
   /** Only the others' changes into this copy, while it has nothing that is not saved (`isUnsaved`: then nothing is done, and null). */
@@ -155,7 +155,8 @@ export class LiveProject {
     if (!got) return null;
     this.after(got, at);
     // (also when it could not be written: the next try is a while later, not at every AutoSave)
-    if (this.waits !== null) this.waits = this.now();
+    // (not one that Don't Save stopped before it was tried)
+    if (this.waits !== null && !got.isOff) this.waits = this.now();
     return got;
   }
 
@@ -167,7 +168,7 @@ export class LiveProject {
   }
 
   /** Save As: the project and its history in another project file. */
-  saveTo(store: Store, isPlain = false): Promise<boolean> { return this.session.saveTo(store, isPlain); }
+  saveTo(store: Store, isPlain = false, over?: string | null): Promise<boolean> { return this.session.saveTo(store, isPlain, over); }
 
   /** Whose copy this is, in the history. */
   get who(): string { return this.session.who; }
@@ -175,7 +176,8 @@ export class LiveProject {
   /** What the last Save As wrote (for `open` with `isThere`). */
   get savedAs(): Files | null { return this.session.savedAs; }
 
-  private after(got: Got, at?: number): void {
+  private after(got: Got, kept?: number): void {
+    const at = got.isOff ? undefined : kept;
     const late = got.problems.filter((p) => p.what === 'later');
     // (something typed here: at the next look; a file that has not all arrived, or never will: less and less often)
     this.wait = late.some((p) => p.where) ? Math.min(Math.max(this.wait * 2, 5000), 5 * 60_000) : 0;

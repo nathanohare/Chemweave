@@ -53,7 +53,7 @@ import {
   type WordPane, withFloat,
   type FromPicture,
 } from '../document/document';
-import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
+import { asLinked, linkedHf, linkedInFile, samePaper, withKeptFirst } from '../document/sections';
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
 import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
@@ -501,9 +501,14 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
     const off = x.tog?.filter((k) => out[k] && !(k === 'strike' && out.dstrike));
     Object.assign(out, x);
     delete out.tog;
+    // (a double one turned off stays so under a single one)
+    if (had === false && out.dstrike === undefined) out.dstrike = false;
+    // (a single strikethrough turned off under a style's double one)
+    const keeps = had && x.strike === false && !('dstrike' in x);
+    if (keeps) { out.strike = out.dstrike = true; out.under = false; }
     for (const k of off ?? []) out[k] = false;
-    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = undefined; }
-    if (!out.dstrike) delete out.under; else if (single && x.under === undefined) out.under = true;
+    if (x.dstrike === false && x.strike === undefined && had) { out.strike = !!single; out.dstrike = false; }
+    if (!out.dstrike) delete out.under; else if (single && x.under === undefined && !keeps) out.under = true;
   }
   return out;
 }
@@ -669,6 +674,8 @@ class DocxReader {
   private refs: { id: number; mark: string; text: string; above?: boolean; page?: boolean; /** Its instruction, when it shows a paragraph's number (\\n, \\r or \\w). */ number?: string }[] = [];
   /** The section the next paragraph starts (after a section break). */
   private breakNext: SectionBreak | null = null;
+  /** Whether that section is on another paper than the one before it, so that it starts a page also when it is a Continuous one. */
+  private newPaper = false;
   /** The file's section properties in order (the last is the body's own, for the last section). */
   private sects: Element[] = [];
   /** The header and footer of the section read last (a section without its own links to it). */
@@ -1113,11 +1120,16 @@ class DocxReader {
           break;
         }
         // (one of the two is on at a time, 17.3.2.9: the later one read wins)
-        case 'strike': out.strike = this.on(c); out.dstrike = undefined; break;
+        // (off, it leaves a double strikethrough on, its own or a style's: mergeR)
+        case 'strike':
+          if (this.on(c)) { out.strike = true; if (out.dstrike !== false) out.dstrike = undefined; delete out.under; } else if (out.dstrike) out.under = false;
+          // (turned off again, one that took the place of a double one is as if it never had: a style's double one stays)
+          else { if (out.dstrike === undefined) delete out.dstrike; out.strike = false; }
+          break;
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { if (out.strike === false) out.under = false; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under) { out.strike = true; out.dstrike = undefined; } else { delete out.strike; out.dstrike = false; } } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { if (out.strike === false) out.under = false; else if (out.strike && !out.dstrike) out.under = true; out.strike = true; out.dstrike = true; } else if (out.dstrike) { if (out.under !== undefined) out.strike = out.under; else delete out.strike; out.dstrike = false; } else out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -1776,6 +1788,7 @@ class DocxReader {
     const out: SectionBreak = { kind: this.kindOf(next), page };
     // the page the text after it is on: tables' widths in percent and pictures fitted to the text
     // are measured against this section's text width, not the first section's (coordinators #224)
+    this.newPaper = !samePaper(this.page, page);
     this.page = page;
     this.textW = columnsOf(page, Math.max(36, page.w - page.left - page.right)).w;
     const prevHf = this.lastHf;
@@ -2691,9 +2704,9 @@ class DocxReader {
     }
     const markStyle = this.runStyle({ ...mark, cstyle: undefined });
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
-    // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
+    // (starting a page already, by its own setting, the break before it or its section's, a page break first in it leaves that page empty)
     // (and so with a column break: a column break first on a new page leaves the page's first column empty)
-    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried)) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    if ((ctx.pieces[0]?.pageBreak || ctx.pieces[0]?.colBreak) && (p.pageBreak || carried || (brk && (brk.kind !== 'continuous' || this.newPaper)))) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
     // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
     let lead = 0;
     for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece

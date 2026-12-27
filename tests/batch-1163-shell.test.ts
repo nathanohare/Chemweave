@@ -152,7 +152,7 @@ describe('In-flight AutoSave and Word snapshot ▸ stopped after Don’t Save', 
     // (the app packs an AutoSave under a token, and Don't Save stops that token)
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
     const save = main.slice(main.indexOf('async function saveSiFile('), main.indexOf('async function saveSiFileAs('));
-    expect(save).toMatch(/\.pack\(st\.working\.root, file, skip, token\)/);
+    expect(save).toMatch(/\.pack\(st\.working\.root, file, skip, token, over\)/);
     expect(main).toMatch(/discarded: \(t\) => \{[\s\S]{0,400}stopSiAutoSave\(file\)/);
     expect(main).toMatch(/function stopSiAutoSave[\s\S]{0,200}cancelPack\(packing\)/);
     // (and a pack stopped is said nowhere: AutoSave isn't paused for it)
