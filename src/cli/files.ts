@@ -154,9 +154,11 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
  * file. Null when it isn't there, or can't be looked at.
  */
 export async function fileKey(path: string): Promise<string | null> {
-  const got = await stat(await realpath(path).catch(() => path)).catch(() => null);
-  // (Windows gives a file's number only for a file, and gives 0 where it has none to give)
-  return got?.isFile() && got.ino ? `${got.dev}:${got.ino}` : null;
+  // (an ordinary file only: a folder or a pipe of that name is nothing a write would share)
+  // (null where the disk gives a file no number of its own, as some Windows and network disks do:
+  // two names for one file are then not told apart, as they were not before)
+  const got = await stat(path, { bigint: true }).catch(() => null);
+  return got?.isFile() && got.ino !== 0n ? `${got.dev}:${got.ino}` : null;
 }
 
 /** A note when a file's extension says another format than the one written into it. */
@@ -206,7 +208,7 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
       // link, which writing over would leave holding the last structure written under either name)
       const was = o.wrote ? await fileKey(path) : null;
       const written = was && o.wrote?.get(was);
-      if (written && written !== path) throw new Error(`${path} is the same file as ${written}, which was written a moment ago (they are hard links to one file): it was left as it is.`);
+      if (written && written !== path) throw new Error(`${path} is the same file as ${written}, which this run wrote already (two names for one file, a hard link or a link): it was left as it is.`);
       const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
       await writeNew(path, w.data, { overwrite: o.overwrite, inputs });
       const now = o.wrote ? await fileKey(path) : null;

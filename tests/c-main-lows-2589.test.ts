@@ -9,6 +9,9 @@ import { mkdtemp, mkdir, writeFile, readFile, link, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { convertFile } from '../src/cli/files';
 import { splitSmilesList } from '../src/io/batch-convert';
+import { snapshotFiles } from '../src/si/snapshot';
+import { isAppFile, type FolderEntry, type SiFolder } from '../src/si/folder';
+import type { SiProject } from '../src/si/project';
 import { smilesLines } from '../src/cli/ops';
 import { Doc } from '../src/model';
 
@@ -26,22 +29,55 @@ M  END
 $$$$
 `;
 
-describe('hidden files of an SI project after one is moved inside it', () => {
-  it('are all kept by the next save while their list could not be written again', () => {
-    // (the desktop app's own code: tests/c-si-keeps-2589.test.ts does the same for the unpacking)
+describe('hidden files of an SI project after one is moved or copied inside it', () => {
+  it('are kept where they are now, though their list could not be written again', async () => {
+    // (a desktop working copy as the app sees it: the list, and the changes kept beside it)
+    const tree: Record<string, FolderEntry[]> = {
+      '': [{ name: '.~hidden-kept', folder: false }, { name: '.~hidden-kept.moved', folder: false }, { name: 'project.json', folder: false }, { name: 'sections', folder: true }],
+      sections: [{ name: 's-1', folder: true }, { name: 's-2', folder: true }],
+      'sections/s-1': [],
+      'sections/s-2': [{ name: '.data', folder: false }, { name: 'text.md', folder: false }],
+    };
+    const bytes = (parts: string[]): Record<string, Uint8Array> => ({
+      '.~hidden-kept': new TextEncoder().encode('sections/s-1/.data\0'),
+      '.~hidden-kept.moved': new TextEncoder().encode(parts.join('\0')),
+    });
+    const project = (files: Record<string, Uint8Array>): SiProject => ({
+      readOnly: false,
+      file: '/work/P.chemsi',
+      folder: {
+        where: '/work/P',
+        entries: async (rel: string, opts?: { hidden?: boolean }) => (tree[rel] ?? []).filter((e) => opts?.hidden || !e.name.startsWith('.')),
+        readBytes: async (rel: string) => files[rel] ?? null,
+      } as unknown as SiFolder,
+    } as unknown as SiProject);
+    // (the file was moved and the list names it where it was: the snapshot would leave it out)
+    expect(await snapshotFiles(project({ '.~hidden-kept': bytes([])['.~hidden-kept'] }))).toEqual(['project.json', 'sections/s-2/text.md']);
+    // (with the move kept beside the list, it goes in where it is now)
+    expect(await snapshotFiles(project(bytes(['m', 'sections/s-1/.data', 'sections/s-2/.data', ''])))).toEqual(['project.json', 'sections/s-2/.data', 'sections/s-2/text.md']);
+    // (a copy leaves the file it came from on the list as well, and a tail cut short is no change)
+    expect(await snapshotFiles(project(bytes(['c', 'sections/s-1/.data', 'sections/s-2/.data', 'm', 'sections/s-1/.da']))))
+      .toEqual(['project.json', 'sections/s-2/.data', 'sections/s-2/text.md']);
+    // (and the file the changes are kept in is the app's own, never part of the project)
+    expect(isAppFile('.~hidden-kept.moved')).toBe(true);
+  });
+
+  it('are kept the same way by the desktop app, which saves the project file', () => {
+    // (the Rust tests beside it check what it does: si_file.rs
+    // keeps_a_hidden_file_moved_while_the_list_of_them_could_not_be_written and
+    // keeps_a_hidden_file_copied_while_the_list_of_them_could_not_be_written)
     const rust = readFileSync(join(__dirname, '..', 'src-tauri/src/si_file.rs'), 'utf8');
-    expect(rust).toContain('const KEPT_HIDDEN_STALE: &str = ".~hidden-kept.stale";');
-    expect(rust).toContain('pub(crate) fn kept_hidden_is_stale(project: &Path) {');
-    // (a save then keeps every hidden file, as a working copy with no list at all does)
-    expect(rust).toContain('if root.join(KEPT_HIDDEN_STALE).exists() {\n        return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held);');
-    // (the mark goes as soon as the list is written again, and is never put in a project file)
-    expect(rust).toContain('let _ = std::fs::remove_file(project.join(KEPT_HIDDEN_STALE));');
-    expect(rust).toContain('name == KEPT_HIDDEN || name == KEPT_HIDDEN_STALE ||');
-    // (and a move whose list could not be written says so)
+    expect(rust).toContain('const KEPT_HIDDEN_MOVED: &str = ".~hidden-kept.moved";');
+    expect(rust).toContain('pub(crate) fn kept_hidden_moved(project: &Path, from: &Path, to: &Path, copied: bool) {');
+    expect(rust).toContain('fn kept_hidden_of(project: &Path) -> Result<Option<Vec<String>>, String> {');
+    expect(rust).toContain('let kept: std::collections::HashSet<String> = match kept_hidden_of(root)? {');
+    expect(rust).toContain('let _ = std::fs::remove_file(project.join(KEPT_HIDDEN_MOVED));');
+    expect(rust).toContain('name == KEPT_HIDDEN || name == KEPT_HIDDEN_MOVED ||');
+    // (a move and a copy whose list could not be written both keep it)
     const folders = readFileSync(join(__dirname, '..', 'src-tauri/src/folders.rs'), 'utf8');
-    expect(folders).toContain('crate::si_file::kept_hidden_is_stale(project);');
-    // (the Rust tests check what it does: si_file.rs keeps_every_hidden_file_while_the_list_of_them_could_not_be_kept_up_to_date)
-    expect(rust).toContain('fn keeps_every_hidden_file_while_the_list_of_them_could_not_be_kept_up_to_date()');
+    expect(folders).toContain('crate::si_file::kept_hidden_moved(project, &f, &t, false);');
+    expect(folders).toContain('.inspect_err(|_| crate::si_file::kept_hidden_moved(project, &f, &t, true))');
+    expect(folders).toContain('fn a_move_whose_list_of_hidden_files_cannot_be_written_keeps_the_move_beside_it()');
   });
 });
 
@@ -53,7 +89,8 @@ describe('a batch conversion that would write two files over one', () => {
       await writeFile(join(dir, 'in', 'one.sdf'), ETHANOL);
       await writeFile(join(dir, 'in', 'two.sdf'), ETHANOL.replace('ethanol', 'ethanol again'));
       // (two names of one file in the folder written to: a hard link, which a backup tool leaves)
-      await writeFile(join(dir, 'out', 'one.mol'), 'old').catch(async () => { await mkdir(join(dir, 'out')); await writeFile(join(dir, 'out', 'one.mol'), 'old'); });
+      await mkdir(join(dir, 'out'));
+      await writeFile(join(dir, 'out', 'one.mol'), 'old');
       await link(join(dir, 'out', 'one.mol'), join(dir, 'out', 'two.mol'));
       const used = new Map<string, Set<string>>(), wrote = new Map<string, string>();
       const first = await convertFile(join(dir, 'in', 'one.sdf'), { format: 'mol', outDir: join(dir, 'out'), overwrite: true, used, wrote });
@@ -62,7 +99,7 @@ describe('a batch conversion that would write two files over one', () => {
       expect(second.wrote).toEqual([]);
       expect(second.problems.join(' ')).toContain('is the same file as');
       // (so the first structure is still there, under both names)
-      expect(await readFile(join(dir, 'out', 'one.mol'), 'utf8')).toContain('C');
+      expect(await readFile(join(dir, 'out', 'one.mol'), 'utf8')).toContain('ethanol\n');
       expect(await readFile(join(dir, 'out', 'two.mol'), 'utf8')).toBe(await readFile(join(dir, 'out', 'one.mol'), 'utf8'));
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -82,5 +119,7 @@ describe('a structure whose name starts with a bar', () => {
     expect(splitSmilesList(data)).toEqual([{ smiles: 'CCO', name: '|&1:1|' }]);
     // (a block written after a space, as programs write CXSMILES, is still the structure's own)
     expect(splitSmilesList('C[C@H](N)C(=O)O |&1:1|\tDL-alanine')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: 'DL-alanine' }]);
+    // (and a block held apart by a tab with a name of its own after it, as another program may write it)
+    expect(splitSmilesList('C[C@H](N)C(=O)O\t|&1:1| DL-alanine')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: 'DL-alanine' }]);
   });
 });
