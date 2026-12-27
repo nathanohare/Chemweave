@@ -235,6 +235,8 @@ export interface WorkspaceHooks {
   opened?(tab: Tab): void;
   /** A ChemDraw style sheet (.cds) was opened into this drawing tab: offer its settings as a drawing style. */
   styleSheet?(tab: Tab, style: DocStyle): void;
+  /** A tab (none: any) is about to close: a save just made of a file of it that is open in its own program (an embedded object) is brought in first, so it is asked about. */
+  bringIn?(tab?: Tab): Promise<void>;
   /** A tab is about to close (before asking to save it): finish any typing or structure being drawn. */
   closing?(tab: Tab): void;
   /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
@@ -847,7 +849,7 @@ export class Workspace {
   }
 
   /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
-  private heirOf(tab: Tab): Tab {
+  heirOf(tab: Tab): Tab {
     for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
     return tab;
   }
@@ -1739,6 +1741,8 @@ export class Workspace {
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
+    // (and an embedded object saved in its program a moment ago)
+    if (tab.document && this.hooks.bringIn) { await this.hooks.bringIn(tab); if (this.tabs.includes(tab)) this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
@@ -1834,6 +1838,7 @@ export class Workspace {
       const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
       paneLeave();
       for (;;) {
+        if (this.hooks.bringIn) { await this.hooks.bringIn(); for (const t of this.tabs) if (t.document) this.noteChange(t); }
         for (const t of [...this.tabs]) {
           if (!t.dirty || t.windowOf || discard.includes(t)) continue;
           this.activate(t);
@@ -2209,6 +2214,8 @@ export class Workspace {
     const drawing = !tab.deck && !tab.book && !tab.document;
     let changes = 0;
     const was = tab.ref;
+    // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
+    const movedOff = () => ref === was && tab.ref !== was && !sameRef(tab.ref, was);
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2251,6 +2258,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
+      if (movedOff()) return false;
       await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
@@ -2269,6 +2277,11 @@ export class Workspace {
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg);
       else await showError(msg);
+      return false;
+    }
+    // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
+    if (movedOff()) {
+      this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${tab.name} is still to be saved.`, 9000);
       return false;
     }
     if (!drawing) {

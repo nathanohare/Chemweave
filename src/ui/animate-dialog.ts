@@ -754,14 +754,18 @@ export class AnimateDialog {
       this.say(e instanceof MappingFileError ? e.message : String(e), true);
       return;
     }
+    // (a step that can't use the file's pairing keeps its own, saved in the drawing: tried first)
+    const had = this.morphs.slice(), old = this.steps.map((s) => !!s.error && !s.kept);
     this.morphs = morphs.map((m) => (Object.keys(m).length ? m : undefined));
+    this.rebuild();
+    const bad = this.steps.flatMap((s, i) => (s.error && !s.kept ? [i] : []));
+    for (const i of bad) if (!old[i]) this.morphs[i] = had[i];
     // every step's pairing in one undoable step (each hook call joins the one open edit)
     this.hooks.doc().edit('Import Animation Pairing', () => {
-      morphs.forEach((_, i) => keepMorph(this.hooks, this.plan, i, this.morphs[i]));
+      morphs.forEach((_, i) => { if (!bad.includes(i) || old[i]) keepMorph(this.hooks, this.plan, i, this.morphs[i]); });
     });
     this.rebuild();
-    const bad = this.steps.filter((s) => s.error && !s.kept).length;
-    this.say(bad ? `Read ${got.name}, but ${bad} step${bad > 1 ? 's' : ''} could not use it.` : `Read the pairing from ${got.name}.`, bad > 0);
+    this.say(bad.length ? `Read ${got.name}, but ${bad.length} step${bad.length > 1 ? 's' : ''} could not use it and kept the pairing there was.` : `Read the pairing from ${got.name}.`, bad.length > 0);
   }
 
   private async exportMapping(): Promise<void> {

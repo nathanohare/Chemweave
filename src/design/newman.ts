@@ -38,7 +38,7 @@ export interface NewmanData {
    * stereocenters are), so a change to it redraws the projection. In a file, ids change: `at` keeps
    * where the bond's two atoms were drawn, and they are found again there on opening.
    */
-  link?: { atoms: number[]; front: number; back: number; key: string; at?: [number, number, number, number] };
+  link?: { atoms: number[]; front: number; back: number; key: string; at?: [number, number, number, number]; /** In a file: the structure was changed and the projection not drawn again yet. */ stale?: true };
   /** The viewing mark (eye and dotted arrow) drawn on the structure, while there is one. */
   mark?: { arrows: number[]; shapes: number[]; color: string; at: [number, number, number, number]; eye?: EyeStyle };
   /** Which conformer (0 = the most stable), its energy above the lowest (kcal/mol) and how it was worked out. */
@@ -944,8 +944,11 @@ export function newmanForFile(doc: Doc, d: NewmanData): NewmanData {
   const f = d.link && doc.atoms.get(d.link.front), b = d.link && doc.atoms.get(d.link.back);
   if (!d.link || !f || !b) { const { link: _l, mark: _m, ...rest } = d; return rest; }
   const at: [number, number, number, number] = [f.x, f.y, b.x, b.y];
-  return { ...d, link: { atoms: [], front: -1, back: -1, key: '', at }, ...(d.mark ? { mark: { arrows: [], shapes: [], color: d.mark.color, at: d.mark.at, ...(d.mark.eye ? { eye: d.mark.eye } : {}) } } : {}) };
+  return { ...d, link: { atoms: [], front: -1, back: -1, key: '', at, ...(fragmentKey(doc, d.link.front, d.link.key) === d.link.key ? {} : { stale: true as const }) }, ...(d.mark ? { mark: { arrows: [], shapes: [], color: d.mark.color, at: d.mark.at, ...(d.mark.eye ? { eye: d.mark.eye } : {}) } } : {}) };
 }
+
+/** The projections of a drawing that a file was saved with before their structure's last change was drawn. */
+export const staleNewman = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => s.newman?.link?.key === '').map((s) => s.id);
 
 /** After opening a file: each projection finds its bond again where it was drawn, and its viewing mark by its lines; one that can't lets go. */
 export function relinkNewman(doc: Doc): void {
@@ -962,7 +965,8 @@ export function relinkNewman(doc: Doc): void {
     const joined = f !== null && b !== null && (doc.adj.get(f) ?? []).some((bid) => { const x = doc.bonds.get(bid); return !!x && (x.a1 === b || x.a2 === b); });
     if (!joined) { const { link: _l, mark: _m, ...rest } = d; doc.updateShape(s.id, { newman: rest }); continue; }
     const atoms = [...doc.fragmentOf(f!)];
-    const link = { atoms, front: f!, back: b!, key: structureKey(doc, atoms) };
+    // (one saved before its change was drawn has no key, so it is drawn again: staleNewman)
+    const link = { atoms, front: f!, back: b!, key: d.link.stale ? '' : structureKey(doc, atoms) };
     let mark: NewmanData['mark'];
     if (d.mark) {
       // the mark as it would be drawn, matched line for line with what is on the page

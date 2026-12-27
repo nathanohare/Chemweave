@@ -215,7 +215,7 @@ export interface DocModeHost {
    * Open an object's file in its own program (the desktop app; a browser saves it instead).
    * `changed` gets the file each time it is saved there. Resolves to a message when it can't.
    */
-  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null>;
+  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null>;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style, with its own width in points; null when it can't be read. */
   chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
@@ -7175,7 +7175,7 @@ export class DocumentMode {
     const file = fileInside(o.embed);
     if (!file) { this.host.flash(`This ${objectKind(o.embed)} cannot be opened here; it is preserved unchanged and opens in Word.`, 8000); return; }
     if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
-    const err = await this.host.openObjectFile(file, (bytes) => void this.objectSaved(f, id, file.name, bytes));
+    const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes));
     if (err) this.host.flash(err, 8000);
   }
 

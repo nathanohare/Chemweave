@@ -3176,7 +3176,8 @@ export class Doc {
     this.rawSet('a', id, n);
     if ('label' in patch && n.label !== a.label) {
       // the label characters its bonds met (ChemDraw's BeginAttach/EndAttach) no longer name the same ones
-      for (const bid of this.adj.get(id) ?? []) {
+      // (a copy of the list: setting a bond takes it out and puts it at the end)
+      for (const bid of [...(this.adj.get(id) ?? [])]) {
         const b = this.bonds.get(bid);
         const key = b?.a1 === id ? 'beginAttach' : 'endAttach';
         if (!b || b[key] === undefined) continue;

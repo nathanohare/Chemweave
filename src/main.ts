@@ -117,7 +117,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, downloadObjectFile, objectFile, watchObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -378,7 +378,7 @@ import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
-import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues, sheetTurn } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -3969,7 +3969,13 @@ function newmanWhenShown(key: object, id: number): void {
   newmanLater.set(key, ids);
 }
 /** Called each frame: the projections left waiting for the drawing showing now. */
+let newmanSeen: object | null = null;
 function redoWaitingNewman(): void {
+  // (a drawing just shown: those its file was saved with half a second too early)
+  if (newmanSeen !== doc.contentsKey) {
+    newmanSeen = doc.contentsKey;
+    for (const id of staleNewman(doc)) newmanWhenShown(newmanSeen, id);
+  }
   const ids = newmanLater.get(doc.contentsKey);
   if (!ids) return;
   newmanLater.delete(doc.contentsKey);
@@ -7189,6 +7195,7 @@ const ws: Workspace = new Workspace(doc, {
     return 'stop';
   },
   drawingLent: (tab) => drawingLent(tab),
+  bringIn: (tab) => bringInObjectSaves(tab),
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved' || fileScans.owed(ws.mainOf(tab))) void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
@@ -9469,8 +9476,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
  * the file is checked every couple of seconds, and each save there is handed to `changed` once
  * the file has stopped changing. In a browser the file is downloaded instead.
  */
-async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
-  // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
+async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null> {
+  // (the watch for its saves ends with the tab the object is in, or with the last window of its document: a closed one has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
   if (!isTauri()) {
     return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
@@ -9489,7 +9496,9 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   if (!await mayOpenObject(written.name)) return null;
   let path: string, dir = '';
   // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
-  const discard = () => { if (dir) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
+  // (nor does one with a save in it that the document didn't get)
+  let missed = false;
+  const discard = () => { if (dir && !missed) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
     dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
@@ -9501,7 +9510,12 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     return `Could not open ${written.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), gone: discard, emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
+  watchObjectFile({
+    stamp, read: () => readRef({ kind: 'path', path }), changed, gone: discard,
+    alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
+    emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b),
+    missed: () => { missed = true; flash(`${written.name} was still being saved in its program, so its last changes are not in the document. They are in ${path}.`, 12000); },
+  }, await stamp());
   return null;
 }
 

@@ -430,6 +430,12 @@ export class AssistantBar {
     // another tab chosen while the bar stayed open: a new conversation, about that tab's page
     const tab = this.host.tab();
     if (tab !== this.tab) { this.tab = tab; this.msgs.replaceChildren(); this.convo++; }
+    // (nothing of a tab goes before "Will send" has listed it: the list still shows what the last one had)
+    if (this.itemsTab !== null && this.itemsTab !== tab) {
+      this.note('Another tab is in front now. Check what is listed under “Will send”, then send your question again.', 'warn');
+      await this.reread();
+      return;
+    }
     // the box is emptied before anything is awaited, so Enter twice sends one question, not two
     this.input.value = '';
     this.fit();

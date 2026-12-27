@@ -175,6 +175,13 @@ function isStartOf(part: Uint8Array, whole: Uint8Array): boolean {
   return true;
 }
 
+/** Whether `there` is a copy of the PDF `whole` that was cut short, not an earlier version of it that is complete: a PDF saved with changes added at its end starts with all of the one before (its end mark, ISO 32000-1, 7.5.5 and 7.5.6). */
+function isCutShort(there: Uint8Array, whole: Uint8Array): boolean {
+  if (!isStartOf(there, whole)) return false;
+  if (there.length === whole.length) return true;
+  return !/%%EOF\s*$/.test(String.fromCharCode(...there.subarray(-64)));
+}
+
 /** Where this computer keeps its library: the app's store, or a folder (kept in the app's store, as it belongs to this computer). */
 export interface PlaceChoice { folder: string | null }
 
@@ -562,7 +569,7 @@ export class Library {
         if (!bytes) continue;
         const there = await find(place, name);
         const others = placed.has(name.toLowerCase()) && !!there && there.length !== bytes.length;
-        if (!others && (!there || !there.length || isStartOf(there, bytes))) {
+        if (!others && (!there || !there.length || isCutShort(there, bytes))) {
           placed.add(name.toLowerCase());
           // (nothing there, an empty file or a copy cut short: the same file again is not written)
           if (!there || there.length !== bytes.length) await place.writeFile(name, bytes);
@@ -579,7 +586,7 @@ export class Library {
           if (reserved.has(tryName.toLowerCase())) continue;
           held = await find(place, tryName);
           // (a copy kept under it by an earlier move is the same file, or the start of it: used again)
-          if (!held || isStartOf(held, bytes)) next = tryName;
+          if (!held || isCutShort(held, bytes)) next = tryName;
         }
         // (nor for another PDF moved after it, whose name differs in capitals only)
         reserved.add(next.toLowerCase());

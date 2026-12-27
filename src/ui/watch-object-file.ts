@@ -58,6 +58,34 @@ export const WATCH_FOR_MS = 10 * 3600e3;
 /** How long one look may take before it is given up and the next begins (a share that went away and came back may never answer the first). */
 export const LOOK_LIMIT_MS = 30_000;
 
+/** How long closing a tab waits for a save of its object that is being written, and how often it looks. */
+export const BRING_IN_MS = 6000;
+const BRING_IN_EVERY_MS = 250;
+
+/** The end-of-file record of a zip, which its program writes last: within its longest comment of the end. */
+const ZIP_END = [0x50, 0x4b, 5, 6], ZIP_END_WITHIN = 22 + 0xffff;
+
+/**
+ * Whether an Office or OpenDocument file (`name`) is all there: one being written, or left off part of the way,
+ * has no end record yet, or only zeros. A file of another kind, or an Office file that is no zip (one with a
+ * password), can't be told and is taken as whole.
+ */
+export function wholeObjectFile(name: string, b: Uint8Array): boolean {
+  if (!/\.(?:(?:doc|xls|ppt)[xm]|od[tsp])$/i.test(name)) return true;
+  if (b.length < 4 || (b[0] | b[1] | b[2] | b[3]) === 0) return false;
+  if (b[0] !== 0x50 || b[1] !== 0x4b) return true;
+  for (let i = b.length - 22, last = Math.max(0, b.length - ZIP_END_WITHIN); i >= last; i--) if (ZIP_END.every((x, k) => b[i + k] === x)) return true;
+  return false;
+}
+
+/** The watches going on: the tab each is for, and what brings in a save it hasn't seen yet. */
+const watches = new Set<{ owner?: () => unknown; bringIn: () => Promise<void> }>();
+
+/** Bring in what was just saved in the programs that objects of a tab (`owner`; none: any tab) are open in, before it closes. */
+export async function bringInObjectSaves(owner?: unknown): Promise<void> {
+  await Promise.all([...watches].filter((w) => owner === undefined || w.owner?.() === owner).map((w) => w.bringIn()));
+}
+
 /**
  * Look at a file every couple of seconds and hand each save to `changed` once the file has stopped
  * changing (the program may still be writing). The watch ends by itself after a working day, and
@@ -67,8 +95,14 @@ export const LOOK_LIMIT_MS = 30_000;
 export function watchObjectFile(o: {
   stamp: () => Promise<string>;
   read: () => Promise<Uint8Array | null>;
-  changed: (bytes: Uint8Array) => void;
+  changed: (bytes: Uint8Array) => unknown;
   alive: () => boolean;
+  /** The tab the object is in now, whose closing brings in its last save (bringInObjectSaves). */
+  owner?: () => unknown;
+  /** Whether what was read is all of the file (its program may stop part of the way through a save). */
+  whole?: (bytes: Uint8Array) => boolean;
+  /** A save was still being written when the tab closed, and is not in the document. */
+  missed?: () => void;
   /** An empty file is a save too (a text file emptied in its editor). */
   emptyOk?: boolean;
   /** The document is gone: nobody is left to hand the file's changes to (its temporary copy can go). */
@@ -82,7 +116,41 @@ export function watchObjectFile(o: {
   let look = 0;
   let since: number | null = null;
   const until = Date.now() + WATCH_FOR_MS;
-  const stop = () => clearInterval(timer);
+  // (a save being put in the document)
+  let putting: Promise<unknown> = Promise.resolve();
+  const put = (now: string, bytes: Uint8Array) => { seen = now; pending = ''; putting = Promise.resolve(o.changed(bytes)).catch(() => {}); };
+  /** What closing the tab does: a save not seen yet is read as soon as the file stops changing. */
+  const bringIn = async () => {
+    const limit = Date.now() + BRING_IN_MS;
+    let was = '', late = false;
+    const settle = async (): Promise<boolean> => {
+      for (;;) { // bounded: by `limit`
+        const now = await o.stamp();
+        if (late || !now || now === seen) return true;
+        if (now === was) {
+          const bytes = await o.read();
+          if (late) return true;
+          if (bytes && (bytes.length || o.emptyOk) && (o.whole?.(bytes) ?? true)) {
+            // (a look under way would hand the same save over again)
+            if (now !== seen) { look++; since = null; put(now, bytes); }
+            return true;
+          }
+        }
+        was = now;
+        if (Date.now() >= limit) return false;
+        await new Promise((r) => { setTimeout(r, BRING_IN_EVERY_MS); });
+      }
+    };
+    let timer2: ReturnType<typeof setTimeout> | undefined;
+    const done = await Promise.race([settle().catch(() => false), new Promise<boolean>((r) => { timer2 = setTimeout(() => r(false), BRING_IN_MS); })]);
+    clearTimeout(timer2);
+    late = true;
+    await putting;
+    if (!done) o.missed?.();
+  };
+  const watch = { owner: o.owner, bringIn };
+  watches.add(watch);
+  const stop = () => { clearInterval(timer); watches.delete(watch); };
   let ended = false;
   const end = () => { stop(); if (!ended) { ended = true; o.gone?.(); } };
   const timer = setInterval(() => {
@@ -99,11 +167,9 @@ export function watchObjectFile(o: {
       looks++;
       const bytes = await o.read();
       if (mine !== look) return;
-      if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS))) return;
+      if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS)) || !(o.whole?.(bytes) ?? true)) return;
       if (!o.alive()) { end(); return; }
-      seen = now;
-      pending = '';
-      o.changed(bytes);
+      put(now, bytes);
     }, () => { /* (looked at again at the next look) */ }).finally(() => { if (mine === look) since = null; });
   }, WATCH_EVERY_MS);
   return stop;
