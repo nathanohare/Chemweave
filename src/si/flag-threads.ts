@@ -119,6 +119,15 @@ export function mentionsIn(text: string, people: readonly string[]): string[] {
   return out;
 }
 
+/** How much of a text's start is `name`, in any capitals; 0 when it does not start with it. (Small letters can be longer than the capital: İ, also typed as i and a dot.) */
+function nameEnd(text: string, name: string): number {
+  const want = name.toLowerCase();
+  if (text.slice(0, name.length).toLowerCase() === want) return name.length;
+  // bounded: by the name's length
+  for (let k = 1; k <= want.length; k++) if (text.slice(0, k).toLowerCase() === want) return k;
+  return 0;
+}
+
 /** Where the mentions are in a text: [start, end) of each "@Name", for showing them. */
 export function mentionRanges(text: string, people: readonly string[]): [number, number][] {
   const names = [...new Set(people.map((p) => p.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
@@ -127,10 +136,9 @@ export function mentionRanges(text: string, people: readonly string[]): [number,
   for (let i = text.indexOf('@'); i >= 0; i = text.indexOf('@', i + 1)) {
     // (not an e-mail address, nor inside a mention already found)
     if (i < last || (i > 0 && /[\p{L}\p{N}_.]/u.test(text[i - 1]))) continue;
-    // (compared piece by piece: small letters can be longer than the capital, İ)
     const rest = text.slice(i + 1);
-    const who = names.find((n) => rest.slice(0, n.length).toLowerCase() === n.toLowerCase() && !/[\p{L}\p{N}]/u.test(rest[n.length] ?? ''));
-    if (who) { out.push([i, i + 1 + who.length]); last = i + 1 + who.length; }
+    let end = 0;
+    if (names.some((n) => (end = nameEnd(rest, n)) > 0 && !/[\p{L}\p{N}\p{M}]/u.test(rest[end] ?? ''))) { out.push([i, i + 1 + end]); last = i + 1 + end; }
   }
   return out;
 }

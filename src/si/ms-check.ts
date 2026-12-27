@@ -140,10 +140,11 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
-  // (a file whose name starts with a dot or ~$ is a hidden one, which the list leaves out: ".draft.docx" is kept as "draft.docx", ".docx" as "file.docx")
-  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim().replace(/^\.(?=[a-z]{1,5}$)/i, 'file.').replace(/^(?:[. ]|~\$){1,200}/, '');
+  // (a file whose name starts with a dot or ~$ is a hidden one, which the list leaves out: ".draft.docx" is kept as "draft.docx", ".docx" and "~$.docx" as "file.docx")
+  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
+  const shown = n.replace(/^(?:[. ]|~\$){1,200}/, ''), bare = shown !== n && /^[a-z]{1,5}$/i.test(shown) && n.endsWith(`.${shown}`);
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
-  return avoidDeviceName(n || 'file');
+  return avoidDeviceName((bare ? 'file.' : '') + shown || 'file');
 };
 
 /**
@@ -155,6 +156,8 @@ const safeName = (name: string): string => {
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
+  // (".draft.docx" is not the "draft.docx" already there: both stay)
+  if (/^\s{0,20}(?:\.|~\$)/.test(name)) replace = false;
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
   const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
   // (a file already there under its whole name, longer than a new file's is made, is the one replaced)

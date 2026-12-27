@@ -890,7 +890,7 @@ export function readNetcdf(content: Uint8Array): ReportData {
   };
   const mz = scaled('mass_values'), inten = scaled('intensity_values');
   const index = vars.get('scan_index')![0].map(Math.trunc);
-  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s);
+  const counts = vars.has('point_count') ? vars.get('point_count')![0].map((n) => Math.max(0, Math.trunc(n))) : index.map((s, k) => (k + 1 < index.length ? index[k + 1] : mz.length) - s).map((n) => Math.max(0, n));
   const kind = String(gatts.experiment_type ?? '').toLowerCase();
   const profile = kind.includes('continuum') || kind.includes('profile') ? true : kind.includes('centroid') ? false : null;
   const scans: [number[], number[]][] = [], flags: boolean[] = [];
