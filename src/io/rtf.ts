@@ -13,7 +13,7 @@ import * as rt from '../richtext';
 import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
+import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, samePaper, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -41,9 +41,10 @@ import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -784,7 +785,7 @@ class RtfReader {
       if (this.listFields.length < MAX_LISTS) this.listFields.push((f.list = { at: f.at, o, from: this.b.paraCount, to: this.b.paraCount }));
       return false;
     }
-    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
+    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft && !this.pageTaken ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
     this.marks = []; this.xe = []; this.ta = [];
     this.place(o, this.look());
     this.listPara = ps;
@@ -852,7 +853,7 @@ class RtfReader {
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
-        return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([x.slice(0, i)], have)) || listsAll([line], have);
+        return places.slice(-20).concat(places.slice(0, 1)).some((i) => !!x.slice(0, i).trim() && listsAll([x.slice(0, i)], have)) || listsAll([line], have);
       };
       // (an index with a separator of its own between its page numbers, or none before them: all but the first page number are taken off, and with no
       // separator that one too, "aspirin4; 6")
@@ -866,14 +867,14 @@ class RtfReader {
         for (let i = own ? x.lastIndexOf(own) : 0; i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
           const page = x.slice(i + own.length).trim();
           // (a capital that is no page number likely, "vitamin; C", is the entry's own)
-          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
+          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.startsWith(before, i - before.lastIndexOf(own)))) break;
           x = x.slice(0, i).trimEnd();
           left = [x, ...left.slice(0, 2)];
         }
         return left.some((t, k) => {
           if (sep !== '') return (before === own || !k) && hasFirst(t) && listed(t);
-          // (with nothing between them only a number, or a small Roman one, is told from the entry's own letters)
-          for (let n = 1; n < t.length && n <= 14; n++) if (/^(?:.*\d|[ivxl]+)$/.test(t.slice(-n)) && isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], entries())) return true;
+          // (with nothing between them only a number, or an SI's S3, is told from the entry's own letters: "matrix" is no "matr" on page ix)
+          for (let n = 1; n < t.length && n <= 14; n++) if (/^S?\d{1,6}(?:[-\u2013]S?\d{1,6})?$/.test(t.slice(-n)) && t.slice(0, -n).trim() && listsAll([t.slice(0, -n)], entries())) return true;
           return false;
         });
       };
@@ -1303,7 +1304,7 @@ class RtfReader {
       ...(bullet ? { bullet } : {}),
       ...(border ? { border } : {}), ...(shade ? { shade } : {}), ...(space ? { wpx: space } : {}),
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
-      ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
+      ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak && !this.pageTaken ? { pageBreak: true } : {}),
     };
     if (count) this.numbered(out, lv, p.ls, count);
     else if (this.maybe && lv) this.listOf.set(out, { lv, ls: p.ls });
@@ -1376,6 +1377,7 @@ class RtfReader {
     }
     this.flushTable();
     const ps = this.listPara ?? this.paraStyle(this.body);
+    this.pageTaken = false;
     if (this.listPara) this.body.shown.step(ps);
     this.listPara = null;
     if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
@@ -1467,6 +1469,7 @@ class RtfReader {
         // (with nothing before it, as newSection's)
         if (!this.b.paraCount) this.b.endPara({});
         this.laterSect = true;
+        this.paperBefore = this.paper();
         this.sec = b.sec;
         this.sec.at = this.b.paraCount;
         this.later.push(this.sec);
@@ -1552,8 +1555,20 @@ class RtfReader {
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
   private newSection(): void {
     this.laterSect = true;
+    // (one with nothing in it is the next one's: the paper before it stays the one compared with)
+    if (this.later.at(-1)?.at !== this.b.paraCount) this.paperBefore = this.paper();
     this.sec = this.nextSect(this.b.paraCount);
     this.later.push(this.sec);
+  }
+
+  /** The paper of the section being read, and of the one before it. */
+  private paper(): Pick<PageSetup, 'w' | 'h'> { return onPaper(onPaper(this.b.doc.page, this.page), this.sec.page); }
+  /** The paragraph being read has \\pagebb, and the page it starts has been started: before a column break (an empty paragraph, or the text before it). */
+  private pageTaken = false;
+  private paperBefore: Pick<PageSetup, 'w' | 'h'> | undefined;
+  /** A section starts at this paragraph, and on a new page: any but a Continuous one on the same paper (sectionPageStarts). */
+  private sectOnNewPage(): boolean {
+    return this.laterSect && this.later.at(-1)?.at === this.b.paraCount && (this.sec.kind !== 'continuous' || (!!this.paperBefore && !samePaper(this.paperBefore, this.paper())));
   }
 
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
@@ -1867,9 +1882,16 @@ class RtfReader {
       // (not settled: the row it may be in can still follow, as the cells before a \\trowd do)
       case 'column':
         if (st.dest !== 'text') return;
-        if (this.paraHasText()) this.par();
+        const begun = this.paraHasText(), top = this.ps.pageBreak && !this.pageTaken;
+        if (begun) this.par();
         // (between a row's cells it is none: the row goes on)
-        if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) { this.flushTable(); this.b.pendingColumn = true; }
+        if (!this.note && !this.ps.intbl && !this.row.length && !this.maybe?.cells) {
+          this.flushTable();
+          // (first on a new page, it leaves the page's first column empty: a paragraph there with nothing of the text's own, as Word's files are read)
+          if (this.b.pendingBreak || (!begun && (top || this.sectOnNewPage()))) this.b.endPara(top ? { pageBreak: true } : {});
+          this.pageTaken = true;
+          this.b.pendingColumn = true;
+        }
         return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
@@ -1901,7 +1923,7 @@ class RtfReader {
       case 'sbkodd': if (this.laterSect) this.sec.kind = 'oddPage'; return;
       case 'sbkpage': if (this.laterSect) this.sec.kind = 'nextPage'; return;
       // (in an embedded object's result in a cell, the text is the cell's still)
-      case 'pard': this.ps = { intbl: (this.objects.length && this.ps.intbl) || undefined }; this.pardBegun = !this.pardAfterRow; this.pardRowSeen = this.pardAfterRow; return;
+      case 'pard': this.pageTaken = false; this.ps = { intbl: (this.objects.length && this.ps.intbl) || undefined }; this.pardBegun = !this.pardAfterRow; this.pardRowSeen = this.pardAfterRow; return;
       case 'ql': this.ps.align = 'left'; return;
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
@@ -1923,7 +1945,7 @@ class RtfReader {
       case 'cbpat': this.ps.back = n ?? 0; return;
       case 'cfpat': this.ps.fore = n ?? 0; return;
       case 'shading': this.ps.shade = n ?? 0; return;
-      case 'pagebb': this.ps.pageBreak = true; return;
+      case 'pagebb': this.pageTaken = false; this.ps.pageBreak = true; return;
       case 'sl': this.ps.sl = n ?? 0; this.lineSpacing(); return;
       case 'slmult': this.ps.slmult = n === 1; this.lineSpacing(); return;
       case 'pnlvlblt': this.ps.list = 'bullet'; return;
@@ -3152,13 +3174,14 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   };
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
-  const held = new Set<number>(), from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed), held), pages = pagesApart(deps.pages, from);
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held, t.paras) };
+  const stays = (r: TextRun, ch: string, at: number): boolean => marked(r, ch, at, listed), from = parasAfterCuts(t.runs, stays), pages = pagesApart(deps.pages, from);
+  deps = { ...deps, pageCount: pagesLeft(t, deps.pages, deps.pageCount, deps.innerPages?.sheets?.text, stays) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
+  t = atFirstColumn(t);
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1, deps.gone));
@@ -3920,8 +3943,7 @@ class RtfWriter {
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
-    // (nor with a page break or a new section, which begin a column too)
-    const column = ps.colBreak && !ps.pageBreak && !(ps.section && ps.section.kind !== 'continuous') && !inTable && !this.nested ? '{\\column}' : '';
+    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
     return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 

@@ -728,7 +728,7 @@ export function tokenize(label: string): Token[] {
   // (superoxide, and S2 or N2 with only the sign raised, O2⁻: two atoms with one charge, as they are read (severalAtoms), drawn O₂⁻)
   if (/^[OSN]2⁻$/.test(label)) return [{ kind: 'el', text: label[0], count: 2, charge: '−', explicit: true, countAt: 1, chargeAt: 2, at: 0 }];
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
-  const raised = raisedCharge(label), last = raised && !/[+\-−]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
+  const raised = raisedCharge(label), last = raised && !/[+\-−⁺⁻⁰¹²³⁴-⁹]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {
     Object.assign(last[last.length - 1], { charge: raised.charge, chargeAt: raised.at });
     return last;
@@ -5820,18 +5820,33 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
-/** A graph with each ring of six carbons that has its double and single bonds by turns, as the Ligand Library's have, as an aromatic one. */
+/** A graph with each ring of six carbons that has its double and single bonds by turns, as the Ligand Library's have, as an aromatic one, and so each ring joined to one along a bond where the double bonds of the two share out (naphthyl). */
 function ringsAromatic(g: MiniGraph): MiniGraph {
   const near = g.atoms.map(() => [] as { to: number; b: number; order: number }[]), ring = new Set<number>();
   g.bonds.forEach((b, i) => { near[b.a].push({ to: b.b, b: i, order: b.order }); near[b.b].push({ to: b.a, b: i, order: b.order }); });
   // (a carbon of such a ring has one double bond and two single ones, so a walk of six has two ways to go at most at each)
   const can = g.atoms.map((a, i) => a.z === 6 && near[i].length <= 3 && near[i].filter((n) => n.order === 2).length === 1);
-  const walk = (at: number, path: number[], bonds: number[]): boolean => near[at].some(({ to, b, order }) => {
-    if (order !== (path.length % 2 ? 2 : 1) || !can[to]) return false;
-    if (path.length === 6) { if (to !== path[0]) return false; for (const x of [...bonds, b]) ring.add(x); return true; }
-    return !path.includes(to) && walk(to, [...path, to], [...bonds, b]);
+  const sixes: { atoms: number[]; bonds: number[] }[] = [];
+  const walk = (at: number, path: number[], bonds: number[]): void => near[at].forEach(({ to, b }) => {
+    if (!can[to] || to < path[0]) return;
+    // (each ring once, from its first atom, one way round)
+    if (path.length === 6) { if (to === path[0] && path[1] < path[5]) sixes.push({ atoms: path, bonds: [...bonds, b] }); return; }
+    if (!path.includes(to)) walk(to, [...path, to], [...bonds, b]);
   });
   can.forEach((ok, i) => { if (ok) walk(i, [i], []); });
+  // (a ring counts once each of its atoms has its double bond in it, or is in a ring that counts)
+  const within = new Set<number>(), double = new Set(g.bonds.flatMap((b, i) => (b.order === 2 ? [i] : [])));
+  // (each ring looked at again only when one beside it is found to count)
+  const at = new Map<number, number[]>(), counts = new Set<number>(), todo = sixes.map((_, r) => r);
+  sixes.forEach((x, r) => x.atoms.forEach((i) => { const on = at.get(i); if (on) on.push(r); else at.set(i, [r]); }));
+  // bounded: a ring is added again only for one of its six atoms that is newly in a ring that counts
+  while (todo.length) {
+    const r = todo.pop()!, x = sixes[r], own = new Set(x.bonds.flatMap((i) => (double.has(i) ? [g.bonds[i].a, g.bonds[i].b] : [])));
+    if (counts.has(r) || !x.atoms.every((i) => own.has(i) || within.has(i))) continue;
+    counts.add(r);
+    for (const i of x.bonds) ring.add(i);
+    for (const i of x.atoms) if (!within.has(i)) { within.add(i); for (const o of at.get(i)!) if (!counts.has(o)) todo.push(o); }
+  }
   return ring.size ? { ...g, bonds: g.bonds.map((b, i) => (ring.has(i) ? { ...b, order: 1.5 } : b)) } : g;
 }
 
@@ -5855,6 +5870,13 @@ function phenylenes(g: MiniGraph, joined: boolean): number[][] {
   return out;
 }
 
+/** Whether an abbreviation's SMILES has a phenylene in it. One past what any label can have, from a damaged or made-up file, is not read and may have. */
+function hasPhenylene(smiles: string): boolean {
+  if (smiles.length > MAX_LABEL_ATOMS * 20) return true;
+  const g = parseSmiles(smiles);
+  return g.atoms.length > MAX_LABEL_ATOMS || phenylenes(ringsAromatic(g), true).length > 0;
+}
+
 /**
  * A label with phenylenes whose hydrogens are deuterium, C6D4Me, OC6D4NO2 or P(C6D4Me)3: read as the C6H4 one is, with deuterium
  * on the carbons of those rings that have a hydrogen. Not read with another phenylene in it, C6D4C6H4Me or C6D4OTs, as which
@@ -5863,7 +5885,7 @@ function phenylenes(g: MiniGraph, joined: boolean): number[][] {
 function deuterated(label: string, ext: number, charge: number, mass: number, link: boolean): LabelRead {
   const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
   if (!g) return own;
-  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(ringsAromatic(parseSmiles(NICKNAMES[t.text])), true).length > 0)));
+  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && hasPhenylene(NICKNAMES[t.text]))));
   const rings = other ? [] : phenylenes(ringsAromatic(g), ext > 0);
   if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
