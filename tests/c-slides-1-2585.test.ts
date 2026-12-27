@@ -27,6 +27,7 @@ vi.mock('../src/morph/numbers', async (load) => { const real = await load<Record
 vi.mock('../src/io/files', async (load) => ({ ...await load<Record<string, unknown>>(), openFileDialog: async () => ({ name: 'p.mapping.json', text: '{}' }), saveFileDialog: async () => { asked.n++; return null; } }));
 
 import { mirrorFileLabels } from '../src/chem/stereo';
+import { extractDrawing } from '../src/io/extract-drawing';
 import { remapFrames } from '../src/io/remap-refs';
 import { Doc, type Arrow, type Bond } from '../src/model';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
@@ -362,6 +363,9 @@ describe('a Newman projection saved before its structure\'s last change was draw
     const back = readCdxml(writeCdxml(d)).doc, same = (ids: Iterable<number>) => new Map([...ids].map((id) => [id, id]));
     back.edit('Copy', () => remapFrames(back, { atoms: same(back.atoms.keys()), captions: same(back.captions.keys()), arrows: same(back.arrows.keys()), shapes: same(back.shapes.keys()) } as never));
     expect(newman.staleNewman(back)).toHaveLength(1);
+    // (nor is a copy made while it waits taken for drawn: only the one of the changed structure)
+    const waits = (doc: Doc) => [...extractDrawing(doc, null).shapes.values()].flatMap((s) => (s.newman?.link ? [s.newman.link.key === ''] : []));
+    expect([waits(d), waits(fresh())]).toEqual([[true], [false]]);
     // (and one whose file was open already, saved with only the structure changed)
     const doc = readCdxml(writeCdxml(fresh())).doc, br = [...doc.atoms.values()].find((a) => a.z === 17)!.id;
     doc.edit('Element', () => doc.updateAtom(br, { z: 35 }));

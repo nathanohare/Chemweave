@@ -2232,7 +2232,11 @@ export class Workspace {
     const was = tab.ref;
     // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
     // (also where another window of the document took over from the tab, closed meanwhile: heirOf)
-    const moved = (from: FileRef) => { const now = this.heirOf(tab).ref; return now !== from && !sameRef(now, from); };
+    const moved = (from: FileRef) => {
+      const at = (r: FileRef) => r === from || sameRef(r, from), heir = this.heirOf(tab);
+      // (that window has the file as it was until this save hands it on: savedFor)
+      return !at(tab.ref) || (heir !== tab && !at(heir.ref) && heir.ref !== was && !sameRef(heir.ref, was));
+    };
     const movedOff = () => (ref === was || sameRef(ref, was)) && moved(was);
     const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${this.heirOf(tab).name} is still to be saved.`, 9000); return false; };
     let enc;
@@ -2308,15 +2312,20 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
-    const at = Date.now();
-    const stamp = await stampOf(ref);
-    if (ref.kind !== 'none' && moved(ref)) return saidMoved();
+    const { savedAt, savedHow, ketJson, wordInside } = tab;
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     delete tab.wordInside;
-    tab.savedAt = at;
+    const at = tab.savedAt = Date.now();
     tab.savedHow = how;
+    const stamp = await stampOf(ref);
+    if (ref.kind !== 'none' && moved(ref)) {
+      // (nor is the copy said to be saved, or to hold what the file does)
+      if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
+      Object.assign(tab, { ketJson, wordInside });
+      return saidMoved();
+    }
     tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
