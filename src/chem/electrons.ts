@@ -1898,14 +1898,16 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
-    if (!kind) continue;
-    dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    // (where neither fits, as typed with that charge: a neutral ligand on a charged metal, else a peroxide)
+    if (!kind && set.charge === undefined) continue;
+    const l = !kind && set.charge && !peroxo ? 1 : 0, x = kind || (l ? 0 : 2);
+    if (kind) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
-      if (r.x === kind && !r.l) continue;
-      const e = electronsOf(0, kind), type = typeCode(0, kind, 0);
+      if (r.x === x && r.l === l) continue;
+      const e = electronsOf(l, x), type = typeCode(l, x, 0);
       // (a type set by hand for it while it was counted as L or X₂ still holds)
       if (r.auto !== type) r.setBy = r.auto;
-      Object.assign(r, { l: 0, x: kind, neutral: e.neutral, ionic: e.ionic, type, auto: type });
+      Object.assign(r, { l, x, neutral: e.neutral, ionic: e.ionic, type, auto: type });
     }
   }
 
