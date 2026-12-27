@@ -62,7 +62,7 @@ export interface CanvasPart {
   uid: string; index: number; count: number; via?: boolean; keep?: CanvasKeep;
   /** The keyframe's window on the canvas, which this slide is that window scaled to the slide. */
   view?: Rect;
-  /** Whether anything on it was dropped, moved or held by the animations played up to this keyframe, so a place on the slide is not that part's place on the canvas. */
+  /** Whether any part is drawn where its animations left it (moved along a path, or grown, turned or faded), so a place on the slide is not that part's place on the canvas. A part not shown yet is simply not there, which moves nothing. */
   moved?: boolean;
 }
 
@@ -375,7 +375,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
       anims: [...first.anims, ...stop.anims].map((a) => (a.effect === 'path' && a.path && k.zoom !== 1 ? { ...a, path: scalePath(a.path, 1 / k.zoom) } : a)),
       transition: trans,
       canvas: undefined,
-      part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(drop.length || shifts.length || first.held.length || moving.length) },
+      part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(shifts.length || first.held.length || moving.length) },
     });
   });
   // the canvas slide's own timing moves on from its last keyframe

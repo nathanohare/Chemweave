@@ -10,6 +10,7 @@ import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
+import { repeatGroups } from './chem/polymer';
 import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
@@ -312,13 +313,20 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // (an MOL or SD file holds structures alone; an RXN or CML file the first reaction step, so only its arrow)
   const keepsArrows = type !== MOL && type !== SDF;
   const oneStep = type === RXN || type === CML;
-  // (a CML or ChemDoodle file keeps no repeat brackets; the others keep a labelled repeat group as an SRU)
+  // (a CML or ChemDoodle file keeps no repeat brackets; the others keep a labeled repeat group as an SRU)
   const keepsRepeats = type !== CML && type !== CDJSON;
-  if (!keepsText && doc.captions.size > 0) return true;
+  // (an RXN file holds a reaction and nothing else: with no arrow there is none to write)
+  if (type === RXN && doc.arrows.size === 0) return true;
+  // (a + sign between the species is the file's own: an RXN or CML file writes one for each)
+  const plusText = (c: { runs: readonly { text: string }[] }) => { const t = c.runs.map((r) => r.text).join('').trim(); return t === '+' || t === '＋'; };
+  if (!keepsText && [...doc.captions.values()].some((c) => !(oneStep && plusText(c)))) return true;
   if ((!keepsArrows && doc.arrows.size > 0) || (oneStep && doc.arrows.size > 1)) return true;
   // (an arrow none of them write: curved, bent, or glued to a structure, as every writer passes it over)
   if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.from || a.to)) return true;
-  return [...doc.shapes.values()].some((x) => !(keepsRepeats && x.kind === 'bracket' && !!x.repeat));
+  // (both brackets of a labeled repeat group, which is kept as an SRU: a bracket of its own repeats nothing)
+  const kept = new Set<number>();
+  if (keepsRepeats) for (const g of repeatGroups(doc)) { if (g.text) { kept.add(g.label.id); kept.add(g.other.id); } }
+  return [...doc.shapes.values()].some((x) => !kept.has(x.id));
 }
 
 /**

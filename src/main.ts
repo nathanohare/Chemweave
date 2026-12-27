@@ -98,7 +98,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -9950,7 +9950,8 @@ const compoundHost = {
     const again = weighAs.flatMap((mb, i) => (mb ? [{ i, mb }] : []));
     if (again.length) {
       const rw = await weighMolfiles(again.map((x) => x.mb), said);
-      again.forEach((x, k) => { const r = rw[k]; if (r) w[x.i] = r; });
+      // (one the engine would not weigh drawn out is left out: one unit's numbers are another compound's)
+      again.forEach((x, k) => { w[x.i] = rw[k]; });
     }
     const one = mbs.map((mb, i): StructureIn | null => {
       const r = w[i], d = docs[i];
@@ -9965,6 +9966,8 @@ const compoundHost = {
     const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
     const numbered = left.filter(Boolean).length;
+    // (said here, so the caller doesn't count these records among those it couldn't read)
+    said.leftOut = (said.leftOut ?? 0) + numbered;
     const numberedNote = numbered ? `${numbered === 1 ? 'A record was' : `${numbered} records were`} left out: ${numbered === 1 ? 'it has' : 'they have'} a numbered repeat group that can't be drawn out, so only one unit of ${numbered === 1 ? 'it' : 'each'} is drawn (another compound).` : '';
     const note = [flattenNoteFor(flat, (i) => !!made[i]), numberedNote, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
@@ -20331,11 +20334,15 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   const ex = analysisExport(inp.atoms, inp.ions, inp.groups);
   const res = await chem.analyze([{ molblock: ex.molblock, map: ex.map }]).catch(() => null);
   const r = res?.results[0];
-  if (!r || r.error) return { r: null, refused: !!r, ex, why: r?.error };
+  // (an engine that stopped or was restarted is no answer about the structure: asked again, and never
+  // written under it, as a reason the structure itself gives is)
+  if (!r || r.error) return { r: null, refused: !!r && !r.engineFailed, ex, why: r?.engineFailed ? undefined : r?.error };
   // A defined polymer still supplies the one unit here.
   const w = await withUnits(ex, r);
   // (a repeat group that can't be counted rightly: no numbers rather than one unit's)
-  if (w?.r.error) return { r: null, refused: true, ex, why: w.r.error };
+  // (and no answer about the unit of a repeat group is the same: asked again, not written under it)
+  const noAnswer = !!w?.r.engineFailed || w?.r.error === unitMissText('engine', false) || w?.r.error === unitMissText('engine', true);
+  if (w?.r.error) return { r: null, refused: !noAnswer, ex, why: noAnswer ? undefined : w.r.error };
   return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex };
 }
 
@@ -20451,7 +20458,9 @@ async function refreshDescriptors(): Promise<void> {
         // (the structure and what else its numbers depend on: grouped ions, repeat counts)
         // (with its stereochemistry when the name is shown: an (R) name doesn't stay on the (S) structure)
         const { sig, current } = descriptorSigNow(doc, a, atoms, editor.measure(), groups);
-        if (!atoms.size || current) continue;
+        // (one showing why its numbers couldn't be worked out is looked at again even where the structure
+        // is as it was when they were: the engine may take it now, and `descriptorFailed` stops the asking)
+        if (!atoms.size || (current && !a.problem)) continue;
         const drawing = doc.contentsKey;
         // (remembered with what the caption shows, so a property turned on again, after all of them were
         // turned off and nothing was left to show, is worked out rather than skipped until the structure changes)

@@ -1745,7 +1745,8 @@ class Writer {
         // (the slide number, footer and date are PowerPoint's own, and the title is one per slide)
         return k && !/^(Title|Slide Number|Footer|Date)\b/.test(name) ? `<p:cNvPr id="${sp}" name="!!${xmlAttr(k)}"` : all;
       });
-      const { keep, ...where } = s.part;
+      // (`view` and `moved` are worked out for the figure check each time, and are not written to the file)
+      const { keep, view: _view, moved: _moved, ...where } = s.part;
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));

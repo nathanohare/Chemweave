@@ -40,7 +40,12 @@ describe('descriptors that could not be calculated again', () => {
     // (the signature is left as it was, so a reason is never the last word on a structure)
     expect(b).not.toContain('sig, problem: true');
     // (the engine's own reason is carried out of weighed for it)
-    expect(fn('async function weighed(')).toContain('why: r?.error');
+    // (an engine that stopped is no answer about the structure: asked again, and never written under it)
+    expect(fn('async function weighed(')).toContain('refused: !!r && !r.engineFailed');
+    expect(fn('async function weighed(')).toContain('why: r?.engineFailed ? undefined : r?.error');
+    expect(fn('async function weighed(')).toContain('const noAnswer = !!w?.r.engineFailed ||');
+    // (and a box showing a reason is looked at again, though the structure is as it was)
+    expect(b).toContain('if (!atoms.size || (current && !a.problem)) continue;');
   });
 
   it('are calculated again by the signature, which the mark does not change', () => {
@@ -80,7 +85,9 @@ describe('the journal check on a canvas slide', () => {
 
   it('is told which window a keyframe page was drawn through, and whether its parts had moved', () => {
     const ce = readFileSync('src/deck/canvas-export.ts', 'utf8').replace(/\r\n/g, '\n');
-    expect(ce).toContain('part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(drop.length || shifts.length || first.held.length || moving.length) },');
+    expect(ce).toContain('part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(shifts.length || first.held.length || moving.length) },');
+    // (and they are worked out for the figure check, not written to a PowerPoint file)
+    expect(readFileSync('src/io/pptx-write.ts', 'utf8')).toContain('const { keep, view: _view, moved: _moved, ...where } = s.part;');
     expect(main).toContain('doc: x.doc, part: x.part }));');
   });
 });
@@ -90,7 +97,11 @@ describe('a drawing whose own file type leaves something out', () => {
   const drawingFileLoses = (d: Doc, ext: string, ketJson = false): boolean => (ws as { drawingFileLoses?: (d: Doc, ext: string, k?: boolean) => boolean }).drawingFileLoses!(d, ext, ketJson);
   const drawn = (add: (d: Doc) => void): Doc => { const d = new Doc(); d.edit('draw', () => { d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(14.4, 0, 6).id, 1); add(d); }); return d; };
 
-  const bracket = (d: Doc, repeat?: string) => { d.addShape({ kind: 'bracket', bracket: 'square', x1: 0, y1: 10, x2: 0, y2: -10, ...(repeat ? { repeat } : {}) }); };
+  /** The two brackets of a repeat group round the structure drawn below, the right one labeled. */
+  const bracket = (d: Doc, repeat?: string) => {
+    d.addShape({ kind: 'bracket', bracket: 'square', x1: -5, y1: 10, x2: -5, y2: -10 });
+    d.addShape({ kind: 'bracket', bracket: 'square', x1: 20, y1: -10, x2: 20, y2: 10, ...(repeat ? { repeat } : {}) });
+  };
   const arrow = (d: Doc, extra: Record<string, unknown> = {}) => { d.addArrow({ tail: { x: 0, y: 40 }, head: { x: 40, y: 40 }, ...extra }); };
 
   it('is told from one of structures alone, which every type keeps', () => {
