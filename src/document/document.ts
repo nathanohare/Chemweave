@@ -1743,6 +1743,8 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
 const REF_AT = /\uFDD0(\d+)\uFDD1/g;
 /** The most that references holding others show in all: past this, one shows its words without those in it (a small made-up file could ask for more than fits in memory). */
 const MOST_REF_WORDS = 2_000_000;
+/** The most that is looked through for references in others' words, in all: a small made-up file can have thousands of bookmarks on one long paragraph. Those past it show nothing. */
+const MOST_REF_READ = 4_000_000;
 /**
  * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
  * reference, whose words are part of them. Worked out once for each bookmark. Where bookmarks hold one another in a circle, each
@@ -1751,8 +1753,22 @@ const MOST_REF_WORDS = 2_000_000;
 function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
   const markOf = new Map(refs.map(([id, o]) => [id, (o.target ?? '').toLowerCase()])), plain = new Map<string, string>(), cache = {};
   for (const [id] of refs) t.shown.set(id, `\uFDD0${id}\uFDD1`);
-  for (const [id, o, para] of refs) if (!plain.has(markOf.get(id)!)) plain.set(markOf.get(id)!, fieldText(o, t, para, pages, pageCount, cache));
-  const within = (mark: string): string[] => [...new Set([...(plain.get(mark) ?? '').matchAll(REF_AT)].flatMap((m) => markOf.get(Number(m[1])) ?? []))];
+  let toRead = MOST_REF_READ;
+  for (const [id, o, para] of refs) {
+    const mark = markOf.get(id)!;
+    if (plain.has(mark)) continue;
+    const text = toRead > 0 ? fieldText(o, t, para, pages, pageCount, cache) : '';
+    toRead -= text.length;
+    plain.set(mark, text);
+  }
+  // (one list for all the bookmarks with the same words, those on one paragraph)
+  const lists = new Map<string, string[]>();
+  const within = (mark: string): string[] => {
+    const text = plain.get(mark) ?? '';
+    let list = lists.get(text);
+    if (!list) lists.set(text, list = [...new Set([...text.matchAll(REF_AT)].flatMap((m) => markOf.get(Number(m[1])) ?? []))]);
+    return list;
+  };
   const done = new Map<string, string>(), bare = new Map<string, string>();
   let left = MOST_REF_WORDS;
   /** The words of a bookmark with those of the references in them, but for the ones `round` in a circle with it. */

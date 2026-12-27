@@ -52,6 +52,20 @@ describe('a Reference to words that hold another Reference', () => {
     });
     expect(Math.max(...[...fieldTexts(t).values()].map((x) => x.length))).toBeLessThanOrEqual(100_000);
   });
+  it('is quick with thousands of bookmarks on one paragraph that holds one to each', () => {
+    const n = 8000, from = performance.now();
+    const t = doc({ runs: [{ text: 'See ' }, ...Array.from({ length: n }, (_, i) => objectRun(i + 1, {}))], paras: [{ marks: Array.from({ length: n }, (_, i) => `m${i}`) }], objects: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ref(`m${i}`)])) });
+    expect([fieldTexts(t).get(1), performance.now() - from < 4000]).toEqual(['See', true]);
+  });
+  it('is still a Reference in a Word file opened again, also where its words are only others, or with a caption number', async () => {
+    const seq = { kind: 'seq', name: 'Figure' } as DocObject;
+    const t = doc({
+      runs: [{ text: 'End' }, { text: '\n' }, objectRun(1, {}), { text: ' ' }, objectRun(2, {}), { text: '\nFigure ' }, objectRun(5, {}), { text: ' as ' }, objectRun(3, {}), { text: '\nSee ' }, objectRun(4, {}), { text: ' and ' }, objectRun(6, {})],
+      paras: [{ marks: ['A'] }, { marks: ['B'] }, { marks: ['C'] }, {}], objects: { 1: ref('A'), 2: ref('A'), 3: ref('A'), 4: ref('B'), 5: seq, 6: ref('C') },
+    });
+    const back = (await readDocx(await writeDocumentFile(t, 'docx'))).doc;
+    expect(back.runs.filter((r) => r.obj !== undefined).map((r) => { const o = back.objects[r.obj!]; return o.kind === 'field' ? o.target : o.kind; })).toEqual(['A', 'A', 'seq', 'A', 'B', 'C']);
+  });
   it('is quick with thousands of them in one bookmark, or to it, and shows a limited length in all', () => {
     const n = 5000, many = (runs: TextRun[], paras: DocText['paras'], to: (i: number) => string) => {
       const from = performance.now(), got = [...fieldTexts(doc({ runs, paras, objects: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ref(to(i))])) })).values()];
