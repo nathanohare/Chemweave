@@ -711,11 +711,12 @@ const OF_COMPOUND = /^\s?(?:yields?\s)?of\s(?:(?!(?:after|from|over|by|with|and|
 const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUND.exec(after)?.[1]; return of ? normId(of) === normId(id) : !OF_BYPRODUCT.test(after); };
 /** The only words that may stand between a yield of the mixture and the isolated one in brackets after it: "95% yield by NMR against an internal standard (". */
 const YIELD_WORDS = /^(?:[\s,]{0,3}(?:yield|crude|as|determined|measured|by|vs\.?|with|against|using|an?|the|internal|external|standard|spectroscopy|analysis|(?:[¹³⁹]{1,2}|\d{1,2})[HCFP]|q?NMR|GC(?:-(?:MS|FID))?|HPLC)(?![a-z])){1,12}\s?\($/i;
-/** Whether an isolated yield in brackets, "(85% isolated)", comes straight after the yield of the mixture that it goes with: nothing but YIELD_WORDS since the last percentage. */
+/** Whether an isolated yield in brackets, "(85% isolated)", comes straight after the yield of the mixture that it goes with: the one percentage before it, and nothing but YIELD_WORDS since. */
 function ofTheSame(before: string): boolean {
   // (a bracket of its own, "(NMR, 99% conversion)", as one word)
-  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? ' NMR' : ' ?')), since = plain.slice(plain.lastIndexOf('%') + 1);
-  return /NMR|GC|HPLC/i.test(since) && YIELD_WORDS.test(since);
+  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? ' NMR' : ' ?')), at = plain.indexOf('%'), since = plain.slice(at + 1);
+  // (a second percentage, as in "in 95% NMR yield, while 3b formed in 40% NMR yield (35% isolated)", can be another compound's)
+  return at >= 0 && !since.includes('%') && /NMR|GC|HPLC/i.test(since) && YIELD_WORDS.test(since);
 }
 
 /** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", " (HPLC, 99% purity)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
@@ -771,7 +772,7 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
     // (in brackets, after one of the mixture; "80% isolated yield (65% isolated after recrystallization)" gives another before it, and none is noted)
     let earlier = false;
     const isolated = first(ISOLATED, (x, after) => {
-      const inBrackets = text[x.index! - 1] === '(', is = inBrackets && !earlier && ownAfter(after, ms[0].id) && ofTheSame(text.slice(Math.max(0, x.index! - 160), x.index));
+      const inBrackets = text[x.index! - 1] === '(', is = inBrackets && !earlier && ownAfter(after, ms[0].id) && x.index! <= 600 && ofTheSame(text.slice(0, x.index));
       earlier ||= !inBrackets;
       return is;
     });
