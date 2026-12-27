@@ -50,7 +50,7 @@ describe('a table of masses', () => {
     expect(table('No,Found m/z\n1,181.0497\nObserved ions,\n3,219.0059')!.mz).toEqual([181.0497, 219.0059]);
   });
   it('has a later header with every mass of a column missing, or with the words a first one may have', () => {
-    for (const [calc, meas] of [['Calculated m/z', 'Found m/z'], ['Predicted m/z', 'Detected m/z'], ['Calcd [M+H]+', 'Found [M+H]+'], ['Required m/z (Th)', 'Measured m/z (ESI+)']]) {
+    for (const [calc, meas] of [['Calculated m/z', 'Found m/z'], ['Predicted m/z', 'Detected m/z'], ['Calcd [M+H]+', 'Found [M+H]+'], ['[M+H]+ Calcd', '[M+H]+ Found'], ['Calcd (M+H)+', 'Found (M+H)+'], ['Required m/z (Th)', 'Measured m/z (ESI+)']]) {
       const d = table(`Found m/z,Calculated m/z\n181.0497,181.0495\n${calc},${meas}\n203.0315,203.0321`)!;
       // (no source needed: made-up peaks)
       expect([calc, d.mz, d.calculated]).toEqual([calc, [181.0497, 203.0321], [181.0495, 203.0315]]);
@@ -77,6 +77,9 @@ describe('a table of masses', () => {
     // (no source needed: made-up peaks)
     expect([d.mz, d.noIntensity]).toEqual([[], true]);
     expect(readXlsx(book([['m/z', 'Intensity'], ['181.0501', '5']], simulated)).mz).toEqual([181.0501]);
+    // (a second simulated sheet, with no intensity at all, changes nothing)
+    const flat = [['Simulated: C9H8O4'], ['m/z', 'Intensity'], ['181.0495', '0'], ['182.0529', '0']];
+    expect(readXlsx(book([['m/z', 'Intensity'], ['181.0501', '5']], simulated, flat)).mz).toEqual([181.0501]);
     const noted = readXlsx(book(zeros, [['Operator', 'Researcher']]));
     expect([noted.mz, noted.noIntensity]).toEqual([[], true]);
     // (one with no sheets at all is read, not an error thrown)

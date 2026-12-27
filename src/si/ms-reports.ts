@@ -1319,9 +1319,11 @@ const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion 
   + 'esi apci pos neg positive negative mode').split(' '));
 /** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
 function namesMass(cell: string): boolean {
-  if (cell.length > 60 || !/^\s*[a-z]/i.test(cell)) return false;
-  // (with the ion they are of: "Found [M+H]+")
-  const words = cell.replace(/\[\d?M[^\][]{0,30}\]\s?\d?[+⁺−⁻-]?/g, ' ').toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (cell.length > 60) return false;
+  // (with the ion they are of, before or after: "Found [M+H]+", "[M+H]+ Calcd", "Calcd (M+H)+")
+  const text = cell.replace(/[[(]\d?M[^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ');
+  if (!/^\s*[a-z]/i.test(text)) return false;
+  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   return words.length > 0 && words.every((w) => NAME_WORDS.has(w));
 }
 
@@ -1692,7 +1694,8 @@ export function readXlsx(content: Uint8Array): ReportData {
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
   if (quiet && tables.length && tables.every((d) => simulated.has(d))) return { ...quiet, calculated: calcOnly?.calculated ?? quiet.calculated };
-  if (simulated.size && simulated.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
+  // (counted among the sheets with peaks: a simulated one with no intensity at all is none of them)
+  if (tables.some((d) => simulated.has(d)) && tables.some((d) => !simulated.has(d))) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
   // (the m/z of every sheet with a table of them, each sheet's found values kept as found; a list with no header only when no
   // sheet of the sample's has one)
   const own = tables.filter((d) => headed.has(d) && !aside.has(d));
