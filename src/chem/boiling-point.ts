@@ -4,7 +4,7 @@
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
 import { trimEndWhere } from '../text/space-runs';
-import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, qualifier, saysItBreaksDown, type Change } from './source-values';
+import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, pressureUnits, qualifier, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -140,15 +140,11 @@ function mmHgPer(unit: string): number {
 const toC = (v: number, unit: string): number => (unit === 'F' ? ((v - 32) * 5) / 9 : unit === 'K' ? v - 273.15 : v);
 const toNum = (s: string): number => Number(s.replace('−', '-').replace(/,/g, ''));
 
-/** Multiples of a pascal written out, and their units. */
-const PASCALS: Record<string, string> = { kilo: 'kPa', hecto: 'hPa', mega: 'MPa' };
-/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 105 Pa", whose raised digits were lost, as 1e5), subscript digits as plain ones ("bp₁₀"), bars, millibars and pascals written out as their units, and a number that starts at its point with its zero (".5" as 0.5). */
+/** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1; "1 x 105 Pa", whose raised digits were lost, as 1e5), subscript digits as plain ones ("bp₁₀"), a unit of pressure written out as its symbol (pressureUnits), and a number that starts at its point with its zero (".5" as 0.5). */
 function tidy(text: string): string {
-  return joinedMinus(plainDegrees(text).replace(/\s+/g, ' '))
+  return pressureUnits(joinedMinus(plainDegrees(text).replace(/\s+/g, ' ')))
     .replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050))
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, '$10.')
-    .replace(/(\d ?\[?)(milli|m)?bars?\b(?! ?\()/gi, (_m, n: string, milli: string | undefined) => `${n}${milli ? 'm' : ''}bar`)
-    .replace(/(\d ?\[?)(kilo|hecto|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? PASCALS[of.toLowerCase()] : 'Pa'}`)
     .replace(/ ?(?:±|\+ ?\/? ?[-−]|\+ ?or ?[-−]|plus or minus) ?[\d,]{1,9}(?:\.\d{1,8})?/gi, '')
     .replace(/(\d) ?[x×] ?10 ?\^? ?([-−+]?)(?!0)(\d{1,3})(?=[ \]]|[a-z])/gi, (_m, a: string, sign: string, e: string) => `${a}e${sign && sign !== '+' ? '-' : ''}${e}`);
 }

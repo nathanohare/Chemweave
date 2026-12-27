@@ -713,7 +713,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     let left = recEnd - o;
     for (let i = 0; i < n && left > 0 && o + 40 + (i + 1) * 40 <= recEnd; i++) left -= text(o, wide, o + 40 + i * 40);
   };
-  /** Draw characters at `ref`, by the state's font, color and alignment; `r` and `options`: the record's rectangle and ETO_ flags; `up`: how far up each one moves the next (ETO_PDY). */
+  /** Draw characters at `ref`, by the state's font, color and alignment; `r` and `options`: the record's rectangle and ETO_ flags; `up`: how far up each one moves the next (ETO_PDY; up is positive, as ExtTextOut takes it in Wine). */
   const letters = (ref: [number, number], codes: number[], wide: boolean, options: number, r: [number, number, number, number], dx: number[], up: number[] = []) => {
     // ETO_OPAQUE: the rectangle filled with the background color first, text or not (programs fill a plain rectangle by drawing no text)
     const rectOk = r[2] > r[0] && r[3] > r[1];

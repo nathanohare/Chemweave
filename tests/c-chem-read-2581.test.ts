@@ -9,6 +9,7 @@ import { Doc, type Atom } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { assistantSmilesEach } from '../src/chem/assistant-smiles';
 import { readPressureAt } from '../src/chem/bench';
+import { analysisPrefs } from '../src/chem/analysis-prefs';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { differentIsomers, leftOutStereo } from '../src/chem/left-out-stereo';
 import { toMolfile } from '../src/chem/molfile';
@@ -18,6 +19,7 @@ import { attachmentStart, groupOnly } from '../src/chem/rgroup-draw';
 import { resonanceOf } from '../src/chem/resonance';
 import { checkAttempt } from '../src/chem/resonance-check';
 import { idbOpener } from '../src/idb-open';
+import { sceneOf } from '../src/morph/scene';
 import { bracketsAround } from '../src/objects';
 import { recolorMarkup } from '../src/print-color';
 import { drawChart } from '../src/render/chart-draw';
@@ -32,7 +34,7 @@ import { chartData, chartFromRange } from '../src/sheet/chart';
 import { newChartBox } from '../src/sheet/chart-box';
 import { structureDoc } from '../src/sheet/structure-doc';
 import { Workbook } from '../src/sheet/workbook';
-import { benchValues } from '../src/ui/analysis-panel';
+import { benchValues, ribbonRow } from '../src/ui/analysis-panel';
 import { graySvgUrl } from '../src/ui/print-pictures';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,10 +67,13 @@ describe('a boiling point as a source writes it', () => {
     expect(readBoilingPoint(['>200 °C at 10 mm Hg'])).toBeNull();
     const bench = (boilingPoint: string[]) => benchValues({ smiles: 'C' } as Parameters<typeof benchValues>[0], { boilingPoint, meltingPoint: [], density: [], title: '' } as unknown as Parameters<typeof benchValues>[1]);
     expect(bench(['>200 °C']).bp).toEqual({ v: 200, measured: true, q: '>' });
+    // (as text in the ribbon's box, not HTML)
+    expect(ribbonRow('bp', { mw: 100, exact: 100 } as Parameters<typeof ribbonRow>[1], '', analysisPrefs(), bench(['>200 °C']))?.value).toBe('>200 °C');
   });
   it('at 5 bars, 0.5 millibar or 5 kilopascals is not one at normal pressure', () => {
     for (const p of ['at 5 bars', '(5 bars)', 'at 5 kilopascals', 'at 0.5 millibars']) expect(readBoilingPoint([`150 °C ${p}`]), p).toEqual(readBoilingPoint([`150 °C ${p.replace('kilopascals', 'kPa').replace('millibars', 'mbar').replace('bars', 'bar')}`]));
-    expect(readBoilingPoint(['150 °C at 5 bars'])).toBeNull();
+    for (const p of ['5 bars', '5 bars (NTP, 1992)', '5 microbars', '5 millipascals']) expect(readBoilingPoint([`150 °C at ${p}`]), p).toBeNull();
+    expect(readPressureAt(['at 20 °C: 5 millibars'])).toMatchObject({ at: 20, kPa: expect.closeTo(0.5, 6) });
     expect(readBoilingPoint(['150 °C at 5 kilopascals'])).toMatchObject({ estimate: true });
     expect(readBoilingPoint(['100 °C at 1.013 bars'])).toEqual({ c: 100, estimate: false });
   });
@@ -231,6 +236,8 @@ describe('the Canvas', () => {
       expect(usual.size).toBe(2);
       doc.edit('width', () => { for (const b of doc.bonds.values()) doc.updateBond(b.id, { boldWidth: 5 }); });
       expect(colors()).toEqual(usual);
+      const scene = sceneOf(doc, doc.atoms.keys(), new Renderer(document.createElement('canvas'), document.createElement('canvas')));
+      expect(new Set([...scene.bonds.values()].map((b) => b.color.join())).size).toBe(2);
     } finally { Object.assign(depthShadePrefs, was); }
   });
 
@@ -282,6 +289,8 @@ describe('grayscale printing', () => {
   const inGray = async (svg: string) => decodeURIComponent(await graySvgUrl(`data:image/svg+xml,${encodeURIComponent(svg)}`));
   it('keeps the shapes of a picture that has an attribute this app uses as a mark', async () => {
     expect(await inGray('<svg xmlns="http://www.w3.org/2000/svg"><path data-edge="left" d="M0 0L9 9" stroke="#ff0000"/></svg>')).toContain('d="M0 0L9 9"');
+    const marked = await inGray('<svg xmlns="http://www.w3.org/2000/svg"><path data-edge="1" fill="#ffeeaa" stroke="#ff0000"/></svg>');
+    expect(marked.match(/ stroke=/g)).toHaveLength(1);
     // (its own marks still go)
     expect(recolorMarkup('<path d="M0 0" fill="none" data-edge="#fff;#000"/>', 'gray')).toBe('');
   });

@@ -327,8 +327,8 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
     const m = bondOf(doc, b, r), p = back?.get(b.a1), q = back?.get(b.a2);
-    // (as the renderer shades them: not one with a color or a bold width of its own)
-    if (p !== undefined && q !== undefined && !b.color && b.boldWidth === undefined) {
+    // (as the renderer shades them: not one with a color of its own)
+    if (p !== undefined && q !== undefined && !b.color) {
       const shade = shadeLook(shadeStep((p + q) / 2));
       m.color = hexRgb(shade.color);
       m.w *= shade.width;

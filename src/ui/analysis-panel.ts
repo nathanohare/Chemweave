@@ -364,13 +364,13 @@ function pressureHtml(kPa: number, prefs: AnalysisPrefs): string {
   return esc(pressureText(kPa, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
 }
 
-/** A bench value as the panel writes it, in the chosen units. */
-function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
+/** A bench value as the panel writes it, in the chosen units: HTML, or with `plain` text. */
+function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs, plain = false): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
   if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
   // ("250 °C (dec.)", as papers write it)
-  return esc(x.q ?? '') + tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
+  return (plain ? x.q ?? '' : esc(x.q ?? '')) + tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
 }
 
 /** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
@@ -430,7 +430,7 @@ export function ribbonRow(key: string, r: FragmentResult, adductText: string, pr
       const x = bench[key];
       if (!x) return null;
       // plain text (the box writes values as text): raised exponents as superscript digits
-      const v = key === 'vp' ? (x.q ?? '') + pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs);
+      const v = key === 'vp' ? (x.q ?? '') + pressureText(x.v, prefs.units.pressure).replace(/\^([−-]?\d+)/, (_m, e: string) => [...e].map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)] ?? '⁻').join('')) : benchText(key, x, prefs, true);
       // (a vapor pressure with the temperature it is for, as in the panel: 25 °C for an estimate)
       const at = key !== 'vp' ? null : !x.measured ? 25 : x.at ?? null;
       return { label: ROW_NAMES[key] + (x.measured ? '' : ' <i class="cr-an-est">est.</i>'), short: SHORT[key], value: at !== null ? `${v} (${tempText(at, prefs.units.temp)})` : v,

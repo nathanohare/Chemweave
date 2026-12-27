@@ -151,6 +151,13 @@ export function qualifier(before: string): string {
 
 // ---------------------------------------------------------------- vapor pressure
 
+/** The start of a unit's written-out multiple as its symbol has it. */
+const MULTIPLES: Record<string, string> = { micro: 'µ', milli: 'm', hecto: 'h', kilo: 'k', mega: 'M' };
+/** Bars and pascals after a number as their symbols: "5 bars" as "5 bar", "0.5 millibars" as "0.5 mbar", "2 kilopascals" as "2 kPa". */
+export const pressureUnits = (text: string): string => text
+  .replace(/(\d ?\[?)(mbars|bars|(micro|milli)bars?)\b/gi, (_m, n: string, unit: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : /^m/i.test(unit) ? 'm' : ''}bar`)
+  .replace(/(\d ?\[?)(milli|hecto|kilo|mega)?pascals?\b/gi, (_m, n: string, of: string | undefined) => `${n}${of ? MULTIPLES[of.toLowerCase()] : ''}Pa`);
+
 // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits at most 40, as a run of
 // "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000. Never read from
 // inside a longer number: the last 40 digits of 1 and 40 zeros are no reading (guardedAt: old WebKit
@@ -202,7 +209,7 @@ export interface VaporPressure { v: number; low: number; unit: string; q: string
 export function readVaporPressure(text: string, ranges = false): VaporPressure | null {
   // (runs of spaces read as one: TOLERANCE and VP_PATTERN would retry from each space of a long run;
   // "deg. C" written "deg C", so its point doesn't end the clause)
-  const t = withLeadingZero(oneSpace(text)).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
+  const t = pressureUnits(withLeadingZero(oneSpace(text))).replace(TOLERANCE, '').replace(BRACKETED_UNIT, '$1').replace(/\batmospheres?\b/gi, 'atm').replace(/\b(deg(?:rees?)?)\. ?(?=[CFK]\b)/gi, '$1 ');
   type Hit = { end: number; at: number; v: number; low: number; unit: string };
   // The temperature is read from the reading's own clause: a text with several, "20 Pa at 25 °C;
   // 1.2e-3 Pa at 80 °C" or "vapor pressure 3 kPa, mp 5 °C", never pairs one with another's. The same
