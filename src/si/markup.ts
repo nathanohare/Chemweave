@@ -280,10 +280,9 @@ const structOf = (r: Run): string => (r.ref?.startsWith(STRUCT) ? r.ref.slice(ST
 export const citationsOf = (r: Run): string[] => (r.ref?.startsWith(CITE) ? r.ref.slice(CITE.length).split(',').map((x) => x.trim()).filter(Boolean) : []);
 
 function linkText(r: Run): string {
-  const m = mentionOf(r);
-  if (m) return `@{${m}}`;
-  const s = structOf(r);
-  if (s) return `@struct{${s}}`;
+  // (a link typed by hand with nothing in it stays what it is, @{} or @struct{})
+  if (r.ref?.startsWith(MENTION)) return `@{${mentionOf(r)}}`;
+  if (r.ref?.startsWith(STRUCT)) return `@struct{${structOf(r)}}`;
   return `@cite{${citationsOf(r).join(',')}}`;
 }
 
@@ -302,6 +301,8 @@ function writeParagraph(p: Paragraph): string {
   merged.forEach((r, k) => {
     let text = r.ref ? linkText(r) : escape(r.text);
     if (k === 0 && !p.heading && !obj && !r.ref && (text.startsWith('#') || OBJECT_STARTS.some((s) => text.startsWith(s)))) text = '\\' + text;
+    // (after an alignment, spaces before a figure's marker are read over)
+    else if (k === 0 && align && !p.heading && !obj && !r.ref && OBJECT_STARTS.some((s) => text.trimStart().startsWith(s))) text = text.replace('!', '\\!');
     // close a superscript or subscript first (braces nest: it is opened again after what changes inside it), then bold and italic
     if (valign !== 'normal' && (valign !== vOf(r) || bold !== !!r.bold || italic !== !!r.italic || underline !== !!r.underline)) { out.push('}'); valign = 'normal'; }
     if (bold !== !!r.bold) { out.push('**'); bold = !!r.bold; }

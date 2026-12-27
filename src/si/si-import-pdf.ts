@@ -94,10 +94,10 @@ export class PdfPages {
     return this.turnedCache.get(n) ?? true;
   }
 
-  /** [width, height] of page `n` (pt). */
-  async size(n: number): Promise<[number, number]> {
+  /** [width, height, left] of page `n` (pt): its left edge as its spans and `cut` have it, not 0 for a page cropped or placed off the origin. */
+  async size(n: number): Promise<[number, number, number?]> {
     const page = await this.doc.getPage(n);
-    if (!(await this.turned(n))) return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
+    if (!(await this.turned(n))) return [page.view[2] - page.view[0], page.view[3] - page.view[1], page.view[0]];
     const view = page.getViewport({ scale: 1 });       // (a turned page: its size as shown)
     return [view.width, view.height];
   }
