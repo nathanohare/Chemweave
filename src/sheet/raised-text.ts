@@ -3,24 +3,24 @@
 
 import type { TextRun } from '../model';
 import { htmlToRich } from '../text/html';
-import { lineCell, splitsNumber } from './drawing-text';
+import { lineCell } from './drawing-text';
 import { raisedOnly } from './rich-text';
 import { parsePasted } from './csv';
 import type { Cell, CellBlock } from './workbook';
 
-/** Could this text be a number with a raised or lowered part, as far as it goes without the HTML (which is only then asked for)? */
-export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d/.test(text);
+/** Could this text have a number with a raised or lowered part, or a formula with one (H2O, m2), as far as it goes without the HTML (which is only then asked for)? */
+export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d|[\p{L})\]]\d/u.test(text);
 
 /** Is anything in the HTML raised or lowered? (Excel's names a vertical-align for every cell: only one that moves text counts.) */
-const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
+export const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
 /** A list item's own number or bullet, which the text has and the HTML's words don't. */
 const MARKER = /^(?:[(]?(?:\d{1,4}|[a-z]|[ivxl]{1,8})[.)]|[•·◦▪o§*–-])$/i;
 
 const squeeze = (s: string): string => s.replace(/\s+/g, '');
 
 /**
- * The cells of pasted text (`rows`, as parsePasted gives them) that hold a number whose HTML has a part of it raised or lowered,
- * as text with that part so: 10⁵, not 105. By row and column ("0,2"). The words of the text and of the HTML are followed side by side,
+ * The cells of pasted text (`rows`, as parsePasted gives them) whose HTML has a part of them raised or lowered,
+ * as text with that part so: 10⁵, not 105, and H₂O. By row and column ("0,2"). The words of the text and of the HTML are followed side by side,
  * spaces and line breaks aside, as the two part their lines differently; none where they are not the same words, which leaves the text as it is.
  */
 export function raisedCells(html: string, rows: readonly (readonly string[])[]): Map<string, Cell> {
@@ -53,8 +53,9 @@ export function raisedCells(html: string, rows: readonly (readonly string[])[]):
       while (next < moved.length && moved[next].to <= at) next++;
       if (next < moved.length && moved[next].from < end) {
         const line = partsOf(text, at, moved, next);
-        const cell = splitsNumber(line) ? lineCell(line) : undefined;
-        if (cell) { const only = raisedOnly(cell.runs); out.set(`${r},${c}`, { input: cell.input, ...(only ? { runs: only } : {}) }); }
+        const cell = lineCell(line);
+        // (a value all the same, such as 1.05 g/cm³, is typed as its text is)
+        if (cell?.runs) { const only = raisedOnly(cell.runs); out.set(`${r},${c}`, { input: cell.input, ...(only ? { runs: only } : {}) }); }
       }
       at = end;
     }

@@ -827,7 +827,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
  */
-export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void): Range {
+export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, /** Told of each cell an operation passes over: one of the two holds text or a structure. */ passed?: () => void): Range {
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
@@ -892,13 +892,13 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
-      if (op && (from?.structure || old?.structure)) continue;
+      if (op && (from?.structure || old?.structure)) { if (!blank) passed?.(); continue; }
       if (op) {
         // (empty over empty stays empty, however big the block)
         if (!input && !s.effectiveInput(r, c)) input = undefined;
         else {
           const combined = combineInputs(s, r, c, input, op);
-          if (combined === null) continue;
+          if (combined === null) { if (input) passed?.(); continue; }
           input = combined;
         }
       }

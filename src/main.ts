@@ -253,7 +253,7 @@ import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
-import { mayBeRaised } from './sheet/raised-text';
+import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, itemsToSvg } from './render/svg';
@@ -15108,7 +15108,9 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
   const cells = e ? null : copiedCellsHtml(text);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  // (10⁵ from another program is 105 in its text alone: pasted with its look then, as Ctrl+V does)
+  const look = menu && !cells && mayBeRaised(text) ? seen?.html ?? await menu.html() : null;
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }

@@ -26,7 +26,7 @@ import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGrid
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergeFinder, mergesApart, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
+import { mapNameSheets, nameFormulaAt, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
@@ -620,9 +620,9 @@ function putBack<T>(rules: T[], back: { at: number; rules: T[] }[]): T[] {
  * the others in parts of their own. Null when a formula's places are not all known.
  */
 function movedParts(ranges: Range[], homeOf: (ranges: Range[]) => { row: number; col: number }, texts: string[], sheet: string, m: Mover): { ranges: Range[]; texts: string[] }[] | null {
-  /** The formulas as another cell reads them; null when that would point off the sheet. */
+  /** The formulas as another cell of the rule reads them (going round the sheet's edges, as in Excel); null when that breaks one. */
   const as = (fs: string[], from: { row: number; col: number }, to: { row: number; col: number }): string[] | null => {
-    const out = fs.map((f) => shiftFormula(f, to.row - from.row, to.col - from.col));
+    const out = fs.map((f) => nameFormulaAt(f, to.row - from.row, to.col - from.col));
     return out.some((f, i) => brokenRefs(f) > brokenRefs(fs[i])) ? null : out;
   };
   const home = homeOf(ranges);

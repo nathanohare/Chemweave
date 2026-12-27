@@ -2997,7 +2997,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string; indent?: number; paint?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -3076,7 +3076,10 @@ export class SheetMode {
     const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
     const drawn = picture();
     let shown = rich ?? esc(text).replace(/\n/g, '<br>');
-    if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
+    // (moved in from the side it is set to, as in the grid; wrapped text keeps that room on both sides, so its lines break where the grid's do)
+    const side = st?.align ?? formatValue(v ?? null, st?.numFmt).align;
+    const pad = fit && st?.indent && !st.rotate && side !== 'center' && drawn === null && text ? textPad(st, side) : 0;
+    if (pad) css.push(st?.wrap && !num ? `padding:0 ${pad}px` : `padding-${side === 'right' ? 'right' : 'left'}:${pad}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it
       const line = turnedLine(text), stacked = st.rotate === 255;
@@ -3086,7 +3089,7 @@ export class SheetMode {
       shown = `<span class="sp-turned" style="${own.join(';')}">${stacked ? [...line].map(esc).join('<br>') : esc(line)}</span>`;
     }
     // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
-    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border)/.test(x))) } : {};
+    const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border|padding)/.test(x))), ...(pad ? { indent: pad - 3 } : {}), paint: quoted(css.filter((x) => /^(?:background:|border-)/.test(x))) } : {};
     return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: drawn ?? shown };
   }
 
@@ -3277,12 +3280,13 @@ export class SheetMode {
     covered = merged();
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
-    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
+    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true, passed = 0;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
-      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; });
+      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; }, () => { passed++; });
     }, R, false, () => target)) return;
     if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
+    else if (passed) this.host.flash(`${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: text can't be added, subtracted, multiplied or divided.`, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 

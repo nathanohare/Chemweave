@@ -26,8 +26,8 @@ import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed (`w`: how wide the part of a merged block on the page is, in pixels); `look`: the text's own look, as CSS escaped for an attribute. */
-  cellHtml(s: Sheet, r: number, c: number, w?: number): { attrs: string; body: string; look?: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed (`w`: how wide the part of a merged block on the page is, in pixels); `look`: the text's own look, as CSS escaped for an attribute; `indent`: how much further than other text it is moved in, in pixels; `paint`: its fill and borders alone, as CSS. */
+  cellHtml(s: Sheet, r: number, c: number, w?: number): { attrs: string; body: string; look?: string; indent?: number; paint?: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
   /** How wide a cell's text is on one line (text runs on over the empty cells beside it when given). */
@@ -429,9 +429,12 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         if (mr[0] !== r || mc[0] !== c) continue;
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
         // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
-        const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
-        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1, mc.reduce((a, x) => a + sizes.colW(x), 0)) : { attrs: '', body: '' };
-        tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
+        const high = range(m.r1, m.r2).filter((x) => sizes.rowH(x) > 0), wide = range(m.c1, m.c2).filter((x) => sizes.colW(x) > 0);
+        const cell = deps.cellHtml(s, m.r1, m.c1, mc.reduce((a, x) => a + sizes.colW(x), 0)), isFirst = high[0] === r && wide[0] === c;
+        // (its fill goes on over each part, and a border is at its own edge, not where the page cuts it)
+        const cuts = [high[0] === r ? '' : 'top', wide[0] === c ? '' : 'left', high.at(-1) === mr.at(-1) ? '' : 'bottom', wide.at(-1) === mc.at(-1) ? '' : 'right'].filter(Boolean);
+        const attrs = (isFirst ? cell.attrs : cell.paint ? ` style="${cell.paint}"` : '').replace(/border-(top|right|bottom|left):[^;"]*;?/g, (x: string, side: string) => (cuts.includes(side) ? '' : x));
+        tds.push(`<td${span}${attrs}>${isFirst ? cell.body : ''}</td>`);
         continue;
       }
       const cell = deps.cellHtml(s, r, c);
@@ -443,9 +446,9 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         // (up to the edge of the page on a side where its text goes on, so the two parts meet: a cell's own 3 pixels there are not left)
         const shift = run.cut?.left ? 3 : 0, more = shift + (run.cut?.right ? 1 : 0);
         const l = run.left ?? 0, at = (run.own ?? l) + shift, own = sizes.colW(run.from), wide = Math.max(10_000, Math.ceil(deps.textWidth!(r, run.from)) + 16);
-        const inner = run.as === 'right' ? `margin-left:${at + own - 6 - wide}px;width:${wide}px;text-align:right` : `margin-left:${at + own / 2 - 3 - wide / 2}px;width:${wide}px;text-align:center`;
         // (one whose own cell is on the page before or after, in its own look)
         const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);
+        const inner = run.as === 'right' ? `margin-left:${at + own - 6 - (from.indent ?? 0) - wide}px;width:${wide}px;text-align:right` : `margin-left:${at + own / 2 - 3 - wide / 2}px;width:${wide}px;text-align:center`;
         if (run.from !== c && from.look) css.unshift(from.look);
         cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;text-align:left;margin-left:${-l - shift}px;width:${run.w - 4 + more}px"><div style="${inner}">${from.body}</div></div>`;
       } else if (run) {
@@ -453,8 +456,8 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         // text from the page before goes on from where that one cut it, in its own look
         const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);
         if (run.from !== c && from.look) css.unshift(from.look);
-        const text = run.from === c ? cell.body : `<div style="margin-left:${-(run.before - 3)}px">${from.body}</div>`;
-        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;width:${run.w - (run.from === c ? 4 : 1)}px${run.from === c ? '' : ';margin-left:-3px'}">${text}</div>`;
+        const text = run.from === c ? cell.body : `<div style="margin-left:${(from.indent ?? 0) - (run.before - 3)}px">${from.body}</div>`;
+        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;width:${run.w - (run.from === c ? 4 + (cell.indent ?? 0) : 1)}px${run.from === c ? '' : ';margin-left:-3px'}">${text}</div>`;
         if (run.from !== c) css.push('text-align:left');
       }
       tds.push(`<td${withCss(cell.attrs, css)}>${cell.body}</td>`);

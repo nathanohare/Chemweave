@@ -14,7 +14,7 @@
 
 import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
-import { formulaRefs, isWholeRows, mapRefs, nameRefAt, shiftFormula, nameParts, tokenize, type RefToken } from '../sheet/formula';
+import { formulaRefs, isWholeRows, mapRefs, nameFormulaAt, nameRefAt, nameParts, tokenize, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { boundNameTokens } from '../sheet/array-formulas';
 import { mapChartRefs } from '../sheet/chart';
@@ -188,7 +188,7 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     for (const r of ranges) {
       if (r.r1 === home.row && r.c1 === home.col) continue;
       if (!formulas.length || rangesLeft-- <= 0) return;
-      for (const f of formulas) for (const x of formulaRefs(shiftFormula(f, r.r1 - home.row, r.c1 - home.col))) {
+      for (const f of formulas) for (const x of formulaRefs(nameFormulaAt(f, r.r1 - home.row, r.c1 - home.col))) {
         if (!onSheet(x, sheet) || x.broken) continue;
         for (const c of [x.a, x.b]) if (c) { if (!isWholeRows(x)) farCols.add(c.col); if (x.b && x.kind !== 'cols' && !c.absRow) farRows.add(c.row); }
       }
