@@ -40,7 +40,7 @@ jobs:
         # the same languages default setup scanned, none of which need a build
         language: [actions, javascript-typescript, python, rust, java-kotlin]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
