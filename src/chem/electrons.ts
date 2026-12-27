@@ -27,7 +27,7 @@ import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
-import { carboxylateOnMetal } from './given-pairs';
+import { carboxylateOnMetal, ionOnMetal } from './given-pairs';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -1300,8 +1300,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
   // (and one typed on a labeled carbon of a ring held by its middle, or by a line to each atom, the CH− or CMe− of a Cp)
   const inRingOn = (id: number) => { const spokes = doc.haptoWritten(id)?.spokes; return !!doc.centresOf.get(id)?.length || (!!spokes?.size && (doc.adj.get(id) ?? []).some((bid) => spokes.has(bid))); };
+  // (superoxide on a metal has its − however it is typed, O2⁻ as O2 with −1; a peroxide or disulfide gives its pair with the charge on its atoms: drawn, not counted against the metal)
+  const ionOn = (id: number): Atom | null => { const a = doc.atoms.get(id); return a && !isMetalId.has(id) ? ionOnMetal(doc, a) : null; };
   const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : inRingOn(id) ? ringCarbonCharge(a) : 0);
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a || carboxylateOnMetal(doc, a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); const ion = ionOn(id); return ion ? ion.charge : metalCharge.get(id) ?? (!a || carboxylateOnMetal(doc, a) ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -1310,7 +1312,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const counted = new Map<number, number>(metals.map((m) => [m, 0]));
   const count = (into: Map<number, number>, m: number | undefined, q: number) => { if (m !== undefined && q) into.set(m, into.get(m)! + q); };
   // (a CO2 or CS2 with its − beside it has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
-  for (const id of frag) count(drawn, near.get(id), carboxylateOnMetal(doc, doc.atoms.get(id)!) ? -1 : chargeAt(id));
+  for (const id of frag) count(drawn, near.get(id), carboxylateOnMetal(doc, doc.atoms.get(id)!) ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id));
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
   const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
@@ -1539,6 +1541,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const oxide = all.some((b) => b.a2 === id && isOxideBond(doc, b));
     if (a.label && !oxide) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
+      // (superoxide or ozonide on a metal, M–O–O⁻, shares an electron; a peroxide or disulfide gives its pair)
+      const ion = ionOn(id);
+      if (ion) { for (const b of plain) if (ion.charge) share1(a.label, 1, [b]); else pair(id, metalOf(b), a.label); continue; }
       // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
       // (but a diazoalkane's N2 gives the metal a lone pair, L: diatomicBridge)
       const bridge = labelBridge(doc, a);

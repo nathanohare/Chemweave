@@ -681,10 +681,10 @@ function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: s
 
 /**
  * The ions of several atoms of one element that people write with the count before the sign: a
- * diazonium's N2+, azide, dioxygenyl, triiodide and tribromide. Any other lone element's digit is its charge
+ * diazonium's N2+, azide, ozonide, dioxygenyl, triiodide and tribromide. Any other lone element's digit is its charge
  * (Fe3+, O2−, and the oxidation states P5+ and S6+; #1503).
  */
-const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
+const COUNTED_IONS = new Set(['N2+', 'N3-', 'O3-', 'O2+', 'I3-', 'Br3-']);
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
@@ -720,6 +720,12 @@ function around(label: string, at: number, spans: BracketSpans): string {
 }
 
 export function tokenize(label: string): Token[] {
+  // (superoxide, a disulfide and the like with only the sign raised, O2⁻ or S2⁻: that many atoms with one charge, drawn O₂⁻)
+  const several = severalAtoms(label) ? /^([A-Z][a-z]?)([2-9])([⁺⁻])$/.exec(label) : null;
+  if (several && elementNumber(several[1]) !== undefined) {
+    const at = several[1].length;
+    return [{ kind: 'el', text: several[1], count: Number(several[2]), charge: several[3] === '⁺' ? '+' : '−', explicit: true, countAt: at, chargeAt: at + 1, at: 0 }];
+  }
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
   const raised = raisedCharge(label), last = raised && !/[+\-−]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {

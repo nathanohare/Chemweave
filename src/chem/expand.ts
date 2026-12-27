@@ -4,18 +4,18 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { labelCharge, oneCharge } from '../label-charge';
+import { labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalAfterRing, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, chargedDiatomic, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { haptoBonds } from './hapto';
-import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, ionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
 import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
@@ -177,13 +177,16 @@ const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
  */
 export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   // (a charge the label's text says too is one charge)
-  const a = oneCharge(drawn);
+  const a = labelOnMetal(doc, drawn);
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) {
     // (from the atom its hydrogen or ionic bond meets, the N of DBUH: expandWithMolblock joins it to the first)
     return miniSmiles(fromAtom(alone, contactOf(doc, a, alone)));
   }
+  // (a peroxide, a disulfide and the like on a metal, which it gives a pair: the ion as it is)
+  const ion = ionOnMetal(doc, drawn), pair = ion && !ion.charge ? chargedDiatomic(ion.label!, 0, 0) : undefined;
+  if (pair) return miniSmiles(pair);
   // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
   if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
@@ -274,7 +277,7 @@ function fromAtom(g: MiniGraph, k: number): MiniGraph {
  * or SO3⁻ read so would be C(=O)=[O⁻], so it keeps its own bond to the metal (Pt–C(=O)O⁻), as before.
  */
 function givesAlongLine(doc: Doc, drawn: Atom, b: Bond): boolean {
-  const a = oneCharge(drawn);
+  const a = labelOnMetal(doc, drawn);
   // (a double or triple line is a bond of the label's own, never one lone pair)
   if (!a.label || b.order !== 1 || !labelGivesPair(doc, a, b)) return false;
   if (!labelGivesPair(doc, a, b, { files: true }) && !labelOverValent(a.label, joinValence(b), a.charge ?? 0).length) return false;
@@ -708,7 +711,7 @@ export function plainWedges(doc: Doc, id: number, more: readonly number[] = []):
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
  */
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = oneCharge(doc.atoms.get(labelId)!);
+  const a = labelOnMetal(doc, doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
   // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
@@ -918,7 +921,7 @@ const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? [])
  * anything else (a chain such as CH2CH2, whose bonds belong to different atoms).
  */
 export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
-  const a = oneCharge(drawn);
+  const a = labelOnMetal(doc, drawn);
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   // (nor one whose lines to metals meet two atoms of it, a bridging CN)
@@ -980,7 +983,7 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
  */
 export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = oneCharge(doc.atoms.get(labelId)!);
+  const a = labelOnMetal(doc, doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const crossed = givesEZ(a, doc.degree(a.id));
