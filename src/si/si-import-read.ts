@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, partName, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { passwordKind } from '../io/ooxml';
@@ -294,9 +294,10 @@ function runFormat(rpr: Element | null, para: Look, styles: Styles): [boolean, b
 /** A file of the .docx named by a relationship's target (relative to word/). */
 function member(z: Record<string, Uint8Array>, name: string): Uint8Array | null {
   if (!name || name.includes('://')) return null;
-  let n = name.replace(/^\/+/, '');
-  if (n.startsWith('word/')) n = n.slice(5);
-  return z['word/' + n] ?? null;
+  // ("/word/media/image1.png" from the top, and "./media/image1.png" and "../word/media/image1.png" from word/; one from
+  // the top that starts with no "/", "word/media/image1.png", too)
+  const n = name.replace(/\\/g, '/').replace(/^\.?\/+/, ''), at = (part: string): Uint8Array | null => (Object.hasOwn(z, part) ? z[part] : null);
+  return at(partName(name)) ?? at(partName(n.startsWith('word/') ? `/${n}` : n));
 }
 
 /** A VML shape's width on the page in inches ("width:123.4pt" in its style). */
@@ -357,7 +358,9 @@ class DocxReader {
     while (stack.length) {
       const child = stack.pop()!;
       {
-        if (is(child, MC_NS, 'Fallback') || is(child, W, 'object') || removed(child)) continue;
+        // (the second copy, for older programs, of a picture the first has; of one it hasn't, the only one)
+        if (is(child, MC_NS, 'Fallback') && kids(child.parentElement!).some((x) => is(x, MC_NS, 'Choice') && (x.getElementsByTagNameNS(A_NS, 'blip').length || x.getElementsByTagNameNS(V_NS, 'imagedata').length))) continue;
+        if (is(child, W, 'object') || removed(child)) continue;
         if (is(child, W, 'drawing')) {
           const extent = child.getElementsByTagNameNS(WP_NS, 'extent')[0];
           const cx = extent ? Number(extent.getAttribute('cx')) : NaN;
