@@ -13,7 +13,7 @@ import * as rt from '../richtext';
 import { acceptUnkept, markedWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
+import { asLinked, atFirstColumn, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, ownParagraph, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -41,9 +41,10 @@ import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries, headingLinkPara, withAndWithoutEquations } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, pageSep, parseIndex, parseTa, parseToa, parseXe, noteTableEntries, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
@@ -852,7 +853,7 @@ class RtfReader {
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
-        return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([x.slice(0, i)], have)) || listsAll([line], have);
+        return places.slice(-20).concat(places.slice(0, 1)).some((i) => !!x.slice(0, i).trim() && listsAll([x.slice(0, i)], have)) || listsAll([line], have);
       };
       // (an index with a separator of its own between its page numbers, or none before them: all but the first page number are taken off, and with no
       // separator that one too, "aspirin4; 6")
@@ -866,14 +867,14 @@ class RtfReader {
         for (let i = own ? x.lastIndexOf(own) : 0; i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
           const page = x.slice(i + own.length).trim();
           // (a capital that is no page number likely, "vitamin; C", is the entry's own)
-          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
+          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.startsWith(before, i - before.lastIndexOf(own)))) break;
           x = x.slice(0, i).trimEnd();
           left = [x, ...left.slice(0, 2)];
         }
         return left.some((t, k) => {
           if (sep !== '') return (before === own || !k) && hasFirst(t) && listed(t);
-          // (with nothing between them only a number, or a small Roman one, is told from the entry's own letters)
-          for (let n = 1; n < t.length && n <= 14; n++) if (/^(?:.*\d|[ivxl]+)$/.test(t.slice(-n)) && isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], entries())) return true;
+          // (with nothing between them only a number, or an SI's S3, is told from the entry's own letters: "matrix" is no "matr" on page ix)
+          for (let n = 1; n < t.length && n <= 14; n++) if (/^S?\d{1,6}(?:[-\u2013]S?\d{1,6})?$/.test(t.slice(-n)) && t.slice(0, -n).trim() && listsAll([t.slice(0, -n)], entries())) return true;
           return false;
         });
       };
@@ -3146,13 +3147,14 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   };
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
-  const held = new Set<number>(), from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed), held), pages = pagesApart(deps.pages, from);
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held, t.paras) };
+  const stays = (r: TextRun, ch: string, at: number): boolean => marked(r, ch, at, listed), from = parasAfterCuts(t.runs, stays), pages = pagesApart(deps.pages, from);
+  deps = { ...deps, pageCount: pagesLeft(t, deps.pages, deps.pageCount, deps.innerPages?.sheets?.text, stays) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
+  t = atFirstColumn(t);
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1, deps.gone));
@@ -3914,7 +3916,7 @@ class RtfWriter {
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
-    const column = ps.colBreak && !ps.pageBreak && !(ps.section && ps.section.kind !== 'continuous') && !inTable && !this.nested ? '{\\column}' : '';
+    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
     return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 

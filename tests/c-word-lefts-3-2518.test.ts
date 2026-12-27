@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+//
+// What Chemweave #1940 left of coordinators #2518: small faults in Word, Rich Text and OpenDocument files. The rules are Word's, from
+// ECMA-376 Part 1 (the sections are named beside each test). Every file is built here in code, with made-up text.
+
+import { describe, it, expect } from 'vitest';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { readRtf, writeRtf } from '../src/io/rtf';
+import { writeOdt } from '../src/io/odt';
+import { DocLayouter } from '../src/document/doc-layout';
+import { newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
+import { decideEverywhere, revText } from '../src/document/revisions';
+import type { TextRun } from '../src/model';
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
+const HEAD = '<?xml version="1.0"?>';
+const u8 = (s: string) => new Uint8Array(strToU8(s));
+const cut = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+
+/** A Word file: its body, and its styles. */
+function wordFile(body: string, styles = ''): Uint8Array {
+  return zipSync({
+    '[Content_Types].xml': u8(`${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`),
+    '_rels/.rels': u8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}officeDocument" Target="word/document.xml"/></Relationships>`),
+    'word/_rels/document.xml.rels': u8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="styles" Type="${REL}styles" Target="styles.xml"/></Relationships>`),
+    'word/document.xml': u8(`${HEAD}<w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
+    'word/styles.xml': u8(`${HEAD}<w:styles ${W}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${styles}</w:styles>`),
+  });
+}
+const p = (text: string, pPr = '', rPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+const read = async (f: Uint8Array) => (await readDocx(f)).doc;
+const lines = (t: { runs: TextRun[] }) => t.runs.map((r) => r.text).join('').split('\n');
+
+describe('the count of pages without the deleted text', () => {
+  const layouter = () => new DocLayouter({ measure: (s) => s.length * 6 });
+  const LONG = 'word '.repeat(2500); // more than two pages
+  /** How many pages a file saved from `runs` says it has, by the pages it is laid out on, and how many the text left really takes. */
+  const counts = async (runs: TextRun[], paras: DocText['paras']) => {
+    const t: DocText = { ...newDocument(), runs, paras, objects: { 9: { kind: 'field', code: 'numpages' } as never } };
+    t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
+    const l = layouter(), lay = l.layout(t);
+    const laid = { pages: lay.paraTops.map((x) => lay.pages[x.page].number), pageCount: lay.pages.length, innerPages: l.innerPagesOf(t, lay) };
+    const odt = strFromU8(unzipSync(await writeOdt(t, laid as never))['styles.xml']), rtf = strFromU8(await writeRtf(t, laid as never));
+    return { odt: Number(/<text:page-count[^>]*>(\d+)</.exec(odt)?.[1]), rtf: Number(/NUMPAGES \}\}\{\\fldrslt\{*(\d+)\}/.exec(rtf)?.[1]), real: layouter().layout(decideEverywhere(t, true)).pages.length };
+  };
+  it('is that of the pages the rest is on', async () => {
+    // a paragraph that fills pages of its own; page numbers that start again on each page; a break inside what is deleted, with a long paragraph after it
+    const long = await counts([{ text: 'one' }, { text: `\n${LONG}`, rev: cut }, { text: '\ntwo' }], [{}, {}, { pageBreak: true }]);
+    expect(long).toEqual({ odt: 2, rtf: 2, real: 2 });
+    const again = { section: { kind: 'nextPage' as const, restart: 1 } };
+    expect(await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three\nfour' }], [{}, again, again, again])).toMatchObject({ odt: 3, real: 3 });
+    const inside = await counts([{ text: 'one' }, { text: `\n${LONG}\n`, rev: cut }, { text: 'two' }], [{}, { pageBreak: true }, {}]);
+    expect(inside).toMatchObject({ odt: 1, real: 1 });
+  });
+});
+
+// 17.16.5.31 (INDEX): \e, what stands before the page numbers; \l, what stands between them
+const live = (switches: string, shown: string, entry = 'aspirin') => Object.values(readRtf(u8(`{\\rtf1 \\pard Text{\\v{\\xe ${entry}}}\\par{\\field{\\*\\fldinst INDEX ${switches}}{\\fldrslt \\pard ${shown}\\par}}\\pard End\\par}`)).doc.objects).filter((o) => o.kind === 'index').length;
+describe('a Rich Text index with the same mark before and between its page numbers', () => {
+  it('opens as a live index', () => {
+    expect(live('\\\\e "; " \\\\l ";"', 'aspirin; 1;3')).toBe(1);
+    expect(live('\\\\e "; " \\\\l ";"', 'aspirin; 1')).toBe(1);
+    expect(live('\\\\e "; " \\\\l ";"', 'ibuprofen; 1;3')).toBe(0);
+  });
+});
+describe('a line of a Rich Text index that is no entry', () => {
+  it('stays as text', () => {
+    expect(live('\\\\e ""', ' 12')).toBe(0);
+    expect(live('\\\\e ""', 'matrix', 'matr')).toBe(0);
+    expect(live('\\\\e ""', 'aspirinS3', 'aspirin')).toBe(1);
+  });
+});
+
+// 17.3.2.9 (dstrike) and 17.3.2.37 (strike): two settings, each its own
+describe('a character style\'s single strikethrough turned off over a paragraph style\'s double one', () => {
+  it('leaves the double one', async () => {
+    const styles = '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Twice"><w:name w:val="Twice"/><w:rPr><w:dstrike/></w:rPr></w:style><w:style w:type="character" w:customStyle="1" w:styleId="Single"><w:name w:val="Single"/><w:rPr><w:strike/></w:rPr></w:style>';
+    const t = await read(wordFile(p('left', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="Single"/><w:strike w:val="0"/>') + p('single', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="Single"/>') + p('none', '<w:pStyle w:val="Twice"/>', '<w:rStyle w:val="Single"/><w:strike w:val="0"/><w:dstrike w:val="0"/>'), styles));
+    const look = (s: string) => { const r = t.runs.find((x) => x.text.includes(s))!; return [!!r.strike, !!r.dstrike]; };
+    expect([look('left'), look('single'), look('none')]).toEqual([[true, true], [true, false], [false, false]]);
+  });
+});
+
+// 17.6.22 (type: continuous), 17.18.3 (ST_BrType: column)
+describe('a column break first in a Continuous section on another paper size', () => {
+  it('leaves the first column of its new page empty', async () => {
+    const body = (w: number, h: number) => p('one', '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>') + '<w:p><w:r><w:br w:type="column"/></w:r><w:r><w:t>two</w:t></w:r></w:p>' + `<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="${w}" w:h="${h}"/><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>` + p('end');
+    let t = await read(wordFile(body(15840, 12240)));
+    for (let i = 0; i < 2; i++) { expect(lines(t).slice(0, 3)).toEqual(['one', '', 'two']); t = await read(await writeDocx(t, deps)); }
+    expect(lines(await read(wordFile(body(12240, 15840)))).slice(0, 2)).toEqual(['one', 'two']);
+    // (a paragraph with both here starts at the page's first column, and stays one paragraph; on the same paper its column break is kept)
+    const page = newDocument().page, both = (own: object): DocText => ({ ...newDocument(), runs: [{ text: 'one\ntwo' }], paras: [{}, { section: { kind: 'continuous', page: { ...page, ...own } }, colBreak: true }] });
+    const wide = { w: page.h, h: page.w };
+    expect(lines(await read(await writeDocx(both(wide), deps)))).toEqual(['one', 'two']);
+    expect([strFromU8(await writeRtf(both(wide))).includes('{\\column}'), strFromU8(await writeRtf(both({}))).includes('{\\column}')]).toEqual([false, true]);
+  });
+});

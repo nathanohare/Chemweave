@@ -323,6 +323,19 @@ export function samePaper(a: PageSetup, b: PageSetup): boolean {
   return Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
 }
 
+/** The paragraphs that start a section on a new page: every break but a Continuous one onto the same paper. */
+export function sectionPageStarts(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'>): ReadonlySet<number> {
+  const secs = sectionsOf(t);
+  return new Set(secs.flatMap((s, i) => (i && (s.kind !== 'continuous' || !samePaper(s.page, secs[i - 1].page)) ? [s.first] : [])));
+}
+
+/** The document with Start a New Column off where the paragraph starts a new page as well: it starts at the page's first column here, and a file's column break would take it to the second. */
+export function atFirstColumn<T extends Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'>>(t: T): T {
+  if (!t.paras.some((p) => p?.colBreak)) return t;
+  const starts = sectionPageStarts(t), both = (p: ParaStyle | undefined, i: number): boolean => !!p?.colBreak && (!!p.pageBreak || starts.has(i));
+  return t.paras.some(both) ? { ...t, paras: t.paras.map((p, i) => (both(p, i) ? { ...p, colBreak: undefined } : p)) } : t;
+}
+
 /** A paragraph style with its section break taken off. */
 export function withoutSection(ps: ParaStyle): ParaStyle {
   const { section: _s, ...rest } = ps;
