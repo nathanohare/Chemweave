@@ -914,7 +914,7 @@ export class Renderer {
 
   /**
    * About how far the longest atom label reaches from its atom (a long condensed label, or a
-   * label on a structure scaled up), or a stereo label with a place and size of its own from its
+   * label on a structure scaled up), or a stereo label or atom number with a place and size of its own from its
    * atom or bond, so a tile draws the atoms whose labels reach into it.
    * Counted from the labels' lengths, generously, once for each change to the drawing.
    */
@@ -926,6 +926,7 @@ export class Renderer {
     for (const b of doc.bonds.values()) own(b.stereoLabel);
     for (const a of doc.atoms.values()) {
       own(a.stereoLabel);
+      if (a.numberLabel && a.atomNumber) own({ ...a.numberLabel, text: a.atomNumber });
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
       // (an element's own label: its symbol, hydrogens and charge)
       const chars = (a.label?.length ?? 4) + (a.charge || a.isotope ? 3 : 0);
@@ -1247,18 +1248,18 @@ export class Renderer {
     const colored: Bond[] = [];
     // depth shading: structures in 3-D fade from the near colour to the far one, by steps
     const back = depthShadePrefs.on ? depthFractions(doc) : null;
-    const shaded = new Map<string, { bb: BondBatch; k: number; step: number }>();
+    const shaded = new Map<string, { bb: BondBatch; k: number; step: number; bold: number }>();
     for (const b of bondSet) {
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (!p || !q) continue;
       if ((p.x < vis.x1 && q.x < vis.x1) || (p.x > vis.x2 && q.x > vis.x2) || (p.y < vis.y1 && q.y < vis.y1) || (p.y > vis.y2 && q.y > vis.y2)) continue;
-      // (a bond with its own bold width is stroked on its own, as coloured ones are)
-      if (b.color || b.boldWidth !== undefined || this.piColors?.has(b.id)) { colored.push(b); continue; }
       const bp = back?.get(p.id), bq = back?.get(q.id);
+      // (a bond with its own bold width is stroked on its own, as colored ones are, unless it fades with its depth)
+      if (b.color || this.piColors?.has(b.id) || (b.boldWidth !== undefined && (bp === undefined || bq === undefined))) { colored.push(b); continue; }
       if (bp !== undefined && bq !== undefined) {
-        const k = b.s ?? 1, step = shadeStep((bp + bq) / 2), key = `${step}/${k}`;
+        const k = b.s ?? 1, step = shadeStep((bp + bq) / 2), bold = b.boldWidth !== undefined ? b.boldWidth / k : st.boldWidth, key = `${step}/${k}/${bold}`;
         let sb = shaded.get(key);
-        if (!sb) shaded.set(key, (sb = { bb: newBatch(this.makePath), k, step }));
+        if (!sb) shaded.set(key, (sb = { bb: newBatch(this.makePath), k, step, bold }));
         this.bondOrSpokes(doc, b, p, q, sb.bb);
         continue;
       }
@@ -1271,7 +1272,7 @@ export class Renderer {
     // furthest first, so nearer lines lie over them
     for (const sb of [...shaded.values()].sort((x, y) => y.step - x.step)) {
       const look = shadeLook(sb.step);
-      this.strokeBatch(ctx, sb.bb, sb.k * look.width, st.lineWidth, st.boldWidth, look.color);
+      this.strokeBatch(ctx, sb.bb, sb.k * look.width, st.lineWidth, sb.bold, look.color);
     }
     for (const b of colored) {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;

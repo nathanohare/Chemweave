@@ -314,12 +314,12 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
     // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
     const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
-    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.from ? { from: bp.from } : {}) };
+    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.q ? { q: bp.q } : {}), ...(bp.from ? { from: bp.from } : {}) };
     const mp = readMeltingPoint(c.meltingPoint.map(withoutSolutions));
     if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
-    const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
+    const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20 && out.bp.q !== '>';
     if (vp && isFinite(vp.kPa) && !gas) out.vp = { v: vp.kPa, measured: true, at: vp.at, ...(vp.q ? { q: vp.q } : {}) };
     m('flash', readFlashPoint((c.flashPoint ?? []).map(ownFlash)));
     m('ri', readRefractiveIndex(c.refractiveIndex ?? []));
@@ -338,7 +338,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
 /** Liquid at room temperature (25 °C), as far as the melting and boiling points tell; null when unknown. */
 export function isLiquid(b: Bench): boolean | null {
   if (b.mp && b.mp.v > 25) return false;
-  if (b.bp && b.bp.v < 25) return false;
+  if (b.bp && b.bp.v < 25 && b.bp.q !== '>') return false;
   return b.mp ? true : null;
 }
 
@@ -370,7 +370,7 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'ri') return x.v.toFixed(4);
   if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
   // ("250 °C (dec.)", as papers write it)
-  return tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
+  return esc(x.q ?? '') + tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
 }
 
 /** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */

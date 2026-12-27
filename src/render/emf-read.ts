@@ -630,6 +630,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless the record counts
       // them from the top or the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       let { w, h, rgba } = dib;
+      if ((sw > 0 && (sx >= w || sx + sw <= 0)) || (sh > 0 && (sy >= h || sy + sh <= 0))) return;
       const x0 = Math.max(0, Math.min(w, sx));
       const y0 = Math.max(0, Math.min(h, fromTop || dib.topDown ? sy : h - sy - (sh || h)));
       if (w - x0 <= 0 || h - y0 <= 0) return;
@@ -685,13 +686,14 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const n = u32(at + 8), options = u32(at + 16), offDx = u32(at + 36);
     const codes = options & 0x10 ? [] : codesAt(o + u32(at + 12), n, wide); // (glyph numbers, not characters: the font file would be needed)
     const pdy = (options & 0x2000) !== 0;
-    const dx: number[] = [];
+    const dx: number[] = [], up: number[] = [];
     if (offDx) for (let i = 0; i < codes.length; i++) {
       const p = o + offDx + i * (pdy ? 8 : 4);
       if (p + 4 > recEnd) break;
       dx.push(i32(p));
+      if (pdy && p + 8 <= recEnd) up.push(i32(p + 4));
     }
-    letters([i32(at), i32(at + 4)], codes, wide, options, [i32(at + 20), i32(at + 24), i32(at + 28), i32(at + 32)], dx);
+    letters([i32(at), i32(at + 4)], codes, wide, options, [i32(at + 20), i32(at + 24), i32(at + 28), i32(at + 32)], dx, up);
     return codes.length;
   };
   /** EMR_SMALLTEXTOUT ([MS-EMF] 2.3.5.37): text with no advances; its rectangle is there unless ETO_NO_RECT, its characters one byte each with ETO_SMALL_CHARS: the low bytes of UTF-16, the high ones 0 (2.1.11), so not Windows-1252 (0x80 is U+0080, no euro sign). */
@@ -711,27 +713,28 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     let left = recEnd - o;
     for (let i = 0; i < n && left > 0 && o + 40 + (i + 1) * 40 <= recEnd; i++) left -= text(o, wide, o + 40 + i * 40);
   };
-  /** Draw characters at `ref`, by the state's font, color and alignment; `r` and `options`: the record's rectangle and ETO_ flags. */
-  const letters = (ref: [number, number], codes: number[], wide: boolean, options: number, r: [number, number, number, number], dx: number[]) => {
+  /** Draw characters at `ref`, by the state's font, color and alignment; `r` and `options`: the record's rectangle and ETO_ flags; `up`: how far up each one moves the next (ETO_PDY). */
+  const letters = (ref: [number, number], codes: number[], wide: boolean, options: number, r: [number, number, number, number], dx: number[], up: number[] = []) => {
     // ETO_OPAQUE: the rectangle filled with the background color first, text or not (programs fill a plain rectangle by drawing no text)
     const rectOk = r[2] > r[0] && r[3] > r[1];
     if (options & 0x2 && rectOk) { fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 }); backs++; }
     const f = s.font;
     const symbol = /^symbol$/i.test(f.face);
     // characters (joining surrogate pairs), each with its advance
-    const chars: string[] = [], adv: number[] = [];
+    const chars: string[] = [], adv: number[] = [], rise: number[] = [];
     for (let i = 0; i < codes.length; i++) {
       let c = codes[i];
       if (c === 0) continue;
-      let d = dx[i] ?? 0;
+      let d = dx[i] ?? 0, u = up[i] ?? 0;
       if (wide && c >= 0xd800 && c < 0xe000) {
         // (half a pair without its other half, in a damaged file, is a replacement character)
         const low = c < 0xdc00 ? codes[i + 1] : undefined;
-        if (low !== undefined && low >= 0xdc00 && low < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00); d += dx[i + 1] ?? 0; i++; } else c = 0xfffd;
+        if (low !== undefined && low >= 0xdc00 && low < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00); d += dx[i + 1] ?? 0; u += up[i + 1] ?? 0; i++; } else c = 0xfffd;
       }
       const ch = symbol ? symbolChar(c) : wide ? String.fromCodePoint(c) : c >= 0x80 && c < 0xa0 ? String.fromCharCode(WIN1252[c - 0x80] ?? c) : String.fromCharCode(c);
       chars.push(ch < ' ' ? ' ' : ch);
       adv.push(d);
+      rise.push(u);
     }
     if (!chars.length) return;
     // right-to-left letters (Hebrew, Arabic) are given in the order they are written, each with its own advance, and
@@ -754,7 +757,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const at: [number, number] = s.textAlign & 1 ? cp : ref;
     const px = X(at[0], at[1]), py = Y(at[0], at[1]);
     const angle = Math.atan2(T[1], T[0]) * (180 / Math.PI) - f.escapement / 10;
-    const hasDx = dx.length > 0;
+    const hasDx = dx.length > 0, climbs = hasDx && !reorder && rise.some((u) => u !== 0);
     const total = hasDx ? adv.reduce((a, b) => a + b, 0) * sxLen : chars.length * size * 0.55;
     const h = s.textAlign & 6;
     const start = h === 6 ? -total / 2 : h === 2 ? -total : 0;
@@ -772,10 +775,12 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (!(options & 0x2) && s.bkOpaque) {
       put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`, clip);
     }
-    let xs = '';
+    let xs = '', ys = num(base);
     if (hasDx) {
       let x = start;
       xs = chars.map((_, i) => { const v = num(x); x += adv[i] * sxLen; return v; }).join(' ');
+      // (each character's own step up as well; not known for letters put in another order)
+      if (climbs) { let y = base; ys = chars.map((_, i) => { const v = num(y); y -= rise[i] * syLen; return v; }).join(' '); }
     }
     // (a piece that runs right to left with no advances, ordered by the SVG's reader: direction="rtl" makes its spaces,
     // punctuation and numbers fall as Windows puts them, and its anchor is turned round with it, so the reference point
@@ -788,10 +793,10 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const family = [...new Set([symbol ? 'Arial' : f.face || 'Arial', 'Arial', 'Helvetica'])].map(cssFamily).concat('sans-serif').join(', ');
     // (no advances: the anchor places it, so the estimated offset isn't taken off as well)
     const putText = (el: string, clip: string | null, held: boolean) => { if (held) pathTexts.push({ el, clip, color: s.textColor }); else put(el, clip); };
-    putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${num(base)}" font-family="${esc(family)}"` +
+    putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${ys}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
       `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
-    if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
+    if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1] - (climbs ? rise.reduce((a, b) => a + b, 0) : 0)];
   };
 
   /**

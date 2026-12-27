@@ -234,8 +234,15 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
         v = low = Number(`1e-${s}`);
         at -= all.length;
       } else if (!alone || sign.startsWith('^') || Number(lowText) >= v || (!ranges && lowText === '10' && !gap && v <= 15)) continue; // an exponent, or one that can't be told from a range ("3.0X01-2", "10-12")
-      else low = Number(lowText);
-    } else if (to && Number(to[1]) < v) low = Number(to[1]);
+      else {
+        // (a range starts at its first number: the temperature or the < before it is the reading's, "at 20 °C: 5-6 mm Hg")
+        low = Number(lowText);
+        at -= all.length;
+      }
+    } else if (to && Number(to[1]) < v) {
+      low = Number(to[1]);
+      at -= to[0].length - to[0].indexOf(to[1]);
+    }
     if (!Number.isFinite(v)) continue;
     const labelled = VP_LABEL.exec(before);
     // (the clause the reading is in, up to it, or from its own label: "1 ppm = 4.1 mg/cu m, VP: 0.5 mm Hg")

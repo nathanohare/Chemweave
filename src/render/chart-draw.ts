@@ -826,8 +826,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
-  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
-  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
+  // (an XY point with no x or y of its own, one a log axis has no place for, or a bubble with no size above 0, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0) && (kind !== 'bubble' || (d.sizes?.[j] ?? NaN) > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
@@ -1235,7 +1235,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
       const lines = strokes(ctx, d.ys.length);
       d.ys.forEach((v, j) => {
-        if (!Number.isFinite(v)) return;
+        if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
         const c = bars ? barMid(i, j) : ptX(d, j);
         const e = endOf(i, j, v);
         const hi = e + (d.plus![j] || 0), lo = e - (d.minus![j] || 0);
@@ -1346,7 +1346,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const bars = isBar(i);
     const showX = kind === 'scatter' && chart.series[i].labelX;
     d.ys.forEach((v, j) => {
-      if (!Number.isFinite(v)) return;
+      if (!Number.isFinite(v) || (kind === 'bubble' && !placed(d, j))) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const t = labelText(i, j);
       const e = endOf(i, j, v);

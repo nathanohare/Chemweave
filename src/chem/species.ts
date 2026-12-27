@@ -1100,21 +1100,25 @@ export function saltFragment(doc: Doc, atomId: number): Set<number> {
  * a chain can balance the one unit drawn, a CO₂⁻ and a [CH2CH2NH2⁺]3, and not the molecule. A polymer's charged
  * unit, repeated n times, is balanced by no end.
  */
-export function chargedWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
+export const chargedWithRepeats = (doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean => chargeWithRepeats(doc, atoms, groups) !== 0;
+
+/** That charge: with each unit of its numbered groups counted, else a polymer unit's, else the one drawn; 0 for none of them. */
+export function chargeWithRepeats(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[]): number {
   const q = new Map<number, number>();
   for (const id of atoms) { const a = doc.atoms.get(id), c = a ? ionCharge(a, doc) : 0; if (c) q.set(id, c); }
   let drawn = 0;
   for (const c of q.values()) drawn += c;
-  if (drawn || !q.size) return !!drawn;
+  if (!q.size) return 0;
+  let open = 0;
   for (const g of groups) {
     let unit = 0;
     for (const id of g.inner) unit += q.get(id) ?? 0;
-    if (g.count === null && unit) return true;
+    if (g.count === null) open ||= unit;
     if (g.count !== null) for (const id of g.inner) { const c = q.get(id); if (c) q.set(id, c * g.count); }
   }
   let all = 0;
   for (const c of q.values()) all += c;
-  return !!all;
+  return all || open || drawn;
 }
 
 /**

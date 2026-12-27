@@ -20735,7 +20735,7 @@ async function rGroupTable(): Promise<void> {
   const wrongWith = (label: string) => (c: Contents): string | null => {
     const failed = new Set<string>(), wrong = drawnGroupProblem(c);
     if (!wrong) withGroups(core, ids, { [label]: { drawing: groupOnly(c) } }, failed);
-    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure has no hydrogen to give up.` : null);
+    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure or the group has no hydrogen to give up.` : null);
   };
   // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
   const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
