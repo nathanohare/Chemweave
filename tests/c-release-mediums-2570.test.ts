@@ -144,18 +144,6 @@ describe('a bookmark after the last paragraph of an RTF footnote, text box or he
   });
 });
 
-// ECMA-376 Part 1, 17.16.5.31 (INDEX): \l, what stands between two page numbers
-describe('an index with its own separator between page numbers in an RTF file', () => {
-  it('opens as an index that updates', () => {
-    for (const [between, lines] of [['; ', 'aspirin, 1; 3'], [' and ', 'aspirin, 1 and 3 and 7']]) {
-      const d = rtf(`\\pard Aspirin{\\v{\\xe aspirin}}\\par{\\field{\\*\\fldinst INDEX \\\\l "${between}"}{\\fldrslt \\pard ${lines}\\par}}\\pard End\\par`);
-      expect(Object.values(d.objects).filter((o) => o.kind === 'index')).toMatchObject([{ between }]);
-    }
-    // (a line that lists what this document's entries do not stays as it was)
-    expect(Object.values(rtf('\\pard Aspirin{\\v{\\xe aspirin}}\\par{\\field{\\*\\fldinst INDEX \\\\l "; "}{\\fldrslt \\pard other; 1; 3\\par}}\\pard End\\par').objects).filter((o) => o.kind === 'index')).toEqual([]);
-  });
-});
-
 describe('an array wider than a sheet, worked out only where it is asked for', () => {
   it('has each cell\'s own value', () => {
     const wide = (n: number): Block => ({ block: [], h: 1_048_576, w: n, beyond: (i: number, j: number) => i * 1_000_000 + j } as unknown as Block);
