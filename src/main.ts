@@ -13208,7 +13208,7 @@ function siMenu(): MenuItem | null {
     const name = t.si!.title;
     items.push({ label: name.length > 44 ? name.slice(0, 42).trimEnd() + '…' : name, run: () => {}, disabled: true, title: name });
     for (const sec of sections) {
-      const hits = (number ? sec.ids.get(number) : undefined) ?? [];
+      const hits = (number ? sec.ids.get(number.toLowerCase()) : undefined) ?? [];
       if (!hits.length) items.push({ label: sec.name, key: 'new compound', title: 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id) });
       // (an ID on several pages: each page to choose from, by its place and name)
       hits.forEach((hit, i) => {
@@ -13235,6 +13235,7 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     // (one that can't be read now is not replaced unseen: '' is a page that showed none)
     const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
+    if (!there) { flash(`${number} is no longer in “${title}”.`, 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
     if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {

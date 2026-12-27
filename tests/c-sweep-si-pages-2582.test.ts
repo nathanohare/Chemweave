@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newDocument, type DocText } from '../src/document/document';
 import { molFacts } from '../src/si/chem';
 import { safeFilename } from '../src/si/ids';
-import { FOUND_FROM_KEY, HRMS_DIR, formatMz } from '../src/si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, chooseMatch, formatMz, updateFound, withFilledFrom, type ReportData } from '../src/si/ms-reports';
 import { ChangedOutsideError, PRIVATE_DIR, valuesOf, type Json, type SiCompound, type SiProject } from '../src/si/project';
 import { snapshotFiles } from '../src/si/snapshot';
 import { packMemory } from '../src/si/unpack-memory';
@@ -74,7 +74,27 @@ describe('the Found m/z filled from a report', () => {
       await inner.saveFound(c, p);
       expect(value.found).toBe(found);
     }
+    // (that report removed meanwhile, with another still there: its value goes with it)
+    const reports = value.reports;
+    value.reports = [{ file: 'other.csv' }];
+    await inner.saveFound(c, p);
+    expect([value.found, value[FOUND_FROM_KEY]]).toEqual(['', undefined]);
+    Object.assign(value, { reports, found, [FOUND_FROM_KEY]: structuredClone(from) });
     Object.assign(inner, { factsOf: () => facts });
+    // (shown rounded the other way: still the same value)
+    // (no source needed: made-up peaks)
+    const halfway = { found: '100.0937', [FOUND_FROM_KEY]: { file: 'a.csv', mz: 100.09375 } } as Record<string, unknown>;
+    const report = (name: string, mz: number, more: Partial<ReportData> = {}): ReportData => ({ name, kind: 'CSV', mz: [mz], intensity: [1], measured: new Set(), calculated: [], message: '', readable: true, profile: false, scans: 0, ...more });
+    const peaks = [{ mz: 100.0937, mono: true }] as never;
+    const locked = report('a.csv', 0, { mz: [], readable: false });
+    expect(updateFound(halfway, chooseMatch(withFilledFrom([locked], halfway), peaks, 20))).toBe('');
+    // (one the report did not mark as measured, or from a calibration sheet, gives way to a better one that can be read)
+    for (const more of [{}, { aside: new Set([100.0941]) }]) {
+      const v: Record<string, unknown> = {};
+      updateFound(v, chooseMatch([report('a.csv', 100.0941, more)], peaks, 20));
+      expect(v.found).toBe('100.0941');
+      expect(chooseMatch(withFilledFrom([locked, report('b.csv', 100.0938)], v), peaks, 20)!.file).toBe('b.csv');
+    }
     hold('locked');
     // (another ion of it: far from the value read)
     value.adduct = '[M+H]+';
@@ -131,6 +151,12 @@ describe('an Attachment page’s heading and caption', () => {
     heading.dispatchEvent(new Event('input'));
     await x.commit();
     expect(s.data.heading).toBe('Mine too');
+    // (nor by a second edit asked for before the first was refused)
+    save.mockImplementationOnce(async () => { s.data.heading = 'Theirs again'; throw new ChangedOutsideError('section.json', 'Changed there.'); });
+    type(heading, 'One');
+    type(heading, 'Two');
+    await x.settled();
+    expect(s.data.heading).toBe('Theirs again');
   });
 });
 
@@ -149,6 +175,15 @@ describe('a figure’s Label box', () => {
     box.value = 'Mine';
     await fig.commit();
     expect(label()).toBe('Mine');
+    // (refused over another program's label: saved again only once it is typed in again)
+    const set = vi.spyOn(p, 'setFigureEntry').mockRejectedValueOnce(new ChangedOutsideError('section.json', 'Changed there.'));
+    box.value = 'Mine too';
+    await fig.commit();
+    await fig.commit();
+    expect([label(), set.mock.calls.length]).toEqual(['Mine', 1]);
+    box.dispatchEvent(new Event('input'));
+    await fig.commit();
+    expect(label()).toBe('Mine too');
   });
 });
 
@@ -157,7 +192,7 @@ describe('a structure put on a compound’s page from the Canvas', () => {
     const { p } = await openProject();
     const mode = makeMode(), tab = tabOf(p);
     const s = p.dataSections[0], [a, b] = p.compounds.filter((c) => c.sectionId === s.id);
-    vi.spyOn(p, 'idReport').mockReturnValue({ ids: new Map([[a.id, '2b'], [b.id, '2b']]), compoundWarnings: new Map(), tableWarnings: new Map() });
+    vi.spyOn(p, 'idReport').mockReturnValue({ ids: new Map([[a.id, '2b'], [b.id, '2B']]), compoundWarnings: new Map(), tableWarnings: new Map() });
     expect(mode.dataSectionsOf(tab as never)[0].ids.get('2b')).toEqual([{ id: a.id, name: expect.any(String) }, { id: b.id, name: expect.any(String) }]);
   });
 });
@@ -207,6 +242,9 @@ describe('the Live Preview, when another project’s tab is shown', () => {
     (pv as unknown as { editGen: number }).editGen++;
     pv.show(late);
     expect(pv.holds(two)).toBe(true);
+    // (and it counts as up to date: nothing typed in the other project is waited for)
+    const inside = pv as unknown as { shownGen: number; editGen: number };
+    expect(inside.shownGen).toBe(inside.editGen);
   });
   it('stays as it is when the same project is shown again', async () => {
     const { mode, inner, pv, one, written, page, type } = await setUp();

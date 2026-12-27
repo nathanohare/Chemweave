@@ -73,6 +73,8 @@ export class SiFigureEditor {
     if (host.goToText) h.append(goToTextButton('figure', () => host.goToText!(id)));
     const lab = el('label', 'si-part');
     this.labelBox.placeholder = 'Automatic';
+    // (refused over another program's label: saved again only once it is typed in again)
+    this.labelBox.addEventListener('input', () => { if (this.labelRefused) { this.labelRefused = false; this.labelHeld = null; } });
     this.labelBox.addEventListener('change', () => void this.saveLabel().then((ok) => { if (ok) this.host.labelChanged?.(); }));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
@@ -137,10 +139,11 @@ export class SiFigureEditor {
   }
   /** What the Label box held when painted or last saved (null: that save failed): a box still holding it was not typed in, and another program's label may be in the section by now. */
   private labelHeld: string | null = '';
+  private labelRefused = false;
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
     const ok = await this.save({ label });
-    if (!ok && this.labelHeld === label) this.labelHeld = null;
+    if (!ok && this.labelHeld === label && !this.labelRefused) this.labelHeld = null;
     return ok;
   }
   /** The figure's saves, one after another (never rejected). */
@@ -170,6 +173,7 @@ export class SiFigureEditor {
     this.urls = [];
     if (this.gone) return;
     const st = this.state;
+    this.labelRefused = false;
     this.labelBox.value = String(this.entry.label ?? '');
     this.labelHeld = this.labelBox.value.trim();
     this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Picture Format tab’s Change Picture or Paste Picture.'));
@@ -187,6 +191,8 @@ export class SiFigureEditor {
   private async saveNow(change: Json, picture = '', label = ''): Promise<boolean> {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
+    // (asked for before the one ahead of it was refused)
+    if ('label' in change && this.labelRefused) return false;
     const write = async (): Promise<void> => {
       if (picture) change = { ...change, file: await this.pics.writePending(picture) };
       await this.host.project.setFigureEntry(s, this.id, (current) => {
@@ -206,6 +212,7 @@ export class SiFigureEditor {
       else await write();
     } catch (err) {
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
+      if ('label' in change && err instanceof ChangedOutsideError) this.labelRefused = true;
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
       if (typeof caption === 'string') this.captionBox?.unsaved();
       return false;

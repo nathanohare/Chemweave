@@ -72,7 +72,7 @@ import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
-import { displayId, cellKey, type IdReport } from '../si/compound-ids';
+import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
@@ -1270,7 +1270,9 @@ export class SiMode {
 
   /** The Live Preview, when it is on and shown on this page (it folds itself away on the Dashboard and the lists). */
   private async previewShown(): Promise<SiPreview | null> {
-    return this.liveOn && !this.pane.classList.contains('si-live-off') ? this.livePreview() : null;
+    const pv = this.liveOn && !this.pane.classList.contains('si-live-off') ? await this.livePreview() : null;
+    // (not while it still has the project of the tab left)
+    return pv && pv.holds(this.project) ? pv : null;
   }
 
   /** Why a command for the Live Preview can't be done now. */
@@ -1417,7 +1419,7 @@ export class SiMode {
     const pv = this.preview;
     if (!p) return;
     if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in the text where you want to attach the comment.'); return; }
-    if (!(await pv.ready())) return;
+    if (!(await pv.ready()) || this.project !== p) return;
     if (!pv.holds(p)) { this.host.flash('The Live Preview is not up to date yet: wait a moment, then try again.'); return; }
     let on = pv.commentTarget();
     // (text of a compound's that has no field row on the SI page, such as its own typed text: on its name)
@@ -2932,7 +2934,7 @@ export class SiMode {
     };
   }
 
-  /** The Data sections of an SI tab's project, with the compounds that show each ID (for "as 2b"): more than one when the ID table gives it twice. */
+  /** The Data sections of an SI tab's project, with the compounds that show each ID (by normalizeId; for "as 2b"): more than one when the ID table gives it twice. */
   dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, { id: string; name: string }[]> }[] {
     const p = tab.si;
     if (!p) return [];
@@ -2940,7 +2942,7 @@ export class SiMode {
     return p.dataSections.map((s) => {
       const ids = new Map<string, { id: string; name: string }[]>();
       for (const c of compoundsOf(s)) {
-        const shown = displayId(report, c.id), same = ids.get(shown);
+        const shown = normalizeId(displayId(report, c.id)), same = ids.get(shown);
         if (same) same.push({ id: c.id, name: printedName(c) }); else ids.set(shown, [{ id: c.id, name: printedName(c) }]);
       }
       return { id: s.id, name: s.name, ids };
@@ -5941,7 +5943,12 @@ export class SiMode {
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
     const m = await this.reportMatch(c, p);
-    if (m === undefined) return false;
+    if (m === undefined) {
+      // (nothing can be checked now, but a value whose report was removed goes with it)
+      const from = foundIsFromReport(value) ? String((value[FOUND_FROM_KEY] as Json).file) : null;
+      if (from === null || reportItems(c).some((i) => String(i.file) === from)) return false;
+      return updateFound(value, null) !== '';
+    }
     this.kept(p).reportMatches.set(c.id, m);
     const before = JSON.stringify(value);
     updateFound(value, m);
@@ -8416,7 +8423,7 @@ export class SiMode {
       case 'new-comment': await this.newComment(); return;
       case 'comment-prev': case 'comment-next': {
         const pv = this.preview;
-        const list = pv && this.liveOn ? pv.comments.placed() : [];
+        const list = pv && this.liveOn && pv.holds(this.project) ? pv.comments.placed() : [];
         if (!pv || !list.length) { this.host.flash(this.liveOn ? 'No flags or comments in the Live Preview.' : 'Turn on View ▸ Live Preview to go through the flags and comments.'); return; }
         const at = list.findIndex((x) => x.id === pv.comments.active);
         const next = cmd === 'comment-next' ? (at + 1) % list.length : (at <= 0 ? list.length : at) - 1;

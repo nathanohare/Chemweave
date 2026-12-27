@@ -177,6 +177,8 @@ export class SiAttachmentPage {
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
     return this.queued('Edit', async () => {
       done();
+      // (asked for before the one ahead of it was refused)
+      if (this.refused.has(key)) return;
       if (str(this.s.data[key]) === value) return;
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
