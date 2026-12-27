@@ -141,8 +141,9 @@ const sameText = (a: string, b: string): boolean => a === b || a.replace(ONE_LIN
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-/** Whether a structure shows a ChemDraw picture, and the picture no longer used; whether it had one. */
+/** Whether a structure shows a ChemDraw picture. */
 const hasChemDraw = (s: Json): boolean => !!s.image_override && s.image_source === 'chemdraw';
+/** A structure's ChemDraw picture no longer used; whether it had one. */
 function offChemDraw(s: Json): boolean {
   if (!hasChemDraw(s)) return false;
   s.image_override = '';
