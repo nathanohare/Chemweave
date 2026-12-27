@@ -28,11 +28,12 @@ import { docCellAlign } from '../document/doc-layout';
 import { DEFAULT_MARGINS, cellMargins, resolveTable, type CellText, type ResolvedTable } from '../document/table-styles';
 import { linkFromTarget, linkKind, officeTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
+import { pagesLeft } from '../document/pages-left';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
 import { asPictureFile, brokenBitmap, canonicalPicture } from './picture-parts';
-import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, pagesLeft, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeLabel, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
@@ -3116,7 +3117,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   let pages = deps.pages;
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); const held = new Set<number>(), from = parasAfterCuts(t.runs, undefined, held); pages = pagesApart(pages, from); deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held, t.paras) }; t = decideEverywhere(t, true); }
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); deps = { ...deps, pageCount: pagesLeft(t, deps.pages, deps.pageCount, deps.innerPages?.sheets?.text) }; t = decideEverywhere(t, true); }
   // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
   t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)

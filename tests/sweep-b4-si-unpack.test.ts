@@ -33,11 +33,12 @@ describe('a Word file with parts said to be huge', () => {
     const { unzipDocx, readDocx, DOCX_MAX_UNPACKED } = await import('../src/si/ms-read');
     const z = zipSync({ 'word/document.xml': strToU8('<w:document/>'), 'word/media/image1.png': new Uint8Array(100) });
     // (the central directory says the picture holds 600 MB when unpacked)
+    // (fflate refuses a deflated part stating more than 1032 times its packed size, so these say they are stored)
     const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
     for (let i = 0; i + 46 < z.length; i++) {
       if (dv.getUint32(i, true) !== 0x02014b50) continue;
       const n = dv.getUint16(i + 28, true);
-      if (new TextDecoder().decode(z.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') dv.setUint32(i + 24, 600 * 1024 * 1024, true);
+      if (new TextDecoder().decode(z.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') { dv.setUint32(i + 24, 600 * 1024 * 1024, true); dv.setUint16(i + 10, 0, true); }
     }
     unpacked.length = 0;
     expect(() => unzipDocx(z)).toThrow(/too large/);
@@ -62,7 +63,7 @@ describe('a Word file with parts said to be huge', () => {
     for (let i = 0; i + 46 < big.length; i++) {
       if (dv2.getUint32(i, true) !== 0x02014b50) continue;
       const n = dv2.getUint16(i + 28, true);
-      if (new TextDecoder().decode(big.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') dv2.setUint32(i + 24, 600 * 1024 * 1024, true);
+      if (new TextDecoder().decode(big.subarray(i + 46, i + 46 + n)) === 'word/media/image1.png') { dv2.setUint32(i + 24, 600 * 1024 * 1024, true); dv2.setUint16(i + 10, 0, true); }
     }
     expect(savedHere(big)).toBe(false);
     // (a small one is read as before)

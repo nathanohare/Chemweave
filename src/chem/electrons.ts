@@ -28,6 +28,7 @@ import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge, typedIonCharge } from './species';
 import { carboxylateOnMetal, ionOnMetal } from './given-pairs';
+import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -1398,8 +1399,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** The part of it counted against the metal (see `metalSide` below): what the oxidation state and the count use. */
   const counted = new Map<number, number>(metals.map((m) => [m, 0]));
   const count = (into: Map<number, number>, m: number | undefined, q: number) => { if (m !== undefined && q) into.set(m, into.get(m)! + q); };
-  // (a CO2 or CS2 with its − beside it has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
-  for (const id of frag) count(drawn, near.get(id), carboxylateOnMetal(doc, doc.atoms.get(id)!) ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id));
+  // (a CO2 or CS2 with its −, typed or beside it, has the charge on an oxygen or sulfur, away from the metal: drawn, not counted against it)
+  const anion = (a: Atom) => carboxylateOnMetal(doc, a.charge || (a.label?.length ?? 0) > 12 || !/^[CSO][A-Z]?[23]/.test(a.label?.trim() ?? '') ? a : { ...a, charge: labelCharge(a.label) });
+  // (such an anion's on the metal its bond is to, not on a counter-ion as near)
+  for (const id of frag) { const own = anion(doc.atoms.get(id)!); count(drawn, own ? boundMetals(id)[0] : near.get(id), own ? -1 : ionOn(id)?.charge === 0 ? -2 : chargeAt(id)); }
 
   const rows = new Map<number, LigandCount[]>(metals.map((m) => [m, []]));
   const add = (metal: number, row: Omit<LigandCount, 'neutral' | 'ionic' | 'count' | 'mm' | 'type' | 'auto'> & { mm?: number }): LigandCount => {
