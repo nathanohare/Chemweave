@@ -255,7 +255,12 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       const put = (list: Lane[]): void => { closeMenu(); tl = copy(list); read(); draw(); };
       const scale = gelSizeScale(from.unit, to);
       before = from;
-      put(scale === null ? from.tl : from.tl.map((l) => ({ ...l, spots: scaleBandSizes(l.spots, scale) })));
+      const left: string[] = [];
+      put(scale === null ? from.tl : from.tl.map((l) => {
+        const spots = scaleBandSizes(l.spots, from.unit, to);
+        l.spots.forEach((x, k) => { if (x.rf.trim() && spots[k] === x) left.push(x.rf.trim()); });
+        return { ...l, spots };
+      }));
       if (from.unit === to) return;
       unitNote.hidden = false;
       // (base pairs and kDa: no factor between them)
@@ -263,7 +268,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       // (numbers typed before the unit was chosen are in the new one already)
       const keep = el('button', { type: 'button', textContent: 'Keep the Numbers' });
       keep.addEventListener('click', () => { put(from.tl); settle(); });
-      unitNote.replaceChildren(`The band sizes were converted from ${from.unit} to ${to}. `, keep);
+      unitNote.replaceChildren(`The band sizes were converted from ${from.unit} to ${to}${left.length ? `, except ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}` : ''}. `, keep);
     });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
     const ladderNote = el('p', { className: 'muted small plate-ladder-note' });

@@ -196,7 +196,7 @@ export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleu
     // carbon: no multiplicity or J is compared for it, so a P-H doublet is no mismatch; outside review of PR #1250)
     const exchangeable = isExchangeableH(s.graph, r.atoms[0]), patterned = a.el === 'C' || exchangeable;
     const exch = r.exch && solvent ? exchangeRange(s.graph, r.atoms[0], solvent) : r.exch;
-    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: exch && (!exch.gone || SLOW.has(exch.kind)) ? [exch.lo, exch.hi] : undefined, ...(exch?.gone ? { gone: true } : {}), label: name }); }
+    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(a.el === 'C' && a.h === 2 ? { pairs: true } : {}), ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: exch && (!exch.gone || SLOW.has(exch.kind)) ? [exch.lo, exch.hi] : undefined, ...(exch?.gone ? { gone: true } : {}), label: name }); }
     if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
   });
   return { rowIdx, rows };
@@ -223,6 +223,8 @@ export function checkKey(molblock: string, map: readonly number[] = []): string 
 function doubleBondSides(molblock: string): string {
   const lines = molblock.split(/\r?\n/);
   const xy: [number, number][] = [], elements: string[] = [], bonds: [number, number, number][] = [];
+  // (a double bond drawn crossed says its sides are not known)
+  const DOUBLE = 2, CROSSED = -2;
   const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
   if (v3 >= 0) {
     const at = new Map<string, number>();
@@ -230,27 +232,35 @@ function doubleBondSides(molblock: string): string {
     for (const l of lines.slice(v3)) {
       const t = l.trim().split(/\s+/).slice(2);
       if (t[0] === 'BEGIN' || t[0] === 'END') { block = t[0] === 'BEGIN' ? t[1] : ''; continue; }
-      if (block === 'ATOM') { at.set(t[0], xy.length); xy.push([Number(t[2]), Number(t[3])]); elements.push(t[1]); }
-      if (block === 'BOND') bonds.push([at.get(t[2]) ?? -1, at.get(t[3]) ?? -1, Number(t[1])]);
+      if (block === 'ATOM') { at.set(t[0], xy.length); xy.push([Number(t[2]), Number(t[3])]); elements.push([t[1], ...t.slice(6).filter((x) => /^(?:CHG|MASS|RAD)=/.test(x))].join(' ')); }
+      if (block === 'BOND') bonds.push([at.get(t[2]) ?? -1, at.get(t[3]) ?? -1, Number(t[1]) === DOUBLE && t.includes('CFG=2') ? CROSSED : Number(t[1])]);
     }
   } else {
     const read = v2000Lines(lines);
-    for (const l of read?.atoms ?? []) { xy.push([Number(l.slice(0, 10)), Number(l.slice(10, 20))]); elements.push(l.slice(31, 34).trim()); }
-    for (const l of read?.bonds ?? []) bonds.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1, Number(l.slice(6, 9))]);
+    for (const l of read?.atoms ?? []) { xy.push([Number(l.slice(0, 10)), Number(l.slice(10, 20))]); elements.push(l.slice(31, 39)); }
+    for (const l of read?.bonds ?? []) bonds.push([Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1, Number(l.slice(6, 9)) === DOUBLE && Number(l.slice(9, 12)) === 3 ? CROSSED : Number(l.slice(6, 9))]);
+    // (charges, isotopes and radicals: "M  CHG  1   3  -1")
+    for (const l of lines) {
+      const m = /^M {2}(CHG|ISO|RAD)\s/.exec(l);
+      if (!m) continue;
+      const n = l.slice(9).trim().split(/\s+/).map(Number);
+      for (let k = 0; k + 1 < n.length; k += 2) if (elements[n[k] - 1] !== undefined) elements[n[k] - 1] += ` ${m[1]}${n[k + 1]}`;
+    }
   }
-  const near = xy.map(() => [] as number[]);
-  for (const [u, v] of bonds) if (near[u] && near[v]) { near[u].push(v); near[v].push(u); }
+  if (!bonds.some((b) => b[2] === DOUBLE)) return '';
+  const near = xy.map(() => [] as number[]), order = xy.map(() => [] as number[]);
+  for (const [u, v, o] of bonds) if (near[u] && near[v]) { near[u].push(v); near[v].push(u); order[u].push(Math.abs(o)); order[v].push(Math.abs(o)); }
   // (each atom's surroundings, by element and bonds: an end with two alike groups, as in 2-methylpropene, has no sides)
   let kind = elements;
   // bounded: a fixed 12 rounds
   for (let round = 0; round < 12; round++) {
     const seen = new Map<string, number>();
     const number = (t: string): number => { let k = seen.get(t); if (k === undefined) seen.set(t, k = seen.size); return k; };
-    kind = kind.map((k, i) => String(number(`${k}|${near[i].map((x) => kind[x]).sort().join(',')}`)));
+    kind = kind.map((k, i) => String(number(`${k}|${near[i].map((x, n) => `${order[i][n]}:${kind[x]}`).sort().join(',')}`)));
   }
   const out: string[] = [];
   for (const [u, v, o] of bonds) {
-    if (o !== 2 || !near[u] || !near[v]) continue;
+    if (o !== DOUBLE || !near[u] || !near[v]) continue;
     const side = (i: number, other: number): number => {
       const [n, m] = near[i].filter((x) => x !== other).sort((x, y) => x - y);
       return n === undefined || (m !== undefined && kind[n] === kind[m]) ? 0 : Math.sign(Number(((xy[v][0] - xy[u][0]) * (xy[n][1] - xy[u][1]) - (xy[v][1] - xy[u][1]) * (xy[n][0] - xy[u][0])).toFixed(3)));
@@ -264,11 +274,17 @@ function doubleBondSides(molblock: string): string {
 /** A number for each drawing (Item.drawing), as another tab's atoms have the same ids. */
 const drawingNumbers = new WeakMap<object, number>();
 let drawingCount = 0;
+/** Each structure's key, read from its molfile once. */
+const itemKeys = new WeakMap<Item, string>();
 /** The key of a structure's pasted list among those of every drawing. */
 function itemKey(item: Item): string {
+  const had = itemKeys.get(item);
+  if (had !== undefined) return had;
   const of = item.owner ?? item.drawing;
   if (of && !drawingNumbers.has(of)) drawingNumbers.set(of, ++drawingCount);
-  return `${of ? drawingNumbers.get(of) : ''}|${checkKey(item.molblock, item.map)}`;
+  const key = `${of ? drawingNumbers.get(of) : ''}|${checkKey(item.molblock, item.map)}`;
+  itemKeys.set(item, key);
+  return key;
 }
 
 /** A molfile without its header lines and atom coordinates. */
@@ -889,7 +905,7 @@ export class NmrPanel {
   /** Check Data state for a structure (made when asked). */
   private checkState(i: number, make: boolean): CheckState | null {
     const item = this.items[i];
-    if (!item) return null;
+    if (!item || (!make && !this.checks.size)) return null;
     const key = itemKey(item);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
@@ -951,7 +967,7 @@ export class NmrPanel {
     try { [text] = await this.host.savedReports(formsOf(item)); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); return; }
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
     // (another structure may have been picked meanwhile, or this one's list let go of or typed on: the report is this one's alone)
-    if (this.checks.get(key) !== st || st.text !== typed) return;
+    if (this.checks.get(key) !== st || st.text !== typed || !st.editing) return;
     st.text = text;
     const now = this.items.findIndex((x) => !!x && itemKey(x) === key);
     const box = now === i && d.isConnected ? d : document.querySelector<HTMLElement>(`details.nmr[data-item="${now}"]`);
@@ -993,7 +1009,7 @@ export class NmrPanel {
       if (made.has(list.nuc)) continue;
       const basis = s.rows;
       const solvent = list.solvent ?? s.solvent;
-      const { rowIdx, rows } = checkRows(s, list.nuc, solvent);
+      const { rowIdx, rows } = checkRows(s, list.nuc, list.water ? 'H2O/D2O' : solvent);
       const known = await knownPeaks(solvent, list.nuc, imported.json);
       const res = checkData(list, rows, known);
       if (imported.note) res.findings.push({ severity: 'info', text: imported.note });

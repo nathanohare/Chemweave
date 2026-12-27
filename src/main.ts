@@ -82,6 +82,7 @@ import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } f
 import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
+import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
@@ -12475,7 +12476,8 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view; /** The cell, compound or figure it is of (box-owners.ts). */ owner: object } | null = null;
+const boxOwners = new BoxOwners();
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
 function drawingLent(tab: Tab): boolean {
@@ -12578,7 +12580,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
-  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view } };
+  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view }, owner: boxOwners.open(owner, title, contents) };
   ws.aside = ws.pane ? drawing : null;
   // (the tab showing has the keys again while the structure is drawn: File ▸ AutoSave shows its own)
   tickAutoSave();
@@ -12657,6 +12659,7 @@ function finishCellStructure(keep: boolean): void {
   cellEdit = null;
   // (the Draw window's drawing counts whether or not it changed: it may have opened with the one searched for last)
   const result = keep && (doc.canUndo() || !!kbArea) ? doc.contents() : null;
+  if (result) boxOwners.keep(e.owner, result);
   // (a pen or the lasso used in this drawing isn't then on the page or the cells it was opened from)
   if ((ws.active.mode === 'document' || ws.active.mode === 'sheet') && Object.hasOwn(PAGE_INK_TOOLS, editor.toolName)) editor.setTool('select');
   modeTool[ws.active.mode] = editor.toolName;
@@ -20609,7 +20612,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     if (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial) return null;
     const notes = molNoteSentences([exports[i]], { v3000: false });
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
-    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(cellEdit ? { owner: ws.active } : {}), ...(notes.length ? { notes } : {}) };
+    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(cellEdit ? { owner: cellEdit.owner } : {}), ...(notes.length ? { notes } : {}) };
   }));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {

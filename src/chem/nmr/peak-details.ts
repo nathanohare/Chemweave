@@ -216,7 +216,8 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // (an integration with a decimal comma, "0,5H" or "2,97H", in details that write no number with a point: no 5H. Two positions,
   // "3,5H", beside a count of its own, "(d, 2H, 3,5H)", are none, nor is a coupling with no Hz, "J 7, 2,2H")
   const comma = unit === 'H' && !/\d\.\d/.test(count) ? /(?:^|[\s(;]|[a-z],)(\d{1,3}),(\d{1,2})\s{0,3}H\b/.exec(count) : null;
-  if (comma && !/(?:^|[^A-WYZa-wyz\d.,])\d{1,3}\s{0,3}H\b/.test(count) && !/J[^zZ]*$/.test(count.slice(0, comma.index + 1))) return Number(`${comma[1]}.${comma[2]}`);
+  const lead = comma ? count.slice(0, comma.index + 1) : '';
+  if (comma && !/(?:^|[^A-WYZa-wyz\d.,]|[^\d],)\d{1,3}\s{0,3}H\b/.test(count) && lead.lastIndexOf('J') <= Math.max(lead.lastIndexOf('z'), lead.lastIndexOf('Z'), -1)) return Number(`${comma[1]}.${comma[2]}`);
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)", also with the carbon's hydrogens, "129.0 (2 × CH)", "21.0 (2 × CH3)", and such
