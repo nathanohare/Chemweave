@@ -266,7 +266,7 @@ function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mappin
 }
 
 /** How many of the slides set by hand leave a bond that the pairing carries onto a double bond of the product, from which no line has left. */
-function stillDouble(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): number {
+function stillDouble(cfg: StepConfig, B: MScene, nmap: NodeMap): number {
   const at = (k: string) => nmap.get(k) ?? '';
   return (cfg.slides ?? []).filter(([[u, v]]) => B.bonds.get(B.bondBetween(at(u), at(v)) ?? '')?.order === 2).length;
 }
@@ -351,7 +351,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     // (nor has a slide off a bond that would still be double)
     if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found) {
       const now = withTurned(P, B, nmap), before = withTurned(P, B, found);
-      if ((!fits(cfg, A, B, now) || stillDouble(cfg, A, B, now) > stillDouble(cfg, A, B, before)) && fits(cfg, A, B, before)) nmap = found;
+      if ((!fits(cfg, A, B, now) || stillDouble(cfg, B, now) > stillDouble(cfg, B, before)) && fits(cfg, A, B, before)) nmap = found;
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
