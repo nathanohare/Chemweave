@@ -133,23 +133,23 @@ describe('File ▸ Save As of an SI project', () => {
   const main = readFileSync('src/main.ts', 'utf8');
   const cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
   /** The commands as they are in main.ts, with the disk and the questions made here. `stamp`: of what is at the new place now. */
-  const command = (o: { file?: string | null; live?: object; stamp: () => string | null; whileWaiting?: (st: { closed?: boolean }, p: { file: string | null }) => void }) => {
-    const said: string[] = [], saved: unknown[][] = [], p = { file: o.file ?? null, key: 'k', dropOpenWarning: () => {}, folder: { entries: async () => [{ name: 'x' }] } }, tab = { si: p, name: 'Example.chemsi' };
+  const command = (o: { file?: string | null; live?: object; stamp: () => string | null; onAsk?: () => void; whileWaiting?: (p: { file: string | null }, tabs: unknown[]) => void }) => {
+    const said: string[] = [], saved: unknown[][] = [], packed: unknown[][] = [], p = { file: o.file ?? null, key: 'k', dropOpenWarning: () => {}, folder: { entries: async () => [{ name: 'x' }] } }, tab = { si: p, name: 'Example.chemsi' }, tabs: unknown[] = [tab];
     const st: Record<string, unknown> = { live: o.live, counter: { entries: async () => [], dirty: false }, working: { root: '/w' }, saving: null };
-    const wait = async (): Promise<void> => { o.whileWaiting?.(st, p); };
+    const wait = async (): Promise<void> => { o.whileWaiting?.(p, tabs); };
     const deps: Record<string, unknown> = {
       siTabOf: () => tab, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siNoSaveWhy: () => '',
       siMode: null, rememberFile: () => {}, baseName: (x: string) => x.split('/').pop(), dirOfPath: () => '/d', samePath: (x: string, y: string) => x === y, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: wait,
-      siCall: async (c: string) => (c === 'si_share_stamp' ? o.stamp() : null), sharesSi: () => false, keeper: { unlockFor: async () => {}, lockFor: () => {} }, siLinked: new Map(), siChanged: () => {}, noteSiSource: async () => {}, renderTabs: () => {}, updateTitle: () => {}, ws: { noteChange: () => {} },
-      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/d/Copy.chemsi' } }), siFiles: async () => ({ pack: async () => {} }),
+      siCall: async (c: string) => (c === 'si_share_stamp' ? o.stamp() : null), sharesSi: () => false, keeper: { unlockFor: async () => {}, lockFor: () => {} }, siLinked: new Map(), siChanged: () => {}, noteSiSource: async () => {}, renderTabs: () => {}, updateTitle: () => {}, ws: { noteChange: () => {}, tabs, get active() { return tab; } },
+      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/d/Copy.chemsi' } }), siFiles: async () => ({ pack: async (...a: unknown[]) => { packed.push([a[0], a[1], a[4]]); throw new Error('taken'); } }), askChoice: async (title: string) => { if (title.endsWith('Elsewhere')) { o.onAsk?.(); return 'go'; } return 'save'; }, trimEndSep: (x: string) => x,
       saveSiFile: async (...a: unknown[]) => { saved.push(['alone', a[3], a[4]]); return false; }, saveSiSharedAs: async (...a: unknown[]) => { saved.push(['shared', a[4], a[5]]); return null; },
-      load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', DiskFolder: class {}, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
+      load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', isPackTaken: (e: Error) => e.message === 'taken', packSkips: () => [], DiskFolder: class { entries = async (): Promise<unknown[]> => []; }, SiProject: { open: async () => ({ currentLock: async () => ({ user: 'jdoe', computer: 'LAPTOP' }) }) }, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
     };
     const run = <T>(name: string): T => {
-      const js = ts.transpileModule((main.match(/^const siStampOf = .*$/m)?.[0] ?? '') + '\n' + (cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm) ?? []).join('\n') + '\n' + (cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
       return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
     };
-    return { said, saved, saveAs: () => run<(t: unknown) => Promise<boolean>>('saveSiFileAs')(tab), plain: () => run<(x: unknown) => Promise<void>>('saveSiWithoutHistory')(p) };
+    return { said, saved, packed, convert: () => run<(dir: string) => Promise<unknown>>('convertSiFolder')('/d/Old'), saveAs: () => run<(t: unknown) => Promise<boolean>>('saveSiFileAs')(tab), plain: () => run<(x: unknown) => Promise<void>>('saveSiWithoutHistory')(p) };
   };
   it('knows what was in its place when it was chosen, not after the last save was waited for', async () => {
     for (const live of [undefined, {}]) {
@@ -157,19 +157,29 @@ describe('File ▸ Save As of an SI project', () => {
       expect(await it.saveAs()).toBe(false);
       expect(it.saved).toEqual([[live ? 'shared' : 'alone', '/d/Copy.chemsi', 'chosen']]);
     }
+    // (one that can't be asked for is looked at as it is written)
+    const broken = command({ stamp: () => { throw new Error('no answer'); } });
+    await broken.saveAs();
+    expect(broken.saved).toEqual([['alone', '/d/Copy.chemsi', undefined]]);
     // (its own file, which that save writes, is saved as ever)
     const own = command({ file: '/d/Copy.chemsi', stamp: () => 'own' });
     await own.saveAs();
     expect(own.saved).toEqual([['alone', '/d/Copy.chemsi', undefined]]);
   });
   it('writes nothing once the tab was closed while it waited', async () => {
-    const it = command({ stamp: () => null, whileWaiting: (st) => { st.closed = true; } });
+    const it = command({ stamp: () => null, whileWaiting: (_, tabs) => { tabs.length = 0; } });
     expect([await it.saveAs(), it.saved]).toEqual([false, []]);
   });
+  it('of a folder, does not write over a file that came to its place while a question stood open', async () => {
+    let now: string | null = 'chosen'; const it = command({ stamp: () => now, onAsk: () => { now = 'later'; } });
+    await it.convert();
+    expect(it.packed).toEqual([['/d/Old', '/d/Copy.chemsi', 'chosen']]);
+    expect(it.said).toEqual(['Copy.chemsi was changed by another program just now, so nothing was saved over it. Try again, or choose another name.']);
+  });
   it('without its history does not write over the file that a Save As meanwhile made the project’s own', async () => {
-    const it = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (_, p) => { p.file = '/d/Copy.chemsi'; } });
+    const it = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (p) => { p.file = '/d/Copy.chemsi'; } });
     // (the first wait is before the name is asked for)
-    let n = 0; const later = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (_, p) => { if (++n > 1) p.file = '/d/Copy.chemsi'; } });
+    let n = 0; const later = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (p) => { if (++n > 1) p.file = '/d/Copy.chemsi'; } });
     for (const c of [it, later]) { await c.plain(); expect([c.saved, c.said.at(-1)]).toEqual([[], expect.stringContaining('is the project itself')]); }
   });
 });

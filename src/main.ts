@@ -13681,14 +13681,14 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
   try { return await run; } finally { if (st.saving === run) st.saving = null; }
 }
 
-/** Save As of a shared project: with its history, to another file that then goes its own way. */
 /** The stamp of a project file, for telling whether another program saved one there since. */
 const siStampOf = (project: string): Promise<string | null> => siCall<string | null>('si_share_stamp', { project }).catch(() => null);
 
-/** `over`: the stamp of what was at `file` when it was chosen (undefined: as it is now). */
+/** Save As of a shared project: with its history, to another file that then goes its own way. `over`: the stamp of what was at `file` when it was chosen (undefined: as it is now). */
 async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string, over?: string | null): Promise<SiSavedAsT | null> {
   await siSavesDone(st);
   const { saveSharedTo } = await import('./ui/si-share');
+  if (siGone(tab, st)) return null;
   let as: SiSavedAsT | null = null;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
@@ -13754,9 +13754,9 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   };
   if (!(await mayBe())) return;
   // (a save that began meanwhile is waited for, and a project just saved until it is shared again)
-  await siSettled(st);
-  // (a Save As that ended meanwhile can have made that file the project's own)
-  if (st.closed || st.discarded || await isItself()) return;
+  // (a Save As that ended meanwhile can have made that file the project's own; bounded: until no save began while that was looked at)
+  do { await siSettled(st); if (await isItself()) return; } while (st.saving || st.sharing);
+  if (siGone(tab, st)) return;
   const { live } = st;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
@@ -13915,6 +13915,8 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
   if (!target || target.ref.kind !== 'path') return null;
   const file = await siTarget(target.ref.path);
   if (!file) return null;
+  // (what is there as it was chosen: a question can stand open before it is written)
+  const over = await siCall<string | null>('si_share_stamp', { project: file }).catch(() => undefined);
   try {
     const disk = new DiskFolder(folder, siCall);
     // (read first, so a folder that isn't a project, or one saved by a newer version, is said before anything is written)
@@ -13930,8 +13932,9 @@ async function convertSiFolder(dir: string): Promise<SiProjectT | null> {
       if (go !== 'go') return null;
     }
     const skip = packed.packSkips((await disk.entries('')).map((e) => e.name));
-    await files.pack(folder, file, skip);
+    await files.pack(folder, file, skip, undefined, over);
   } catch (e) {
+    if (packed.isPackTaken(e)) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return null; }
     await showError(`${name} could not be saved as a file: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
@@ -14014,6 +14017,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
     } catch (e) {
       // (stopped because Don't Save was chosen: nothing to say, the file is as it was, and AutoSave goes on if the close is taken back)
       if (how === 'autosaved' && (st.discarded || String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED))) return false;
+      if (packed.isPackTaken(e)) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
@@ -14042,6 +14046,8 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
   return got === 'save-as' ? saveSiFileAs(tab) : got;
 }
 
+/** Whether the tab of an SI project is closed, or about to be: `closed` is said only once the saves it waits for are done. */
+const siGone = (tab: Tab, st: SiFileState): boolean => !!st.closed || !!st.discarded || !ws.tabs.includes(tab);
 /** Until no save of an SI project is being written (one may start as another ends). */
 async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
   while (st.saving) await st.saving.catch(() => false);
@@ -14127,14 +14133,14 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const target = await saveFileDialog(tab.name.replace(/\.[^.]*$/, '') + '.' + packed.SI_FILE_EXT, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return false;
   const file = await siTarget(target.ref.path, tab);
-  if (!file || st.closed || st.discarded) return false;
-  // (what is there as it was chosen: something saved there since is not written over. Not for its own file, which a save still running writes)
-  const isOwn = (): boolean => !!p.file && samePath(p.file, file);
-  const there = isOwn() ? undefined : await siStampOf(file);
+  if (!file || siGone(tab, st)) return false;
+  // (what is there as it was chosen: something saved there since is not written over; one that can't be asked for is looked at as it is written)
+  const there = await siCall<string | null>('si_share_stamp', { project: file }).catch(() => undefined);
   // (one just saved to a file is shared as that one first)
   await siSettled(st);
-  if (st.closed || st.discarded) return false;
-  const was = p.file, over = isOwn() ? undefined : there;
+  if (siGone(tab, st)) return false;
+  // (its own file is written by the saves that were waited for)
+  const was = p.file, over = was && samePath(was, file) ? undefined : there;
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
     // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)

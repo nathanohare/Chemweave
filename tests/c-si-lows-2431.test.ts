@@ -326,10 +326,21 @@ it('typing over one of two NMR reports with the same text does not change the ot
   // (the first was taken out, and the second, in its place now, got a label and an ID with something put in before it)
   const got = await typedOver([same, same], 0, [{ id: 'n-1', nucleus: '13C', text: 'put in' }, { ...same, id: 'n-2', label: 'major' }]);
   expect(got.map((r) => `${String(r.id ?? '')} ${String(r.text)}`)).toEqual(['n-1 put in', 'n-2 one', ' typed']);
+  // (nor where both are there, and which is which is not known)
+  const both = await typedOver([same, same], 0, [{ id: 'n-1', nucleus: '13C', text: 'put in' }, { ...same, id: 'n-2', label: 'major' }, { ...same, id: 'n-3' }]);
+  expect(both.map((r) => `${String(r.id ?? '')} ${String(r.text)}`)).toEqual(['n-1 put in', 'n-2 one', 'n-3 one', ' typed']);
+  // (one that an ID or a label tells from the other is typed over)
+  for (const first of [{ ...same, id: 'n-2' }, { ...same, label: 'major' }] as Json[]) {
+    const told = await typedOver([first, same], 1, [{ id: 'n-1', nucleus: '13C', text: 'put in' }, { ...first, id: 'n-2' }, { ...same, id: 'n-3', label: 'minor' }]);
+    expect(told.map((r) => `${String(r.id ?? '')} ${String(r.text)}`)).toEqual(['n-1 put in', 'n-2 one', 'n-3 typed']);
+  }
 });
 it('an NMR report typed in after another program took it out keeps its label', async () => {
   const again = await typedOver([{ nucleus: '1H', text: 'one', label: 'major' }], 0, [{ id: 'n-3', nucleus: '13C', text: 'theirs' }]);
   expect(again.at(-1)).toEqual({ nucleus: '1H', text: 'typed', label: 'major' });
+  // (unless it was only written anew, with its label)
+  const anew = await typedOver([{ nucleus: '1H', text: 'one', label: 'major' }], 0, [{ id: 'n-3', nucleus: '1H', text: 'theirs', label: 'major' }]);
+  expect(anew).toEqual([{ id: 'n-3', nucleus: '1H', text: 'theirs', label: 'major' }, { nucleus: '1H', text: 'typed' }]);
 });
 
 describe('text pasted or dropped into an SI text', () => {
