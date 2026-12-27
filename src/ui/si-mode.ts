@@ -73,7 +73,7 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -106,7 +106,7 @@ import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
-import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
+import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
@@ -5892,14 +5892,15 @@ export class SiMode {
     if (!this.factsReady(c, p)) return undefined;
     const v = valuesOf(c).hrms;
     const value = v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
-    let peaks: Peak[] | null = null;
+    let peaks: Peak[] | null = null, charge = 0;
     try {
+      charge = parseAdduct(hrmsAdduct(value) || '[M+H]+').charge;
       const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings));
+    return chooseMatch(reports, peaks, hrmsTolerance(p.settings), charge);
   }
 
   /**
@@ -6886,8 +6887,9 @@ export class SiMode {
         const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
-        // (its label too, unless a report has it: a label names one)
-        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nucleus(shown.now)) ? { label } : {}) }, part);
+        // (its label too, unless a report of the nucleus it has now has it: a label names one)
+        const nuc = partText(part.nucleus) || nucleus(shown.now);
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && reportNucleus(partText(x.nucleus)) === reportNucleus(nuc)) ? { label } : {}) }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
