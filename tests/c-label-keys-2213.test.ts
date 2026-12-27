@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { respond } from '../src/worker/chem-respond';
-import { labelClashes, pastedLabelClashes, structureKeys, type AnalyzeMols } from '../src/chem/compound-numbers';
+import { labelClashes, pastedLabelClashes, structureKeys, wholeKey, type AnalyzeMols } from '../src/chem/compound-numbers';
 import { plainMeasure } from '../src/chem/reaction';
 import { Doc } from '../src/model';
 
@@ -44,6 +44,15 @@ const salt = (ion: string, drawn = false) => drawing((d) => {
 const clash = (a: Doc, b: Doc) => pastedLabelClashes(a, b, plainMeasure(a), plainMeasure(b), analyze);
 
 describe('One compound label on two structures', () => {
+  it('has one key for a salt drawn as one structure and as its ions, also with what the drawing says of the isomer, and with an ion typed', () => {
+    // (sodium, and a carboxylate with a stereo axis)
+    const [na, acid, br] = ['[Na+]', 'O=C([O-])c1ccccc1-c1ccccc1', '[Br-]'], isomer = ' isomer x=R';
+    const key = (...keys: string[]) => { const d = drawing((x) => { keys.forEach((_, i) => x.addAtom(i * 40, 0, 6)); }), ids = [...d.atoms.keys()]; return wholeKey(d, new Map(ids.map((id, i) => [id, keys[i]])), ids); };
+    expect(key(`${na}.${acid}${isomer}`)).toBe(key(acid + isomer, na));
+    expect(key(`${acid}.${na}${isomer}`)).not.toBe(key(acid, na));
+    // (one key made before with an ion typed, joined again with another)
+    expect(key(key(na, br)!, acid)).toBe(key(acid, br, na));
+  });
   it('is a clash where they are isomers on a metal that SMILES does not tell apart', async () => {
     expect(await clash(one(cis), one(trans))).toEqual(['1']);
     expect(await clash(one(cis), one(['N', 'Cl', 'Cl', 'N']))).toEqual([]);

@@ -5434,7 +5434,7 @@ async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'
   if (!chem.ready || !labelsWarned()) return true;
   // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id)
   // (the file and the other slides as they are now: another tab can come to the front while the engine reads)
-  const found = new Set<string>(), tab = ws.active, edited = cellEdit, others = !edited && pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
+  const found = new Set<string>(), tab = ws.active, keys = focusTab(), edited = cellEdit, others = !edited && pasteQuestions.allSlides ? otherSlides(src) : [], smiles = readOnce();
   await withinSeconds(5, async (over) => {
     for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), smiles)) found.add(t);
     // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
@@ -5443,8 +5443,12 @@ async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'
   });
   // (nothing is asked over another file: what called this says that the paste did not go in)
   if (ws.active !== tab) return true;
+  // (nor over the other side of a live split, clicked meanwhile)
+  if (focusTab() !== keys) { pastedElsewhere(what); return false; }
   return askLabelClash([...found], what);
 }
+
+const pastedElsewhere = (what: 'pasted' | 'inserted'): void => { flash(`The structure was not ${what}: another tab is showing now. Go back to it and try again.`, 6000); };
 
 /** The drawings of a presentation's or design's other slides that `src`, about to be pasted, may share a compound label with (the slide showing is looked at already). */
 function otherSlides(src: Doc): Doc[] {
@@ -5535,9 +5539,9 @@ async function labelsAllowInFile(contents: Contents[], what: 'pasted' | 'inserte
   const found = new Set<string>();
   const srcs = contents.filter((c) => c.captions.length).map((c) => structureDoc(c, style));
   await withinSeconds(5, (over) => clashesInFile(tab, srcs, (p) => replaced.has(p.id ?? p.where), found, over));
-  const ok = await askLabelClash([...found], what);
-  if (ok && focusTab() !== tab) { flash(`The structure was not ${what}: another tab is showing now. Go back to it and try again.`, 6000); return false; }
-  return ok;
+  // (nothing is asked over another file, or over the other side of a live split)
+  if (focusTab() !== tab) { pastedElsewhere(what); return false; }
+  return askLabelClash([...found], what);
 }
 
 /** The drawing style of the file worked in, which keeps its own answers when something is pasted (also into a structure drawn for its cell or figure); null in an SI project. */

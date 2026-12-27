@@ -415,13 +415,22 @@ const smilesCharge = (s: string): number => {
   return q;
 };
 
+/** What parts a structure's SMILES in its key from what its drawing says of its isomer (leftOutStereo): cisplatin and transplatin have one SMILES. */
+const ISOMER = ' isomer ';
+/** The ion of a salt that such a note is about: its largest. */
+const mainIon = (ions: readonly string[]): string => ions.reduce((a, b) => (b.length > a.length ? b : a));
+
 /**
  * A key's ions, when it is of a salt: every piece of it has a charge of its own. Any other key is one: the SMILES
  * of a metal complex has its ligands as pieces too (ethylene, benzene, PPh3; cyclopentadienide, an ion by its charged
  * carbon), and the free ligand is another compound than its complex. (A carbanion is an ion like any other with an
  * alkali metal, NaCp or n-BuLi, and so is cyanide.)
  */
-const ionsOf = (key: string): string[] => {
+const ionsOf = (key: string): string[] => key.split(ION_JOIN).flatMap((k) => {
+  const [smiles, isomer] = k.split(ISOMER), ions = saltIons(smiles), main = mainIon(ions);
+  return ions.length > 1 && isomer ? ions.map((s) => (s === main ? s + ISOMER + isomer : s)) : ions.length > 1 ? ions : [k];
+});
+const saltIons = (key: string): string[] => {
   if (key.includes(' ')) return [key];
   const parts = key.split('.'), alkali = parts.every((s) => smilesCharge(s) <= 0 || /^\[(?:Li|Na|K|Rb|Cs)\+\]$/.test(s));
   const ion = (s: string) => smilesCharge(s) !== 0 && (alkali || !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, '')));
@@ -435,8 +444,6 @@ const ionsOf = (key: string): string[] => {
  */
 const joinKeys = (keys: readonly string[]): string => keys.flatMap(ionsOf).sort().join(ION_JOIN);
 
-/** What parts a structure's SMILES in its key from what its drawing says of its isomer (leftOutStereo): cisplatin and transplatin have one SMILES. */
-const ISOMER = ' isomer ';
 /** Can the ions (or the whole structures) of these two keys be the same one? Two of one SMILES are, unless both drawings say which isomer it is and they differ. */
 const sameIon = (p: string, q: string): boolean => {
   const [a, x] = p.split(ISOMER), [b, y] = q.split(ISOMER);
@@ -562,8 +569,8 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
     let which = isomer;
     if (isomer && !compared) {
-      const known = isomers.get(key) ?? [], same = known.findIndex((x) => !differentIsomers(x, isomer));
-      if (same < 0) isomers.set(key, [...known, isomer]);
+      const ion = mainIon(saltIons(key)), known = isomers.get(ion) ?? [], same = known.findIndex((x) => !differentIsomers(x, isomer));
+      if (same < 0) isomers.set(ion, [...known, isomer]);
       which = same < 0 ? (known.length ? isomer : '') : same ? known[same] : '';
     }
     const whole = joinKeys([which ? key + ISOMER + which : key, ...ions.flatMap((n) => read[n] || [])]);
