@@ -66,8 +66,19 @@ describe('A shared SI project', () => {
   it('has the hidden files of a section’s last compound, wherever that is now', () => {
     const old = 'sections/s-1_Data/compounds/c-1_One', to = ['trash/20260101-t-1/c-1_One', 'sections/s-2_More/compounds/c-1_One'];
     const beside = (from: string, now: string): unknown => besideContent([`${now}/compound.json`, 'sections/s-1_Data/section.json'], foldersWith([`${from}/compound.json`, `${from}/nmr/a.txt`, 'sections/s-1_Data/section.json']))(`${from}/.raw`);
-    for (const [from, now] of [[old, to[0]], [old, to[1]], [to[0], old]]) expect(beside(from, now)).toEqual({ to: `${now}/.raw`, isGone: false });
+    for (const [from, now] of [[old, to[0]], [old, to[1]], [to[0], old]]) expect(beside(from, now)).toEqual({ to: `${now}/.raw`, isGone: false, isOrphan: false });
     expect(besideContent(['sections/s-1_Data/section.json'], foldersWith([`${old}/compound.json`]))(`${old}/.raw`).isGone).toBe(true);
+  });
+  it('is copied without the hidden files of a compound deleted for good before the project was opened again', async () => {
+    const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile?(p: string): Promise<boolean> } };
+    const one = [...a.disk.files.keys()].find((p) => p.includes(`/${C}_`))!.split('/').slice(0, 4).join('/'), gone = one.replace(/[^/]+$/, 'c-0badc0de_Gone');
+    // (each is in the project file and was unpacked with it)
+    for (const p of [`${one}/.raw`, `${gone}/.raw`, `${gone}/nmr/.raw`, 'instrument/.meta']) { s.rest.set(p, enc('x')); s.opened.add(p); }
+    s.copy.hasFile = async () => true;
+    for (const isPlain of [true, false]) {
+      expect(await a.live.saveTo(other, isPlain)).toBe(true);
+      expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort()).toEqual(['instrument/.meta', `${one}/.raw`]);
+    }
   });
   it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
     const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };

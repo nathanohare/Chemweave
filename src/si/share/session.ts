@@ -460,8 +460,9 @@ export class Session {
       const isThere = copy.hasFile ? await hasFiles(copy, [...new Set(mine.flatMap((p) => [p, beside(p).to]))]) : null;
       let hidden: Set<string> | null = null;
       for (const [p, bytes] of [...rest]) {
-        const { to, isGone } = beside(p), isMine = this.opened.has(p);
-        if (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone) { rest.delete(p); continue; }
+        const { to, isGone, isOrphan } = beside(p), isMine = this.opened.has(p);
+        // (one of something deleted for good before the project was opened came back with the project file)
+        if (isOrphan || (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone)) { rest.delete(p); continue; }
         if (to === p || rest.has(to)) continue;
         rest.delete(p); rest.set(to, bytes);
         if (store.hidden?.has(p)) (hidden ??= new Set(store.hidden)).add(to);
