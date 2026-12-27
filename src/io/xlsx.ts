@@ -22,7 +22,7 @@ import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
 import { isoSerial } from '../sheet/dates';
-import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, runNow, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergeFinder, mergesApart, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -77,7 +77,7 @@ import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, pan
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
 import { themeOf } from '../sheet/themes';
-import { soundRange, soundView, type CustomView } from '../sheet/views';
+import { soundView, type CustomView } from '../sheet/views';
 import { seenSparkId } from '../sheet/sparklines';
 import { type CompoundCard } from '../sheet/compound';
 import { type Query, seenQueryId, newQueryId } from '../sheet/query';
@@ -797,10 +797,6 @@ export interface ModelSheet {
   filterTo?: number;
   /** Rows a filter left out that is not on the sheet any more (Advanced Filter, in place), as runs: Excel's file says only that they are hidden. */
   leftOut?: [number, number][];
-  /** Rows hidden by hand within the list those rows are of, as runs: Excel's file says that a filter hid all that are hidden in it. */
-  handHidden?: [number, number][];
-  /** The list those rows are of. */
-  advanced?: Range;
   /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
   extracts?: Range[];
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
@@ -1312,17 +1308,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // (those of an AutoFilter with a condition are told by the condition)
     const inFilter = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
     const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
-    if (leftOut.length) {
-      ms.leftOut = leftOut;
-      // (the list Advanced Filter left them out of, named as Excel names the list of a sheet's filter)
-      // (a filter over a table goes in the table's part, and leaves the sheet's name free)
-      const L = s.filter && !s.tables.some((t) => rangesOverlap(t.range, s.filter!.range)) ? null : s.advancedList;
-      if (L && leftOut.some(([a, b]) => a <= L.r2 && b > L.r1)) {
-        filterNames.push(filterName(s, si, L));
-        const byHand = runsIn([...s.hiddenRows].filter(([r, by]) => by !== 'filter' && r > L.r1 && r <= L.r2).map(([r]) => r));
-        if (byHand.length) { ms.handHidden = byHand; ms.advanced = L; }
-      }
-    }
+    if (leftOut.length) ms.leftOut = leftOut;
     if (s.extracts.length) ms.extracts = s.extracts;
     if (book.date1904) ms.limits1904 = true;
     /** A number of a filter or a rule on these cells, as the file holds it (a date counted from 1904). */
@@ -1745,7 +1731,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       ms.filterTo = R.r2;
       const colsXml = Object.entries(s.filter.conditions).map(([col, cond]) => filterColumnXml(Number(col) - R.c1, withLimits(cond, limitIn(colBelow(R, Number(col)))))).filter(Boolean).join('');
       filterXml = `<autoFilter ref="${ref}">${colsXml}</autoFilter>`;
-      filterNames.push(filterName(s, si, R));
+      filterNames.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">${xml(quoteSheet(s.name))}!${absRef(R)}</definedName>`);
     }
     // (rules whose formulas use chemistry stay out of Excel's copy, kept in ours: see cfLeftOut)
     const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemHere));
@@ -3505,7 +3491,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const at = String(allSheetEls.indexOf(el));
         const name = definedNames.find((d) => d.getAttribute('name') === '_xlnm._FilterDatabase' && d.getAttribute('localSheetId') === at)?.textContent ?? '';
         const list = typedRange(name.slice(name.lastIndexOf('!') + 1));
-        if (list) { markFiltered(s, list); s.setAdvancedList(list); }
+        if (list) markFiltered(s, list);
       }
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
@@ -3569,16 +3555,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
         parts.push({ s, ms, m: full, raw, put: got.put });
         // (a row shown in Excel meanwhile is no longer left out)
-        const hidden = [...s.hiddenRows.keys()].sort((a, b) => a - b), left = new Set((hidden.length ? ms.leftOut ?? [] : []).flatMap((run) => runNow(run, hidden, mover, false)));
-        for (const r of left) s.setRowHidden(r, true, 'filter');
-        // (those hidden by hand in an Advanced Filter's list, while that filter is as it was: one put on the list in Excel since has rows of its own)
-        const list = s.advancedList, was = list && ms.advanced && hidden.length ? moveFilter({ range: ms.advanced, conditions: {} }, { ...mover, row: mover.rowKept ?? mover.row })?.range : null;
-        if (list && was && sameRange(list, was) && list.r2 === was.r2) {
-          const byHand = new Set((ms.handHidden ?? []).flatMap((run) => runNow(run, hidden, mover, true)));
-          // (one of its rows shown in Excel is no other filter; with none of them hidden, those that are can be another's)
-          const asSaved = !ms.leftOut?.length || left.size > 0;
-          // (shown first: a row hidden by a filter stays so when it is hidden again)
-          if (asSaved && hidden.every((r) => r <= list.r1 || r > list.r2 || left.has(r) || byHand.has(r))) for (const r of byHand) { s.setRowHidden(r, false); s.setRowHidden(r, true); }
+        if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
+          const to = mover.row(r);
+          if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
         }
         const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [to.range] : []; });
         if (copied.length) s.setExtracts(copied);
@@ -4401,14 +4380,14 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
   const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
   const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
   const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-  // (in order and apart, so no row is gone through twice)
-  const rowRuns = (v: unknown) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1]));
   // what else of a sheet is read with no check of its own: one that isn't of its kind is left out, as in a file saved without it
   const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
-    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)) && (v.aside === undefined || list(whole)(v.aside)),
+    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
     filterTo: whole, chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
-    leftOut: rowRuns, handHidden: rowRuns, advanced: soundRange, extracts: list(soundRange),
+    // (in order and apart, so no row is gone through twice)
+    leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
+    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing, namesOfTables: list((x) => typeof x === 'string'),
     condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
@@ -4679,8 +4658,6 @@ const cellOn = (s: Sheet, k: number): string => `${quoteSheet(s.name)}!${cellNam
 /** The first of a list for a message (five, or `most`), and how many more there are (of `all`, where not each is listed). */
 const firstOf = (list: readonly string[], all = list.length, most = 5): string => { const n = Math.min(most, list.length); return `${list.slice(0, n).join(', ')}${all > n ? ` and ${all - n} more` : ''}`; };
 
-/** The name Excel gives the list a sheet's filter is over. */
-const filterName = (s: Sheet, si: number, R: Range): string => `<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">${xml(quoteSheet(s.name))}!${absRef(R)}</definedName>`;
 
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;
 

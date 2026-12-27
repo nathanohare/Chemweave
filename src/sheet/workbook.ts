@@ -440,9 +440,9 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 // ---------------------------------------------------------------- history
 
 type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'rowStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
-type ValueField = 'merges' | 'extracts' | 'advancedList' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
+type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
   | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles' | 'lastSort';
-const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'advancedList', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
+const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
 
 /** A sort made: its block and the sort before it. */
 export interface SortMade extends Range { before: SortMade | null }
@@ -596,8 +596,6 @@ export class Sheet {
    * leaves nothing of a longer one and cells beside or under it stay. Kept with Undo, not in files.
    */
   extracts: Range[] = [];
-  /** The list (headings and rows) an Advanced Filter last left rows out of in place: Excel names it in its file. */
-  advancedList: Range | null = null;
   /** The hidden rows in order, kept while hiddenRows doesn't change (for a table's stripes). */
   private hiddenSorted: { changes: number; rows: number[] } | null = null;
   filter: Filter | null = null;
@@ -2082,11 +2080,6 @@ export class Sheet {
     this.assign('validations', list);
   }
 
-  /** Note the list an Advanced Filter left rows out of (advancedList). */
-  setAdvancedList(list: Range | null): void {
-    if (JSON.stringify(list) !== JSON.stringify(this.advancedList)) this.assign('advancedList', list);
-  }
-
   /** Change the list of blocks Advanced Filter copied to (extracts). */
   setExtracts(list: Range[]): void {
     this.assign('extracts', list);
@@ -2943,7 +2936,6 @@ export class Sheet {
     };
     change(this.merges, (r) => { const n = block(r); return n && n.r1 === n.r2 && n.c1 === n.c2 ? null : n; }, (l) => this.setMerges(l));
     change(this.extracts, block, (l) => this.setExtracts(l));
-    if (this.advancedList) this.setAdvancedList(block(this.advancedList));
     change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
     change(this.tables, (x) => {
       const range = block(x.range), sort = x.sortState && moveSortKept(x.sortState, block);
@@ -3081,7 +3073,6 @@ export class Sheet {
       const ex = this.extracts.map(moveRange).filter((r): r is Range => !!r);
       if (JSON.stringify(ex) !== JSON.stringify(this.extracts)) this.setExtracts(ex);
     }
-    if (this.advancedList) this.setAdvancedList(moveRange(this.advancedList));
     // conditional formatting and tables move and stretch with their cells
     if (this.condFormats.length) {
       const cfs = this.condFormats.flatMap((cf) => adjustRule(CONDITIONAL, cf, this.name, ch, moveRange) ?? []);
@@ -3609,7 +3600,7 @@ const SUMS_IF = /\b(?:SUMIF|AVERAGEIF)\s*\(/i;
 const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;
 
 /** Changes that leave every value as it was. */
-const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'advancedList', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots', 'excel',
+const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots', 'excel',
   'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'lastSort', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
 /** The names a formula uses, in lower case, defined names called like functions too. */

@@ -1537,7 +1537,6 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   if (!f.copyTo) {
     const ok = new Set(pass);
     for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r), 'filter');
-    s.setAdvancedList({ r1: L.r1, c1: L.c1, r2: Math.max(L.r1, last), c2: L.c2 });
     openShownGroups(s, 'row');
     return { shown: pass.length, total };
   }

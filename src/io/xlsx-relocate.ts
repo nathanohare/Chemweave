@@ -34,22 +34,13 @@ export const GRID_NAME = '_ChemIllustrator_Grid';
  * a chemistry formula's single cells and the formula's own row, which are never used to guess where rows before them
  * went (they say nothing of the rows above them: a row Excel took out between them and a structure above).
  */
-export interface Grid {
-  cols: number[];
-  rows: number[];
-  cross?: number[];
-  /** Those of `rows` listed only for the rows hidden by hand in an Advanced Filter's list: they say nothing of where another row went (Mover.rowKept). */
-  aside?: number[];
-}
+export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
 
 /** A name's formula Excel takes at most this long (Excel's specifications and limits). */
 const MAX_NAME_FORMULA = 8000;
 
 /** Of how many further ranges of a sheet's rules what they read is listed. */
 const MOST_RANGES = 200;
-
-/** A run of rows hidden by hand of this many or more is listed by its ends only. */
-const LONG_RUN = 50;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
@@ -292,13 +283,8 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.cols, (ms.extracts ?? []).flatMap((x) => [x.c1, x.c2]), true, false);
   more(grid.rows, (ms.extracts ?? []).flatMap((x) => [x.r1, x.r2]), false, false);
   more(grid.rows, (ms.leftOut ?? []).flat(), false, false);
-  // (each row hidden by hand among them, so one put in between two is not taken for either, but only the ends of a long run; and the
-  // ends of the list. Kept apart: a cell that is not listed is not to be guessed from them)
-  const others = new Set(grid.rows);
-  if (ms.handHidden && ms.advanced) more(grid.rows, [ms.advanced.r1, ms.advanced.r2, ...ms.handHidden.flatMap(([a, b]) => (b - a < LONG_RUN ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a, b]))], false, false);
-  const aside = grid.rows.filter((r) => !others.has(r));
   if (!grid.cols.length && !grid.rows.length) return null;
-  return { ...grid, ...(cross.length ? { cross: cross.sort((a, b) => a - b) } : {}), ...(aside.length ? { aside } : {}) };
+  return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
 
 /**
@@ -341,8 +327,6 @@ export interface Mover {
    */
   rowListed?(r: number): number | null | undefined;
   colListed?(c: number): number | null | undefined;
-  /** As `row`, with the rows that are listed only for those hidden by hand as well (Grid.aside). */
-  rowKept?(r: number): number | null;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
@@ -352,22 +336,6 @@ function after(pairs: readonly (readonly [number, unknown])[], i: number): numbe
   let lo = 0, hi = pairs.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (pairs[mid][0] <= i) lo = mid + 1; else hi = mid; }
   return lo;
-}
-
-/** The rows hidden now of a run that was hidden when saved, wherever they are: `hidden` is in order. With `each`, a short run's rows are asked about one by one. */
-export function runNow([a, b]: readonly [number, number], hidden: readonly number[], m: Mover, each: boolean): number[] {
-  const row = (r: number) => (m.rowKept ?? m.row)(r);
-  const between = (from: number, to: number) => {
-    let lo = 0, hi = hidden.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (hidden[mid] < from) lo = mid + 1; else hi = mid; }
-    const out: number[] = [];
-    for (let i = lo; i < hidden.length && hidden[i] <= to; i++) out.push(hidden[i]);
-    return out;
-  };
-  if (each && b - a < LONG_RUN) return Array.from({ length: b - a + 1 }, (_, i) => row(a + i)).flatMap((r) => (r === null ? [] : between(r, r)));
-  // (rows put in or taken out inside it are between its ends too; an end taken out: from the row beside it)
-  const from = row(a) ?? row(Math.min(a + 1, b)), to = row(b) ?? row(Math.max(b - 1, a));
-  return from === null || to === null ? [] : between(from, to);
 }
 
 /**
@@ -433,9 +401,8 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     if (now !== was) moved = true;
   });
   if (!moved) return STILL;
-  const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined, rowKept = axisMap(new Map(rows), MAX_ROWS, cross);
-  for (const r of grid.aside ?? []) rows.delete(r);
-  return { rowKept, row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null, rowListed: (i) => rows.get(i), colListed: (i) => cols.get(i) };
+  const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined;
+  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null, rowListed: (i) => rows.get(i), colListed: (i) => cols.get(i) };
 }
 
 function colNumber(name: string): number {
