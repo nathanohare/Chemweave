@@ -709,22 +709,17 @@ const OF_COMPOUND = /^\s?(?:yields?\s)?of\s(?:(?!(?:after|from|over|by|with|and|
 
 /** Whether a yield is compound `id`'s, by the words `after` it: not "10% isolated yield of the dimer" or "of 3a". */
 const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUND.exec(after)?.[1]; return of ? normId(of) === normId(id) : !OF_BYPRODUCT.test(after); };
-/**
- * Whether the words before an isolated yield in brackets, "(85% isolated)", say that it is the yield of what they gave one of the
- * mixture for: "95% NMR yield (", "95% yield by NMR against a standard (", "the desired product (". Not another product's, "10% dimer (",
- * "95% NMR yield with a ketone (". The words since the last percentage, 160 characters at most.
- */
+/** The only words that may stand between a yield of the mixture and the isolated one in brackets after it: "95% yield by NMR against an internal standard (". */
+const YIELD_WORDS = /^(?:[\s,]{0,3}(?:yield|crude|as|determined|measured|by|vs\.?|with|against|using|an?|the|internal|external|standard|spectroscopy|analysis|(?:[¹³⁹]{1,2}|\d{1,2})[HCFP]|q?NMR|GC(?:-(?:MS|FID))?|HPLC)(?![a-z])){1,12}\s?\($/i;
+/** Whether an isolated yield in brackets, "(85% isolated)", comes straight after the yield of the mixture that it goes with: nothing but YIELD_WORDS since the last percentage. */
 function ofTheSame(before: string): boolean {
-  if (/(?:desired|title|target)\s(?:product|compound)\s?\($/i.test(before)) return true;
-  if (/(?:(?:by-?|side[\s-]?)products?|dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\s?\($/i.test(before)) return false;
   // (a bracket of its own, "(NMR, 99% conversion)", as one word)
-  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? 'NMR' : ''));
-  const since = plain.slice(plain.lastIndexOf('%') + 1);
-  return /NMR|GC|HPLC|standard/i.test(since) && !/\b(?:and|while|whereas|plus|along|together)\b|;|,\s?(?!(?:as|by|determined|measured|based)\b)[a-z]|\bwith\b(?![^()]{0,40}\b(?:standard|reference)\b)/i.test(since);
+  const plain = before.replace(/\(([^()]{1,60})\)/g, (_all, inner: string) => (/NMR|GC|HPLC|standard/i.test(inner) ? ' NMR' : ' ?')), since = plain.slice(plain.lastIndexOf('%') + 1);
+  return /NMR|GC|HPLC/i.test(since) && YIELD_WORDS.test(since);
 }
 
 /** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", " (HPLC, 99% purity)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
-const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC(?![^()]{0,24}\bpur))(?![A-Za-z]|-(?!yield)|\s?(?:spectroscopic\s)?(?:purity|ratio))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
+const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC(?![^()]{0,24}\bpur))(?![A-Za-z]|-pur|\s?(?:spectroscopic\s)?(?:purity|ratio))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
 
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
