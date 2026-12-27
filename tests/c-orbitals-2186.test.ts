@@ -5,16 +5,22 @@
 // the pictures of an MO diagram made from the command line. No chemistry values.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
 import * as orbitals from '../src/chem/orbitals';
 import * as pi from '../src/chem/pi-orbitals';
 import { redrawPi, shows } from '../src/chem/pi-orbitals';
 import { ORBITAL_LOBE } from '../src/design/geo';
 import { applyStyle } from '../src/drawing-styles';
 import { addFigure } from '../src/cli/figures';
+import { aoKind } from '../src/design/mo';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Doc, Shape } from '../src/model';
 import type { Selection } from '../src/editor/editor';
 import { addPi, build, editorOn, pick, piParts, polyene, shapesOf, turn } from './orbital-kit';
+
+const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -43,6 +49,30 @@ describe('an orbital drawn anew with another setting', () => {
     const longer = again(doc, ids, { size: 20 });
     expect(longer.map((s) => s.fillColor)).toEqual(['#00ff00', '#00ff00']);
     expect(again(doc, longer.map((s) => s.id), { look: 'colour' }).some((s) => s.fillColor === '#00ff00')).toBe(false);
+  });
+});
+
+describe('a lobe made bold', () => {
+  it('stays so, with its color, when another setting is changed', () => {
+    const { doc, atoms } = polyene(4), ids = p(doc, atoms[1], { kind: 's' });
+    // (as the Style panel's Bold box does)
+    doc.edit('Bold', () => doc.updateShape(ids[0], { bold: true, lineWidth: undefined, color: '#ff0000' }));
+    expect(again(doc, ids, { size: 20 })[0]).toMatchObject({ bold: true, color: '#ff0000' });
+  });
+  it('keeps a gradient of 0° set by hand', () => {
+    const { doc, atoms } = polyene(4), ids = p(doc, atoms[1], { kind: 's' });
+    doc.edit('Fill', () => doc.updateShape(ids[0], { fill: 'gradient', gradAngle: 0 }));
+    expect(again(doc, ids, { size: 20 })[0].gradAngle).toBe(0);
+  });
+});
+
+describe('a p orbital with an angle typed for it', () => {
+  it('keeps it on a tilted molecule, also where it is the usual one', () => {
+    const { doc, atoms } = polyene(4), at = main.indexOf('function orbitalSpec('), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const spec = (angle: string, tilted: boolean): orbitals.OrbitalSpec => new Function('d', `const { doc, ORBITAL_KINDS, ORBITAL_LOOKS, readAngle, lobeStyle, orbitalAngle, orbitalSize, phaseColours, inPerspective } = d; ${js}; return orbitalSpec(d.v, d.atom);`)({ ...orbitals, doc, orbitalAngle: () => 90, orbitalSize: () => 1, phaseColours: () => ({}), inPerspective: () => tilted, v: { kind: 'p', angle }, atom: doc.atoms.get(atoms[1]) });
+    expect(spec('90', false).fixed).toBeUndefined();
+    expect(spec('90', true).fixed).toBe(true);
+    expect(spec('auto', true).fixed).toBeUndefined();
   });
 });
 
@@ -141,6 +171,22 @@ describe('the Style panel of π orbitals', () => {
     bondsBox.dispatchEvent(new Event('change'));
     expect(piParts(doc).some((s) => s.orb!.pi!.sigma)).toBe(false);
     expect(doc.bonds.get(bonds[0])!.sigma).toBeUndefined();
+    // (not turned on for it, with another system's: its double bond would be hidden)
+    expect(doc.edit('Change', () => redrawPi(doc, piParts(doc), { sigma: true }))).toBeNull();
+    expect(piParts(doc).some((s) => s.orb!.pi!.sigma)).toBe(false);
+  });
+  it('keeps a fill set by hand in another shading, as a single orbital does', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms);
+    const green = () => piParts(doc).some((s) => s.fillColor === '#00ff00');
+    doc.edit('Fill', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { fillColor: '#00ff00' }); });
+    doc.edit('Size', () => redrawPi(doc, piParts(doc), { size: 20 }));
+    expect(green()).toBe(true);
+    doc.edit('Shading', () => redrawPi(doc, piParts(doc), { style: 'matte' }));
+    expect(green()).toBe(true);
+    const one = polyene(4), ids = p(one.doc, one.atoms[1]);
+    one.doc.edit('Fill', () => { for (const id of ids) one.doc.updateShape(id, { fillColor: '#00ff00' }); });
+    expect(again(one.doc, ids, { style: 'matte' }).map((s) => s.fillColor)).toEqual(['#00ff00', '#00ff00']);
   });
   it('says so when a Hückel value typed is out of range', () => {
     const { doc, atoms } = polyene(4);
@@ -185,5 +231,13 @@ describe('an MO diagram from the command line', () => {
     expect((await lobes({})).pictures).toBeUndefined();
     expect(await lobes({ pictures: true, picture_phases: 'color', picture_shading: 'glossy' })).toMatchObject({ pictures: true, pictureLook: 'colour', pictureStyle: '3d' });
     await expect(lobes({ atoms: undefined, molecule: 'H2O', pictures: true })).rejects.toThrow(/not for a ready-made molecule/);
+  });
+  it('has no picture for a d orbital or one of ligands named by symmetry, and says so', async () => {
+    expect(['1s', '2p_{x}', 'sp^{3}', 'H', '3d', '3d_{z^{2}}', 'd_{xy}', 'a_{1g}', '2e', 'B_{2u}, B_{3u}'].map(aoKind)).toEqual(['s', 'p', 'sp3', 's', null, null, null, null, null, null]);
+    const { doc } = build([], []), level = (label: string, column: string, e: number, from?: string) => ({ label, column, e, electrons: 0, ...(from ? { from } : {}) });
+    const got = await addFigure(doc, 'mo', { pictures: true, levels: [level('3d', 'left', 0.5), level('2p', 'right', 0.4), level('σ', 'middle', 0.2, '3d, 2p')] });
+    expect(JSON.stringify(got)).toContain('no picture of 3d, or of a molecular orbital made from it: only s, p and hybrid orbitals have one');
+    // (the 2p orbital's two lobes alone)
+    expect([...doc.shapes.values()].filter((s) => s.geo === ORBITAL_LOBE)).toHaveLength(2);
   });
 });

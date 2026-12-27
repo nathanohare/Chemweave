@@ -432,8 +432,8 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (one limit of the perspective changed: each object keeps its other one)
   const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
-  // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are)
-  if (!sol) { if ('sigma' in asked) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi: asked.sigma ? { ...pi, sigma: true } : pi } }); } return null; }
+  // (its atoms are no π system any more: the lobes stay, but the bonds under them can still be drawn as they are, never as single bonds alone)
+  if (!sol) { if ('sigma' in asked && !asked.sigma) for (const s of o.parts) { const { sigma: _, ...pi } = s.orb!.pi!; doc.updateShape(s.id, { orb: { ...s.orb!, pi } }); } return null; }
   const next = { ...o.look, ...look };
   // (no more than a file is read with, or it would be another size when it is opened again)
   const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));

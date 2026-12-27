@@ -748,9 +748,13 @@ export function sources(levels: MoLevel[], mo: MoLevel): MoLevel[] {
 /** The shapes an atomic orbital can be drawn as. */
 export type MoAo = 's' | 'p' | 'sp' | 'sp2' | 'sp3';
 
-/** What an atomic orbital is, from its name: an sp, sp² or sp³ hybrid, a p orbital (a "p" in its name), or else s-like. */
-export function aoKind(label: string): MoAo {
-  const t = moPlain(label).toLowerCase();
+/**
+ * What an atomic orbital is, from its name: an sp, sp² or sp³ hybrid, a p orbital (a "p" in its name), or else s-like. Null
+ * for one with no picture here: a d, f or g orbital (3d, d_{xy}) or ligands' orbitals named by symmetry (a_{1g}, 2e, t_{2}).
+ */
+export function aoKind(label: string): MoAo | null {
+  const plain = moPlain(label), t = plain.toLowerCase();
+  if (/(?:^|[^A-Za-z])[dfg](?:$|[^A-Za-z]|[xyz])/.test(plain) || plain.split(',').some((x) => /^\d*(?:[abtABT](?:[1-3][gu]?|[gu])|e[1-3]?[gu]?|E(?:[1-3][gu]?|[gu]))['′″]*$/.test(x.trim()))) return null;
   if (/sp(3|³)/.test(t)) return 'sp3';
   if (/sp(2|²)/.test(t)) return 'sp2';
   if (/sp(?![0-9²³])/.test(t)) return 'sp';
@@ -772,6 +776,8 @@ export function mixOf(levels: MoLevel[], mo: MoLevel): MoMix | null {
   const name = moPlain(mo.label);
   const l = from.find((x) => x.column === 'left'), r = from.find((x) => x.column === 'right');
   const left = l ? aoKind(l.label) : null, right = r ? aoKind(r.label) : null;
+  // (made of one that has no picture: none either, never as if the other were alone)
+  if ((l && !left) || (r && !right)) return null;
   const sym = name.includes('π') && left !== 's' && right !== 's' && (left === 'p' || right === 'p') ? 'π' : 'σ';
   const mean = from.reduce((t, x) => t + x.e, 0) / from.length;
   const anti = /[*∗⁎﹡]/.test(name) || /σ[^a-z]*u(?![a-z])/i.test(name) || /π[^a-z]*g(?![a-z])/i.test(name);
@@ -1307,7 +1313,9 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
     const side = (col: 'left' | 'right') => {
       // atomic orbitals: one picture per name, outside it (the degenerate p orbitals share one)
       for (const l of levels.filter((x) => x.column === col)) {
-        const pic = aoPicture(aoKind(l.label), col, u, look);
+        const ao = aoKind(l.label);
+        if (!ao) continue;
+        const pic = aoPicture(ao, col, u, look);
         const b = labelBox.get(l), [s0, s1] = span(l);
         const x = col === 'left' ? (b ? b.x1 : s0) - gap - pic.w : (b ? b.x2 : s1) + gap + pic.w;
         leftmost = Math.min(leftmost, x - pic.w);

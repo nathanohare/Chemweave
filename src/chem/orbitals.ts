@@ -95,9 +95,9 @@ export const LOBE_PAINT = ['filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 
 /** What was changed by hand on a lobe, against the look its orbital gave it. */
 export function lobeByHand(s: Shape, look: Partial<Shape>): Partial<Shape> {
   const given = look as Record<string, unknown>, now = s as unknown as Record<string, unknown>, out: Record<string, unknown> = {};
-  // (a color is the same in small letters and capitals; "off" is the same as not set)
-  const plain = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v || undefined);
-  for (const k of [...LOBE_OUTLINE, ...LOBE_PAINT]) if (plain(now[k]) !== plain(given[k])) out[k] = now[k];
+  // (a color is the same in small letters and capitals; "off" is the same as not set, but an angle or a shadow's size of 0 is not)
+  const plain = (k: string, v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v === 0 && /Angle$|^shadow/.test(k) ? 0 : v || undefined);
+  for (const k of [...LOBE_OUTLINE, ...LOBE_PAINT]) if (plain(k, now[k]) !== plain(k, given[k])) out[k] = now[k];
   return out;
 }
 /** What all of these have alike. */
@@ -536,10 +536,10 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   if (spec.kind === 'd' && spec.up && !spec.right) spec.right = across(spec.up);
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
-  // what was changed by hand on a lobe stays on it (new phases, colors or shading paint its fill anew); a lobe that wasn't there gets what all the others have
-  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined ? {} : lobeByHand(s, given[s.orb!.part] ?? s)]));
-  if (spec.look !== now.spec.look || spec.style !== now.spec.style || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
-  // (its outline only: the fill tells the phases apart. An orbital with no line width of its own is from before lobes had one, and was drawn in other colors.)
+  // what was changed by hand on a lobe stays on it (new phases or phase colors paint its fill anew; another shading doesn't, as for a π system's); a lobe that wasn't there gets what all the others have
+  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined && !s.bold ? {} : lobeByHand(s, given[s.orb!.part] ?? s)]));
+  if (spec.look !== now.spec.look || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
+  // (its outline only: the fill tells the phases apart. An orbital with no line width of its own, and no Bold, which takes it away, is from before lobes had one, and was drawn in other colors.)
   const common = sharedLook([...hand.values()]);
   for (const k of LOBE_PAINT) delete common[k];
   const keep = parts[0];
