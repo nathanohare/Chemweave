@@ -491,13 +491,14 @@ export class Session {
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
   private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>, isStopped?: () => boolean): Promise<Got> {
-    const { history, stamp, shared, start, who, readAt } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+    const { history, stamp, shared, start, who, readAt } = this, looked = this.looked.get(''), problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
     // (`readAt` with the rest: a take that was rolled back read nothing that stands, so the next look asks again)
     const back = (): void => { Object.assign(this, { history, stamp, shared, start, who, readAt }); };
     try {
       await take(problems);
       // (stopped before it was all read: nothing comes into the working copy)
-      if (isStopped?.()) { back(); return { isChanged: false, brought: [], missing: [], problems }; }
+      // (nor does the next look take the project file for looked at)
+      if (isStopped?.()) { back(); if (looked === undefined) this.looked.delete(''); else this.looked.set('', looked); return { isChanged: false, brought: [], missing: [], problems }; }
       const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
       if (isOpen && this.history === history) return { isChanged: false, brought, missing: [], problems };
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);

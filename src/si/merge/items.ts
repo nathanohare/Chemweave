@@ -143,7 +143,8 @@ export function besideContent(now: readonly string[], had: ReadonlySet<string>):
       const was = parts.slice(0, i + 1).join('/'), id = own >= 0 && i >= own ? undefined : ENTITY.exec(dirs[i])?.[1], folder = id && !there.has(at) ? owned.get(id) : undefined;
       // (a folder with an ID inside one that is empty now is where it was moved: a section's compounds folder goes with its last compound)
       if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = isOrphan = false; }
-      else if (id && !there.has(at)) { isGone = true; isOrphan = ENTITY_PLACE.test(at); }
+      // (a folder with a name like theirs in another place is one of the person's own, whoever saved it, and says nothing of its files)
+      else if (id && !there.has(at) && ENTITY_PLACE.test(at)) isGone = isOrphan = true;
       if (had.has(was) && !there.has(at)) isGone = true;
     }
     return { to, isGone, isOrphan };

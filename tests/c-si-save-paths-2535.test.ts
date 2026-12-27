@@ -80,7 +80,13 @@ describe('A shared SI project', () => {
       expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort()).toEqual(['instrument/.meta', `${one}/.raw`]);
     }
     // (a folder of the person's own with a name like a compound's or section's, and what is left of one in the Trash, are not such a compound's)
-    for (const at of ['data/c-13', 's-trans', `${one}/nmr/c-13`, 'trash/20260101-t-1/c-0badc0de_Gone', 'sections/notes/c-13']) expect(besideContent([`${one}/compound.json`], new Set())(`${at}/.raw`).isOrphan, at).toBe(false);
+    for (const at of ['data/c-13', 's-trans', `${one}/nmr/c-13`, 'trash/20260101-t-1/c-0badc0de_Gone', 'sections/notes/c-13']) expect(besideContent([`${one}/compound.json`], new Set())(`${at}/.raw`), at).toEqual({ to: `${at}/.raw`, isGone: false, isOrphan: false });
+    // (nor does a folder within one that is gone bring it back)
+    expect(besideContent([`${one}/compound.json`], new Set())(`${gone}/nmr/c-13/.raw`)).toMatchObject({ isGone: true, isOrphan: true });
+    // (one another person saved, never unpacked here)
+    s.rest.set('data/c-13/.raw', enc('x'));
+    expect(await a.live.saveTo(other, true)).toBe(true);
+    expect((await other.project())!.files.has('data/c-13/.raw')).toBe(true);
   });
   it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
     const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };
@@ -112,6 +118,10 @@ describe('A shared SI project', () => {
     a.pc.project = async () => { const got = await read(); isOver = true; return got; };
     await a.live.save(() => isOver);
     expect([isOver, applied]).toEqual([true, 0]);
+    // (and the next look reads that file again)
+    a.pc.project = read;
+    await a.live.sync();
+    expect(applied).toBe(1);
   });
   it('is saved whole at the next AutoSave after Don’t Save stopped one and the project stayed open', async () => {
     const { a, b, cloud } = await two();
