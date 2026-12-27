@@ -1799,7 +1799,12 @@ export function updateFound(value: Record<string, unknown>, match: Match | null)
   const source = { file: match.file, mz: r6(match.mz), measured: !!match.measured, ...(match.aside ? { aside: true } : {}) };
   const old = value[FOUND_FROM_KEY] as Record<string, unknown> | undefined;
   // (the same m/z may be shown rounded the other way: foundIsFromReport)
-  if (fromReport && old && old.file === source.file && Number(old.mz) === source.mz) return '';
+  if (fromReport && old && old.file === source.file && Number(old.mz) === source.mz) {
+    // (what the report says of it can have changed. A project saved before that was kept is not saved again for it alone)
+    if ((old.measured ?? source.measured) === source.measured && (old.aside === true) === !!source.aside) return '';
+    value[FOUND_FROM_KEY] = source;
+    return 'filled';
+  }
   value.found = next;
   value[FOUND_FROM_KEY] = source;
   return 'filled';
