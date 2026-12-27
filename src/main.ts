@@ -13848,6 +13848,9 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const title = got.title.trim();
     const target = await saveFileDialog(`${fitStem(safeFilename(title), `.${packed.SI_FILE_EXT}`)}.${packed.SI_FILE_EXT}`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target || target.ref.kind !== 'path') return null;
+    // (what is there as it is chosen, as Save As asks)
+    const stampAt = (path: string): Promise<string | null | undefined> => siCall<string | null>('si_share_stamp', { project: packed.asSiFile(path) }).catch(() => undefined);
+    const there = await stampAt(target.ref.path);
     const file = await siTarget(target.ref.path);
     if (!file) return null;
     let w: SiWorkingT;
@@ -13855,11 +13858,15 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const p = await openSiWorking(w, file, { create: title });
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
-    if (tab && await saveSiFile(tab, 'saved', true)) {
-      const st = siFileStates.get(p);
+    const st = p && siFileStates.get(p);
+    if (tab && await saveSiFile(tab, 'saved', true, undefined, there)) {
       // (no AutoSave of the plain kind before it is shared)
       if (st) st.sharing = true;
       try { await shareSiSaved(tab); } finally { if (st) st.sharing = false; }
+    } else if (st && await stampAt(file) !== there) {
+      // (another program saved a file there meanwhile: the next save asks before it replaces that)
+      st.stamp = null;
+      st.stampUnknown = true;
     }
     return p;
   }
@@ -14496,6 +14503,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
+    // (the file chosen, as it is once this project's own saves are over: what another program saves there from here on isn't written over)
+    const chosen = fresh && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
     if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
@@ -14525,6 +14534,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
       const data = await packWeb(st);
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
+      const now = chosen && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;
+      // (the browser empties the file as it is chosen: one still empty has nothing to lose, whatever its time)
+      if (now?.size && webSavedOverCheck(chosen, now) === 'changed') { await showError(`${name} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
       await writeFile(ref, name, data, CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;

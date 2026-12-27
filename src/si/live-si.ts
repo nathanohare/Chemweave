@@ -719,9 +719,10 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     // (a report of the same text: there already, unless an id names another one or a label is given for it that it
     // hasn't, which is then set on it, as for one of other text; outside review of #1295)
     // (one set earlier in this call, the same report given twice, is there already as before)
-    const sameText = mine.find((r) => partText(r.text).trim() === it.text);
     const sameLabel = (r: Json): boolean => it.label === undefined || partText(r.label).trim() === it.label;
-    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || l.touched.has(sameText))) {
+    // (of two with the same text, the one named, by its id or its label; else one without a label, which can be given it)
+    const same = mine.filter((r) => partText(r.text).trim() === it.text), sameText = (it.id ? same.find((r) => partText(r.id) === it.id) : undefined) ?? (it.label ? same.find(sameLabel) ?? same.find((r) => !partText(r.label).trim()) : undefined) ?? same[0];
+    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || (!it.id && l.touched.has(sameText)))) {
       said.push(`${id}: the ${it.nucleus} report is there already.`);
       // (kept with a field taken off the page, so not printed: the field comes back, said below)
       if (l.aside >= 0) { l.touched.add(sameText); l.changed = true; }

@@ -6885,8 +6885,9 @@ export class SiMode {
         const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
-        // (its label too, unless a report has it: a label names one)
-        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nucleus(shown.now)) ? { label } : {}) }, part);
+        // (its label too, unless a report of the nucleus it has now has it: a label names one)
+        const nuc = partText(part.nucleus) || nucleus(shown.now);
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nuc) ? { label } : {}) }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
