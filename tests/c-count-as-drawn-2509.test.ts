@@ -20,10 +20,10 @@ const unread = (label: string) => {
 
 describe('a complex that Electron Count and the structure read differently is not counted', () => {
   it('has a silyloxide, a phosphite or an acyl after a carboxylate', () => {
-    for (const l of ['PdO2CMeOTMS', 'PdO2CMeOTES', 'PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMePPh2Cl']) unread(l);
+    for (const l of ['PdO2CMeOTMS', 'PdO2CMeOTES', 'PdO2CEtP(OBu)3', 'PdO2CEtP(O)Ph2', 'PdO2CMeCOCl', 'PdO2CMeCO(PPh3)', 'PdO2CMeSnBu', 'PdO2CMePPh2Cl', 'PdO₂CMeOTMS']) unread(l);
   });
   it('has an oxygen and then a group in brackets', () => {
-    for (const l of ['Cp2NbO(Me)', 'Cp2MoO(Me)', 'VO3(SiMe2Ph)', 'VO3(Si(OEt)3)', 'CpMoOCH3']) unread(l);
+    for (const l of ['Cp2NbO(Me)', 'Cp2MoO(Me)', 'VO3(SiMe2Ph)', 'VO3(Si(OEt)3)', 'Cp₂NbO(Me)']) unread(l);
   });
   it('has a carboxylate or hydroperoxide after TPP', () => {
     for (const l of ['(PPh3)2ClFeTPPO2CMe', '(PPh3)2ClFeTPPO2H', '(CO)RuTPPO2CCl3', '(CO)RuTPPO2C2H5']) unread(l);
@@ -45,4 +45,11 @@ it('still counts labels that both read alike, and salts', () => {
   expect(count('AgO2CCF3')).toMatchObject({ oxidation: 1, notes: '' });
   expect(count('PdOSO2CF3')).toMatchObject({ oxidation: 1, notes: '' });
   expect(count('PdTPPO2Cl2')).toMatchObject({ ligands: '2 TPPO, 2 Cl', oxidation: 2 });
+  // (the structure is read otherwise here, but the count is right)
+  expect(count('IrClCO(PPh3)2')).toMatchObject({ oxidation: 1, notes: '' });
+  expect(count('Ru(O2CMe)2CO(PPh3)2')).toMatchObject({ oxidation: 2, notes: '' });
+  expect(count('Mo(O)2(OSiMe3)2')).toMatchObject({ oxidation: 6, notes: '' });
+  expect(count('[Ru(O2CMe)(C6Me6)(PPh3)]+')).toMatchObject({ oxidation: 2, notes: '' });
+  expect(count('Rh(cod)(PPh2(C2H4)PPh2)BF4').oxidation).toBe(1);
+  expect(count('PdMeO2CMe')).toMatchObject({ oxidation: 2, notes: '' });
 });

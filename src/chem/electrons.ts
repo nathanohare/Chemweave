@@ -1128,11 +1128,12 @@ const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three
 const NOT_GENERIC_M: ReadonlySet<string> = new Set(['MS']);
 
 /**
- * Where a label with no brackets of its own can be taken apart in two ways, one by the count and one by the
- * structure: after a carboxylate (PdO2CMeOTMS), an oxygen and a group in brackets (Cp2NbO(Me), VO3(SiMe2Ph)), an
- * alkoxide or silyloxide written out (CpMoOCH3) and a diphosphine (PPh2(C2H4)PPh2).
+ * What a count splits into other ligands than the structure has, in a label with no brackets round its ligands: after a
+ * carboxylate, an acyl, a phosphite, a silyl, a stannyl, a chlorophosphine or an oxygen with its group in brackets
+ * (PdO2CMeCOCl, PdO2CEtP(OBu)3), a methyl or silyl in brackets after an oxygen (Cp2NbO(Me), VO3(SiMe2Ph)), an alkoxysilyloxide
+ * (PdOSiMe2OEt) and a diphosphine written out (PPh2(C2H4)PPh2Cl2).
  */
-const TWO_READINGS = /(?:^|[^S])O2C[A-Z(]|(?:^|[^N])O\d?\([A-Z]|OCH3|OSi|PPh2\(C\d?H\d?\)PPh2/;
+const SPLIT_OTHERWISE = /O2C[^()[\]]{1,40}(?:P\(O|CO(?:Cl|\()|S[in][A-Z]|PPh2Cl|O\()|(?:^|[^NC(])O\d?\((?:CH3|Me|Si)|OSi(?:Me|Et|Ph)2O(?:Me|Et|Ph)|PPh2\(C\d?H\d?\)PPh2/;
 
 /** The elements a metal's ligands are bonded to it by, one entry for each ligand (Cl, N+N, O), in order of name. */
 function donorsOf(g: MiniGraph, m: number): string[] {
@@ -1156,14 +1157,19 @@ function donorsOf(g: MiniGraph, m: number): string[] {
   return out.sort();
 }
 
-/** Whether the ligands counted from a metal's label are bonded by the same atoms as in the structure the label is read as; true where there is none, or no doubt how it is taken apart. */
+/** Whether the ligands counted from a metal's label can be those of its structure: false where they are bonded by other atoms, in the spellings the count is known to split otherwise. */
 function countedAsDrawn(a: Atom, parts: LabelParts): boolean {
   if (!a.label) return true;
-  // (two phosphine oxides and a group of what is a porphyrin's carboxylate, (PPh3)2ClFeTPPO2CMe)
-  if (/TPPO2(?:H|C(?![lO]))/.test(a.label) && parts.ligands.includes('TPPO')) return false;
-  if (!TWO_READINGS.test(a.label)) return true;
-  const drawn = atomLabelGraph(a, 0), m = drawn?.atoms.findIndex((x) => x.z === parts.z) ?? -1;
-  // (a salt's metal, AgO2CCF3's, has no bonds)
+  const text = plainLabel(a.label).text;
+  // (a silyl ether taken for an O with a tritium, PdO2CMeOTMS; and two phosphine oxides with a group left of a porphyrin's
+  // carboxylate or hydroperoxide, (PPh3)2ClFeTPPO2CMe)
+  if (parts.ligands.includes('OT') && /OT[A-Z]/.test(text)) return false;
+  if (parts.ligands.includes('TPPO') && /TPPO2(?:H(?!\d)|C(?:Me|Et|Ph|[HCF\d]))/.test(text)) return false;
+  // (a counterion with no brackets is on the metal in the structure, and beside it in the count)
+  if (parts.counter.length || !SPLIT_OTHERWISE.test(text)) return true;
+  const label = a.label.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)); // (lowered counts as plain digits)
+  const drawn = atomLabelGraph({ ...a, label }, 0), m = drawn?.atoms.findIndex((x) => x.z === parts.z) ?? -1;
+  // (a label with no structure, or a salt's metal with no bonds)
   if (!drawn || m < 0 || !drawn.bonds.some((b) => b.a === m || b.b === m)) return true;
   const counted: string[] = [];
   for (const name of parts.ligands) {
@@ -1428,7 +1434,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.${chargeAt(m) ? ' The oxidation state and the count are those of the metal with the complex\'s charge and no ligands from the label.' : ''}`);
-        if (own) notes.get(m)!.push('Its ligands can be read in more than one way. Put each ligand in brackets.');
+        if (own) notes.get(m)!.push('The ligands of this label can be read in more than one way. Put each ligand in brackets.');
       }
       metalZ.set(m, z);
       // (the complex has the charge opposite to its counterions', unless one is given beside the label)
