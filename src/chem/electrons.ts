@@ -274,7 +274,7 @@ function organicAnions(label: string, ext: number): string {
   }
   // (diketonates after a bare oxo, VOacac2: VO(acac)2)
   const diketonates = /^([A-Z][a-z]?)O(acac|hfac|tfac|dbm)([2-4]?)(?=$|[([])/.exec(label);
-  if (diketonates && OXO_METALS.has(diketonates[1])) return `${diketonates[1]}(O)(${diketonates[2]})${diketonates[3]}${label.slice(diketonates[0].length)}`;
+  if (diketonates && (OXO_METALS.has(diketonates[1]) || diketonates[1] === 'Hf')) return `${diketonates[1]}(O)(${diketonates[2]})${diketonates[3]}${label.slice(diketonates[0].length)}`;
   // (an alkoxide of a dioxovanadium(V), niobium(V) or tantalum(V), VO3Me on its own, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
   const three = !ext ? /^(V|Nb|Ta)O3/.exec(label) : null, group = three ? Math.max(organic(three[0].length), organic(three[0].length, ON_OXYGEN), silylEnd(label, three[0].length)) : -1;
   if (three && ends(group)) return `${three[1]}O2(O${label.slice(three[0].length, group)})${label.slice(group)}`;
@@ -1022,6 +1022,12 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   return x + 2 * n <= highest ? 2 : 0;
 }
 
+/** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a charged one; on a neutral metal, and on one of the main groups that has the electrons for it (`x`: the X of all its ligands, the O2 as X₂), [Al(O2)Cl2]−, it is a peroxide. */
+const neutralO2 = (z: number, charge: number, x: number): boolean => {
+  const g = groupNumber(z);
+  return charge !== 0 && g !== null && ((g >= 3 && g <= 12) || x + charge > (HIGHEST_STATE[SYMBOLS[z]] ?? g % 10));
+};
+
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
 
@@ -1386,9 +1392,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const names = [...new Set(parts.beside)].map(typeText);
         notes.get(m)!.push(`${names.join(' and ')} after the dot ${names.length > 1 ? 'are' : 'is'} left out of the count.`);
       }
-      const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
+      // (the charge set by hand, where there is one)
+      const net = sanitizeEcount(doc.atoms.get(m)!.ecount)?.charge ?? chargeAt(m);
+      const oxo = parts ? labelOxo(z, parts.ligands, net) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
-      const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
+      const peroxo = oxo && !!parts?.ligands.includes('O') && beside + net <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
@@ -1397,8 +1405,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
           // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
           : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
-          : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+          : lig === 'O2' && (peroxo || !neutralO2(z, chargeAt(m), beside)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         const row = add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
+        // (its type set by hand while it was counted as a neutral ligand, on a main-group metal with a charge, still holds)
+        if (lig === 'O2' && chargeAt(m) && !peroxo && !neutralO2(z, chargeAt(m), beside)) row.setBy = 'L';
         if (lig === 'O2') oxygens.set(m, { peroxo, z, rows: [...(oxygens.get(m)?.rows ?? []), row] });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
@@ -1900,14 +1910,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
-    if (!kind) continue;
-    dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    // (where neither fits, as typed with that charge: a neutral ligand on a charged metal, else a peroxide)
+    const l = !kind && !peroxo && neutralO2(z, q, others.reduce((t, r) => t + r.x, 2 * own.length)) ? 1 : 0, x = kind || (l ? 0 : 2);
+    if (kind) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
-      if (r.x === kind && !r.l) continue;
-      const e = electronsOf(0, kind), type = typeCode(0, kind, 0);
+      if (r.x === x && r.l === l) continue;
+      const e = electronsOf(l, x), type = typeCode(l, x, 0);
       // (a type set by hand for it while it was counted as L or X₂ still holds)
       if (r.auto !== type) r.setBy = r.auto;
-      Object.assign(r, { l: 0, x: kind, neutral: e.neutral, ionic: e.ionic, type, auto: type });
+      Object.assign(r, { l, x, neutral: e.neutral, ionic: e.ionic, type, auto: type });
     }
   }
 

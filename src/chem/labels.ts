@@ -5570,9 +5570,9 @@ function oxideFirst(r: LabelRead): void { r.g!.bonds = oxideBonds(r.g!); }
 /** The bonds of a graph whose first atom is such an O, S, Se or Te (oxideFirst), its bond double; of any other as they are. */
 function oxideBonds(g: MiniGraph): MiniBond[] {
   const [x, y] = g.atoms;
-  if (!y || ![8, 16, 34, 52].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy || a.hCount !== undefined)) return g.bonds;
+  if (!y || ![8, 16, 34, 52].includes(x.z) || ![15, 16, 33, 34, 51].includes(y.z) || (y.z !== 15 && x.z === y.z) || [x, y].some((a) => a.charge || a.dummy) || x.hCount !== undefined || (y.hCount !== undefined && (y.z !== 15 || !y.hCount))) return g.bonds;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0), on = g.bonds.filter((b) => b.a === 1 || b.b === 1);
-  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return g.bonds;
+  if (own.length !== 1 || own[0].order !== 1 || !on.includes(own[0]) || on.some((b) => b.order !== 1) || on.length + (y.hCount ?? 0) !== ([15, 33, 51].includes(y.z) ? 4 : 3)) return g.bonds;
   return g.bonds.map((b) => (b === own[0] ? { ...b, order: 2 } : b));
 }
 
