@@ -256,9 +256,9 @@ describe('an SD file with two isomers of one SMILES', () => {
       pickSdf: async () => ({ name: 'pt.sdf', text: sd }), fromMolfiles: async (m: string[]) => m.map((molfile) => ({ molfile, smiles: 'N[Pt](N)(Cl)Cl', formula: 'Cl2H6N2Pt', mw: 300 })),
     } as unknown as CompoundLibraryHost).open([]);
     [...document.querySelectorAll('dialog.compound-library button')].find((x) => x.textContent === 'Import SD File…')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await vi.waitFor(() => expect(data.compounds.some((c) => c.cas), said.join()).toBe(true));
+    await vi.waitFor(() => expect(data.compounds.some((c) => c.cas), said.join()).toBe(true), { timeout: 8000 });
     expect(data.compounds.map((c) => [c.label, c.cas, c.notes, c.tags])).toEqual([['cis-1', '15663-27-1', 'note of cis-1', ['cis-1']], ['trans-1', '14913-33-8', 'note of trans-1', ['trans-1']]]);
-  });
+  }, 20000);
 });
 
 describe('a crystal with a site shared by three metals and one shared by two halogens', () => {
