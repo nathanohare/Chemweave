@@ -4,6 +4,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemoryFolder } from '../src/si/folder';
 import { ChangedOutsideError, type Json, type SiProject } from '../src/si/project';
+import { projectWarnings } from '../src/si/project-warnings';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { SiFrontPage } from '../src/ui/si-front';
 import { SiRichBox } from '../src/ui/si-rich';
@@ -57,6 +58,34 @@ describe('a file that another program has half written', () => {
     expect(decode(f, path)).toBe('{"half": ');
     expect([p.schemes.length, c.schemeId]).toEqual([had, null]);
   });
+  it('is not written over when a figure that could not be listed is taken out again', async () => {
+    const { p, f } = await openProject(), s = await p.addSection('text', 'Text'), path = `${s.folder}/section.json`;
+    const add = (): Promise<void> => p.addObjects(s, ['f-one'], async () => {
+      await p.setFigureEntry(s, 'f-one', { file: 'images/one.svg' });
+      await f.writeText(path, '{"half": ');
+      await p.setFigureEntry(s, 'f-two', { file: 'images/two.svg' });
+    });
+    await expect(add()).rejects.toBeInstanceOf(ChangedOutsideError);
+    expect(decode(f, path)).toBe('{"half": ');
+    // (the person, told of it, makes the change once more: it is written then)
+    await p.setFigureEntry(s, 'f-two', { file: 'images/two.svg' });
+    expect(json(f, path).figures).toMatchObject({ 'f-two': { file: 'images/two.svg' } });
+  });
+  it('is not written over when its compound could not be saved on the new scheme page', async () => {
+    const { p, f } = await openProject(), c = p.compounds.find((x) => !x.schemeId)!, path = `${p.section(c.sectionId).folder}/section.json`;
+    const real = p.folder.writeText.bind(p.folder);
+    let n = 0;
+    // (the compound is off the section's list, then the section is half synced and the scheme page can't be saved with it)
+    const mine = vi.spyOn(p.folder, 'writeText').mockImplementation(async (rel: string, text: string) => {
+      if (rel.endsWith('scheme.json') && n >= 2) throw new Error('The disk is full.');
+      await real(rel, text);
+      if (rel === path && ++n === 2) await real(rel, '{"half": ');
+    });
+    await expect(p.convertToScheme(c.id)).rejects.toThrow('The disk is full.');
+    mine.mockRestore();
+    expect(n).toBe(2);
+    expect(decode(f, path)).toBe('{"half": ');
+  });
   it('is not written over unasked after a save nobody was told of', async () => {
     const { p, f } = await openProject(), x = await p.addSection('xray', 'X-ray');
     x.data.compound = p.compounds[0].id;
@@ -82,6 +111,42 @@ describe('the order another program saved', () => {
     expect(json(f, `${s.folder}/section.json`).compound_order).toEqual(s.items.map((i) => i.id));
     expect(s.items).toContain(k);
   });
+});
+
+describe('the place of a page that another program moved', () => {
+  it('is kept when the page could not be moved to another section', async () => {
+    const { p, f } = await openProject(), s = p.dataSections[0], k = p.schemes[0], other = await p.addSection('data', 'Other');
+    while (s.items.length < 4) await p.addCompound(s.id, undefined, 'New');
+    const ids = s.items.map((i) => i.id).filter((id) => id !== k.id), at = s.items.indexOf(k) === 2 ? 1 : 2;
+    const theirs = [...ids.slice(0, at), k.id, ...ids.slice(at)];
+    await elsewhere(f, `${s.folder}/section.json`, (o) => { o.compound_order = theirs; });
+    const full = failing(p, `${other.folder}/section.json`);
+    await expect(p.moveScheme(k.id, other.id, 0)).rejects.toThrow('The disk is full.');
+    full();
+    expect(s.items.map((i) => i.id)).toEqual(theirs);
+    expect(json(f, `${s.folder}/section.json`).compound_order).toEqual(theirs);
+  });
+});
+
+it('a file added with a compound that could not be saved stays when another program has written it since', async () => {
+  const { p, f } = await openProject(), c = p.compounds[0], full = failing(p, 'compound.json'), real = p.folder.writeBytes.bind(p.folder);
+  let added = '';
+  vi.spyOn(p.folder, 'writeBytes').mockImplementation(async (rel, b) => { await real(rel, b); if (rel.endsWith('a.png')) added = rel; if (rel.endsWith('b.png')) await real(added, bytes('theirs')); });
+  await expect(p.attachListed(c, { key: 'files' }, 'files', ['a', 'b'].map((n) => ({ name: `${n}.png`, bytes: bytes(n), item: (file: string) => ({ file }) })))).rejects.toThrow('The disk is full.');
+  full();
+  expect(decode(f, added)).toBe('theirs');
+  expect(f.files.has(added.replace(/a\.png$/, 'b.png'))).toBe(false);
+});
+
+it('a picture that is placed many times is read once by the project check', async () => {
+  const { p } = await openProject(), s = await p.addSection('text', 'Text');
+  await p.addTextFigure(s, bytes('II*\0'), 'tif');
+  const [id] = Object.keys(s.data.figures as Json), read = vi.spyOn(p.folder, 'readBytes');
+  await p.writeSectionText(s, Array.from({ length: 5 }, () => `!figure{${id}}`).join('\n'));
+  read.mockClear();
+  const said = await projectWarnings(p);
+  expect(said.filter((w) => w.message.includes('kind of picture that can'))).toHaveLength(5);
+  expect(read.mock.calls.filter(([x]) => String(x).endsWith('.tif'))).toHaveLength(1);
 });
 
 describe('restored from the Trash', () => {
@@ -158,6 +223,49 @@ describe('the front page', () => {
     await type('Author 2', 'Someone');
     expect((p.settings.authors as Json[]).map((a) => a.name)).toEqual(['Third', 'Researcher']);
     expect(said.at(-1)).toContain('was not saved');
+  });
+  /** `then` runs as project.json is read for a save, before what another program changed in it is taken in. */
+  const whileSaving = (p: SiProject, then: () => void): void => {
+    const real = p.folder.readText.bind(p.folder), taking = inside(p).takeOutsideChange as (...a: unknown[]) => Promise<void>;
+    let on = false, done = false;
+    inside(p).takeOutsideChange = (...a: unknown[]) => { on = a[0] === 'project.json'; return taking.apply(p, a); };
+    vi.spyOn(p.folder, 'readText').mockImplementation(async (rel: string) => { const got = await real(rel); if (on && !done && rel === 'project.json') { done = true; then(); } return got; });
+  };
+  it('keeps what is changed while another program’s change is taken in', async () => {
+    const { p, f, box, commit } = await page();
+    await elsewhere(f, 'project.json', (o) => { (o.authors as Json[]).reverse(); });
+    whileSaving(p, () => set(box('Title'), 'Two'));
+    set(box('Title'), 'One');
+    await commit();
+    await commit();
+    expect(json(f, 'project.json')).toMatchObject({ title: 'Two', authors: [{ name: 'Third' }, { name: 'Another' }, { name: 'Researcher' }] });
+  });
+  it('keeps what is changed while a change is refused', async () => {
+    const { p, f, box, commit } = await page();
+    await elsewhere(f, 'project.json', (o) => { o.title = 'Theirs'; });
+    whileSaving(p, () => set(box("Author 1's email"), 'jdoe@example.com'));
+    set(box('Title'), 'Mine');
+    await commit();
+    await commit();
+    expect(json(f, 'project.json')).toMatchObject({ title: 'Theirs', authors: [{ email: 'jdoe@example.com' }, { email: '' }, { email: '' }] });
+  });
+  it('knows an author renamed while a save was being written', async () => {
+    const { p, f, box, said, commit } = await page();
+    whileSaving(p, () => set(box('Author 1'), 'Renamed'));
+    set(box('Title'), 'One');
+    await commit();
+    set(box("Author 1's email"), 'jdoe@example.com');
+    await commit();
+    expect([(json(f, 'project.json').authors as Json[])[0], said]).toEqual([expect.objectContaining({ name: 'Renamed', email: 'jdoe@example.com' }), []]);
+  });
+  it('goes on with the row typed in while another is being moved', async () => {
+    const { p, f, box, commit } = await page();
+    const up = [...document.querySelectorAll('button')].filter((b) => b.textContent === '▲')[1];
+    up.click();
+    set(box("Author 1's email"), 'jdoe@example.com');
+    await commit();
+    expect(json(f, 'project.json').authors).toMatchObject([{ name: 'Another', email: '' }, { name: 'Researcher', email: 'jdoe@example.com' }, { name: 'Third' }]);
+    expect(p.settings.authors).toHaveLength(3);
   });
   it('gives up what could not be saved once its box is put back', async () => {
     const { p, draw, type, commit } = await page(), full = failing(p, 'project.json'), had = p.settings.title;

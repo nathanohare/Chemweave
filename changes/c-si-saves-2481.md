@@ -4,3 +4,4 @@ Fixed: SI Project: a compound restored to its scheme page goes back to its place
 Fixed: SI Project: two figures pasted one after the other while the text can't be saved are both saved once it can be.
 Fixed: SI Project: after another program changed the order of the authors, what you type goes to the author you typed it for.
 Fixed: SI Project: the order of a section's pages that another program changed stays when a scheme page could not be moved to another section.
+Fixed: SI Project: what you change on the front page while a save takes in another program's changes is no longer lost.

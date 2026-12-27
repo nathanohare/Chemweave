@@ -46,7 +46,7 @@ export function fingerprint(b: Uint8Array): string {
   return `${b.length}:${(h >>> 0).toString(16)}`;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;

@@ -450,10 +450,10 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const shown = isObj(kept) ? str(kept.file) : '', there = !!shown && (await p.folder.exists(join(s.folder, shown)));
   const here = await p.folder.exists(join(folder, item)), images = shown.slice(0, shown.lastIndexOf('/') + 1);
   // (the figure came back when it could not be deleted, and only its picture, its drawing or its original stayed here: put back under its own name)
-  const own = here && !there && shown === images + item && parseMarkup(await p.readSectionText(s)).some((q) => q.figure === e.info.object_id);
+  const own = here && !there && shown === images + item && !/(?:^|\/)\.{0,2}\//.test(images) && parseMarkup(await p.readSectionText(s)).some((q) => q.figure === e.info.object_id);
   if (!here || own) {
     const beside = new Set([...(own ? [item] : []), ...names(e.info, 'companions'), ...names(e.info, 'edited_files')]), moves: [string, string][] = [];
-    if (there || own) for (const n of beside) if (await p.folder.exists(join(folder, n))) moves.push([join(folder, n), join(s.folder, images, n)]);
+    if (there || own) for (const n of beside) if (await p.folder.exists(join(folder, n))) moves.push([join(folder, n), join(s.folder, images + n)]);
     if (!moves.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     for (const [, to] of moves) if (await p.folder.exists(to)) throw new SiProjectError(`Can't restore: ${to} is already there.`);
     const done: [string, string][] = [];

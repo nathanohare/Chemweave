@@ -11,7 +11,7 @@
 import { trimEndChars } from '../text/space-runs';
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
-import { structurePicture } from './compile-doc';
+import { printsAsPicture } from './compile-doc';
 import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, textObjects, type SiLabels } from './labels';
@@ -172,12 +172,15 @@ const NOT_PRINTED = /\.(?:tiff?|emf|wmf|eps|heic|heif|avif)$/i;
 /** Whether a file with such a name holds a picture the compile places all the same: a PNG named .tif (it goes by the bytes). */
 async function printsAnyway(p: SiProject, path: string): Promise<boolean> {
   const bytes = await p.folder.readBytes(path).catch(() => null);
-  return !!bytes && structurePicture(path, bytes) !== null;
+  return !!bytes && printsAsPicture(path, bytes);
 }
 
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
+  // (a picture placed many times is read once)
+  const read = new Map<string, Promise<boolean>>();
+  const prints = (path: string): Promise<boolean> => { let got = read.get(path); if (!got) read.set(path, got = printsAnyway(p, path)); return got; };
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
     { key: 'general', name: textBlockName(p.settings), folder: 'front', section: null },
     ...p.sections.filter((s) => s.type === 'text').map((s) => ({ key: s.id, name: s.name, folder: s.folder, section: s })),
@@ -198,7 +201,7 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
         const file = obj.kind === 'image' ? obj.id : text(dict(ownValue(figures ?? {}, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
-        } else if (NOT_PRINTED.test(file) && !(await printsAnyway(p, join(o.folder, file)))) {
+        } else if (NOT_PRINTED.test(file) && !(await prints(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: ${short(file.slice(file.lastIndexOf('/') + 1))} is a kind of picture that can't be printed, so the SI prints “Picture missing” over its caption. Replace it with a PNG, JPEG, SVG or PDF (right-click it).`, place));
         }
       } else if (!(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {

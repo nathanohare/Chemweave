@@ -11,6 +11,7 @@ import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
 import { SiRichBox } from './si-rich';
 import { frontSrc } from '../si/source-map';
+import { cloneJson } from '../si/pyjson';
 import { addInfo } from './info-tip';
 
 export interface SiFrontHost {
@@ -114,7 +115,12 @@ export class SiFrontPage {
     this.flush();
     const at = this.rowNow(key, i);
     if (at < 0) { this.listBusy = false; return; }
-    void this.save([key], () => { this.s[key] = change(rows(this.s[key]), at); }, null, true).then(() => { this.listBusy = false; });
+    void this.save([key], () => {
+      const was = rows(this.s[key]), now = change(was, at);
+      this.s[key] = now;
+      // (the page shows the rows as they were until it is drawn again: what is typed in one meanwhile is for that row)
+      this.follow(key, was.map((x) => (now.includes(x) ? now.indexOf(x) : -2)), was.length);
+    }, null, true).then(() => { this.listBusy = false; });
   }
   /** One value of an author or author note (the row as the settings have it now: a save can take in another program's). */
   private rowEdit(key: ListKey, i: number, change: Json, typed: { label: string; text: string } | null = null): Promise<void> {
@@ -122,20 +128,24 @@ export class SiFrontPage {
     if (at < 0) return Promise.resolve();
     return this.save([key], () => { this.s[key] = rows(this.s[key]).map((x, k) => (k === at ? { ...x, ...change } : x)); }, typed);
   }
-  /** Where the rows of this page are in the lists now, once a save took in another program's order (until the page is drawn again); -1: that program took the row off. */
+  /** Where the rows of this page are in the lists now, once a save took in another program's order (until the page is drawn again); -1: that program took the row off, -2: it was taken off here. */
   private readonly moved = new Map<ListKey, number[]>();
   private rowNow(key: ListKey, i: number): number {
     const to = this.moved.get(key), at = to ? (to[i] ?? -1) : i;
-    if (at < 0) { this.host.flash(`Another program changed the list of ${key === 'authors' ? 'authors' : 'author notes'}, so this was not saved. The page shows the list as it is now.`, 8000); this.host.redraw(); }
+    if (at === -1) { this.host.flash(`Another program changed the list of ${key === 'authors' ? 'authors' : 'author notes'}, so this was not saved. The page shows the list as it is now.`, 8000); this.host.redraw(); }
     return at;
   }
-  /** The lists as they are given to be written; called after the save, it follows each row to where the file has it now. */
+  /** Row `i` of a list is number `at[i]` of it now. */
+  private follow(key: ListKey, at: readonly number[], length: number): void {
+    this.moved.set(key, (this.moved.get(key) ?? Array.from({ length }, (_, i) => i)).map((i) => (i < 0 ? i : at[i] ?? -1)));
+  }
+  /** The lists before what another program changed is put into them; called after that, it follows each row to where it is now. */
   private followRows(): () => void {
-    const was = LISTS.map((key) => rows(this.s[key]));
+    const was = LISTS.map((key) => cloneJson(rows(this.s[key])));
     return () => LISTS.forEach((key, n) => {
       const now = rows(this.s[key]), at = rowsNow(was[n], now, key === 'authors' ? 'name' : 'text');
       if (now.length === was[n].length && at.every((x, i) => x === i)) return;
-      this.moved.set(key, (this.moved.get(key) ?? was[n].map((_, i) => i)).map((i) => at[i] ?? -1));
+      this.follow(key, at, was[n].length);
     });
   }
   private listBusy = false;
@@ -167,16 +177,17 @@ export class SiFrontPage {
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); };
     return this.track(async () => {
       q.waiting--;
-      let going: [string, Json[string][]][] = [], keepUp = (): void => {};
+      let going: [string, Json[string][]][] = [];
       try {
         // (as they are taken to be written: a change made while the save was getting ready goes in with it)
-        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); keepUp = this.followRows(); });
-        keepUp();
+        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); }, () => {
+          const followed = this.followRows();
+          return (theirs) => { followed(); going = going.map(([k]) => [k, Object.hasOwn(theirs, k) ? [theirs[k]] : []]); };
+        });
         if (!q.waiting) clear(); else for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) });
       } catch (e) {
         const outside = e instanceof ChangedOutsideError;
         this.p.leftUndone.length = 0;
-        if (outside) keepUp();
         // (what comes next saves this too)
         if (!outside && q.waiting) return;
         if (!outside) {
@@ -188,7 +199,8 @@ export class SiFrontPage {
           }
           for (const [label, x] of q.typed) q.failed.set(label, { ...x, was: now(x.key) });
         }
-        clear();
+        // (a change made while this one was being refused is still there, and goes in with the next save)
+        if (outside && q.waiting) for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) }); else clear();
         this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
         // (the page shows what is saved)
         if (outside) redraw = true;
