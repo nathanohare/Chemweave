@@ -296,6 +296,23 @@ export function copyExtension(mode: Mode, name: string, macros: boolean, sheets 
 }
 
 /**
+ * Whether a chemistry exchange file (`ext`) of a drawing would leave something of it out: those files
+ * hold structures, and some of them straight arrows and text (exchangeKeeps), so anything else drawn
+ * is lost. A Chemweave or ChemDraw file keeps everything, and a drawing of structures alone loses
+ * nothing. Repeat brackets are kept (as SRU), so they do not count.
+ */
+export function drawingFileLoses(doc: Doc, ext: string): boolean {
+  const type = CHEM_EXCHANGE.find((t) => t.extension === ext);
+  if (!type) return false;
+  if ([...doc.shapes.values()].some((x) => !(x.kind === 'bracket'))) return true;
+  // (text and straight arrows: a Marvin, Ketcher or ChemDoodle file keeps them, the others don't)
+  const keepsText = type === MRV || type === KET || type === CDJSON;
+  if (!keepsText && (doc.captions.size > 0 || doc.arrows.size > 0)) return true;
+  // (a curved mechanism arrow is kept by none of them)
+  return [...doc.arrows.values()].some((a) => a.kind === 'mechanism');
+}
+
+/**
  * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values
  * keeps only what they work out), property columns, charts or sparklines, pictures and shapes, notes
  * and comments, merged cells, tables, PivotTables, conditional formatting, data validation and the
@@ -2335,7 +2352,11 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
+        // (a drawing whose own file type can't keep everything in it is copied as a Chemweave file, as a
+        // workbook read from a CSV file is copied as a workbook: the copy is the tab's file from then on)
+        const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name));
+        const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension
+          : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         const first = safeFileName(withExtension(t.name, ext));
         let name = freeName(first, taken);
         // (a file that arrives there between the look and the write is not replaced: the next name is tried)

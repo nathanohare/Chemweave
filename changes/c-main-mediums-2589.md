@@ -1,0 +1,5 @@
+Fixed: Slides: speaker notes typed in Normal view no longer replace newer notes written in Notes Page view: the box is filled again from the slide when the view changes, and what was typed in it is saved first.
+Fixed: Chemistry ▸ Attach Descriptors: where the formula and masses can't be worked out, such as a repeat group counted 0 or more than a million times, the box says why instead of keeping numbers that are no longer the structure's.
+Fixed: Chemistry ▸ Compound Library: a record of an SD file whose numbered repeat group can't be drawn out is kept with no formula and no weight, with a note, instead of being given one unit's.
+Fixed: File ▸ Check Figure for Journal: on a canvas slide, Go To shows what was found where it is on the canvas, and a fix that would be made somewhere else is left to be made on the canvas, instead of changing whatever is there.
+Fixed: File ▸ Save Workspace: a drawing whose own file type can't keep everything in it, such as a .mol file of a drawing with shapes or text, is copied as a Chemweave file, as a workbook read from a CSV file already was.

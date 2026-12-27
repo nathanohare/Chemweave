@@ -294,7 +294,7 @@ import { templateIcon } from './ui/template-icons';
 import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
 import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
-import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
+import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow, textRuns } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
@@ -7406,7 +7406,7 @@ function enterTab(tab: Tab, opened: boolean): void {
     sorterList.show(null);
   }
   if (outlineView.shown) outlineView.show(false);
-  if (notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); }
+  if (notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); notesBack(); }
   showSheetParts();
   editor.paused = sheet || words || siTab;
   // a sheet's or document's own code may still be loading: it shows the tab when it's ready
@@ -8374,12 +8374,14 @@ function setSlideView(v: 'normal' | 'outline' | 'sorter' | 'notes'): void {
   if (v !== 'normal' && (!d || ws.active.mode !== 'slides')) { flash('That view is for slides: use File ▸ New ▸ Blank presentation, or open a PowerPoint file.'); return; }
   finishTyping();
   if (v !== 'sorter' && sorterOn) setSorter(false);
-  if (v !== 'notes' && notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); editor.paused = false; }
+  // (what was typed in the box before the Notes Page opened is saved first, and nothing of it is left to write back)
+  if (v !== 'notes' && notesView.shown) { notesView.show(false); $('#notes-pane').classList.remove('np-hidden'); editor.paused = false; notesBack(d); }
   if (v !== 'outline' && outlineView.shown) { outlineView.show(false); $('#slide-list').hidden = ws.active.mode !== 'slides'; if (d) slideList.show(d); }
   if (v === 'sorter') setSorter(true);
   // (the outline has no picks: those of the list it hides are let go, not left for a command to change unseen)
   if (v === 'outline' && !outlineView.shown) { if (d) slideList.show(d); $('#slide-list').hidden = true; outlineView.show(true); }
   if (v === 'notes' && !notesView.shown) {
+    flushNotes();
     $('#notes-pane').classList.add('np-hidden');
     editor.paused = true;
     notesView.show(true);
@@ -8704,6 +8706,16 @@ notesBox.addEventListener('keydown', (e) => {
     notesTyped();
   }
 });
+
+/**
+ * The notes box filled again from the slide, with any write still waiting dropped: the Notes Page
+ * view writes the same notes, so a flush of what the box was left holding would put older text back.
+ */
+function notesBack(deck?: Deck | null): void {
+  clearTimeout(notesTimer);
+  notesFor = null;
+  if (deck) showNotes(deck.current);
+}
 
 function flushNotes(): void {
   clearTimeout(notesTimer);
@@ -9921,6 +9933,9 @@ const compoundHost = {
     // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
     const query: QueryCounts = {};
     const forms: (PolymerForm | null)[] = [];
+    // (records whose numbered repeat group can't be drawn out: one unit of each is drawn, so its formula,
+    // weight and SMILES are another compound's; said once, with the import's other notes)
+    let numbered = 0;
     const one = mbs.map((mb, i): StructureIn | null => {
       const r = w[i];
       if (!r) return null;
@@ -9930,13 +9945,16 @@ const compoundHost = {
       forms[i] = polymerForm(d, [...d.atoms.keys()]);
       // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
       const generic = r.smiles.includes('*');
-      return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
+      const left = numberedLeft(d, [...d.atoms.keys()]);
+      if (left) numbered++;
+      return { molfile: mb, smiles: r.smiles, formula: generic || left ? '' : r.formula, mw: generic || left ? 0 : r.mw, drawing: d.contents() };
     });
     // (a polymer in the file, a repeat unit labeled n, is kept as one, as Add Selected keeps it)
     const polymers = await Promise.all(forms.map(polymerFrom));
     const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
+    const numberedNote = numbered ? `${numbered === 1 ? 'A record has' : `${numbered} records have`} a numbered repeat group that can't be drawn out, so no formula or mass is given for ${numbered === 1 ? 'it' : 'them'} (one unit's would be wrong).` : '';
+    const note = [flattenNoteFor(flat, (i) => !!made[i]), numberedNote, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
   },
@@ -15417,6 +15435,28 @@ function whoId(o: object): number {
   return whoCount;
 }
 
+/**
+ * The window of the canvas keyframe the figure check takes its figure from: what it scales the
+ * drawing by, where its corner is, and whether the slide's parts move or change between keyframes.
+ * Null where the figure is the drawing or a plain slide, which are drawn as they are. A canvas
+ * slide's figure is that window scaled to the slide (canvas-export.ts), so a place in the figure
+ * is not the place on the canvas, and a fix made from one would be made to whatever is there.
+ */
+function canvasFigureView(): { k: number; x: number; y: number; moved: boolean } | null {
+  const deck = deckNow();
+  const c = deck?.current?.canvas;
+  if (!deck || !c?.keys.length) return null;
+  const key = c.keys[Math.min(canvasKeys.picked(deck), c.keys.length - 1)];
+  const view = keyRect(key, deck.size);
+  return { k: deck.size.w / Math.max(1e-6, view.x2 - view.x1), x: view.x1, y: view.y1, moved: !!deck.current?.anims?.length };
+}
+/** A place in the figure (canvasFigureView) as a place on the canvas. */
+const onCanvasAt = (r: Rect, v: { k: number; x: number; y: number }): Rect => ({ x1: r.x1 / v.k + v.x, y1: r.y1 / v.k + v.y, x2: r.x2 / v.k + v.x, y2: r.y2 / v.k + v.y });
+/** Said where a canvas slide's figure is not the canvas as it is drawn, so a finding is not in the same place on it. */
+const CANVAS_MOVED_WHY = 'This slide is drawn through a keyframe\'s window, so this is not in the same place on the canvas. Change it on the canvas itself.';
+/** Whether a canvas keyframe's figure is the canvas as it is drawn (its own place, nothing moved between keyframes). */
+const canvasAsDrawn = (v: { k: number; x: number; y: number; moved: boolean } | null): boolean => !v || (!v.moved && Math.abs(v.k - 1) < 1e-9 && v.x === 0 && v.y === 0);
+
 const preflightPane = madeLater(async (): Promise<PreflightPane> => {
   const [m, { preflight }, { enlargeText, thickenLines, useArial, fixAsItIsNow }] = await Promise.all([import('./ui/preflight-pane'), import('./preflight'), import('./preflight-fix')]);
   const pane: PreflightPane = new m.PreflightPane({
@@ -15435,7 +15475,10 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       return pic ? { items: pic.items, box: pic.box } : null;
     },
     select: (where) => {
-      const sel = editor.touching(where);
+      // (a canvas slide's figure is a window of it, scaled to the slide: the places found are of that window)
+      const v = canvasFigureView();
+      if (v?.moved) { flash(CANVAS_MOVED_WHY, 8000); return; }
+      const sel = editor.touching(v ? where.map((r) => onCanvasAt(r, v)) : where);
       editor.selectThese(sel);
       const first = [...sel.atoms][0];
       if (first !== undefined) editor.reveal('atom', first);
@@ -15447,6 +15490,9 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     },
     fix: (issue, r) => {
       finishTyping();
+      // (the places a finding holds are of the keyframe's window, scaled to the slide: a fix made from
+      // them would be made to whatever lies there on the canvas, so it is left to be made on the canvas)
+      if (!canvasAsDrawn(canvasFigureView())) { flash(CANVAS_MOVED_WHY, 8000); return false; }
       // measured afresh for each step (text made bigger has a bigger box)
       const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;
@@ -20263,7 +20309,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport; why?: string }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -20271,11 +20317,11 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
   const ex = analysisExport(inp.atoms, inp.ions, inp.groups);
   const res = await chem.analyze([{ molblock: ex.molblock, map: ex.map }]).catch(() => null);
   const r = res?.results[0];
-  if (!r || r.error) return { r: null, refused: !!r, ex };
+  if (!r || r.error) return { r: null, refused: !!r, ex, why: r?.error };
   // A defined polymer still supplies the one unit here.
   const w = await withUnits(ex, r);
   // (a repeat group that can't be counted rightly: no numbers rather than one unit's)
-  if (w?.r.error) return { r: null, refused: true, ex };
+  if (w?.r.error) return { r: null, refused: true, ex, why: w.r.error };
   return { r: !w || (w.polymer && !w.r.partial) ? r : w.r, refused: false, ex };
 }
 
@@ -20398,7 +20444,7 @@ async function refreshDescriptors(): Promise<void> {
         const failKey = `${sig}\u0000${(a.show ?? newDescriptors()).join(',')}\u0000${a.adduct ?? adductSel.value}`;
         if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
-        const { r, refused, ex } = await weighed(atoms, groups);
+        const { r, refused, ex, why } = await weighed(atoms, groups);
         const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(ex, r) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
@@ -20409,6 +20455,12 @@ async function refreshDescriptors(): Promise<void> {
           const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
           tried.set(c.id, failKey);
           descriptorFailed.set(drawing, tried);
+          // (and the box says why, in the engine's own words, rather than keeping a formula and masses
+          // that are no longer the structure's: they would go to the file and be read as its own)
+          if (why && now?.attach && !now.attach.problem) {
+            doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs: textRuns(why), attach: { ...now.attach!, sig, problem: true, formulaFallback: undefined } }), undefined, true);
+            editor.changed();
+          }
           continue;
         }
         if (!now?.attach) continue;
@@ -20428,7 +20480,7 @@ async function refreshDescriptors(): Promise<void> {
         }
         descriptorFailed.get(drawing)?.delete(c.id);
         // (worked out from the drawing, not a change of the person's: what Undo took back can still be redone)
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined } }), undefined, true);
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined, problem: undefined } }), undefined, true);
         editor.changed();
       }
     } while (descriptorAgain);

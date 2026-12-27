@@ -1297,6 +1297,8 @@ export interface Attachment {
   sig?: string;
   /** The formula is being shown until the requested descriptors are available again. */
   formulaFallback?: boolean;
+  /** For descriptors: the text says why they could not be worked out, in place of numbers that are no longer the structure's. */
+  problem?: boolean;
   /** For descriptors: keep the text as it is (typed over by hand) instead of working it out again. */
   keepText?: boolean;
 }
