@@ -6,7 +6,8 @@
 
 import { acetal, acylTransfer, eachToItsOwn } from './condense';
 import { rootedKey } from './kind';
-import { massOf, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
+import { linearSumAssignment } from './assign';
+import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import type { MNode, MScene } from './scene';
 
@@ -60,6 +61,15 @@ export function bestPairing(A: MScene, B: MScene, cands: NodeMap[]): NodeMap {
   return pick;
 }
 
+/**
+ * A pairing without the end atoms that would become an end atom of another element (the OH of acetic acid is not a CH3 of
+ * acetone, nor the Br of a bromide the carbon of its nitrile), unless that pair was chosen by hand.
+ */
+function ofOneElement(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap {
+  const ends = (a: string, b: string) => { const p = A.nbr.get(a)!.length, q = B.nbr.get(b)!.length; return Math.min(p, q) <= 1 && Math.max(p, q) <= 2; };
+  return new Map([...m].filter(([a, b]) => forced.has(a) || !ends(a, b) || !otherElement(A.nodes.get(a)!, B.nodes.get(b)!)));
+}
+
 /** The atoms reached from `from` without going through `centre`. */
 function branchOf(sc: MScene, centre: string, from: string): Set<string> {
   const out = new Set([from]), todo = [from];
@@ -68,8 +78,11 @@ function branchOf(sc: MScene, centre: string, from: string): Set<string> {
   return out;
 }
 
-/** Whether what lost its place may become what is there: one element, and no carbon group for a bare carbon (Et for CH3). */
-const alikeGroup = (x: MNode, y: MNode): boolean => sameAtom(x, y) && (x.el.startsWith('group:') === y.el.startsWith('group:') || massOf(x).split(/[\^+]/)[0] !== '6');
+/** Whether what lost its place may become what is there: one element, and no carbon group for a bare carbon (Et for CH3) or for another one (Bn for Boc), while an OMe may become an OEt. */
+const alikeGroup = (x: MNode, y: MNode): boolean => {
+  const carbon = massOf(x).split(/[\^+]/)[0] === '6';
+  return !carbon && massOf(x) === massOf(y) || sameAtom(x, y) && (!carbon || x.el.startsWith('group:') === y.el.startsWith('group:'));
+};
 
 /** What a group is, read from the atom that joins it to `centre`: the same for two groups drawn alike in every atom, bond and double bond. */
 function branchKey(sc: MScene, centre: string, from: string, branch: Set<string>): string {
@@ -133,15 +146,26 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     const take = (x: string, y: string | undefined) => { if (y !== undefined && !used.has(y)) { chosen.set(x, y); used.add(y); } };
     // (one that is with its like already stays there)
     for (const x of xs) if (keyB.get(m.get(x) ?? '') === keyA.get(x)) take(x, m.get(x));
+    // (so do the =O and the O⁻ of a carboxylate, nitro or phosphate group drawn in its other form: only their electrons move)
+    const isO = (sc: MScene, k: string, order: number, at: string) => {
+      const n = sc.nodes.get(k)!, minus = (n.charge?.value ?? 0) < 0 || /[-−]$/.test(n.label?.canon ?? '');
+      return massOf(n).split('^')[0] === '8' && sc.nbr.get(k)!.length === 1 && sc.bonds.get(sc.bondBetween(at, k)!)!.order === order && minus === (order === 1);
+    };
+    const others = (from: number, to: number) => xs.filter((x) => { const y = m.get(x); return y !== undefined && ys.includes(y) && isO(A, x, from, c) && isO(B, y, to, d); });
+    const oxo = others(2, 1), oxide = others(1, 2);
+    oxo.slice(0, oxide.length).forEach((x, i) => { take(x, m.get(x)); take(oxide[i], m.get(oxide[i])); });
     for (const x of xs) if (!chosen.has(x)) take(x, ys.find((y) => !used.has(y) && keyA.get(x) === keyB.get(y)));
     const moved = [...chosen].filter(([x, y]) => m.get(x) !== y).map(([x]) => x);
     if (!moved.length) continue;
     // (what stood where those go: the group there, or an atom of the group paired into it)
     const lost = xs.filter((x) => !chosen.has(x) && [...all.get(x)!].some((a) => { const b = m.get(a); return b !== undefined && moved.some((k) => into.get(chosen.get(k)!)!.has(b)); }));
-    for (const x of lost) {
-      const el = massOf(A.nodes.get(x)!), alike = lost.filter((k) => massOf(A.nodes.get(k)!) === el);
-      const there = ys.filter((y) => { const from = inv.get(y); return !used.has(y) && massOf(B.nodes.get(y)!) === el && (from === undefined || moved.includes(from)); });
-      if (there.length === 1 && alike.length === 1 && alikeGroup(A.nodes.get(x)!, B.nodes.get(there[0])!)) { take(x, there[0]); moved.push(x); }
+    for (const el of new Set(lost.map((x) => massOf(A.nodes.get(x)!)))) {
+      const alike = lost.filter((k) => massOf(A.nodes.get(k)!) === el);
+      const there = ys.filter((y) => { const from = inv.get(y); return !used.has(y) && massOf(B.nodes.get(y)!) === el && (from === undefined || moved.includes(from) || alike.includes(from)); });
+      // (as many places as groups that lost theirs, three OMe that become OEt: each keeps the one it had, or else takes what is left)
+      if (there.length !== alike.length || !alike.every((x) => there.every((y) => alikeGroup(A.nodes.get(x)!, B.nodes.get(y)!)))) continue;
+      const [rows, cols] = linearSumAssignment(alike.map((x) => there.map((y) => (m.get(x) === y ? 0 : 1))));
+      rows.forEach((row, i) => { take(alike[row], there[cols[i]]); moved.push(alike[row]); });
     }
     const freed = new Set([...moved, ...lost].flatMap((x) => [...all.get(x)!])), taken = new Set(moved.flatMap((x) => [...into.get(chosen.get(x)!)!]));
     const next: NodeMap = new Map([...m].filter(([a, b]) => !freed.has(a) && !taken.has(b)));
@@ -172,6 +196,55 @@ export function usedAtoms(A: MScene, m: Mapping): Set<string> {
   const out = new Set(m.nmap.keys());
   for (const key of [...m.shifts.keys(), ...m.slides.map((s) => s.src)]) { const b = A.bonds.get(key); if (b) out.add(b.b).add(b.e); }
   return out;
+}
+
+/** A pairing with the shifts and slides set by hand checked on it; it throws where one of them has nothing to move or nowhere to go. */
+function moved(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mapping {
+  const name = (sc: MScene, k: string) => sc.nameOf(k);
+  const bmap = matchBonds(A, B, nmap);
+
+  const shifts = new Map<string, Shift>();
+  for (const [u, v, dest] of cfg.shifts ?? []) {
+    for (const k of [u, v, dest]) if (!A.nodes.has(k)) throw new MappingError(`Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}: the starting structure has no atom ${name(A, k)}.`);
+    const ab = A.bondBetween(u, v);
+    const label = `Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}`;
+    if (ab === undefined) throw new MappingError(`${label}: ${name(A, u)}–${name(A, v)} is not a bond.`);
+    if (bmap.has(ab)) throw new MappingError(`${label}: the pairing keeps that bond in the product, so it has nowhere to shift to. Drop the shift, or pair its atoms differently so the bond breaks.`);
+    const movers = [u, v].filter((x) => A.nbr.get(x)!.includes(dest));
+    if (movers.length !== 1) throw new MappingError(`${label}: exactly one end of the bond must be bonded to ${name(A, dest)}.`);
+    const mover = movers[0];
+    const anchor = mover === u ? v : u;
+    for (const [k, role] of [[anchor, 'staying'], [mover, 'moving'], [dest, 'destination']] as const) {
+      if (!nmap.has(k)) throw new MappingError(`${label}: the ${role} atom ${name(A, k)} has no partner.`);
+    }
+    const tgt = B.bondBetween(nmap.get(anchor)!, nmap.get(dest)!);
+    if (tgt === undefined) throw new MappingError(`${label}: the product has no bond ${name(B, nmap.get(anchor)!)}–${name(B, nmap.get(dest)!)} for it to become.`);
+    shifts.set(ab, { tgt, mover, dest });
+  }
+
+  const slides: Slide[] = [];
+  for (const [[s1, s2], [t1, t2]] of cfg.slides ?? []) {
+    const label = `Slide ${name(A, s1)}–${name(A, s2)} → ${name(A, t1)}–${name(A, t2)}`;
+    for (const k of [s1, s2, t1, t2]) if (!A.nodes.has(k)) throw new MappingError(`${label}: the starting structure has no atom ${name(A, k)}.`);
+    const src = A.bondBetween(s1, s2);
+    if (src === undefined) throw new MappingError(`${label}: that is not a bond.`);
+    if (A.bonds.get(src)!.order !== 2) throw new MappingError(`${label}: only a double bond has a second line to move.`);
+    for (const k of [t1, t2]) if (!nmap.has(k)) throw new MappingError(`${label}: atom ${name(A, k)} has no partner.`);
+    const tgtB = B.bondBetween(nmap.get(t1)!, nmap.get(t2)!);
+    if (tgtB === undefined) throw new MappingError(`${label}: the product has no bond there to move onto.`);
+    const into = B.bonds.get(tgtB)!;
+    if (into.order === 1 && !into.aromatic && !into.delocal) throw new MappingError(`${label}: that bond is a single one in the product, so it has no second line.`);
+    const tgtA = A.bondBetween(t1, t2) ?? null;
+    if (tgtA !== null && A.bonds.get(tgtA)!.order === 2 && B.bonds.get(tgtB)!.order === 2) throw new MappingError(`${label}: that bond is already double in both structures.`);
+    slides.push({ src, tu: t1, tv: t2, tgtA, tgtB });
+  }
+  return { nmap, bmap, shifts, slides };
+}
+
+/** Whether every shift and slide set by hand can be made with this pairing. */
+function fits(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): boolean {
+  try { moved(cfg, A, B, nmap); return true; }
+  catch (e) { if (e instanceof MappingError) return false; throw e; }
 }
 
 /**
@@ -239,12 +312,13 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         });
       }
     }
-    nmap = keepWhole(P, B, bestPairing(P, B, cands), forced);
+    nmap = keepWhole(P, B, bestPairing(P, B, cands.map((c) => ofOneElement(P, B, c, forced))), forced);
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
     const found = known ?? eachToItsOwn(P, B, nmap, forced);
-    // (a slide or shift set by hand was set on the pairing as found, so it stays)
-    nmap = cfg.slides?.length || cfg.shifts?.length ? found : notCrossed(P, B, found, forced);
+    nmap = notCrossed(P, B, found, forced);
+    // (a slide or shift set by hand on a pairing that it needs as it was found keeps that one)
+    if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found && !fits(cfg, A, B, nmap) && fits(cfg, A, B, found)) nmap = found;
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known
@@ -253,42 +327,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
       if (!nmap.has(k) && !taken.has(v)) { nmap.set(k, v); taken.add(v); }
     }
   }
-  const bmap = matchBonds(A, B, nmap);
-
-  const shifts = new Map<string, Shift>();
-  for (const [u, v, dest] of cfg.shifts ?? []) {
-    for (const k of [u, v, dest]) if (!A.nodes.has(k)) throw new MappingError(`Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}: the starting structure has no atom ${name(A, k)}.`);
-    const ab = A.bondBetween(u, v);
-    const label = `Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}`;
-    if (ab === undefined) throw new MappingError(`${label}: ${name(A, u)}–${name(A, v)} is not a bond.`);
-    if (bmap.has(ab)) throw new MappingError(`${label}: the pairing keeps that bond in the product, so it has nowhere to shift to. Drop the shift, or pair its atoms differently so the bond breaks.`);
-    const movers = [u, v].filter((x) => A.nbr.get(x)!.includes(dest));
-    if (movers.length !== 1) throw new MappingError(`${label}: exactly one end of the bond must be bonded to ${name(A, dest)}.`);
-    const mover = movers[0];
-    const anchor = mover === u ? v : u;
-    for (const [k, role] of [[anchor, 'staying'], [mover, 'moving'], [dest, 'destination']] as const) {
-      if (!nmap.has(k)) throw new MappingError(`${label}: the ${role} atom ${name(A, k)} has no partner.`);
-    }
-    const tgt = B.bondBetween(nmap.get(anchor)!, nmap.get(dest)!);
-    if (tgt === undefined) throw new MappingError(`${label}: the product has no bond ${name(B, nmap.get(anchor)!)}–${name(B, nmap.get(dest)!)} for it to become.`);
-    shifts.set(ab, { tgt, mover, dest });
-  }
-
-  const slides: Slide[] = [];
-  for (const [[s1, s2], [t1, t2]] of cfg.slides ?? []) {
-    const label = `Slide ${name(A, s1)}–${name(A, s2)} → ${name(A, t1)}–${name(A, t2)}`;
-    for (const k of [s1, s2, t1, t2]) if (!A.nodes.has(k)) throw new MappingError(`${label}: the starting structure has no atom ${name(A, k)}.`);
-    const src = A.bondBetween(s1, s2);
-    if (src === undefined) throw new MappingError(`${label}: that is not a bond.`);
-    if (A.bonds.get(src)!.order !== 2) throw new MappingError(`${label}: only a double bond has a second line to move.`);
-    for (const k of [t1, t2]) if (!nmap.has(k)) throw new MappingError(`${label}: atom ${name(A, k)} has no partner.`);
-    const tgtB = B.bondBetween(nmap.get(t1)!, nmap.get(t2)!);
-    if (tgtB === undefined) throw new MappingError(`${label}: the product has no bond there to move onto.`);
-    const tgtA = A.bondBetween(t1, t2) ?? null;
-    if (tgtA !== null && A.bonds.get(tgtA)!.order === 2 && B.bonds.get(tgtB)!.order === 2) throw new MappingError(`${label}: that bond is already double in both structures.`);
-    slides.push({ src, tu: t1, tv: t2, tgtA, tgtB });
-  }
-  return { nmap, bmap, shifts, slides };
+  return moved(cfg, A, B, nmap);
 }
 
 export interface StepSummary {

@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+//
+// Animate Reaction's own pairing of atoms where one group of a centre is replaced, however the product is drawn, and with
+// a line set by hand to slide (nathanohare/chemweavecoordinators#1806). The reactions are textbook ones (Clayden,
+// Greeves and Warren, Organic Chemistry, 2nd ed.: an acid made into a ketone or its chloride, a bromide into its nitrile,
+// trimethyl phosphate into triethyl phosphate, chloroacetate into glycolate), drawn here.
+
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
+import { resolve, type StepConfig } from '../src/morph/mapping';
+import { sceneOf } from '../src/morph/scene';
+
+const none = { getContext: () => null } as unknown as HTMLCanvasElement;
+const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
+
+/** A group on a centre: an element or a label, its direction in degrees, its bond order, its charge and what is on it. */
+interface On { z: number; dir: number; label?: string; order?: number; charge?: number; on?: On[] }
+/** The product as drawn beside the start, then turned and flipped. */
+const WAYS = [[0, 1], [60, 1], [120, 1], [180, 1], [-120, 1], [0, -1], [180, -1]] as const;
+
+/** Both structures drawn, the product turned and flipped, and the step's pairing: for each start atom the place of its partner in the product, -1 for none, in the order they are given. */
+function pairing(z: number, from: On[], to: On[], turn: number, flip: number, slide?: [[number, number], [number, number]]) {
+  const doc = new Doc(), L = doc.style.bondLength;
+  const draw = (x: number, on: On[], turned: number, flipped: number): number[] => doc.edit('scheme', () => {
+    const out = [doc.addAtom(x * L, 0, z).id];
+    const put = (at: number, list: On[]): void => {
+      const { x: px, y: py } = doc.atoms.get(at)!;
+      for (const g of list) {
+        const a = (g.dir * flipped + turned) * Math.PI / 180, id = doc.addAtom(px + Math.cos(a) * L, py + Math.sin(a) * L, g.z).id;
+        if (g.label || g.charge) doc.updateAtom(id, { ...(g.label ? { label: g.label } : {}), ...(g.charge ? { charge: g.charge } : {}) });
+        doc.addBond(at, id, (g.order ?? 1) as 1 | 2 | 3);
+        out.push(id);
+        if (g.on) put(id, g.on);
+      }
+    };
+    put(out[0], on);
+    return out;
+  });
+  const a = draw(0, from, 0, 1), b = draw(12, to, turn, flip), ren = new Renderer(none, none);
+  const A = sceneOf(doc, doc.fragmentOf(a[0]), ren), B = sceneOf(doc, doc.fragmentOf(b[0]), ren), k = (i: number) => String(a[i]);
+  const cfg: StepConfig = slide ? { slides: [[[k(slide[0][0]), k(slide[0][1])], [k(slide[1][0]), k(slide[1][1])]]] } : {};
+  const { nmap, bmap } = resolve(cfg, A, B);
+  return { to: a.map((id) => b.indexOf(Number(nmap.get(String(id)) ?? -1))), broken: A.bonds.size - bmap.size, formed: B.bonds.size - bmap.size };
+}
+
+const oxo: On = { z: 8, dir: -90, order: 2 }, methyl: On = { z: 6, dir: 150 }, ethyl: On = { z: 6, dir: 150, on: [{ z: 6, dir: 210 }] };
+
+describe('Animate Reaction: which atom becomes which', () => {
+  it('never turns an oxygen into a carbon: the acid loses its OH and gains a CH3', arial(() => {
+    for (const [turn, flip] of WAYS) {
+      const what = `${turn} ${flip}`;
+      const acetone = pairing(6, [methyl, oxo, { z: 8, dir: 30 }], [methyl, oxo, { z: 6, dir: 30 }], turn, flip);
+      expect([acetone.to[0], acetone.to[2], acetone.to[3], acetone.broken, acetone.formed], what).toEqual([0, 2, -1, 1, 1]);
+      const butanone = pairing(6, [ethyl, oxo, { z: 8, dir: 30 }], [ethyl, oxo, { z: 6, dir: 30 }], turn, flip);
+      expect([butanone.to, butanone.broken, butanone.formed], what).toEqual([[0, 1, 2, 3, -1], 1, 1]);
+      const chloride = pairing(6, [ethyl, oxo, { z: 8, dir: 30 }], [ethyl, oxo, { z: 17, dir: 30 }], turn, flip);
+      expect([chloride.to, chloride.broken, chloride.formed], what).toEqual([[0, 1, 2, 3, -1], 1, 1]);
+      // (2-bromopropane and its nitrile: the C–Br bond breaks, a C–C bond forms)
+      const nitrile = pairing(6, [methyl, { z: 6, dir: 30 }, { z: 35, dir: -90 }], [methyl, { z: 6, dir: 30 }, { z: 6, dir: -90, on: [{ z: 7, dir: -90, order: 3 }] }], turn, flip);
+      expect([nitrile.to[0], nitrile.to[3], nitrile.broken, nitrile.formed], what).toEqual([0, -1, 1, 2]);
+    }
+  }));
+  it('keeps the oxygens of a carboxylate drawn in its other form where they are', arial(() => {
+    // (ClCH2CO2⁻ → HOCH2CO2⁻, the C=O and the C–O⁻ drawn the other way round in the product)
+    const from: On[] = [{ z: 6, dir: 150, on: [{ z: 17, dir: 210 }] }, oxo, { z: 8, dir: 30, charge: -1 }];
+    const other: On[] = [{ z: 6, dir: 150, on: [{ z: 8, dir: 210 }] }, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }];
+    expect(pairing(6, from, other, 0, 1)).toEqual({ to: [0, 1, -1, 3, 4], broken: 1, formed: 1 });
+    // (an acid that loses its H does keep its C=O: the O⁻ is the OH's)
+    expect(pairing(6, [methyl, oxo, { z: 8, dir: 30 }], [methyl, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }], 0, 1).to).toEqual([0, 1, 3, 2]);
+  }));
+  it('makes each OMe of trimethyl phosphate an OEt, however the product is turned', arial(() => {
+    const three = (label: string): On[] => [oxo, ...[0, 90, 180].map((dir) => ({ z: 8, dir, label }))];
+    for (const [turn, flip] of WAYS) {
+      const { to, broken, formed } = pairing(15, three('OMe'), three('OEt'), turn, flip);
+      expect([to[0], to[1], [...to].sort(), broken, formed], `${turn} ${flip}`).toEqual([0, 1, [0, 1, 2, 3, 4], 0, 0]);
+    }
+  }));
+  it('also with a line set by hand to slide, which goes to a double bond only', arial(() => {
+    // (but-3-enoic acid → crotonyl chloride: the C=C moves one bond along)
+    const from: On[] = [{ z: 6, dir: 150, on: [{ z: 6, dir: 210, on: [{ z: 6, dir: 150, order: 2 }] }] }, oxo, { z: 8, dir: 30 }];
+    const to: On[] = [{ z: 6, dir: 150, on: [{ z: 6, dir: 210, order: 2, on: [{ z: 6, dir: 150 }] }] }, oxo, { z: 17, dir: 30 }];
+    for (const [turn, flip] of WAYS) expect(pairing(6, from, to, turn, flip, [[2, 3], [1, 2]]).to, `${turn} ${flip}`).toEqual([0, 1, 2, 3, 4, -1]);
+    expect(() => pairing(6, from, to, 0, 1, [[2, 3], [0, 1]])).toThrow('that bond is a single one in the product, so it has no second line');
+  }));
+});
