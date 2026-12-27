@@ -380,7 +380,8 @@ export class SiPreview {
    */
   show(s: ShownSi, force = false): void {
     if (this.dirty.size || this.fresh.size || this.busy || (this.file && this.file.ed.composing !== null)) { this.waiting = s; return; }
-    if (!force && !this.failed && s.gen !== undefined && s.gen < this.editGen && this.file) return;
+    // (`owner`: another project's text, which no typing here is in)
+    if (!force && !this.failed && s.owner === this.owner && s.gen !== undefined && s.gen < this.editGen && this.file) return;
     this.failed = false;
     this.shownGen = force || s.gen === undefined ? this.editGen : Math.max(this.shownGen, s.gen);
     for (const [src, gen] of this.replaced) if (gen <= this.shownGen) this.replaced.delete(src);

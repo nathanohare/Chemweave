@@ -1418,6 +1418,7 @@ export class SiMode {
     if (!p) return;
     if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in the text where you want to attach the comment.'); return; }
     if (!(await pv.ready())) return;
+    if (!pv.holds(p)) { this.host.flash('The Live Preview is not up to date yet: wait a moment, then try again.'); return; }
     let on = pv.commentTarget();
     // (text of a compound's that has no field row on the SI page, such as its own typed text: on its name)
     if (on && 'compound' in on && on.field !== 'name') {
@@ -5507,7 +5508,10 @@ export class SiMode {
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
       if (!blank) {
         const pv = await this.livePreview();
+        // (typing in the other project's text, still being saved there: this one is shown after it)
+        if (!pv.holds(p)) { L.host.hidden = true; await pv.flush().catch(() => {}); }
         if (this.project !== p) return;
+        L.host.hidden = false;
         const ro = p.readOnly;
         pv.show({
           compiled: { ...got, doc }, flags, key, owner: p, editable: !spectra && !ro, gen, keepSpace: spectra,
@@ -5517,6 +5521,8 @@ export class SiMode {
         // (a comment just added: its card opened, once this compile has it)
         if (this.pendingFlag && [...flags.anchors.values()].includes(this.pendingFlag)) { pv.showFlag(this.pendingFlag); this.pendingFlag = null; }
         L.shown = key;
+        // (the other project's text is still there, its typing not saved yet: tried again)
+        if (!pv.holds(p)) { L.shown = ''; L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'Updating…'; this.liveSoon(2000); }
         this.showZoom(!!this.tab);
       }
       const n = got.notes.length;
@@ -5530,7 +5536,7 @@ export class SiMode {
       L.notice.hidden = true;
       L.state.title = e instanceof Error ? e.message : String(e);
       // (nothing of this project was shown yet: the other project's pages stay hidden)
-      if (this.project === p && this.preview && !this.preview.holds(p)) { L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'The preview could not be made.'; }
+      if (this.project === p && (L.host.hidden || (this.preview && !this.preview.holds(p)))) { L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'The preview could not be made.'; }
       // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
       this.liveDirty = true;
       L.shown = '';
@@ -5915,7 +5921,11 @@ export class SiMode {
       const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
-    if (!peaks?.length) return null;
+    if (!peaks?.length) {
+      // (its structure could not be read, or the chemistry engine gave nothing for it: no reason to clear a value)
+      const mol = p.hasStructure(c) ? this.kept(p).mols.get(c.id) : null;
+      return mol === '' || (mol && (this.factsFailed.has(mol) || this.facts.get(mol)?.error)) ? undefined : null;
+    }
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
     return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings));
   }

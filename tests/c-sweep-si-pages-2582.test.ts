@@ -14,6 +14,7 @@ import { ChangedOutsideError, PRIVATE_DIR, valuesOf, type Json, type SiCompound,
 import { snapshotFiles } from '../src/si/snapshot';
 import { packMemory } from '../src/si/unpack-memory';
 import { SiAttachmentPage } from '../src/ui/si-attachment';
+import { SiFigureEditor } from '../src/ui/si-figure';
 import type { SiMode } from '../src/ui/si-mode';
 import { SiPreview } from '../src/ui/si-preview';
 import { flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
@@ -40,7 +41,7 @@ describe('a file whose name starts with "~$"', () => {
 
 describe('the Found m/z filled from a report', () => {
   type Inner = { factsReady(): boolean; factsOf(): unknown; saveFound(c: SiCompound, p: SiProject): Promise<void> };
-  const filled = async (): Promise<{ p: SiProject; c: SiCompound; value: Json; inner: Inner; hold: (how: 'locked' | 'gone' | 'there') => void }> => {
+  const filled = async (): Promise<{ p: SiProject; c: SiCompound; value: Json; inner: Inner; facts: unknown; hold: (how: 'locked' | 'gone' | 'there') => void }> => {
     const { p, f } = await openProject();
     const mode = makeMode();
     const c = p.compounds.find((x) => x.folder.endsWith('c-1eebe878_1-4-chlorophen'))!;
@@ -51,10 +52,10 @@ describe('the Found m/z filled from a report', () => {
     const inner = mode as unknown as Inner;
     const facts = molFacts(RDKit, await p.readStructure(c));
     Object.assign(inner, { factsReady: () => true, factsOf: () => facts });
-    return { p, c, value, inner, hold: (how) => { locked = how === 'locked'; if (how === 'gone') f.files.delete(path); else f.files.set(path, bytes); } };
+    return { p, c, value, inner, facts, hold: (how) => { locked = how === 'locked'; if (how === 'gone') f.files.delete(path); else f.files.set(path, bytes); } };
   };
   it('stays while the report can’t be read, and goes when it no longer fits', async () => {
-    const { p, c, value, inner, hold } = await filled();
+    const { p, c, value, inner, hold, facts } = await filled();
     const found = value.found, from = structuredClone(value[FOUND_FROM_KEY]);
     expect(found).toBe(formatMz(Number((from as Json).mz)));
     for (const how of ['locked', 'gone', 'there'] as const) {
@@ -62,6 +63,18 @@ describe('the Found m/z filled from a report', () => {
       await inner.saveFound(c, p);
       expect([how, value.found, value[FOUND_FROM_KEY]]).toEqual([how, found, from]);
     }
+    // (its structure can't be read either, or the chemistry engine gave nothing for it)
+    p.hasStructure = () => true;
+    const none = { mol: '', failed: 'M' };
+    for (const mol of Object.values(none)) {
+      const kept = (inner as unknown as { kept(p: SiProject): { mols: Map<string, string> }; factsFailed: Set<string> });
+      kept.kept(p).mols.set(c.id, mol);
+      kept.factsFailed.add('M');
+      Object.assign(inner, { factsOf: () => null });
+      await inner.saveFound(c, p);
+      expect(value.found).toBe(found);
+    }
+    Object.assign(inner, { factsOf: () => facts });
     hold('locked');
     // (another ion of it: far from the value read)
     value.adduct = '[M+H]+';
@@ -112,6 +125,30 @@ describe('an Attachment page’s heading and caption', () => {
     type(heading, 'Mine too');
     await x.settled();
     expect(s.data.heading).toBe('Theirs');
+    // (nor at the next Save, until it is typed in again)
+    await x.commit();
+    expect(s.data.heading).toBe('Theirs');
+    heading.dispatchEvent(new Event('input'));
+    await x.commit();
+    expect(s.data.heading).toBe('Mine too');
+  });
+});
+
+describe('a figure’s Label box', () => {
+  it('not typed in is not saved over another program’s label', async () => {
+    const { p } = await openProject();
+    const s = p.sections.find((x) => x.type === 'text')!;
+    await p.setFigureEntry(s, 'f-1', { file: '', label: 'Figure A' });
+    const fig = new SiFigureEditor({ project: p, section: s, flash: (m: string) => { flashes.push(m); }, chosen: () => {} } as never, 'f-1');
+    const box = fig.el.querySelector<HTMLInputElement>('.si-label-input')!;
+    expect(box.value).toBe('Figure A');
+    await p.setFigureEntry(s, 'f-1', { file: '', label: 'Theirs' });
+    await fig.commit();
+    const label = (): unknown => ((s.data.figures as Json)['f-1'] as Json).label;
+    expect(label()).toBe('Theirs');
+    box.value = 'Mine';
+    await fig.commit();
+    expect(label()).toBe('Mine');
   });
 });
 
@@ -158,6 +195,18 @@ describe('the Live Preview, when another project’s tab is shown', () => {
     pv.show(page(two));
     await type('y');
     expect(written).toEqual([['Texty', two]]);
+  });
+  it('shows it though typing in the one left was saved meanwhile', async () => {
+    const { mode, pv, one, two, page } = await setUp();
+    show(mode, tabOf(one, 1));
+    const compiled = (owner: unknown): never => ({ ...(page(owner) as object), gen: pv.generation }) as never;
+    pv.show(compiled(one));
+    show(mode, tabOf(two, 2));
+    const late = compiled(two);
+    // (an edit counted after that project's text was compiled)
+    (pv as unknown as { editGen: number }).editGen++;
+    pv.show(late);
+    expect(pv.holds(two)).toBe(true);
   });
   it('stays as it is when the same project is shown again', async () => {
     const { mode, inner, pv, one, written, page, type } = await setUp();

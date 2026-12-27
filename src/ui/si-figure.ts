@@ -73,7 +73,7 @@ export class SiFigureEditor {
     if (host.goToText) h.append(goToTextButton('figure', () => host.goToText!(id)));
     const lab = el('label', 'si-part');
     this.labelBox.placeholder = 'Automatic';
-    this.labelBox.addEventListener('change', () => void this.save({ label: this.labelBox.value.trim() }).then((ok) => { if (ok) this.host.labelChanged?.(); }));
+    this.labelBox.addEventListener('change', () => void this.saveLabel().then((ok) => { if (ok) this.host.labelChanged?.(); }));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
     const row = el('div', 'si-objrow');
@@ -132,8 +132,16 @@ export class SiFigureEditor {
   commit(): Promise<void> {
     this.captionBox?.commit();
     // (a label typed and not left yet)
-    if (!this.gone && this.labelBox.value.trim() !== String(this.entry.label ?? '')) void this.save({ label: this.labelBox.value.trim() });
+    if (!this.gone && this.labelBox.value.trim() !== this.labelHeld) void this.saveLabel();
     return this.pending;
+  }
+  /** What the Label box held when painted or last saved (null: that save failed): a box still holding it was not typed in, and another program's label may be in the section by now. */
+  private labelHeld: string | null = '';
+  private async saveLabel(): Promise<boolean> {
+    const label = this.labelHeld = this.labelBox.value.trim();
+    const ok = await this.save({ label });
+    if (!ok && this.labelHeld === label) this.labelHeld = null;
+    return ok;
   }
   /** The figure's saves, one after another (never rejected). */
   private pending: Promise<void> = Promise.resolve();
@@ -163,6 +171,7 @@ export class SiFigureEditor {
     if (this.gone) return;
     const st = this.state;
     this.labelBox.value = String(this.entry.label ?? '');
+    this.labelHeld = this.labelBox.value.trim();
     this.pic.replaceChildren(st.file ? this.pics.preview(st.file, this.urls, { w: 620, h: 420 }, st.width, shownEdit(this.entry)) : el('p', 'muted si-note', 'No picture yet: double-click to draw one, or use the Picture Format tab’s Change Picture or Paste Picture.'));
   }
 
