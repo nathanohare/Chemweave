@@ -13226,7 +13226,8 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
   const open = (id: string) => ({ label: 'Open', run: () => openSiCompound(tab, id) });
   if (replace) {
     const there = tab.si?.compounds.find((c) => c.id === replace);
-    const was = there && await tab.si?.readStructure(there).catch(() => undefined);
+    // (one that can't be read now is not replaced unseen: '' is a page that showed none)
+    const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;

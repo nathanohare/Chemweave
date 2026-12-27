@@ -289,7 +289,7 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   } catch (e) {
     // (the picture couldn't go to the Trash: the box keeps it, and the MOL file made for it now becomes
     // its structure, so no file is left that nothing names; drawing again writes over that file)
-    if (!own.structure.length) { f.box.structure = rel; await p.saveScheme(k).catch(() => {}); }
+    if (!own.structure.length) { f.box.structure = rel; await p.saveScheme(k).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); }); }
     throw e;
   }
   for (const key of ['picture', ...PICTURE_KEYS]) delete f.box[key];

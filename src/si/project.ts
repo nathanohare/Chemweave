@@ -275,6 +275,11 @@ const picturesOf = (entry: unknown): string[] => {
 };
 /** X-ray structures under one compound in the order they print: their anchor_order, then their names. */
 const anchorOrder = (s: SiSection): number => (Number.isSafeInteger(s.data.anchor_order) ? (s.data.anchor_order as number) : 0);
+/** `x` in `list` again, after the nearest of those before it in `was` that is still there (first when none is). */
+const putAfter = <T>(list: T[], was: readonly T[], x: T): void => {
+  const before = was.slice(0, was.indexOf(x)).reverse().find((y) => list.includes(y));
+  list.splice(before === undefined ? 0 : list.indexOf(before) + 1, 0, x);
+};
 const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - anchorOrder(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 export class SiProject {
@@ -938,6 +943,10 @@ export class SiProject {
 
   /** Text files whose other version the person chose to replace → that version. */
   private agreed = new Map<string, string>();
+  /** A save whose refusal nobody is told of (the change it belongs to is done, or is put back already): the next save of that file is then refused again, and said, instead of going over the other program's change. False when it wasn't saved. */
+  private async savedQuietly(save: () => Promise<void>): Promise<boolean> {
+    try { await save(); return true; } catch (e) { if (e instanceof ChangedOutsideError) this.asking(e); return false; }
+  }
   /** The person is being asked whose version stays: until they say theirs does (keepMine), a save that comes by itself (a box left) is refused again. */
   asking(e: ChangedOutsideError): void { this.told.delete(e.path); }
   /** The person chose their own version over the one another program saved: the next save of it goes in. */
@@ -1059,9 +1068,10 @@ export class SiProject {
   /** The section tree as it was here when project.json was last read or saved. */
   private treeRead: Json[] = [];
 
-  private async writeSettings(tree: Json[]): Promise<void> {
+  private async writeSettings(tree: Json[], going?: () => void): Promise<void> {
     const out: Json = { format_version: FORMAT_VERSION, saved_by_version: this.programVersion || this.savedBy, ...this.settings, section_tree: tree };
     copyFloats(this.settings, out);
+    going?.();
     await this.writeJson(PROJECT_FILE, out, () => {
       // (the same object: a page may hold it)
       const now: Json = { ...defaultSettings(nameOf(this.folder.where.replace(/\\/g, '/'))), ...out };
@@ -1094,9 +1104,10 @@ export class SiProject {
     if (JSON.stringify(this.treeJson(this.top)) !== before) this.outside = true;
   }
 
-  async saveSettings(): Promise<void> {
+  /** `going`: called as the settings are taken to be written; a change made after that isn't in this save. */
+  async saveSettings(going?: () => void): Promise<void> {
     this.checkWritable();
-    await this.writeSettings(await this.treeToSave());
+    await this.writeSettings(await this.treeToSave(), going);
   }
 
   /**
@@ -1145,6 +1156,7 @@ export class SiProject {
     this.checkThere(s, s.name);
     Object.assign(data, { id: s.id, type: s.type, name: s.name });
     if (s.type === 'data') data.compound_order = this.mergeIds(s.items.map((i) => i.id), data.compound_order);
+    const under = !!data.anchored;
     const write = this.writeJson(join(s.folder, SECTION_FILE), data, (was, now) => {
       // (saved from a copy: what is in memory gets the same, but for what is still to be saved there)
       if (data !== s.data) takeOutside(was, s.data, now, { orders: ORDERS, mine: MINE, told: () => true });
@@ -1153,10 +1165,11 @@ export class SiProject {
     });
     try { await write; } catch (e) {
       // (refused for another program's change: it is then where that program has it, so its page and its place agree)
-      if (e instanceof ChangedOutsideError && s.type === 'xray' && s.data.anchored) this.followCompound(s, str(s.data.compound));
+      if (e instanceof ChangedOutsideError && s.type === 'xray') this.followCompound(s, data.anchored ? str(data.compound) : '');
       throw e;
     }
-    if (s.type === 'xray' && data.anchored) this.followCompound(s, str(data.compound));
+    // (another program may have given it a place of its own: that came in with this save)
+    if (s.type === 'xray' && (data.anchored || under)) this.followCompound(s, data.anchored ? str(data.compound) : '');
   }
 
   /**
@@ -1463,7 +1476,7 @@ export class SiProject {
       from.splice(at, 0, s);
       s.parentId = wasIn;
       if (under) this.anchored.set(under, from);
-      if (wasAnchored) { s.data.anchored = true; await this.saveSection(s).catch(() => {}); }
+      if (wasAnchored) { s.data.anchored = true; await this.savedQuietly(() => this.saveSection(s)); }
       throw e;
     }
   }
@@ -1499,7 +1512,7 @@ export class SiProject {
     // (saving it puts it there: followCompound)
     await this.savedOr([[s.data, ['anchored', 'anchor_order']]], () => { Object.assign(s.data, { anchored: true, anchor_order: last + 1 }); }, () => this.saveSection(s));
     // (it is saved under its compound: a tree that still lists it is put right when the project is opened, or by the next save)
-    await this.saveSettings().catch(() => {});
+    await this.savedQuietly(() => this.saveSettings());
   }
 
   /** Move an X-ray structure printed under its compound up (-1) or down (+1) among those there; false at the end of the list. */
@@ -1588,10 +1601,10 @@ export class SiProject {
       x.parentId = null;
       this.top.splice(index++, 0, x);
       // (one that can't be saved now comes back into the tree at the next opening anyway)
-      await this.saveSection(x).catch(() => {});
+      await this.savedQuietly(() => this.saveSection(x));
     }
     // (nor is what was deleted reported as not deleted over it)
-    await this.saveSettings().catch(() => {});
+    await this.savedQuietly(() => this.saveSettings());
   }
 
   /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. The error `e` then says that it is still in the Trash. */
@@ -2115,7 +2128,7 @@ export class SiProject {
         // (a list that another program changed was taken in with a save: it stays)
         if (JSON.stringify(s.data.default_fields) !== list) continue;
         if (was === undefined) delete s.data.default_fields; else s.data.default_fields = was;
-        await this.saveSection(s).catch(() => {});
+        await this.savedQuietly(() => this.saveSection(s));
       }
       throw e;
     }
@@ -2771,7 +2784,7 @@ export class SiProject {
   private async flagFileOr(c: SiCompound, key: string, before: Record<string, Json>, f: (file: FlagFile) => void): Promise<void> {
     try { await this.changeFlagFile(f); } catch (e) {
       putBackKey(flagsOf(c), key, Object.hasOwn(before, key) ? [before[key]] : [], Object.keys(before));
-      await this.saveCompound(c).catch(() => {});
+      await this.savedQuietly(() => this.saveCompound(c));
       throw e;
     }
   }
@@ -2912,6 +2925,8 @@ export class SiProject {
         if (drawn !== null) await this.folder.writeBytes(path, drawn).catch(() => {});
         else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       }
+      // (what was agreed to is over; not while the compound's own file is asked about, which makes this change again)
+      if (!(e instanceof ChangedOutsideError)) this.structureSaved(path);
       throw e;
     }
     this.structureSaved(path);
@@ -3256,7 +3271,10 @@ export class SiProject {
       }
       c.sectionId = sectionWas;
       c.schemeId = schemeWas;
-      for (const [list, had] of [[src.list, srcList], [dst.list, dstList]] as const) { list.length = 0; for (const x of had) list.push(x); }
+      // (the page it left, saved already, may have got another program's order with that)
+      const kept = srcSaved ? src.list.filter((x) => x !== c) : srcList;
+      for (const [list, had] of [[src.list, kept], [dst.list, dstList]] as const) { const to = [...had]; list.length = 0; for (const x of to) list.push(x); }
+      if (srcSaved) putAfter(src.list, srcList, c);
       if (src.scheme) { if (editorWas === undefined) delete src.scheme.data.editor; else src.scheme.data.editor = editorWas; }
       if (srcSaved && !(await saved(src))) {
         // (the file of the page it left still names the copies made for its box: they stay there)
@@ -3284,7 +3302,8 @@ export class SiProject {
       if (!k.children.length && s.items.includes(k)) {
         s.items.splice(s.items.indexOf(k), 1);
         await this.folder.remove(join(k.folder, SCHEME_FILE)).catch(() => {});
-        await this.saveSection(s).catch(() => {});
+        // (never a second time over a file that was just refused: that would go over what the other program saved)
+        if (!(e instanceof ChangedOutsideError && e.path === join(s.folder, SECTION_FILE))) await this.savedQuietly(() => this.saveSection(s));
       }
       throw e;
     }
@@ -3348,8 +3367,12 @@ export class SiProject {
       }
       for (const [x, [a, b]] of [k, ...k.children].map((x, i): [SiScheme | SiCompound, [string, string]] => [x, moves[i]])) { this.renameKnown(b, a); x.folder = a; x.sectionId = from.id; }
       this.pagesBack(to, hadTo, orderTo, left ? e : null);
-      this.pagesBack(from, had, order, left ? null : e);
-      if (left) await this.saveSection(from).catch(() => {});
+      // (an order another program saved came in with the first save: it stays, with the page in it again)
+      if (!left) this.pagesBack(from, had, order, e);
+      else {
+        putAfter(from.items, had, k);
+        if (!(await this.savedQuietly(() => this.saveSection(from))) && e instanceof Error) e.message += ` “${from.name}” could not be saved again with the page in it: it is saved with the next change there, so make one before you close the project.`;
+      }
       throw e;
     }
   }
@@ -3428,7 +3451,7 @@ export class SiProject {
       if (await this.folder.exists(inTrash).catch(() => false)) await this.folder.move(inTrash, c.folder).catch(() => {});
       await this.dropEntry(entry);
       await putBack(e);
-      await this.saveContainer(where).catch(() => {});
+      await this.savedQuietly(() => this.saveContainer(where));
       throw new SiProjectError(`“${info.name}” could not be moved to the Trash, so nothing was deleted. A file in it is probably open in another program or being synced: close it and try again. (${e instanceof Error ? e.message : String(e)})`);
     }
     this.renameKnown(c.folder, inTrash);

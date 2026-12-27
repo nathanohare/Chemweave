@@ -80,7 +80,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -1943,7 +1943,7 @@ export class SiMode {
     return this.act(async () => {
       // (a save that fails leaves the settings as they were: the preview shows what is saved, and the next save doesn't write this)
       const was = cloneJson(p.settings);
-      try { f(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
+      try { f(); await p.saveSettings(); } catch (e) { if (!(e instanceof ChangedOutsideError)) putBack(p.settings, was); throw e; }
     }, false).then(() => { this.placeState(); this.figurePlaceState(); });
   }
 
@@ -2957,6 +2957,8 @@ export class SiMode {
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
     } catch (e) {
+      // (its page shows the structure that is there now)
+      if (e instanceof ChangedOutsideError) { this.forgetStructure(p.compounds.find((x) => x.id === compoundId), p); if (this.tab === tab) { this.shownKey = ''; this.refresh(); } }
       this.host.flash(e instanceof SiProjectError ? e.message : `Could not change the structure: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return false;
     }
@@ -3522,7 +3524,7 @@ export class SiMode {
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       whose: (e, box) => this.whoseBox(p, e, box),
-      saved: () => this.sayLeftUndone(p),
+      saved: () => { this.sayLeftUndone(p); if (p.tookOutside()) this.showOutside(p); },
     });
     this.front = front;
     out.append(front.el);
@@ -4050,21 +4052,34 @@ export class SiMode {
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = labelKey('figure', id);
-    const save = (t: string, was: readonly string[]): Promise<void> => this.act(async () => {
-      // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, t, was);
-      await p.addObjects(s, [id], async (made) => {
-        if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
-          const file = await pics.writePending(rel!, made);
-          await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-        }
-        await p.writeSectionText(s, t);
-      });
-      if (box.withPasted === save) box.withPasted = null;
-    }, true, undefined, () => box);
-    box.withPasted = save;
-    await save(text, knew);
+    await this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
+      if (!parseMarkup(t).some((x) => x.figure === id) || hasFigure(s, id)) return;
+      const file = await pics.writePending(rel!, made);
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
+    } }, text, knew);
+  }
+
+  /** Save a box's text with the figures just pasted in it, and with those of earlier pastes that could not be saved: the text alone would name figures that aren't there. */
+  private savePasted(s: SiSection, keepInline: ReadonlySet<string>, box: () => SiRichBox, paste: PastedFigures, text: string, knew: readonly string[], label?: string): Promise<void> {
+    const p = this.project!;
+    const save = (t: string, was: readonly string[]): Promise<void> => {
+      const pasted = [...box().pasted];
+      return this.act(async () => {
+        // (the box's text shows an older project's captions as moved: they are moved first)
+        await p.liftSectionCaptions(s, keepInline);
+        await p.checkSectionText(s, t, was);
+        await p.addObjects(s, pasted.flatMap((x) => x.ids), async (made) => {
+          for (const x of pasted) await x.add(t, made);
+          await p.writeSectionText(s, t);
+        });
+        const b = box();
+        b.pasted = b.pasted.filter((x) => !pasted.includes(x));
+        if (!b.pasted.length) b.withPasted = null;
+      }, true, undefined, box, label);
+    };
+    box().pasted.push(paste);
+    box().withPasted = (t, was) => void save(t, was);
+    return save(text, knew);
   }
 
   /** The section that keeps a figure of a text (this one first), if one of the project's still does. */
@@ -4098,25 +4113,16 @@ export class SiMode {
     // (the copy gets the focus when the page is drawn again with it)
     const last = copies[copies.length - 1];
     if (last) this.focusTable = labelKey('figure', last.id);
-    const save = (t: string, was: readonly string[]): void => void this.act(async () => {
-      // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, t, was);
+    void this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
-      await p.addObjects(s, copies.map((c) => c.id), async (made) => {
-        for (const c of copies) {
-          // (taken out of the text again before it was saved, or saved already)
-          if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
-          const from = this.figureSection(s, c.from);
-          if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
-          await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
-        }
-        await p.writeSectionText(s, t);
-      });
-      if (box().withPasted === save) box().withPasted = null;
-    }, true, undefined, box, 'Paste');
-    box().withPasted = save;
-    save(text, knew);
+      for (const c of copies) {
+        // (taken out of the text again before it was saved, or saved already)
+        if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
+        const from = this.figureSection(s, c.from);
+        if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
+        await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
+      }
+    } }, text, knew, 'Paste');
   }
 
   /**
@@ -8623,7 +8629,7 @@ export class SiMode {
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
         // (a save that fails leaves the settings as they were)
         const was = cloneJson(p.settings);
-        try { await change(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
+        try { await change(); await p.saveSettings(); } catch (e) { if (!(e instanceof ChangedOutsideError)) putBack(p.settings, was); throw e; }
         // (structures and schemes are drawn again in the style chosen)
         this.forgetStructure();
         this.host.changed();
@@ -8866,7 +8872,8 @@ export class SiMode {
       if (go !== 'go') return;
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
-    await this.putStructure(p, c, molblock, this.shownMols.get(c), molNotes);
+    // (a page whose structure could not be read, or isn't shown yet: one in the file is asked about)
+    await this.putStructure(p, c, molblock, this.shownMols.get(c) ?? '', molNotes);
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -8897,7 +8904,7 @@ export class SiMode {
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
-    await this.putStructure(p, c, m.molblock, this.shownMols.get(c), [...got.notes, ...(m.notes ?? [])], 'Structure from Name');
+    await this.putStructure(p, c, m.molblock, this.shownMols.get(c) ?? '', [...got.notes, ...(m.notes ?? [])], 'Structure from Name');
   }
 
   private async addFiles(c: SiCompound, def: FieldDef): Promise<void> {

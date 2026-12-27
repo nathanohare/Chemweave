@@ -53,7 +53,22 @@ interface FrontSaves {
 }
 const SAVES = new WeakMap<SiProject, FrontSaves>();
 
-const movedUp = (l: readonly Json[], i: number): Json[] => l.map((x, k) => (k === i - 1 ? l[i] : k === i ? l[i - 1] : x));
+const movedUp = (l: readonly Json[], i: number): Json[] => (i < 1 ? [...l] : l.map((x, k) => (k === i - 1 ? l[i] : k === i ? l[i - 1] : x)));
+type ListKey = 'authors' | 'affiliations';
+const LISTS: readonly ListKey[] = ['authors', 'affiliations'];
+/** Where each of the rows `was` is among `now`: the same row, else the one of the same `name`, each taken once (-1: gone). */
+function rowsNow(was: readonly Json[], now: readonly Json[], name: string): number[] {
+  const at = was.map(() => -1), taken = new Set<number>();
+  const find = (same: (a: Json, b: Json) => boolean): void => was.forEach((a, i) => {
+    if (at[i] >= 0) return;
+    const free = (k: number): boolean => k >= 0 && k < now.length && !taken.has(k) && same(a, now[k]);
+    const k = free(i) ? i : now.findIndex((_, n) => free(n));
+    if (k >= 0) { at[i] = k; taken.add(k); }
+  });
+  find((a, b) => JSON.stringify(a) === JSON.stringify(b));
+  find((a, b) => !!str(a[name]) && str(a[name]) === str(b[name]));
+  return at;
+}
 
 export class SiFrontPage {
   readonly el = el('div', 'si-front');
@@ -92,21 +107,43 @@ export class SiFrontPage {
    * An author or affiliation moved or taken off, and the page drawn again once saved. The buttons
    * of the page as it was stay live until then: a second click is not another move or removal.
    */
-  private listEdit(key: 'authors' | 'affiliations', change: (l: Json[]) => Json[]): void {
+  private listEdit(key: ListKey, i: number, change: (l: Json[], at: number) => Json[]): void {
     if (this.listBusy) return;
     this.listBusy = true;
     // (what is typed in a row goes with the row)
     this.flush();
-    void this.save([key], () => { this.s[key] = change(rows(this.s[key])); }, null, true).then(() => { this.listBusy = false; });
+    const at = this.rowNow(key, i);
+    if (at < 0) { this.listBusy = false; return; }
+    void this.save([key], () => { this.s[key] = change(rows(this.s[key]), at); }, null, true).then(() => { this.listBusy = false; });
   }
   /** One value of an author or author note (the row as the settings have it now: a save can take in another program's). */
-  private rowEdit(key: 'authors' | 'affiliations', i: number, change: Json, typed: { label: string; text: string } | null = null): Promise<void> {
-    return this.save([key], () => { this.s[key] = rows(this.s[key]).map((x, k) => (k === i ? { ...x, ...change } : x)); }, typed);
+  private rowEdit(key: ListKey, i: number, change: Json, typed: { label: string; text: string } | null = null): Promise<void> {
+    const at = this.rowNow(key, i);
+    if (at < 0) return Promise.resolve();
+    return this.save([key], () => { this.s[key] = rows(this.s[key]).map((x, k) => (k === at ? { ...x, ...change } : x)); }, typed);
+  }
+  /** Where the rows of this page are in the lists now, once a save took in another program's order (until the page is drawn again); -1: that program took the row off. */
+  private readonly moved = new Map<ListKey, number[]>();
+  private rowNow(key: ListKey, i: number): number {
+    const to = this.moved.get(key), at = to ? (to[i] ?? -1) : i;
+    if (at < 0) { this.host.flash(`Another program changed the list of ${key === 'authors' ? 'authors' : 'author notes'}, so this was not saved. The page shows the list as it is now.`, 8000); this.host.redraw(); }
+    return at;
+  }
+  /** The lists as they are given to be written; called after the save, it follows each row to where the file has it now. */
+  private followRows(): () => void {
+    const was = LISTS.map((key) => rows(this.s[key]));
+    return () => LISTS.forEach((key, n) => {
+      const now = rows(this.s[key]), at = rowsNow(was[n], now, key === 'authors' ? 'name' : 'text');
+      if (now.length === was[n].length && at.every((x, i) => x === i)) return;
+      this.moved.set(key, (this.moved.get(key) ?? was[n].map((_, i) => i)).map((i) => at[i] ?? -1));
+    });
   }
   private listBusy = false;
 
   private notSaved(box: SiRichBox, e: unknown): void {
     box.unsaved();
+    // (nothing was written: what it would have written again isn't said)
+    this.p.leftUndone.length = 0;
     if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
     this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -130,12 +167,16 @@ export class SiFrontPage {
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); };
     return this.track(async () => {
       q.waiting--;
-      const going = [...q.stored.keys()].map((k): [string, Json[string][]] => [k, Object.hasOwn(s, k) ? [s[k]] : []]);
+      let going: [string, Json[string][]][] = [], keepUp = (): void => {};
       try {
-        await this.p.saveSettings();
+        // (as they are taken to be written: a change made while the save was getting ready goes in with it)
+        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); keepUp = this.followRows(); });
+        keepUp();
         if (!q.waiting) clear(); else for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) });
       } catch (e) {
         const outside = e instanceof ChangedOutsideError;
+        this.p.leftUndone.length = 0;
+        if (outside) keepUp();
         // (what comes next saves this too)
         if (!outside && q.waiting) return;
         if (!outside) {
@@ -182,7 +223,8 @@ export class SiFrontPage {
       clearTimeout(timer);
       timer = 0;
       const text = i.value;
-      if (text === last && this.unsaved(label) !== text) return;
+      // (put back to what is saved: what could not be saved of it is given up)
+      if (text === last && this.unsaved(label) !== text) { this.saves.failed.delete(label); return; }
       last = text;
       savingField(i);
       save(text.trim(), { label, text });
@@ -210,7 +252,7 @@ export class SiFrontPage {
     const flush = (): void => {
       clearTimeout(timer);
       timer = 0;
-      if (i.value === last && this.unsaved(label) !== i.value) return;
+      if (i.value === last && this.unsaved(label) !== i.value) { this.saves.failed.delete(label); return; }
       const v = Number(i.value);
       if (i.value.trim() === '' || !Number.isFinite(v) || v < 0) { i.value = last; return; }
       // (more than the most is put back as the most, in the box as well as in the file)
@@ -291,10 +333,10 @@ export class SiFrontPage {
       email.hidden = !corr.checked;
       corr.addEventListener('change', () => {
         email.hidden = !corr.checked;
-        void this.rowEdit('authors', i, { corresponding: corr.checked }).then(() => { corr.checked = !!rows(this.s.authors)[i]?.corresponding; email.hidden = !corr.checked; });
+        void this.rowEdit('authors', i, { corresponding: corr.checked }).then(() => { corr.checked = !!rows(this.s.authors)[this.moved.get('authors')?.[i] ?? i]?.corresponding; email.hidden = !corr.checked; });
       });
-      const up = this.mini('▲', 'Move up', () => this.listEdit('authors', (l) => movedUp(l, i)), i === 0);
-      const rm = this.mini('✕', 'Remove this author', () => this.listEdit('authors', (l) => l.filter((_, k) => k !== i)));
+      const up = this.mini('▲', 'Move up', () => this.listEdit('authors', i, movedUp), i === 0);
+      const rm = this.mini('✕', 'Remove this author', () => this.listEdit('authors', i, (l, at) => l.filter((_, k) => k !== at)));
       r.append(name, affs, corrLab, email, el('span', 'si-fill'), up, rm);
       aList.append(r);
     });
@@ -308,8 +350,8 @@ export class SiFrontPage {
       const r = el('div', 'si-front-aff');
       const mark = this.input(str(f.marker), 'a', `Author note ${i + 1}'s mark`, (v, typed) => void this.rowEdit('affiliations', i, { marker: v }, typed), 'si-front-mark');
       const text = this.input(str(f.text), 'An affiliation, or a note such as “These authors contributed equally.”', `Author note ${i + 1}`, (v, typed) => void this.rowEdit('affiliations', i, { text: v }, typed), 'si-front-afftext');
-      const up = this.mini('▲', 'Move up', () => this.listEdit('affiliations', (l) => movedUp(l, i)), i === 0);
-      const rm = this.mini('✕', 'Remove this note', () => this.listEdit('affiliations', (l) => l.filter((_, k) => k !== i)));
+      const up = this.mini('▲', 'Move up', () => this.listEdit('affiliations', i, movedUp), i === 0);
+      const rm = this.mini('✕', 'Remove this note', () => this.listEdit('affiliations', i, (l, at) => l.filter((_, k) => k !== at)));
       r.append(mark, text, up, rm);
       fList.append(r);
     });

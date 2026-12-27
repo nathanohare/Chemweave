@@ -16,7 +16,7 @@ import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
 import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
-import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
+import { ChangedOutsideError, COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
@@ -235,7 +235,7 @@ const RESTORE: Record<string, Restore> = {
       if (now && editorData(now).steps.length) {
         syncChildren(now);
         // (the compound is back already: it is not reported as still in the Trash over this)
-        await p.saveScheme(now).catch(() => {});
+        await p.saveScheme(now).catch((err: unknown) => { if (err instanceof ChangedOutsideError) p.asking(err); });
       }
     }
     return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
@@ -256,12 +256,22 @@ const RESTORE: Record<string, Restore> = {
     const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
     if (!back) order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
+    // (the compounds of a page that is back go where they were among those that stayed: their numbers go by that order)
+    const ids = new Map<string, string>(back ? page.children.map((c) => [c.folder.slice(c.folder.lastIndexOf('/') + 1), c.id]) : []);
+    if (back) for (const n of moving) ids.set(n, str((await readTrashedJson(p, join(folder, n, COMPOUND_FILE))).id) || n.split('_')[0]);
     const moves: [string, string][] = [];
     await orBack(p, moves, async () => {
       for (const n of moving) { const move: [string, string] = [join(folder, n), join(base, n)]; await p.folder.move(...move); moves.push(move); }
       if (!back) { await p.saveOrder(s, order); return; }
       const had = Array.isArray(page.data.children) ? (page.data.children as unknown[]).filter((x): x is string => typeof x === 'string') : [];
-      await p.saveOrder(page, [...new Set([...had, ...moving.map((n) => n.split('_')[0])])]);
+      const was = names(e.info, 'children').map((n) => ids.get(n)).filter((x) => x !== undefined), next = [...had];
+      for (const n of moving) {
+        const id = ids.get(n)!, at = was.indexOf(id);
+        if (next.includes(id)) continue;
+        const before = was.slice(0, at).reverse().find((x) => next.includes(x)), after = was.slice(at + 1).find((x) => next.includes(x));
+        next.splice(before !== undefined ? next.indexOf(before) + 1 : after !== undefined ? next.indexOf(after) : next.length, 0, id);
+      }
+      await p.saveOrder(page, next);
     });
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
@@ -460,7 +470,8 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
-  const hasFile = kind === 'figure' ? there : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
+  // (a figure listed there whose picture is missing, or still syncing, is another one's: it isn't written over)
+  const hasFile = kind === 'figure' ? !!kept : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
   // (nor one whose table's file is there, though no text shows it: it would be written over)
   if (!refill && (!id || used.has(id) || hasFile)) id = newId(kind === 'figure' ? 'f' : 't');

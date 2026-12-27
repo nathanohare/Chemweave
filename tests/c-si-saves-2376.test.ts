@@ -75,6 +75,18 @@ describe('a structure another program changed', () => {
     expect(decode(f, file)).toBe(THEIRS);
   });
 
+  it('is asked about when the page could not read the one before it', async () => {
+    const { mode, p, f, file } = await onCompound({ readClipboard: async () => ({ kind: 'drawing', doc: { contents: () => ({ atoms: [{}] }), atoms: [], elementLists: [] } }) });
+    await p.folder.writeText(file, THEIRS);
+    inside(mode).shownMols = new WeakMap();
+    const done = inside(mode).pasteStructure(p.compounds[0]);
+    await answer('Replace');
+    await done;
+    expect(decode(f, file)).toBe(THEIRS);
+    await answer('Keep Mine');
+    expect(decode(f, file)).toBe(MINE);
+  });
+
   it('on a page that had none is asked about, and shown when it stays', async () => {
     const { mode, p, f } = await onCompound({ readClipboard: async () => ({ kind: 'drawing', doc: { contents: () => ({ atoms: [{}] }), atoms: [], elementLists: [] } }) });
     const c = p.compounds.find((x) => !p.hasStructure(x)) ?? await p.addCompound(p.dataSections[0].id, undefined, 'New'), file = `${c.folder}/structure.mol`;
