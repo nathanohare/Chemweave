@@ -7,7 +7,9 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { copyMarkIn } from '../src/io/table-clip';
 import * as raised from '../src/sheet/raised-text';
+import { pasteSpecial } from '../src/sheet/data-tools';
 import type { Range } from '../src/sheet/refs';
 import type { Sheet } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -56,19 +58,36 @@ describe('a merged block that a page break splits', () => {
     const look = (x: HTMLTableCellElement): unknown[] => [x.textContent, x.rowSpan, /background:#ffff00/.test(x.getAttribute('style')!), [...x.getAttribute('style')!.matchAll(/border-(\w+):/g)].map((m) => m[1])];
     expect([look(block(one)), look(block(two))]).toEqual([['Notes', 2, true, ['top', 'right', 'left']], ['', 2, true, ['right', 'bottom', 'left']]]);
   });
+  it('is printed whole when only it is chosen, and has no gridline where it is cut', () => {
+    const { mode, wb } = rig(), s = wb.sheet;
+    wb.edit('t', () => { s.setCell(0, 0, { input: 'Notes', style: { borders: { bottom: { style: 'thin' } } } as never }); s.setMerges([R(0, 0, 2, 2)]); });
+    mode.view.select(R(0, 0));
+    const box = document.createElement('div');
+    box.innerHTML = mode.printedSheet({ selection: true, ignoreArea: false, file: 'f' })!.pages[0];
+    const cell = box.querySelector('td')!;
+    expect([cell.colSpan, cell.rowSpan, /border-bottom:\.5pt/.test(cell.getAttribute('style')!)]).toEqual([3, 3, true]);
+    const cut = pages((x) => { x.setInput(0, 0, 'Notes'); x.setMerges([R(0, 0, 3, 0)]); x.setInput(6, 0, 'x'); }, { rowBreaks: [2], gridlines: true }).map((cells) => cells.find((x) => x.rowSpan === 2)!.getAttribute('style') ?? '');
+    expect(cut.map((x) => [...x.matchAll(/border-(\w+):none/g)].map((m) => m[1]))).toEqual([['bottom'], ['top']]);
+  });
 });
 
 describe('text from another program pasted into a document from a menu', () => {
   it('keeps the raised 5 of 10⁵', async () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('async function readDocPaste('), js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 3), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+    let copied: string | null = null;
     const read = async (text: string, html: string): Promise<{ text?: string; html?: string }> => {
-      const deps = { ...raised, refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => null, looksLikeCdxml: () => false, mayHoldOwnDrawing: () => false, readWebClipboard: async () => null, readMenuClipboard: async () => ({ text, html: async () => html, items: [] }) };
+      const deps = { ...raised, refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => copied, copyMarkIn, looksLikeCdxml: () => false, mayHoldOwnDrawing: () => false, readWebClipboard: async () => null, readMenuClipboard: async () => ({ text, html: async () => html, items: [] }) };
       return (new Function(...Object.keys(deps), `${js}\nreturn readDocPaste;`)(...Object.values(deps)) as (e: null) => Promise<{ text?: string; html?: string }>)(null);
     };
     const html = '<p>10<sup>5</sup> cells</p>';
     expect(await read('105 cells', html)).toEqual({ text: '105 cells', html });
     // (nothing raised: its text alone, as before)
     expect(await read('105 cells', '<p><b>105</b> cells</p>')).toEqual({ text: '105 cells' });
+    expect(await read('H2O', '<p>H<sub>2</sub>O</p>')).toEqual({ text: 'H2O', html: '<p>H<sub>2</sub>O</p>' });
+    // (cells copied here before with the same text: theirs only where the HTML has their mark, or there is none)
+    copied = '<table data-cw-copy="c1"><tr><td>105 cells</td></tr></table>';
+    expect((await read('105 cells', html)).html).toBe(html);
+    expect([(await read('105 cells', copied)).html, (await read('105 cells', '')).html]).toEqual([copied, copied]);
   });
 });
 
@@ -83,5 +102,20 @@ describe('Paste Special with Add over a cell of text', () => {
     said.length = 0;
     await add();
     expect([s.value(1, 0), said.filter((t) => t.includes('left as'))]).toEqual([8, []]);
+  });
+  it('counts text multiplied by an empty cell, and a picture in a cell, but not text an empty cell is added to', () => {
+    const { wb } = rig(), s = wb.sheet;
+    wb.edit('t', () => { s.setInput(0, 0, 'n.d.'); s.setInput(1, 0, '4'); s.setCell(0, 3, { rich: { vm: 1 } }); });
+    const left = (from: Range, op: 'add' | 'multiply'): number => { let n = 0; wb.edit('t', () => { pasteSpecial(s, { row: 0, col: 0 }, s.copy(from), { what: 'all', op }, null, undefined, () => { n++; }); }); return n; };
+    expect([left(R(0, 2), 'add'), left(R(0, 2), 'multiply'), left(R(0, 3), 'add')]).toEqual([0, 1, 1]);
+    expect([s.value(0, 0), s.value(1, 0)]).toEqual(['n.d.', 4]);
+  });
+});
+
+describe('a border put round merged cells', () => {
+  it('shows on their right and bottom sides', () => {
+    const [cells] = pages((s) => { s.setInput(1, 1, 'Notes'); s.setMerges([R(1, 1, 3, 2)]); s.setBorders(R(1, 1, 3, 2), 'outside'); });
+    const block = cells.find((x) => x.colSpan === 2)!;
+    expect([...block.getAttribute('style')!.matchAll(/border-(\w+):/g)].map((m) => m[1])).toEqual(['top', 'right', 'bottom', 'left']);
   });
 });
