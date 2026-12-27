@@ -489,7 +489,7 @@ function laterJoin(doc: Doc, a: Atom, join?: Bond, g?: MiniGraph | null): number
   // tells no atom: the bond joins the first, as the molfile writer joins it)
   const read = at && a.group ? g ?? atomLabelGraph(a, ext) : null;
   if (!at || (a.group && !(read && readAsWritten(labelGraph(a.label!, ext), read)))) return 0;
-  return labelJoinAt(a.label!, ext, at, ext, otherIsMetal(doc, join, a.id)).k ?? 0;
+  return labelJoinAt(a.label!, ext, at, ext, otherIsMetal(doc, join, a.id), read).k ?? 0;
 }
 
 /**

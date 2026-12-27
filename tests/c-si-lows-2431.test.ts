@@ -25,38 +25,14 @@ import { SiSpectraPage } from '../src/ui/si-spectra';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import * as spell from '../src/ui/si-spell';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { browserParts, button, failing, inside, set, type Any, type Fn } from './c-si-helpers';
 import './doc-mode-harness';
 import { decode, makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
 
-type Any = Record<string, unknown>;
-type Fn = (...a: unknown[]) => unknown;
-/** Something's private parts, to run the one under test. */
-const inside = (x: unknown): Record<string, Fn> & Any => x as Record<string, Fn> & Any;
-
-beforeAll(() => {
-  const g = globalThis as unknown as Any;
-  g.CSS = { highlights: new Map(), escape: (x: string) => x };
-  g.Highlight = class extends Set<Range> {};
-  const proto = HTMLDialogElement.prototype as unknown as Any;
-  proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
-  proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
-  HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: () => () => {}, set: () => true })) as never;
-  (HTMLCanvasElement.prototype as unknown as Any).setPointerCapture = () => {};
-});
+beforeAll(browserParts);
 const realExec = document.execCommand;
 beforeEach(() => { document.body.replaceChildren(); });
 afterEach(() => { document.execCommand = realExec; vi.restoreAllMocks(); });
-
-const set = (el: HTMLInputElement, value: string): void => { el.value = value; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); };
-const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === text).at(-1)!;
-/** Every write of a file whose path ends so fails, until the function given back is called. */
-const failing = (p: SiProject, end: string): (() => void) => {
-  const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
-  const mine = vi.spyOn(folder, 'writeText').mockImplementation(function (this: unknown, ...a: unknown[]) {
-    return String(a[0]).endsWith(end) ? Promise.reject(new Error('The disk is full.')) : real.apply(folder, a);
-  });
-  return () => mine.mockRestore();
-};
 
 describe('Project Settings', () => {
   const settings = async (page: string, styles = ''): Promise<void> => {
@@ -220,6 +196,33 @@ it('a formatted paste held while the page is drawn again keeps the plain spaces 
   document.execCommand = ((_: string, __: boolean, html = '') => { b.innerHTML = `${html}&nbsp;at last`; return true; }) as never;
   await hold(true);
   expect(b.textContent).toBe('x at last');
+});
+
+it('a structure whose second file cannot be moved out of the Trash stays there whole', async () => {
+  const { p, f } = await openProject(), scheme = p.schemes[0], id = String((await schemeEdit.addBox(p, scheme, schemeEdit.START)).id);
+  await schemeEdit.setBoxStructure(p, scheme, id, 'its own\n');
+  const box = (scheme.data.editor as Json as { starting: Json[] }).starting.at(-1)!;
+  await p.folder.writeText(`${scheme.folder}/editor/${id}.svg`, '<svg/>');
+  box.picture = `editor/${id}.svg`;
+  await p.saveScheme(scheme);
+  await schemeEdit.removeBox(p, scheme, id);
+  const trashed = (await listTrash(p)).find((e) => e.kind === 'scheme_box')!.id, files = (): string[] => [...f.files.keys()].sort(), had = files();
+  const folder = p.folder as unknown as Record<string, Fn>, real = folder.move;
+  vi.spyOn(folder, 'move').mockImplementation(async (...a: unknown[]) => { if (String(a[0]).startsWith('trash/') && String(a[0]).endsWith('.mol')) throw new Error('The file is in use.'); return real.apply(folder, a); });
+  await expect(restoreFromTrash(p, trashed)).rejects.toThrow('The file is in use.');
+  expect(files()).toEqual(had);
+  // (an X-ray section whose compound is gone, that cannot be written as one of its own)
+  vi.restoreAllMocks();
+  const x = await p.addSection('xray', 'Crystal');
+  Object.assign(x.data, { anchored: true, compound: p.compounds[0].id });
+  await p.saveSection(x);
+  await p.deleteSection(x.id);
+  const entry = (await listTrash(p)).find((e) => e.kind === 'section')!, info = [...f.files.keys()].find((k) => k.startsWith(`trash/${entry.id}/`) && k.endsWith('entry.json'))!;
+  await p.folder.writeText(info, JSON.stringify({ ...(JSON.parse(decode(f, info)) as Json), anchored_to: 'c-00000000' }));
+  const before = files(), works = failing(p, 'section.json');
+  await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('The disk is full.');
+  works();
+  expect(files()).toEqual(before);
 });
 
 describe('a TIFF', () => {

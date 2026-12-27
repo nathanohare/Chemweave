@@ -75,7 +75,8 @@ const supported = (): boolean => typeof CSS !== 'undefined' && 'highlights' in C
 /** The project open in the SI tab: its words are spelled right and printed as written. */
 export function setSiDictionary(d: SiDictionary | null): void {
   project = d;
-  projectWords = new Set((d?.words ?? []).map((w) => w.toLowerCase()));
+  // (one with a non-breaking hyphen or an en dash with a plain hyphen too, as compiling reads it: leaveWords)
+  projectWords = new Set((d?.words ?? []).flatMap((w) => [w.toLowerCase(), w.toLowerCase().replace(/[‐‑–]/g, '-')]));
   // (given again even when there are none now: an emptied dictionary's words are no longer spelled right)
   personalSeen = null;
   recheckAll();
