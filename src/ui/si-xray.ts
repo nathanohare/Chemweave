@@ -4,7 +4,7 @@
 // (printed or not, its width, its caption, each row's value typed over or left out). The ribbon's
 // Crystal Structure tab chooses the CIF, opens the window, and copies or saves the picture.
 
-import type { Json, SiProject, SiSection } from '../si/project';
+import { ChangedOutsideError, type Json, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { CifBlock } from '../chem/cif';
 import type { CrystalSpec } from '../design/xray';
@@ -126,7 +126,11 @@ export class SiXrayPage {
       const put = (k: string, v: unknown): void => { if (v === undefined) delete to[k]; else to[k] = v; };
       for (const k of later) put(k, this.saved.get(k));
       for (const k of keys) put(k, change[k]);
-      await this.host.project.saveSection(s, to);
+      try { await this.host.project.saveSection(s, to); } catch (e) {
+        // (refused over another program's change: `to` is then what the file has, and the page shows that)
+        if (e instanceof ChangedOutsideError) for (const k of keys) this.saved.set(k, Object.hasOwn(to, k) ? to[k] : undefined);
+        throw e;
+      }
       for (const k of keys) this.saved.set(k, change[k]);
     };
     let ok = true;
