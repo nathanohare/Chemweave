@@ -4297,7 +4297,9 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   const pseudo = n === 3 && el(written[1], 'C') && el(written[2], 'N') ? (el(written[0], 'O') ? 'NCO' : el(written[0], 'S') ? 'NCS' : '') : '';
   const end = pseudo || (n === 2 || (n === 3 && (el(written[2], 'S') || el(written[2], 'O'))) || onCarbon(written[2])) && el(written[0], 'N') && el(written[1], 'C') ? pseudo || 'CN' : el(written[0], 'N', 3) ? 'N3'
     : (el(written[0], 'O', 2) && el(written[1], 'N')) || (el(written[0], 'N') && el(written[1], 'O', 2)) ? 'NO2' : '';
-  const lead = end ? [nick(end), ...written.slice(pseudo ? 3 : end === 'N3' ? 1 : 2)] : written, bare = lead.every((it) => terminal(it));
+  // (an oxide written first with its double bond, O=Pd(PPh3)2, is on the metal)
+  const bond = n === 2 ? written[1] : undefined, oxide = bond && isBond(bond) && bond.bond === 2 && ['O', 'S', 'Se'].some((sym) => el(written[0], sym));
+  const lead: Item[] = end ? [nick(end), ...written.slice(pseudo ? 3 : end === 'N3' ? 1 : 2)] : oxide ? [{ group: [written[0]], count: 1, charge: '', order: 2 }] : written, bare = !!oxide || lead.every((it) => terminal(it));
   // (a halogen or an abbreviation first has no bond left for the structure, whatever valences a halogen can have; a
   // sulfonate is on the metal by its O, MeSO3Pd(PPh3)2, and a formyl by its C, OCHPd(PPh3)2 and CHOPd(PPh3)2 as HC(O)Pd(PPh3)2)
   const formyl = n === 3 && ['C', 'H', 'O'].every((sym) => written.some((it) => el(it, sym)));

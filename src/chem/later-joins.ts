@@ -117,7 +117,8 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   // (a drawn dative bond, as a file gives such a line back, is one line as well: to a metal, or to a boron or another atom that takes the pair)
   // (an oxide's arrow starts where oxideStart says: the N of an N-oxide, the S of a sulfoxide)
-  const given = lines.length === 1 && lines[0].display === 'dative' && lines[0].a1 === id && !isOxideBond(doc, lines[0]);
+  // (as are several drawn at no letter, PhCH2NH2 between two metals: each from an atom with a pair)
+  const given = lines.length > 0 && lines.every((b) => b.display === 'dative' && b.a1 === id && !isOxideBond(doc, b) && (lines.length === 1 || !b.beginAttach));
   if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || (!otherIsMetal(doc, b, id) && !given))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -128,14 +129,16 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
     return out;
   }
-  if (lines.length === 1) {
+  if (lines.length === 1 || given) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
     const g = NICKNAMES[label] || saltAnionAt(label) !== null ? null : wholeLabel(label, 0, true) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
     if (!g) {
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
       const minus = saltAnionAt(label);
-      if (minus !== null && minus >= 0) out.set(lines[0].id, { k: minus, gives: true });
+      if (minus !== null && minus >= 0) { if (lines.length === 1) out.set(lines[0].id, { k: minus, gives: true }); }
+      // (an organic azide, PhN3, gives its pair from the N on the carbon or from the last)
+      else if (say && given && !charAt(lines[0]) && isAzide(label)) say.several = true;
       return out;
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
@@ -149,7 +152,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
     // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. Boron takes none, so a dative bond to it drawn at no letter is from the N or O of an allyl group)
-    const toBoron = !otherIsMetal(doc, lines[0], id) && isBoron(doc, metal(lines[0]));
+    const toBoron = lines.every((b) => !otherIsMetal(doc, b, id) && isBoron(doc, metal(b)));
     if ((at || !toBoron) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
     const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
@@ -170,6 +173,12 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     if (say && given && best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
+    if (lines.length > 1) {
+      // (one atom for each line where several are the same, the two N of H2NCH2CH2NH2)
+      const each = k !== undefined && isOneKind && best.includes(k) ? [k, ...best.filter((b) => b !== k)] : k !== undefined ? [k] : [];
+      if (each.some((b) => b)) lines.forEach((b, i) => out.set(b.id, { k: each[i % each.length], gives: true }));
+      return out;
+    }
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
     // a drawn dative bond, or a line drawn at a letter, is read otherwise by the tooltip and Expand Label, so its atom is always said)
     const alone = at ? labelJoinAt(label, 1, at, 1, true) : { k: 0, gives: false };
@@ -200,6 +209,13 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   out.set(lines[pick].id, { k: n, gives: true });
   out.set(lines[1 - pick].id, { k: 0, gives: false });
   return out;
+}
+
+/** Is a label that is whole on its own an azide on a carbon, PhN3 or MeN3 (not CH2N3, which has a bond to make)? */
+function isAzide(label: string): boolean {
+  const g = /N3$/.test(label.trim()) ? labelGraph(label, 0) : null;
+  return !!g && g.atoms[0].z === 6 && g.atoms.some((x, k) => x.z === 7 && x.charge === 1 && g.bonds.filter((b) => (b.a === k || b.b === k) && b.order === 2).length === 2)
+    && g.atoms.every((x, k) => x.hCount === undefined || x.aromatic || !!x.charge || filled(g, k) >= (lowestValence(x.z) ?? 0));
 }
 
 /**
