@@ -60,6 +60,9 @@ describe('an oxide written before its metal', () => {
   it('is joined by the metal on two bonds too, and stays as it was where it read right', async () => {
     // no source needed: as above
     expect(await smiles(onCarbon('O=V(acac)2', 2))).toContain('[V]([CH3])([CH3])(=[O])');
+    expect(await smiles(onCarbon('S=V(acac)2', 2))).toContain('[V]([CH3])([CH3])(=[S])');
+    // no source needed: two methoxides, as in O=V(OMe)2
+    for (const label of ['O=VOMe2', 'O=V(OMe)2']) expect(await smiles(onCarbon(label)), label).toBe('C[O][V]([CH3])(=[O])[O]C');
     expect(await smiles(onCarbon('O=PdCl'))).toBe('[CH3][Pd](=[O])[Cl]');
     expect(await smiles(onCarbon('O=PPh2'))).toBe('CP(=O)(c1ccccc1)c1ccccc1');
   });
@@ -107,6 +110,8 @@ describe('several dative bonds from one label', () => {
 describe('Check Structure for a dative bond from a label', () => {
   it('asks which N of an azide, and which atom of an isocyanate on two metals', () => {
     for (const [label, count] of [['PhN3', 1], ['MeN3', 1], ['PhN3', 2], ['PhNCO', 1], ['PhNCO', 2]] as const) expect(warned(onMetals(label, count).doc), `${label} ${count}`).toMatch(/could be from several of its atoms/);
+    // no source needed: an N and an O, or two kinds of N, on two metals
+    for (const label of ['H2NCH2CH2OH', 'HOCH2CH2NH2', 'H2NCH2CH2NHCH2CH2NH2']) expect(warned(onMetals(label, 2).doc), label).toMatch(/could be from several of its atoms/);
     // no source needed: an amine and a nitrile have one N
     for (const label of ['PhCH2NH2', 'MeCN', 'PMe3']) expect(warned(onMetals(label, 1).doc), label).toBe('');
   });

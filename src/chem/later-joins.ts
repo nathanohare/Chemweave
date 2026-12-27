@@ -170,7 +170,9 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
     const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
-    if (say && given && best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))) say.several = true;
+    if (say && given && best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best))
+      // (nor which of an N and an O holds each of two metals, H2NCH2CH2OH)
+      || (!at && lines.length > 1 && !isOneKind))) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     if (lines.length > 1) {

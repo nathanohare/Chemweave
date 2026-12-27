@@ -4312,7 +4312,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   if ((!before && !bare) || (!ext && n === 2 && el(written[0], 'C') && el(written[1], 'O'))) return null;
   const on: Item[] = [items[k], ...(before ? [{ group: before, count: 1, charge: '', hang: true }] : lead)];
   // (alkoxides or thiolates counted without brackets, CpTiOiPr3 and Cp2TiOMe2: not an ether)
-  const m = items[k], counted = bare && !end && 'tok' in m && rest.length === 2 ? countedLigand([m, ...lead, ...rest], k + 1, m.tok.text, ext) : null;
+  const m = items[k], counted = bare && !end && 'tok' in m && rest.length === 2 ? countedLigand([m, ...lead, ...rest], 1 + lead.length, m.tok.text, ext) : null;
   if (counted && 'group' in counted && (counted.count > 1 || plainItem(rest[0], 'S', 1))) return [m, ...lead, counted];
   // (one ligand with no brackets around it too, ClAuPPh3 or ClAuP(OMe)3)
   const donor = ['P', 'As', 'Sb', 'S', 'Se', 'N'].some((sym) => el(rest[0], sym));
@@ -4401,10 +4401,13 @@ function groupsFirst(items: Item[], ext: number, link: boolean): { items: Item[]
 function chainFirst(items: Item[], read: Item[], ext: number, bonds: number): Item[] | null {
   if (!ext || !items.some(isBond)) return null;
   const whole = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny() && !b.joinsLike(); };
-  if (whole(read)) return null;
+  // (S=Pd(PPh3)2 and Se=Pd(PPh3)2 on two bonds too, whose S or Se has room for them: on the metal, as O=Pd(PPh3)2)
+  const [first, second, third] = items, sulfide = (plainItem(first, 'S', 1) || plainItem(first, 'Se', 1)) && isBond(second) && second.bond === 2 && !!third && !isBond(third) && 'tok' in third && third.tok.kind === 'el' && isMetal(elementNumber(third.tok.text) ?? 0);
+  if (!sulfide && whole(read)) return null;
   // (on a metal with its ligands after it, PhC≡CPd(PPh3)2: joined by the metal, not through a phosphine with the other on its P)
   const onMetal = metalInside(items, bonds);
   if (onMetal) return onMetal;
+  if (sulfide && whole(read)) return null;
   // (HC≡CPd(PPh3)2 on its own reads so as it is written)
   if (!bonds) { const b = new LabelBuilder(0); b.seq(items); if (b.finish() && b.hasLigands() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike()) return null; }
   let before: Item[] | null = null, order = 0, own: Item[] = [], parts = 0;
