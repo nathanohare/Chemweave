@@ -114,8 +114,8 @@ export function watchObjectFile(o: {
   whole?: (bytes: Uint8Array) => boolean;
   /** How long a file must stay the same before closing its tab takes it, where nothing in it says that it is all there (ms; 0 when `whole` can tell). */
   steady?: number;
-  /** A save was still being written when the tab closed, and is not in the document. */
-  missed?: () => void;
+  /** A save is not in the document: it was still being written when the tab closed, or the document failed to take it. `closing`: the tab waits for this before it closes. */
+  missed?: (closing: boolean) => unknown;
   /** An empty file is a save too (a text file emptied in its editor). */
   emptyOk?: boolean;
   /** The document is gone: nobody is left to hand the file's changes to (its temporary copy can go). */
@@ -130,19 +130,37 @@ export function watchObjectFile(o: {
   let since: number | null = null;
   const until = Date.now() + WATCH_FOR_MS;
   // (a save being put in the document)
-  let putting: Promise<unknown> = Promise.resolve();
+  let putting: Promise<boolean> = Promise.resolve(true);
+  // (the save the document failed to take: closing tries it once more)
+  let failed = '';
   // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
   let partial = '', gaveUp = '';
-  const put = (now: string, bytes: Uint8Array) => { seen = now; pending = ''; putting = Promise.resolve(o.changed(bytes)).catch(() => {}); };
+  const put = (now: string, bytes: Uint8Array, closing = false) => {
+    seen = now;
+    pending = '';
+    failed = '';
+    putting = (async () => o.changed(bytes))().then(() => true, () => {
+      if (seen === now) failed = now;
+      if (!closing) void o.missed?.(false);
+      return false;
+    });
+  };
   /** What closing the tab does: a save not seen yet is read as soon as the file stops changing. */
   const bringIn = async () => {
     if (!o.alive()) { end(); return; }
     const start = Date.now(), limit = start + BRING_IN_MS;
     let was = '', late = false, since2 = 0;
+    // (when the file was found gone, and whether a save not seen yet was there before)
+    let goneAt = 0, saving = false;
     const settle = async (): Promise<boolean> => {
       for (;;) { // bounded: by `limit`
         const now = await o.stamp();
-        if (late || now === seen || (!now && Date.now() - start >= GONE_MS)) return true;
+        if (late || (now === seen && now !== failed)) return true;
+        if (now) { goneAt = 0; saving = true; } else {
+          goneAt ||= Date.now();
+          // (a save that was there and went is not in the document)
+          if (Date.now() - goneAt >= GONE_MS) return !saving;
+        }
         // (closing asked again, and the file is as it was left then: no waiting for it a second time)
         if (now && now === gaveUp) return false;
         if (now && now === was && now !== partial && Date.now() - since2 >= (o.steady ?? 0)) {
@@ -153,7 +171,7 @@ export function watchObjectFile(o: {
           if (bytes?.length && !(o.whole?.(bytes) ?? true)) partial = now;
           else if (bytes && (bytes.length || (o.emptyOk && Date.now() - since2 >= EMPTY_LOOKS * (WATCH_EVERY_MS - 500))) && (bytes.length || (o.whole?.(bytes) ?? true))) {
             // (a look under way would hand the same save over again)
-            if (now !== seen) { look++; since = null; put(now, bytes); }
+            if (now !== seen || now === failed) { look++; since = null; put(now, bytes, true); }
             return true;
           }
         } else if (now !== was) since2 = Date.now();
@@ -171,7 +189,7 @@ export function watchObjectFile(o: {
     const read = await within(settle(), BRING_IN_MS + BRING_IN_EVERY_MS);
     late = true;
     // (its new picture may take a moment, or never come)
-    if (!(await within(putting.then(() => true), LOOK_LIMIT_MS)) || !read) o.missed?.();
+    if (!(await within(putting, LOOK_LIMIT_MS)) || !read) await o.missed?.(true);
   };
   const watch = { owner: o.owner, bringIn };
   watches.add(watch);

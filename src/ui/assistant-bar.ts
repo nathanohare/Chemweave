@@ -343,8 +343,8 @@ export class AssistantBar {
     const tab = this.host.tab();
     if (got !== 'unread') this.items = got ?? [];
     else if (tab !== this.itemsTab) this.items = [];
-    // (nothing was read of a tab that came to the front meanwhile, so nothing of it is listed yet)
-    this.itemsTab = got === null ? {} : tab;
+    // (nothing was read of a tab that came to the front meanwhile, or that couldn't be read, so nothing of it is listed yet)
+    this.itemsTab = got === null || (got === 'unread' && tab !== this.itemsTab) ? {} : tab;
     if (Array.isArray(got)) this.shown.set(tab, new Set(got.flatMap((i) => (i.on ? [i.id] : []))));
     this.drawChips();
   }

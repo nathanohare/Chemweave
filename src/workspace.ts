@@ -1870,18 +1870,22 @@ export class Workspace {
           for (const t of [...this.tabs]) if (t.mode === 'si') { await this.hooks.si.flush(t); this.noteChange(t); }
         }
         this.noteChange(this.active);
-        for (let i = discard.length - 1; i >= 0; i--) {
-          const t = discard[i];
-          if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
-            discard.splice(i, 1);
-            this.discardedTabs.delete(t);
+        // (one changed since Don't Save was chosen for it is asked about again)
+        const askAgain = () => {
+          for (let i = discard.length - 1; i >= 0; i--) {
+            const t = discard[i];
+            if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
+              discard.splice(i, 1);
+              this.discardedTabs.delete(t);
+            }
           }
-        }
+        };
+        askAgain();
         // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
         if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
         const left = () => this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t));
         // (an embedded object saved in its program while a question was up)
-        if (asked && !left()) await bringIn();
+        if (asked && !left()) { await bringIn(); askAgain(); }
         if (!left()) break;
       }
       for (const t of discard) this.hooks.si?.discarded(t);

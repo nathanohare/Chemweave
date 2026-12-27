@@ -9527,7 +9527,12 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     },
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
     emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
-    missed: () => { missed = true; flash(`The last changes to ${written.name} could not be brought into the document. They are in ${path}.`, 12000); },
+    // (as the tab or the window closes, in a box that waits: a message would go with the window)
+    missed: (closing) => {
+      missed = true;
+      const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
+      return closing ? showError(said) : flash(said, 12000);
+    },
   }, await stamp());
   return null;
 }

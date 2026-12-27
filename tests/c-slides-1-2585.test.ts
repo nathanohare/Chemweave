@@ -21,10 +21,10 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-const asked = vi.hoisted(() => ({ n: 0 }));
+const asked = vi.hoisted(() => ({ n: 0, saves: 0, answers: [] as string[] }));
 const mapping = vi.hoisted(() => ({ read: null as null | (() => unknown[]) }));
 vi.mock('../src/morph/numbers', async (load) => { const real = await load<Record<string, unknown>>(); return { ...real, readMapping: (...a: unknown[]) => (mapping.read ? mapping.read() : (real.readMapping as (...x: unknown[]) => unknown)(...a)) }; });
-vi.mock('../src/io/files', async (load) => ({ ...await load<Record<string, unknown>>(), openFileDialog: async () => ({ name: 'p.mapping.json', text: '{}' }), saveFileDialog: async () => { asked.n++; return null; } }));
+vi.mock('../src/io/files', async (load) => ({ ...await load<Record<string, unknown>>(), askSaveChanges: async () => { asked.saves++; return asked.answers.shift() ?? 'cancel'; }, openFileDialog: async () => ({ name: 'p.mapping.json', text: '{}' }), saveFileDialog: async () => { asked.n++; return null; } }));
 
 import { mirrorFileLabels } from '../src/chem/stereo';
 import { extractDrawing } from '../src/io/extract-drawing';
@@ -138,6 +138,15 @@ describe('an embedded object saved in its program as its tab closes', () => {
     expect(await ws.close(tab)).toBe(true);
     expect(calls).toEqual([undefined, tab]);
   });
+  it('is asked about when it came in after Don’t Save was chosen for its document', async () => {
+    let saves = 0;
+    const w = workspace({ bringIn: async () => { if (asked.saves === 1 && !saves++) { tab.document!.edits++; tab.changes++; tab.dirty = true; } } } as Partial<WorkspaceHooks>), tab = w.ws.newDocument();
+    Object.assign(tab, { name: 'a.docx', dirty: true });
+    asked.saves = 0;
+    asked.answers = ['discard', 'cancel'];
+    expect(await w.ws.closeAll()).toBe(false);
+    expect(asked.saves).toBe(2);
+  });
   it('leaves the document to a window opened meanwhile', async () => {
     let opened: Tab | null = null;
     const w = workspace({ bringIn: async () => { opened = w.ws.newWindow(first); } } as Partial<WorkspaceHooks>), first = w.ws.newDocument();
@@ -215,6 +224,32 @@ describe('an embedded object saved in its program as its tab closes', () => {
       b = new Uint8Array(9); now = 's3';
       await vi.advanceTimersByTimeAsync(4000);
       expect(got).toEqual([9]);
+      stop();
+    } finally { vi.useRealTimers(); }
+  });
+  it('is said not to be in the document when the file went before it was read, or the document failed to take it', async () => {
+    vi.useFakeTimers();
+    try {
+      const missed = vi.fn();
+      let now = 's2';
+      const cut = watch.watchObjectFile({ stamp: async () => now, read: async () => new Uint8Array([1]), changed: () => {}, alive: () => true, missed, whole: () => false }, 's1');
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(3000);
+      now = '';
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(missed.mock.calls).toEqual([[true]]);
+      cut();
+      missed.mockClear();
+      let ok = false;
+      const got: number[] = [];
+      const stop = watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1, 2]), changed: async (b) => { if (!ok) throw new Error('no room'); got.push(b.length); }, alive: () => true, missed }, 's1');
+      await vi.advanceTimersByTimeAsync(4 * watch.WATCH_EVERY_MS);
+      expect(missed.mock.calls).toEqual([[false]]);
+      // (tried once more as the tab closes)
+      ok = true;
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect([got, missed.mock.calls.length]).toEqual([[2], 1]);
       stop();
     } finally { vi.useRealTimers(); }
   });
@@ -336,6 +371,7 @@ describe('an R-group table\'s pasted heading', () => {
     expect(isHeader(['OMe', 'Cl'], ['X', 'R'], 1)).toBe(false);
     expect(isHeader(['1a', 'R', 'X'], ['X', 'R'], 0)).toBe(false);
     expect(isHeader(['R', 'Cl'], ['X', 'R'], 1)).toBe(false);
+    expect(isHeader(['X', 'R', 'OMe'], ['X', 'R'], 0)).toBe(false);
     // (a number and a result that read as labels, outside the groups' columns)
     expect(isHeader(['X', 'Me', 'R'], ['X', 'R'], 0)).toBe(false);
   });
@@ -379,10 +415,10 @@ describe('the Assistant with another tab in front', () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetch);
     const a = { s: 'CCO' }, b = { s: 'CCN' };
-    let tab = a;
+    let tab = a, fails = false;
     const bar = new AssistantBar({
       prefs: () => ({ provider: 'compatible', model: 'm', base: 'http://localhost:11434/v1', localOnly: true, assistant: true }), savePrefs: () => {}, mode: () => 'drawing',
-      items: async () => [{ id: 'selection', label: `SMILES of ${tab.s}`, text: tab.s, on: true }], apply: async () => '', markStep: () => true, undo: () => {}, position: () => [], openSettings: async () => {},
+      items: async () => { if (fails) throw new Error('busy'); return [{ id: 'selection', label: `SMILES of ${tab.s}`, text: tab.s, on: true }]; }, apply: async () => '', markStep: () => true, undo: () => {}, position: () => [], openSettings: async () => {},
       area: () => new DOMRect(0, 0, 1000, 700), tab: () => tab,
     } as unknown as AssistantHost);
     await bar.show();
@@ -396,6 +432,19 @@ describe('the Assistant with another tab in front', () => {
     send();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)).toContain('CCN');
+    // (one that couldn't be read when it was listed)
+    const c = { s: 'CCF' };
+    fails = true;
+    tab = c;
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    box.dispatchEvent(new FocusEvent('focus'));
+    await bar.show();
+    fails = false;
+    box.value = 'And this?';
+    send();
+    await vi.waitFor(() => expect(bar.el.textContent).toContain('SMILES of CCF'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 
