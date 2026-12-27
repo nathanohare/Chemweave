@@ -2,7 +2,7 @@
 //
 // Coordinators #2509: structures of metal complexes typed with ligands that have no brackets of their own, or with several oxides. The
 // chemistry engine (RDKit) compares each label with a SMILES written out by hand from what the formula says: each ligand on the metal, a
-// neutral one (CO, PPh3, pyridine, ammonia, water) as a whole molecule beside it, as Chemweave writes a lone pair's bond to a metal. Sources of the
+// neutral one (CO, PPh3, pyridine, ammonia) as a whole molecule beside it, as Chemweave writes a lone pair's bond to a metal. Sources of the
 // compounds: Vaska's complex IrCl(CO)(PPh3)2, RhH(CO)(PPh3)3 and OsO4(py), Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997,
 // chapters 26 (the first two) and 25; MoO3(NH3)3-type adducts and MoO2(OSiR3)2, chapter 23; methyltrioxorhenium and ReO3(OSiMe3), chapter 24.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -26,7 +26,7 @@ describe('a metal complex with ligands typed without brackets', () => {
     same('IrClCO(PPh3)2', `Cl[Ir].${CO}.${PPH3}.${PPH3}`);
     same('RhHCO(PPh3)3', `[RhH].${CO}.${PPH3}.${PPH3}.${PPH3}`);
     same('NiCO(PPh3)3', `[Ni].${CO}.${PPH3}.${PPH3}.${PPH3}`);
-    for (const [bare, whole] of [['CpRuCO(PPh3)Cl', 'CpRu(CO)(PPh3)Cl'], ['Ru(O2CMe)2CO(PPh3)2', 'Ru(O2CMe)2(CO)(PPh3)2'], ['[CpRuCO(PPh3)2]+', '[CpRu(CO)(PPh3)2]+']]) expect(read(bare), bare).toBe(read(whole));
+    for (const [bare, whole] of [['HRhCO(PPh3)3', 'HRh(CO)(PPh3)3'], ['ClRhCO(PPh3)2', 'ClRh(CO)(PPh3)2'], ['CpFeHCO(PPh3)', 'CpFeH(CO)(PPh3)'], ['CpRuCO(PPh3)Cl', 'CpRu(CO)(PPh3)Cl'], ['Ru(O2CMe)2CO(PPh3)2', 'Ru(O2CMe)2(CO)(PPh3)2'], ['[CpRuCO(PPh3)2]+', '[CpRu(CO)(PPh3)2]+']]) expect(read(bare), bare).toBe(read(whole));
     // (an acyl and a carbamoyl are as they were: one group with their CO; no source needed: the formula written out)
     expect(read('Pd(PPh3)2CO(Me)')).toContain('C[C](=O)[Pd]');
     expect(read('PdCO(NMe2)Cl')).toContain('CN(C)[C](=O)');
@@ -34,6 +34,7 @@ describe('a metal complex with ligands typed without brackets', () => {
   it('has a methyl, phenyl or hydride before a carboxylate beside it', () => {
     same('PdMeO2CMe', 'C[Pd]OC(C)=O');
     same('PdPhO2CMe', 'c1ccccc1[Pd]OC(C)=O');
+    same('(PPh3)2PdPhO2CMe', `c1ccccc1[Pd]OC(C)=O.${PPH3}.${PPH3}`);
     same('RuHO2CMe(PPh3)3', `[RuH]OC(C)=O.${PPH3}.${PPH3}.${PPH3}`);
   });
   it('has the methoxide of CpMoOCH3', () => {
@@ -41,6 +42,16 @@ describe('a metal complex with ligands typed without brackets', () => {
     expect(read('CpMoOCH3')).toBe(read('CpMo(OMe)'));
     expect(read('CpMoOCH3')).toContain('C[O][Mo]');
   });
+});
+
+it('keeps a formyl, a urea and a cation or silyl on an oxide as they were', () => {
+  // (no source needed: each the formula written out, the hydrogen or silicon on the atom it is typed after)
+  expect(read('PdCO(H)')).toBe(canon('O=C[Pd]'));
+  expect(read('(NH2)2CO(H2O)Co')).not.toContain('[Co]N');
+  same('RuO4(K)', '[K+].[O-][Ru](=O)(=O)=O');
+  same('ReO3(SiMe3)', 'O=[Re](=O)O[Si](C)(C)C');
+  same('ReO3(TMS)', 'O=[Re](=O)O[Si](C)(C)C');
+  same('CrO3(H)', 'O=[Cr](=O)O');
 });
 
 describe('an oxo complex', () => {
@@ -54,7 +65,9 @@ describe('an oxo complex', () => {
     same('MoO3(NH3)3', 'O=[Mo](=O)=O.N.N.N');
     same('ReO3(OSiMe3)', 'O=[Re](=O)(=O)O[Si](C)(C)C');
     same('ReO3(Me)', 'C[Re](=O)(=O)=O');
+    same('[CrO3(Cl)]-', 'O=[Cr-](=O)(=O)Cl');
     // (past the metal's highest state they are not: vanadium has five; no source needed: a structure it must not have)
+    for (const text of ['CrO3(Cl)', 'MoO3(OMe)2']) expect(read(text) ?? '', text).not.toMatch(/\[(Cr|Mo)\]\(=\[O\]\)\(=\[O\]\)=\[O\]|=\[(Cr|Mo)\]\(=\[O\]\)\(=\[O\]\)/);
     expect(read('VO3(OMe)')).not.toContain('[V](=[O])(=[O])=[O]');
   });
 });
