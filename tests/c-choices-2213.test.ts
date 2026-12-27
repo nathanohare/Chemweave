@@ -155,7 +155,7 @@ describe('A pasted compound label', () => {
   });
   it('asks nothing over another file that came to the front meanwhile', async () => {
     const first = { deck: null }, ws = { active: first as unknown }, asked: string[][] = [];
-    const allow = fromMain<(src: Doc) => Promise<boolean>>('labelsAllowPaste', { chem: { ready: true }, labelsWarned: () => true, doc: labeled('1'), ws, cellEdit: null, checkedDocs: new Map(), pasteQuestions, otherSlides: () => [], readOnce: () => null, clashesOnSlides: () => Promise.resolve(), clashesInFile: () => Promise.resolve(), editor: { measure: () => null }, plainMeasure, pastedLabelClashes: clashes, withinSeconds: async (_s: number, work: (o: () => boolean) => Promise<void>) => { await work(() => false); ws.active = {}; }, askLabelClash: (l: string[]) => { asked.push(l); return Promise.resolve(false); } });
+    const allow = fromMain<(src: Doc) => Promise<boolean>>('labelsAllowPaste', { chem: { ready: true }, labelsWarned: () => true, doc: labeled('1'), ws, focusTab: () => first, pastedElsewhere: () => {}, cellEdit: null, checkedDocs: new Map(), pasteQuestions, otherSlides: () => [], readOnce: () => null, clashesOnSlides: () => Promise.resolve(), clashesInFile: () => Promise.resolve(), editor: { measure: () => null }, plainMeasure, pastedLabelClashes: clashes, withinSeconds: async (_s: number, work: (o: () => boolean) => Promise<void>) => { await work(() => false); ws.active = {}; }, askLabelClash: (l: string[]) => { asked.push(l); return Promise.resolve(false); } });
     expect(await allow(labeled('1'))).toBe(true);
     expect(asked).toEqual([]);
   });
