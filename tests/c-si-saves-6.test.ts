@@ -26,8 +26,10 @@ const withFigure = async (): Promise<{ p: SiProject; f: MemoryFolder; s: SiSecti
 
 describe('a figure that could not be deleted, nor put back', () => {
   /** In the Trash, with its entry still in the section and no line in the text. */
-  const halfDeleted = async () => {
-    const got = await withFigure(), { p, s, id, text } = got, full = failing(p, 'section.json'), real = p.folder.readText.bind(p.folder), put = p.writeSectionText.bind(p);
+  const halfDeleted = async (caption = '') => {
+    const got = await withFigure(), { p, s, id, text } = got;
+    if (caption) await p.writeSectionText(s, `Some text.\n!figure{${id}}${caption}`);
+    const full = failing(p, 'section.json'), real = p.folder.readText.bind(p.folder), put = p.writeSectionText.bind(p);
     let gone = false;
     const read = vi.spyOn(p.folder, 'readText').mockImplementation((rel) => (rel === text && gone ? Promise.reject(new Error('It is locked.')) : real(rel)));
     p.writeSectionText = async (...a) => { await put(...a); gone = true; };
@@ -43,15 +45,21 @@ describe('a figure that could not be deleted, nor put back', () => {
     expect(decode(f, text)).toBe(`Some text.\n!figure{${id}}`);
     expect([Object.keys(s.data.figures as Json), f.files.has(file)]).toEqual([[id], true]);
   });
+  it('has its caption again, which stood on its line in an older project', async () => {
+    const { f, text, s, id, restore } = await halfDeleted(' The old caption.');
+    await restore();
+    expect([decode(f, text), JSON.stringify((s.data.figures as Json)[id])]).toEqual([`Some text.\n!figure{${id}}`, expect.stringContaining('The old caption.')]);
+  });
   it('stays there when its line can’t be saved', async () => {
     const { p, f, text, file, restore } = await halfDeleted(), full = failing(p, 'content.txt');
     await expect(restore()).rejects.toThrow(FULL);
     full();
     expect([decode(f, text), f.files.has(file), (await listTrash(p)).length]).toEqual(['Some text.', false, 1]);
   });
-  it('gets a new ID when another section has that one by now', async () => {
+  it.each(['text', 'list'])('gets a new ID when another section has that one by now, in its %s', async (where) => {
     const { p, f, text, id, restore } = await halfDeleted(), other = await p.addSection('text', 'Other');
-    await p.writeSectionText(other, `!figure{${id}}`);
+    if (where === 'text') await p.writeSectionText(other, `!figure{${id}}`);
+    else await p.setFigureEntry(other, id, { file: 'images/other.png' });
     await restore();
     expect(decode(f, text)).toMatch(/^Some text\.\n!figure\{[^}]+\}$/);
     expect(decode(f, text)).not.toContain(id);
@@ -139,7 +147,8 @@ it('an X-ray structure that can’t be restored keeps what another program saved
   await expect(restoreFromTrash(p, entry.id)).rejects.toThrow(FULL);
   p.restoreTreeNode = node;
   const path = [...f.files.keys()].find((k) => k.startsWith('trash/') && k.includes(x.id) && k.endsWith('section.json'))!;
-  expect(json(f, path).name).toBe('Theirs');
+  // (and that it is under its compound)
+  expect(json(f, path)).toMatchObject({ name: 'Theirs', anchored: true });
 });
 
 it('pictures that can’t be printed are looked for in their folder once for all of them', async () => {

@@ -1,4 +1,4 @@
-Fixed: SI Project: a figure that could be neither deleted nor put back comes back from the Trash under its own ID, so its mentions and its place in the layout still work.
+Fixed: SI Project: a figure that could be neither deleted nor put back comes back from the Trash as the same figure, so its mentions and its place in the layout still work.
 Fixed: SI Project: a structure drawn for a compound that another program gave a ChemDraw picture is refused before anything of it is saved.
 Fixed: SI Project: a structure you agreed to replace is asked about again when another version of it is there by the time it is saved.
 Fixed: SI Project: a table that another program changed as soon as it was made stays when the text it was made for can't be saved.
