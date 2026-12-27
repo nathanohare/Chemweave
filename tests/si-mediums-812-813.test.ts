@@ -242,8 +242,12 @@ describe('Assistant changes to an SI project (live link)', () => {
       const body = src.slice(a, src.indexOf('\n  }\n', a));
       expect(body.indexOf('const rev = p.revision;'), name).toBeGreaterThan(0);
       expect(body.indexOf('this.sameCompound(p, c, rev'), name).toBeGreaterThan(body.indexOf('const rev = p.revision;'));
-      expect(body.indexOf('this.sameCompound(p, c, rev'), name).toBeLessThan(body.indexOf('this.act('));
+      expect(body.indexOf('this.sameCompound(p, c, rev'), name).toBeLessThan(body.indexOf('this.putStructure(p, c,'));
     }
+    // (the save of all three, in the project's queue, looks for the compound once more in its turn)
+    const put = src.indexOf('private async putStructure('), save = src.slice(put, src.indexOf('\n  }\n', put));
+    expect(save.indexOf('this.stillIn(p, c);')).toBeGreaterThan(save.indexOf('this.act('));
+    expect(save.indexOf('p.setStructure(')).toBeGreaterThan(save.indexOf('this.stillIn(p, c);'));
     const a = src.indexOf('private sameCompound(');
     expect(src.slice(a, src.indexOf('\n  }\n', a))).toMatch(/p\.revision === rev && p\.compounds\.includes\(c\)/);
   });

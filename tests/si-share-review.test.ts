@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { markSeen, Reviewer, undoSteps } from '../src/si/share/review';
 import { C, C2, S } from './si-merge-helpers';
 import { settle } from './si-share-cloud';
-import { type Program, two } from './si-share-program';
+import { Computer } from './si-share-cloud';
+import { Program, two } from './si-share-program';
 
 /** Both typed a yield apart; B's went into the project first when `first` is 'b'. */
 async function clash(first: 'a' | 'b' = 'a') {
@@ -58,6 +59,19 @@ describe('review of others’ changes', () => {
     const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
     // (A had 94 on the page before any of it: the card says 94 was there, not the version the first decision left)
     expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
+  it('shows what was on this person\u2019s page as the old version when every decision is of other people\u2019s versions', async () => {
+    const { cloud, a, b } = await clash();
+    // (a third person, who has neither of the two versions on their page)
+    const pc = new Computer(cloud, 'DESKTOP-3'); settle(cloud);
+    const d = await new Program(pc, 'D').open();
+    const [c] = open(b);
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await d.live.sync();
+    const s = d.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (D had the yield of the project itself on their page, which is what the card says was there)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((x) => [x.old?.text, x.now?.text]))).toEqual([['96%, 67.3 mg', '91%']]);
   });
 
   it('puts back what someone changed, and Undo has it again', async () => {
@@ -185,6 +199,28 @@ describe('review of others’ changes', () => {
     // (and for someone who has not seen that change, on the card they have of it)
     await round(t);
     expect(cards(a).updates(() => true).map((c) => c.remarks.map((r) => r.text))).toEqual([['Checked against the log']]);
+  });
+
+  it('shows a comment on the card of what it is about, and not on the other things saved at the same time', async () => {
+    const { cloud, a, b } = await two();
+    // (one save of the other person's holds a change to each of two compounds, so there is a card of each)
+    await b.set(C, '82'); await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();
+    const [e] = a.live.session.state.entries, keys = e.changes.map((c) => c.key).filter((k) => k.startsWith(C + ':'));
+    await a.live.review([{ note: { text: 'The second run was better', about: keys, on: e.id } }]);
+    const l = cards(a).updates(() => true);
+    expect(l.map((c) => c.owner).sort()).toEqual([C, C2].sort());
+    expect(l.filter((c) => c.remarks.some((r) => r.text === 'The second run was better')).map((c) => c.owner)).toEqual([C]);
+  });
+
+  it('shows a comment written on someone\u2019s change to the person who made it', async () => {
+    const t = await two(), { cloud, a, b } = t;
+    await b.set(C2, '82'); await b.live.save(); settle(cloud); await a.live.sync();
+    const [e] = a.live.session.state.entries;
+    await a.live.review([{ note: { text: 'Taken from the first run', about: e.changes.map((c) => c.key), on: e.id } }]);
+    await round(t);
+    // (B has no card of their own change, so the comment on it is a card of its own, about that compound)
+    const mine = cards(b).updates(() => true).filter((c) => c.remarks.some((r) => r.text === 'Taken from the first run'));
+    expect(mine.map((c) => c.owner)).toEqual([C2]);
   });
 
   it('keeps a comment on a conflict when the conflict is opened again', async () => {

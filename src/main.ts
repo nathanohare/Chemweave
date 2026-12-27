@@ -253,7 +253,7 @@ import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
-import { mayBeRaised } from './sheet/raised-text';
+import { mayBeRaised, RAISES } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, itemsToSvg } from './render/svg';
@@ -605,8 +605,7 @@ setStereoEngine((jobs) => chem.stereo(jobs));
 const live = new LiveStereo(doc, askStereo);
 doc.stereo = live;
 live.onChange = (atoms, bonds) => {
-  checks.recheck(atoms);
-  checks.recheck(bonds.flatMap((id) => { const b = doc.bonds.get(id); return b ? [b.a1] : []; }));
+  checks.recheck(atoms, bonds);
   const all = renderer.previewStereo;
   for (const id of atoms) {
     const a = doc.atoms.get(id);
@@ -13226,10 +13225,13 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
   const title = tab.si?.title ?? 'the SI project';
   const open = (id: string) => ({ label: 'Open', run: () => openSiCompound(tab, id) });
   if (replace) {
+    const there = tab.si?.compounds.find((c) => c.id === replace);
+    // (one that can't be read now is not replaced unseen: '' is a page that showed none)
+    const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
-    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile)) {
+    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {
       const notes = molNoteSentences(got[0].molSource ? [got[0].molSource] : [], { v3000: false });
       flash([`Put on ${number} in “${title}”.`, ...notes].join(' '), notes.length ? 9000 : 6000, open(replace));
     }
@@ -13639,6 +13641,8 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     try {
       const first = await once();
       if (!first) return false;
+      // (stopped, once something had come in from others: that is said, and nothing here counts as saved)
+      if (first.isOff) { if (!st.discarded) await tellSiShared(p, st, first); return false; }
       got = first;
       // (something was typed, or changed, just as others' changes were to go in: waited for, a little
       // longer each time, as the Reviewing Pane waits for it)
@@ -13720,10 +13724,12 @@ async function isLinkTo(a: string, b: string): Promise<boolean> {
 
 /** Project ▸ Save a Copy Without History…: a shared project as it is now in another file, which has none of its earlier versions. The project stays with its own file. */
 async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
-  const tab = siTabOf(p), st = siFileStates.get(p), live = st?.live, { isHistory } = await import('./si/merge/history');
+  const tab = siTabOf(p), st = siFileStates.get(p);
+  if (st) await siSettled(st);
+  const isLive = !!st?.live, { isHistory } = await import('./si/merge/history');
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
   // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
-  if (!tab || !st || (!live && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
+  if (!tab || !st || (!isLive && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
   const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   const file = await siTarget(target.ref.path, tab);
@@ -13741,15 +13747,16 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
     return !why;
   };
   if (!(await mayBe())) return;
-  // (a save that began meanwhile is waited for)
-  await siSavesDone(st);
+  // (a save that began meanwhile is waited for, and a project just saved until it is shared again)
+  await siSettled(st);
   if (st.closed || st.discarded) return;
+  const { live } = st;
   const run = (async (): Promise<boolean> => {
     await siMode?.saved(p).catch(() => {});
     try {
       const files = await siFiles();
       if (!(await mayBe())) return false;
-      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip) => files.pack(root, to, skip)))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (await stampNow() !== over || !(live ? await saveSharedTo(live, file, siCall, true, over) : await savePlainTo(st.working, st.counter, file, siCall, (root, to, skip, was) => files.pack(root, to, skip, undefined, was), over))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
     } catch (e) { await showError(`${baseName(file)} could not be saved: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`); return false; }
     rememberFile(file);
     flash(`Saved a copy without its history as ${baseName(file)}.`, 5000);
@@ -13763,7 +13770,7 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
 const SI_LOOK_MS = 6000;
 /** Others' changes into a shared project with nothing unsaved in it: nothing here is saved by it, nor is what is being typed. */
 async function bringSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): Promise<void> {
-  const run = live.look(() => st.counter.dirty || !!st.discarded).then(async (got) => { if (got) await tellSiShared(p, st, got); return true; });
+  const run = live.look(() => st.counter.dirty || !!st.discarded).then(async (got) => { if (got && !st.discarded) await tellSiShared(p, st, got); return true; });
   st.saving = run;
   try { await run; } finally { if (st.saving === run) st.saving = null; }
 }
@@ -14031,16 +14038,23 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
 async function siSavesDone(st: { saving: Promise<boolean> | null }): Promise<void> {
   while (st.saving) await st.saving.catch(() => false);
 }
+/** The same, and until one just saved to a file is shared again: until then it has no `live`, and its working copy is read. */
+async function siSettled(st: { saving: Promise<boolean> | null; sharing?: boolean }): Promise<void> {
+  // (bounded: until sharing ends, looked at every 100 ms)
+  while (st.saving || st.sharing) await (st.saving?.catch(() => false) ?? new Promise((r) => { setTimeout(r, 100); }));
+}
 
 /** Project ▸ Reload Project for a project file: its tab closed and the file opened again (unsaved changes dropped, once agreed). */
 async function reloadSiFile(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) return reloadSiWeb(p);
   const tab = siTabOf(p);
   const st = siFileStates.get(p);
-  const file = p.file;
-  if (!tab || !st || !file) return;
+  if (!tab || !st || !p.file) return;
   // (a save still being written finishes first: its working copy is read until it is done)
-  await siSavesDone(st);
+  await siSettled(st);
+  // (it may have been a Save As to another file)
+  const { file } = p;
+  if (!file || st.closed) return;
   // then no AutoSave starts (it would save the changes the person is asked about dropping); paused
   // only now, as a save that ends well takes the pause off
   const paused = st.autoPaused;
@@ -14053,8 +14067,9 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
     ], 'cancel');
     if (pick !== 'reload') { st.autoPaused = paused; return; }
   }
-  // (and a save asked for some other way while the question was up)
-  await siSavesDone(st);
+  // (and a save asked for some other way while the question was up: in another file now, it is not the one asked about)
+  await siSettled(st);
+  if (st.closed || p.file !== file) { st.autoPaused = paused; return; }
   // a project open read-only (someone else has it open, or it was taken over) opens read-only again
   const readOnly = p.readOnly;
   const autoSave = tab.autoSave;
@@ -14105,6 +14120,8 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (!target || target.ref.kind !== 'path') return false;
   const file = await siTarget(target.ref.path, tab);
   if (!file) return false;
+  // (one just saved to a file is shared as that one first)
+  await siSettled(st);
   const was = p.file;
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
@@ -14986,8 +15003,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
 async function closeSiProject(si: SiProjectT): Promise<void> {
   const web = siWebStates.get(si);
   const st = siFileStates.get(si);
-  // (a save still being written finishes first: it reads the working copy, under the project's lock)
-  if (st) await siSavesDone(st);
+  // (a save still being written finishes first: it reads the working copy, under the project's lock; so does sharing it again)
+  if (st) await siSettled(st);
   // (a note of unsaved changes still not written is tried a last time, and then no more on a timer)
   if (st) {
     const pending = !!st.noteRetry && st.counter.dirty && !st.discarded;
@@ -15119,8 +15136,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
-  const cells = e ? null : copiedCellsHtml(text);
-  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
+  const copied = e ? null : copiedCellsHtml(text);
+  // (10⁵ from another program is 105 in its text alone, and its H₂O is H2O: pasted with its look then, as Ctrl+V does)
+  const look = menu && text ? seen?.html ?? await menu.html() : null;
+  // (HTML without the mark of the cells copied here: the same text copied in another program since)
+  const cells = copied && look && copyMarkIn(look).foreign ? null : copied;
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : look && RAISES.test(look) ? { html: look } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }

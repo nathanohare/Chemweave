@@ -36,7 +36,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   // Labels inside the group read from their text: a bond that meets another of a label's
   // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
   // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
-  const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  const labelAt = new Map<number, { base: number; label: string; ext: number; n: number; kept?: MiniGraph }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
   const bridgeEnd = new Map<number, { second: number; at: number }>();
   const endOf = (id: number, b: Bond): number => {
@@ -44,7 +44,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
     if (far?.second === b.id) return index.get(id)! + far.at;
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id), undefined, L.kept) : null;
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
@@ -74,7 +74,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
       const asWritten = readAsWritten(labelGraph(a.label, read, doc.degree(id)), asRead);
-      if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
+      if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length, ...(a.group ? { kept: asRead } : {}) });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
       // dative join too, the N of CH2NH2 on a metal, which would move the donor to the carbon)
@@ -88,7 +88,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
           const inside = ids.has(b.a1 === id ? b.a2 : b.a1);
           // (the label's valence with this bond: inner counts it already where it is in the group or the start's own)
           const counted = !outsideValence(b) && (id === start || inside);
-          const j = labelJoinAt(a.label, inner + (counted ? 0 : joinValence(b)), at, joinValence(b), otherIsMetal(doc, b, id));
+          const j = labelJoinAt(a.label, inner + (counted ? 0 : joinValence(b)), at, joinValence(b), otherIsMetal(doc, b, id), a.group ? asRead : null);
           if (j.gives) { if (why) why.join = 'gives'; return null; }
           if (id === start && !inside && j.k !== null && j.k !== 0) { if (why) why.join = 'later'; return null; }
         }

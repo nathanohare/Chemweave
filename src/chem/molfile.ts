@@ -797,6 +797,7 @@ export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: Molfi
  * there: the pieces would carry the engine's ionic form's charges, Cp⁻ and CpFe⁺, which aren't drawn.)
  */
 export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, number][] {
+  if (!doc.centresOf.size) return [];
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const joins: [number, number][] = [];
@@ -1015,7 +1016,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const attach = new Map<number, number>();
   // Labels written as their atoms: where each starts, so a bond's BeginAttach or EndAttach (the
   // character of the label it meets) picks its atom: F–CH2CH2–Cl has F and Cl on different carbons.
-  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number }>();
+  const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number; kept?: MiniGraph }>();
   // (and where metals' lines to a label join it when not one at a time by their characters: metalEnds)
   const ends = new Map<number, { of: number; k: number; gives: boolean }>();
   // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
@@ -1038,7 +1039,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a dative bond takes none of the atom's valence, any other its order)
     const takes = dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), toM = otherIsMetal(doc, b, id);
     // (in the label as it was read, without this bond)
-    const k = L && i ? laterAtom(L.label, L.ext, L.read, i, takes, toM) : null;
+    const k = L && i ? laterAtom(L.label, L.ext, L.read, i, takes, toM, L.kept) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -1228,12 +1229,17 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const took = new Map<number, number>();
   // (those drawn as dative from a label to a main-group metal first, so no other label gives that metal its pair again)
   const drawnPairs = new Set<number>();
-  if (!files) for (const b of doc.bonds.values()) {
-    const m = doc.atoms.get(b.a2)!, d = doc.atoms.get(b.a1)!;
-    if (b.display !== 'dative' || b.beginAttach || !inSet.has(b.a1) || !inSet.has(b.a2) || !d.label || d.group || !isMetalAtom(m) || !isMainGroup(metalZ(m))) continue;
-    if (!metalBonds(d.id).some((x) => x.id !== b.id)) continue;
-    drawnPairs.add(b.id);
-    took.set(b.a2, (took.get(b.a2) ?? 0) + 1);
+  if (!files) for (const id of inSet) {
+    const d = doc.atoms.get(id)!;
+    if (!d.label || d.group) continue;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.a1 !== id || b.display !== 'dative' || b.beginAttach || !inSet.has(b.a2)) continue;
+      const m = doc.atoms.get(b.a2)!;
+      if (!isMetalAtom(m) || !isMainGroup(metalZ(m)) || !metalBonds(id).some((x) => x.id !== bid)) continue;
+      drawnPairs.add(bid);
+      took.set(b.a2, (took.get(b.a2) ?? 0) + 1);
+    }
   }
   /** The pairs labels bridging two metals give (bridgingPairs). */
   const bridging = new Set<number>();
@@ -1510,7 +1516,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (also one with its group kept from the file, where that group is the label read as written,
     // atom for atom: then its atoms are the label's in the same order)
     const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
-    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, read: own - later, n: g.atoms.length });
+    if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, read: own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}) });
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.
     // (laid out for the engine too where the group has stereo, which the places show)
