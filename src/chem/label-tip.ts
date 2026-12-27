@@ -11,7 +11,7 @@ import { oneCharge } from '../label-charge';
 import { chargeAsUsual } from './typed-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
-import { aloneGraph, ionCharge, isLoneCompound, readSpecies } from './species';
+import { aloneGraph, ionCharge, isLoneCompound, netCharge, readSpecies } from './species';
 import { isOxideBond, joinValence, otherIsMetal, outsideValence, oxideStart, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
@@ -203,7 +203,7 @@ function isPnictine(label: string): boolean {
   const own = g?.bonds.filter((b) => !b.a || !b.b) ?? [];
   // (a later atom with a bond to give, the CH2 of PPh2CH2)
   const open = (m: MiniAtom, k: number) => m.hCount !== undefined && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(g!.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), m.z), m.charge) > m.hCount;
-  return !!g && !!head && [15, 33, 51].includes(head.z) && !head.charge && g.atoms.reduce((t, m) => t + m.charge, 0) === 0 && !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
+  return !!g && !!head && [15, 33, 51].includes(head.z) && !head.charge && netCharge(g) === 0 && !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
 }
 
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
