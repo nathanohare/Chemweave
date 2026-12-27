@@ -305,7 +305,6 @@ function hiddenOnSlides(doc: Doc, whole: Part[], segs: Anim[][]): (j: number, be
   const paras = (id: number) => captionParas(doc, id);
   const each = segs.map((seg) => expandParas(seg, paras));
   const parts = splitParas(whole, each.flat(), (id) => paras(id)?.length ?? 1);
-  if (parts === whole) return (j, between) => hiddenAt(whole, segs, j, between);
   const played = each.map((seg) => wholeOnParas(seg, parts));
   return (j, between) => {
     const gone = new Set(hiddenAt(parts, played, j, between));

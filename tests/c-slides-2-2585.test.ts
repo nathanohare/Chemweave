@@ -2,8 +2,9 @@
 //
 // Energy diagrams, Compare Slides, layout items, exported canvases, Gantt charts and the clip of a whole scheme
 // (coordinators #2585, second group). The drawings are made here; AND and OR groups are the V3000 collections
-// MDLV30/STERACn and MDLV30/STERELn (CTfile Formats, BIOVIA 2020). An odd number of electrons is a radical, and a
-// chlorine atom has 17 (IUPAC Periodic Table): Cl and CH4, 27 together, has one unpaired; Cl- and CH4 has none.
+// MDLV30/STERACn and MDLV30/STERELn (CTfile Formats, BIOVIA 2020). A chlorine atom has 17 electrons (IUPAC Periodic
+// Table), so Cl with CH4 is a doublet and Cl- with CH4 a singlet; of Cl and Br, Cl holds a further electron more
+// tightly (electron affinities 3.61 and 3.36 eV, CRC Handbook of Chemistry and Physics).
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc, type Atom, type EnhancedStereo, type Shape } from '../src/model';
@@ -17,6 +18,7 @@ import { diagramParts, movedLines, newDiagram } from '../src/design/diagrams';
 import { placeOnAxis } from '../src/design/timescale';
 import { plainMeasure } from '../src/chem/reaction';
 import { plainText } from '../src/richtext';
+import { layoutText } from '../src/text/layout';
 import { schemeCopy } from '../src/morph/scheme-clip';
 import type { Plan } from '../src/morph/clip';
 
@@ -75,33 +77,59 @@ describe('two species of an energy diagram that differ only in stereochemistry',
     expect(structures(doc)).toBe(2);
     expect(frame().energy!.paths.map((p) => p.points[1].drawn)).toEqual(data.paths.map((p) => p.points[1].drawn));
   });
+
+  it('keep a structure turned by hand on a diagram an earlier version drew, with one of the two', () => {
+    const R = drawing((d) => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0, 8).id; d.addBond(a, b); });
+    const [one, two] = [1, 2].map((n) => drawing((d) => { diol(d, 0, 0, group('and', 1), group('and', n)); }));
+    const data = profile(one, two);
+    for (const p of data.paths) p.points[0].drawn = structuredClone(R.contents());
+    const doc = drawnOn({ ...data, paths: [data.paths[0], { ...data.paths[1], points: data.paths[1].points.map((q, i) => (i === 1 ? structuredClone(data.paths[0].points[1]) : q)) }] });
+    const frame = () => [...doc.shapes.values()].find((s) => s.energy)!;
+    expect(structures(doc)).toBe(2);
+    const o = [...doc.atoms.values()].find((a) => a.z === 8 && doc.fragmentOf(a.id).size === 2)!, c = [...doc.fragmentOf(o.id)].find((id) => id !== o.id)!;
+    doc.edit('turn', () => {
+      doc.updateShape(frame().id, { energy: { ...frame().energy!, paths: data.paths } });
+      doc.updateAtom(o.id, { x: doc.atoms.get(c)!.x, y: doc.atoms.get(c)!.y + 14.4 });
+    });
+    doc.edit('again', () => { putEnergy(doc, plainMeasure(doc), frame().energy!, { x: 100, y: 100 }, frame().id); });
+    expect(doc.fragments().map((f) => f.size).sort()).toEqual([2, 6, 6]);
+    const [x, y] = [...doc.atoms.values()].filter((a) => [...doc.fragmentOf(a.id)].length === 2).map((a) => a.x);
+    expect(x).toBeCloseTo(y);
+  });
 });
 
 describe('a halogen or metal atom on its own in a calculated geometry', () => {
   const CH4 = [['C', 0, 0, 0], ['H', 0.63, 0.63, 0.63], ['H', -0.63, -0.63, 0.63], ['H', -0.63, 0.63, -0.63], ['H', 0.63, -0.63, -0.63]] as const;
   const CH3 = [['C', 0, 0, 0], ['H', 1.08, 0, 0], ['H', -0.54, 0.93, 0], ['H', -0.54, -0.93, 0]] as const;
-  const texts = (atoms: readonly (readonly [string, number, number, number])[], geomCharge?: number): string[] => {
+  const texts = (atoms: readonly (readonly [string, number, number, number])[], geomState?: [number, number]): string[] => {
     const d = drawing((doc) => {
       const geom = atoms.map(([el, x, y, z]) => ({ el, x, y, z }));
       putEnergy(doc, plainMeasure(doc), {
         ...ENERGY_DEFAULTS, w: 300, h: 200, quantity: 'ΔG', unit: 'kcal/mol', structures: true, structureStyle: '2d',
-        paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, geom, view: { style: '2d' }, ...(geomCharge !== undefined ? { geomCharge } : {}) } as never, { label: 'P', g: -5 }] }],
+        paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, geom, view: { style: '2d' }, ...(geomState ? { geomState } : {}) } as never, { label: 'P', g: -5 }] }],
       } as never, { x: 100, y: 100 });
     });
-    return [...d.captions.values()].map((c) => plainText(c.runs)).filter((t) => /^(Cl|Na)/.test(t));
+    return [...d.captions.values()].map((c) => plainText(c.runs)).filter((t) => /^(Cl|Br|Na|Fe)/.test(t));
   };
 
-  it('is the atom in a complex with an odd number of electrons', () => {
-    expect(texts([['Cl', 0, 0, 4], ...CH4], 0)).toEqual(['Cl']);
+  it('is the atom where the charge and spin say so', () => {
+    expect(texts([['Cl', 0, 0, 4], ...CH4], [0, 2])).toEqual(['Cl']);
     // (Na+ stays the ion beside it)
-    expect(texts([['Cl', 0, 0, 4], ['Na', 0, 0, -4], ...CH4], 1).sort()).toEqual(['Cl', 'Na+']);
+    expect(texts([['Cl', 0, 0, 4], ['Na', 0, 0, -4], ...CH4], [1, 2]).sort()).toEqual(['Cl', 'Na+']);
+    // (both ends of a broken bond, and of two halogens the one that holds the electron less)
+    expect(texts([['Cl', 0, 0, 4], ...CH3], [0, 3])).toEqual(['Cl']);
+    expect(texts([['Cl', 0, 0, 4], ['Cl', 0, 0, -4]], [0, 3])).toEqual(['Cl', 'Cl']);
+    expect(texts([['Cl', 0, 0, 4], ['Br', 0, 0, -4], ...CH4], [-1, 2]).sort()).toEqual(['Br', 'Cl−']);
   });
 
   it('is the ion everywhere else', () => {
-    expect(texts([['Cl', 0, 0, 4], ...CH4], -1)).toEqual(['Cl−']);
+    expect(texts([['Cl', 0, 0, 4], ...CH4], [-1, 1])).toEqual(['Cl−']);
     // (the radical here is CH3)
-    expect(texts([['Cl', 0, 0, 4], ...CH3], -1)).toEqual(['Cl−']);
-    expect(texts([['Cl', 0, 0, 4], ['Na', 0, 0, -4]], 0).sort()).toEqual(['Cl−', 'Na+']);
+    expect(texts([['Cl', 0, 0, 4], ...CH3], [-1, 2])).toEqual(['Cl−']);
+    expect(texts([['Cl', 0, 0, 4], ['Na', 0, 0, -4]], [0, 1]).sort()).toEqual(['Cl−', 'Na+']);
+    // (sodium beside a radical anion; a chloride beside an iron center with unpaired electrons)
+    expect(texts([['Na', 0, 0, 4], ...CH4], [0, 2])).toEqual(['Na+']);
+    expect(texts([['Fe', 0, 0, 0], ['Cl', 0, 0, 6]], [0, 6]).sort()).toEqual(['Cl−', 'Fe']);
     // (a diagram of an earlier version, which kept no charge)
     expect(texts([['Cl', 0, 0, 4], ...CH4])).toEqual(['Cl−']);
   });
@@ -139,6 +167,15 @@ describe('unlocking layout items', () => {
     e.host.edit('Group', () => { e.host.updateAtom([...e.host.atoms.values()].find((a) => Math.round(a.x) === 113)!.id, group('and', 1)); });
     e.setOwnItems([1], false);
     expect(e.docOf(1).atoms.size).toBe(12);
+    // (nor one with a center moved away; one of the slide's own put in the copy's group leaves the copy as it was)
+    const f = unlocked();
+    f.host.edit('Move', () => { f.host.updateAtom([...f.host.atoms.values()].find((a) => Math.round(a.x) === 113)!.id, { x: 90 }); });
+    f.setOwnItems([1], false);
+    expect(f.docOf(1).atoms.size).toBe(12);
+    const g = unlocked();
+    g.host.edit('Group', () => { g.host.updateAtom([...g.host.atoms.values()].find((a) => Math.round(a.x) === 325)!.id, group('and', 2)); });
+    g.setOwnItems([1], false);
+    expect(g.docOf(1).atoms.size).toBe(6);
   });
 });
 
@@ -169,6 +206,16 @@ describe('Compare Slides: enhanced stereochemistry', () => {
     }
     expect(slideDifferences(racemate, with2(group('and', 4), group('and', 4)))).toEqual([]);
   });
+
+  it('of the same molecule turned over is no change', () => {
+    // cis-1,4-dimethylcyclohexane, and the same drawing seen from behind, its wedges now hashes
+    const ring = (over: boolean) => slide((d) => {
+      const at = [0, 1, 2, 3, 4, 5].map((i) => d.addAtom(200 + (over ? -1 : 1) * 14.4 * Math.sin((i * Math.PI) / 3), 200 - 14.4 * Math.cos((i * Math.PI) / 3), 6, i % 3 ? {} : group('abs')).id);
+      at.forEach((a, i) => d.addBond(a, at[(i + 1) % 6]));
+      for (const i of [0, 3]) d.addBond(at[i], d.addAtom(200, i ? 228.8 : 171.2).id, 1, over ? 'hashWedge' : 'wedge');
+    });
+    expect(slideDifferences(ring(false), ring(true))).toEqual([]);
+  });
 });
 
 describe('Compare Slides: video and audio', () => {
@@ -181,6 +228,9 @@ describe('Compare Slides: video and audio', () => {
     }
     const sound = { src: 'data:audio/mpeg;base64,AAAA', audio: true };
     expect(slideDifferences(media(sound), media({ ...sound, across: true }))).toEqual(['Audio changed']);
+    // (an animation of it is the same one)
+    const played = (video: Shape['video']): SlideView => { const v = media(video); return { ...v, show: { anims: [{ target: { kind: 'shape', id: v.contents.shapes[0].id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }] } } as SlideView; };
+    expect(slideDifferences(played(clip), played({ ...clip, mute: true }))).toEqual(['Video changed']);
     // (what is as usual, said or not)
     expect(slideDifferences(media(clip), media({ ...clip, start: 'auto', vol: 1, mute: false, length: 12 }))).toEqual([]);
   });
@@ -202,10 +252,18 @@ describe('a canvas text box one of whose paragraphs has gone', () => {
     expect(slides((id) => [para(id, 1, { exit: true })])).toEqual([['One\nTwo more\nThree'], ['One\n________\nThree']]);
   });
 
+  it('shows no number for one that is left out', () => {
+    const lines = (noFill: boolean) => layoutText({ runs: [{ text: 'One\n' }, { text: 'Two', ...(noFill ? { noFill } : {}) }], justify: 'left', paras: [{ list: 'number' }, { list: 'number' }] }, 12, (t) => t.length * 6).lines.map((l) => l.marker?.text);
+    expect(lines(false)).toEqual(['1.', '2.']);
+    expect(lines(true)).toEqual(['1.', undefined]);
+  });
+
   it('goes once all of them have, and has those not in yet left out', () => {
     expect(slides((id) => [0, 1, 2].map((k) => para(id, k, { exit: true })))).toEqual([['One\nTwo more\nThree'], []]);
     // (Three comes in on the second slide, so it is on it)
     expect(slides((id) => [para(id, 0)], (id) => [para(id, 2)])).toEqual([['One\nTwo more\n_____'], ['One\nTwo more\nThree']]);
+    // (one it no longer has: nothing plays)
+    expect(slides((id) => [para(id, 7, { exit: true })])[1]).toEqual(['One\nTwo more\nThree']);
     expect(slides(() => [], (id) => [0, 1, 2].map((k) => para(id, k)))).toEqual([[], ['One\nTwo more\nThree']]);
   });
 });
@@ -218,6 +276,7 @@ describe('a Gantt chart with lines in days among ones in weeks', () => {
     const said = diagramParts(newDiagram('gantt', 'Synthesis: Week 1 – 3\nWorkup: Day 2')).shapes.map((s) => plainText(s.text?.runs ?? []));
     expect(said).toContain('Synthesis');
     expect(said).toContain('Workup: Day 2');
+    expect(placeOnAxis(['Lab week 2', 'Lab day 2']).spans.map((s) => !!s)).toEqual([true, false]);
     // (words that are no unit of time are names of the same steps)
     expect(placeOnAxis(['Batch 1', 'Run 2']).spans.every(Boolean)).toBe(true);
   });

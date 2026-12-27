@@ -494,6 +494,17 @@ export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: read
   return enhancedGroupsFrom(used, incoming);
 }
 
+/** The enhanced stereo groups of some atoms, each with its atoms: abs, and each AND or OR group, told apart by its number. */
+export function enhancedCenters<T extends Pick<Atom, 'enhStereo'>>(atoms: Iterable<T>): { type: EnhancedStereo['type']; atoms: T[] }[] {
+  const out = new Map<string, { type: EnhancedStereo['type']; atoms: T[] }>();
+  for (const a of atoms) {
+    if (!a.enhStereo) continue;
+    const { type, group } = a.enhStereo, key = type === 'abs' ? type : `${type} ${group ?? 1}`, g = out.get(key);
+    if (g) g.atoms.push(a); else out.set(key, { type, atoms: [a] });
+  }
+  return [...out.values()];
+}
+
 /** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
 export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
 

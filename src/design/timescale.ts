@@ -96,10 +96,11 @@ const countsTime = (word: string): boolean => {
 
 /** The unit of time a counted step's word says (Week, wks), '' for any other word or none. */
 const TIME_UNITS: Record<string, string> = {
-  min: 'minute', minute: 'minute', h: 'hour', hr: 'hour', hour: 'hour', day: 'day', wk: 'week', week: 'week', month: 'month', quarter: 'quarter', yr: 'year', year: 'year',
+  sec: 'second', second: 'second', min: 'minute', minute: 'minute', h: 'hour', hr: 'hour', hour: 'hour', d: 'day', day: 'day', wk: 'week', week: 'week', month: 'month', quarter: 'quarter', term: 'term', semester: 'semester', yr: 'year', year: 'year',
 };
 const timeUnit = (p: Point): string => {
-  const w = p.cal ? '' : p.word.toLowerCase();
+  // (the last of several words: Lab week 2)
+  const words = p.cal ? '' : p.word.toLowerCase(), w = words.slice(words.lastIndexOf(' ') + 1);
   return Object.hasOwn(TIME_UNITS, w) ? TIME_UNITS[w] : w.endsWith('s') && Object.hasOwn(TIME_UNITS, w.slice(0, -1)) ? TIME_UNITS[w.slice(0, -1)] : '';
 };
 

@@ -17,7 +17,7 @@ import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
-import { Doc, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
+import { Doc, enhancedCenters, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -1465,20 +1465,15 @@ function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
 /**
  * Takes from `matched` the slide's atoms whose AND or OR group was changed by hand since a layout's structures (`items`,
  * each atom's copy in `copies`) were put on the slide: a copy's groups may have other numbers (copyContents), but
- * each is still one group, of the same centers and no others.
+ * the centers of one are still in one, and those of two in two.
  */
 function dropRegrouped(d: Doc, items: readonly Atom[], copies: ReadonlyMap<number, number>, matched: Set<number>): void {
-  const key = (a: Atom | undefined) => (a?.enhStereo && a.enhStereo.type !== 'abs' ? `${a.enhStereo.type}${a.enhStereo.group ?? 1}` : '');
-  if (!items.some((x) => key(x))) return;
-  const there = new Map<string, Set<string>>(), back = new Map<string, Set<string>>();
-  const add = (to: Map<string, Set<string>>, k: string, v: string) => { const l = to.get(k); if (l) l.add(v); else to.set(k, new Set([v])); };
-  const ours = new Set(copies.values());
-  for (const x of items) { const y = copies.get(x.id); if (key(x) && y !== undefined) { const k = key(d.atoms.get(y)); add(there, key(x), k); add(back, k, key(x)); } }
-  for (const a of d.atoms.values()) if (key(a) && !ours.has(a.id)) add(back, key(a), '');
-  for (const x of items) {
-    const y = copies.get(x.id), k = y === undefined ? '' : key(d.atoms.get(y));
-    // (one still numbered as the layout's is as it was put there, by an earlier version too)
-    if (key(x) && k !== key(x) && (there.get(key(x))!.size > 1 || back.get(k)!.size > 1)) matched.delete(y!);
+  const groups = enhancedCenters(items).filter((g) => g.type !== 'abs').map(({ atoms }) => {
+    const ids = atoms.flatMap((x) => copies.get(x.id) ?? []);
+    return { ids, now: new Set(ids.map((id) => { const e = d.atoms.get(id)!.enhStereo!; return `${e.type} ${e.group ?? 1}`; })) };
+  });
+  for (const g of groups) {
+    if (g.now.size > 1 || groups.some((o) => o !== g && [...o.now].some((n) => g.now.has(n)))) for (const id of g.ids) matched.delete(id);
   }
 }
 

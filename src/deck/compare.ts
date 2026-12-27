@@ -14,7 +14,7 @@ import { relinkValues, slideOfLink } from '../links';
 import { notesCharLooks, notesLookKey, type NotesLook } from './notes-look';
 import { commentPlace, type CommentNote, type PinnedComment } from '../document/comments';
 import { keyAsSaved } from './canvas';
-import { outsideValence } from '../model';
+import { enhancedCenters, outsideValence } from '../model';
 import { keptHash } from '../long-hash';
 import { SKIP_ATTRS } from '../io/native-print';
 import { parseNoDoctype } from '../io/xml';
@@ -441,24 +441,31 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
     };
     let key = first.key;
     if (first.left && frag.length <= 400) { try { key = deepest([], first); } catch { key = first.key; } }
-    key += stereoGroups(frag, told);
+    key += stereoGroups(frag, bonds);
     out.push({ key, look: structureLook(c, frag, bonds, told), x: frag.reduce((s, x) => s + x.x, 0) / frag.length, y: frag.reduce((s, x) => s + x.y, 0) / frag.length });
   }
   return out;
 }
 
 /**
- * A structure's enhanced stereo (abs, and each AND or OR group) by what the centers in each are (`told`), not by
- * the groups' numbers, which say only which centers go together.
+ * A structure's enhanced stereo (abs, and each AND or OR group) by where in it the centers of each are, not by the
+ * groups' numbers, which say only which centers go together. Its wedges are left out: they turn with the drawing.
  */
-function stereoGroups(atoms: Atom[], told: Map<number, string>): string {
-  const groups = new Map<string, string[]>();
-  for (const a of atoms) {
-    if (!a.enhStereo) continue;
-    const k = a.enhStereo.type === 'abs' ? 'abs' : `${a.enhStereo.type} ${a.enhStereo.group ?? 1}`, l = groups.get(k);
-    if (l) l.push(told.get(a.id)!); else groups.set(k, [told.get(a.id)!]);
+function stereoGroups(atoms: Atom[], bonds: Bond[]): string {
+  const groups = enhancedCenters(atoms);
+  if (!groups.length) return '';
+  const around = new Map<number, [number, number][]>();
+  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = around.get(p); if (l) l.push([q, b.order]); else around.set(p, [[q, b.order]]); }
+  let is = new Map(atoms.map((a) => [a.id, hashOf(`${a.label ?? a.z}|${a.charge || 0}|${a.isotope || 0}|${a.radical || ''}`)]));
+  // (as far as 40 bonds away, which is quick)
+  for (let kinds = 0, round = 0; round <= 40; round++) {
+    const now = new Set(is.values()).size;
+    if (now === kinds) break;
+    kinds = now;
+    const was = is;
+    is = new Map(atoms.map((a) => [a.id, hashOf(`${was.get(a.id)}(${(around.get(a.id) ?? []).map(([to, order]) => `${order}${was.get(to)}`).sort().join(',')})`)]));
   }
-  return [...groups].map(([k, of]) => `|${k.split(' ')[0]}:${of.sort().join(',')}`).sort().join('');
+  return groups.map((g) => `|${g.type}:${g.atoms.map((a) => is.get(a.id)!).sort().join(',')}`).sort().join('');
 }
 
 /** A color as compared: black is a drawing's usual one, however it is said. */
@@ -721,7 +728,7 @@ function diffLists<T extends { key: string; x: number; y: number; w?: number; h?
 function targetKey(t: AnimTarget, c: Contents): string {
   const para = t.para !== undefined ? `#${t.para}` : '';
   if (t.kind === 'caption') { const x = c.captions.find((k) => k.id === t.id); return `caption ${x ? plain(x) : '?'}${para}`; }
-  if (t.kind === 'shape') { const x = c.shapes.find((k) => k.id === t.id); return `shape ${x ? shapeKey(x) : '?'}`; }
+  if (t.kind === 'shape') { const x = c.shapes.find((k) => k.id === t.id); return `shape ${x ? (x.video ? `media ${x.src ? keptHash(x, 'src', x.src) : ''}` : shapeKey(x)) : '?'}`; }
   if (t.kind === 'arrow') { const x = c.arrows.find((k) => k.id === t.id); return `arrow ${x ? arrowKeys([x])[0].key : '?'}`; }
   if (t.kind === 'atom') {
     const x = c.atoms.find((k) => k.id === t.id);

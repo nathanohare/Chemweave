@@ -1006,7 +1006,9 @@ function bringsDate(typed: string, tail: string): boolean {
   if (!a || !b) return false;
   // (a ratio, "dr 20:1", is one only against another ratio)
   const close = (t: string) => /:\d+(?:\.\d+)?$/.test(t);
-  return close(typed) === close(tail) && placeOnAxis([a.when, b.when]).spans.every(Boolean);
+  return close(typed) === close(tail) && (placeOnAxis([a.when, b.when]).spans.every(Boolean)
+    // (Day 3 over a task at Week 2: a counted step too, though no axis has both)
+    || [a, b].every((x) => placeOnAxis([x.when]).axis?.unit === 'step'));
 }
 
 /** The middle of a radial diagram (or a matrix) and the items round it. */

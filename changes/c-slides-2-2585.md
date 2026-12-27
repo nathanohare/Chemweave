@@ -1,5 +1,5 @@
 Fixed: Canvas: An energy diagram draws both of two species that differ only in a ring-fusion hydrogen or in abs, & and or labels, and an edit of one no longer changes the other.
-Fixed: Canvas: A chlorine or other halogen atom on its own in a Gaussian or ORCA geometry is written Cl and not Cl− when the calculation is of a radical. Files read before have to be imported again.
+Fixed: Canvas: A chlorine or other halogen atom on its own in a Gaussian or ORCA geometry is written Cl and not Cl− when the file's charge and spin say it is a radical. Files read before have to be imported again.
 Fixed: Slides: Unlocking layout items no longer joins their & and or stereo groups with those of the slide's own structures.
 Fixed: Slides: Locking layout items keeps a layout's shape that was given a picture fill on the slide.
 Fixed: Compare Slides: A structure's abs, & and or labels put on, taken off or changed are listed as a change.

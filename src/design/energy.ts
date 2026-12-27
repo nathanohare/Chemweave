@@ -4,7 +4,7 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, copyCrossing, enhancedGroupsFor, enhancedText, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { Doc, copyCrossing, enhancedCenters, enhancedGroupsFor, enhancedText, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -17,7 +17,7 @@ import { isInkId } from './geo';
 import { isPenInk } from './ink';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { elementNumber } from '../chem/elements';
+import { elementNumber, isMetal } from '../chem/elements';
 import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
@@ -46,8 +46,8 @@ export interface EnergyPoint {
   drawn?: Contents;
   /** How its file's geometry is drawn, when set for it on its own (Structure ▸ Geometry View…). */
   view?: GeomView;
-  /** The whole charge of its file's geometry, when the file gave it: tells a chlorine atom on its own (Cl) from a chloride (Cl⁻). */
-  geomCharge?: number;
+  /** The charge and spin multiplicity of its file's geometry, when the file gave them: they tell a chlorine atom on its own (Cl) from a chloride (Cl⁻). */
+  geomState?: [charge: number, multiplicity: number];
   /** The level of theory of the file its energy was read from (for the caption an import fills in, and the note when files differ). */
   theory?: string;
 }
@@ -799,7 +799,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
         const parts = flat2d
-          ? drawSkeleton(doc, m, q.geom!, bonds, q.flat, at2(top), L, ts && !!d.distances, geomHidden(q.geom!, bonds, q.view), q.geomCharge)
+          ? drawSkeleton(doc, m, q.geom!, bonds, q.flat, at2(top), L, ts && !!d.distances, geomHidden(q.geom!, bonds, q.view), q.geomState)
           : drawBalls(doc, m, q.geom!, bonds, at2(top), ts && !!d.distances, q.view, d.look3d);
         taken.push(at2(top));
         out.captions.push(...parts.captions);
@@ -1512,11 +1512,19 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (first by the atoms the last drawing made for it, where the diagram kept them: whatever was done to its structure
     // by hand since, turned, moved, cleaned up or an element changed, those atoms are the species')
     const options: Pick1[] = [], matched: Pick1[] = [];
-    if (old.energy && f.speciesAtoms?.length === drew.length) {
+    // (a diagram drawn by an earlier version, which took species that differ only in their stereochemistry for one, has no list for the others)
+    let made = f.speciesAtoms;
+    if (made && made.length !== drew.length) {
+      const one = speciesTracker(before.paths, (c) => speciesSig({ ...c, atoms: c.atoms.map(({ hDot: _h, enhStereo: _e, ...a }) => a) }));
+      const merged = drew.map(({ q, k }) => one(k, q)), had = made;
+      let n = 0;
+      made = merged.filter(Boolean).length === had.length ? merged.map((yes) => (yes ? had[n++] : [])) : undefined;
+    }
+    if (old.energy && made) {
       const plot = geo ? { ...(drawnFrom ?? { x: old.x1 + mg!.l, y: old.y1 + mg!.t }), w: before.w, h: before.h } : { x: old.x1, y: old.y1, w: old.x2 - old.x1, h: old.y2 - old.y1 };
       const atPlot = (p: Vec) => p.x > plot.x - 5 * L && p.x < plot.x + plot.w + 5 * L && p.y > plot.y - 10 * L && p.y < plot.y + plot.h + 10 * L;
       const fragOf = new Map(frags.flatMap((g) => g.atoms.map((x) => [x, g] as const)));
-      const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, f.speciesAtoms![i], fragOf));
+      const held = drew.map(({ q }, i) => heldAtoms(q.drawn!, made![i], fragOf));
       // (a structure two species were joined into by hand goes to the one with more atoms in it)
       const most = new Map<(typeof frags)[number], { i: number; n: number }>();
       held.forEach((h, i) => {
@@ -1634,9 +1642,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // the settings too, not to come back with the next change. Where File Geometries are drawn, the file's own shows, as after Remove in the window)
     // (each with its texts left where they were, a compound number: they stay as texts of the drawing)
     const deleted = new Map<Contents, Caption[]>();
-    if (old.energy && f.speciesAtoms?.length === drew.length) drew.forEach(({ q }, i) => {
-      const made = f.speciesAtoms![i];
-      if (Array.isArray(made) && made.length >= q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
+    if (old.energy && made) drew.forEach(({ q }, i) => {
+      const own = made[i];
+      if (Array.isArray(own) && own.length >= q.drawn!.atoms.length && !own.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
         const none: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sp = q.drawn!.captions.length ? spotOf(q) : undefined;
         fresh.set(q, none);
         deleted.set(none, sp ? q.drawn!.captions.flatMap((t) => liveText(texts, t, sp) ?? []) : []);
@@ -2147,25 +2155,29 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
   return out;
 }
 
+/** The halogens an unpaired electron is put on first: the one that holds a further electron least (electron affinities I 3.06, Br 3.36, F 3.40, Cl 3.61 eV; CRC Handbook). */
+const RADICAL_FIRST = ['I', 'Br', 'F', 'Cl'];
+
 /**
  * The charge of each atom with no bond at all (made, broken or whole) that is an ion: F⁻ coming in, Cl⁻
- * leaving, Na⁺. With the geometry's whole charge known (`charge`), one of them is the atom itself, Cl and not
- * Cl⁻, when the electrons are an odd number, so that something is a radical, and the rest then has less charge to
- * account for: Cl beside CH4 with no charge, but Cl⁻ beside CH3 with one of −1. `known`: the charges the bonds give.
+ * leaving, Na⁺. With the geometry's charge and spin multiplicity known (`state`), a halogen among them is the atom
+ * itself, Cl and not Cl⁻, for each unpaired electron while the other atoms then have less charge to account for: Cl
+ * beside CH4 with no charge, but Cl⁻ beside CH3 with one of −1. Not beside a transition metal, whose own the unpaired
+ * electrons mostly are; and an alkali metal is always the ion (Na⁺ beside a radical anion). `known`: the charges the bonds give.
  */
-function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>, charge?: number): Map<number, number> {
+function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, number>, state?: EnergyPoint['geomState']): Map<number, number> {
   const out = new Map<number, number>();
   const bonded = new Set(bonds.flatMap((b) => [b.i, b.j]));
+  const alkali = /^(Li|Na|K|Rb|Cs)$/;
   atoms.forEach((a, i) => {
     if (bonded.has(i)) return;
-    if (/^(F|Cl|Br|I)$/.test(a.el)) out.set(i, -1); else if (/^(Li|Na|K|Rb|Cs)$/.test(a.el)) out.set(i, 1);
+    if (RADICAL_FIRST.includes(a.el)) out.set(i, -1); else if (alkali.test(a.el)) out.set(i, 1);
   });
-  if (!out.size || charge === undefined || !Number.isInteger(charge)) return out;
-  const electrons = atoms.reduce((n, a) => n + (elementNumber(a.el) ?? NaN), -charge);
-  if (Math.abs(electrons) % 2 !== 1) return out;
+  if (!Array.isArray(state) || !state.every(Number.isInteger) || atoms.some((a) => isMetal(elementNumber(a.el) ?? 0) && !alkali.test(a.el))) return out;
   // (what is left for the other atoms with every one of these an ion)
-  const rest = [...known.values(), ...out.values()].reduce((n, q) => n - q, charge);
-  for (const [i, q] of out) if (Math.abs(rest + q) < Math.abs(rest)) { out.delete(i); break; }
+  let rest = [...known.values(), ...out.values()].reduce((n, q) => n - q, state[0]), unpaired = state[1] - 1;
+  const halogens = [...out].filter(([, q]) => q < 0).map(([i]) => i).sort((i, j) => RADICAL_FIRST.indexOf(atoms[i].el) - RADICAL_FIRST.indexOf(atoms[j].el));
+  for (const i of halogens) if (unpaired-- > 0 && rest > 0) { out.delete(i); rest--; }
   return out;
 }
 
@@ -2173,9 +2185,9 @@ function loneIons(atoms: QmAtom[], bonds: QmBond[], known: ReadonlyMap<number, n
  * A geometry as a 2-D structure in box `r`: heavy atoms (carbons as corners, the rest
  * labelled with their hydrogens), multiple bonds from their lengths, the bonds being made or
  * broken dashed (with their lengths when asked). Laid out by `flat` (the engine's 2-D layout)
- * when given, else the geometry seen from its best side. `charge`: the geometry's whole charge, when known.
+ * when given, else the geometry seen from its best side. `state`: the geometry's charge and multiplicity, when known.
  */
-export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set(), charge?: number): Drawn {
+export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set(), state?: EnergyPoint['geomState']): Drawn {
   const out: Drawn = { captions: [], shapes: [] };
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
   const stranded = strandedHydrogens(atoms, bonds);
@@ -2206,7 +2218,7 @@ export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBon
   const labelled = new Set<number>();
   const labelOf = new Map<number, number>();
   // (a nitro group's or an azide's N⁺ and O⁻ or N⁻)
-  const charges = qmCharges(atoms, bonds), ions = loneIons(atoms, bonds, charges, charge);
+  const charges = qmCharges(atoms, bonds), ions = loneIons(atoms, bonds, charges, state);
   for (const i of idx) {
     const el = atoms[i].el;
     // a carbon is a corner unless only partial bonds reach it (a methyl coming in: CH3)
@@ -2443,7 +2455,7 @@ function cornerOf(atoms: { x: number; y: number }[]): Vec {
  * comes; a point with none drawn is the species another point drew (whichever pathway is first), or
  * else the species an earlier point had a file geometry for, and not another copy of it.
  */
-function speciesTracker(paths: { points: EnergyPoint[] }[]): (k: number, q: EnergyPoint) => boolean {
+function speciesTracker(paths: { points: EnergyPoint[] }[], sigOf: (c: Contents) => string = speciesSig): (k: number, q: EnergyPoint) => boolean {
   const baseOf = (k: number, q: EnergyPoint) => `${k}|${q.g}|${q.label}`;
   const hasDrawn = (q: EnergyPoint) => !!q.drawn?.atoms.length;
   const drawnAt = new Set<string>();
@@ -2451,7 +2463,7 @@ function speciesTracker(paths: { points: EnergyPoint[] }[]): (k: number, q: Ener
   const seen = new Map<string, Set<string>>();
   return (k, q) => {
     const base = baseOf(k, q);
-    const sig = hasDrawn(q) ? speciesSig(q.drawn!) : '';
+    const sig = hasDrawn(q) ? sigOf(q.drawn!) : '';
     const had = seen.get(base);
     if (!sig && drawnAt.has(base)) return false;
     if (!had) { seen.set(base, new Set([sig])); return true; }
@@ -2496,13 +2508,7 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'> & { shapes?: Con
     return [`${ends}:${b.order}:${b.display}`];
   });
   const repeats = labels ? repeatsIn(c).map((g) => `${g.text.length}=${g.text}:${g.inner.map((id) => at.get(id)).sort().join(',')}`) : [];
-  const groups = new Map<string, string[]>();
-  for (const a of c.atoms) {
-    if (!a.enhStereo) continue;
-    const { type, group } = a.enhStereo, of = type === 'abs' ? type : `${type}${group ?? 1}`;
-    (groups.get(of) ?? groups.set(of, []).get(of)!).push(at.get(a.id)!);
-  }
-  const stereo = [...groups].map(([of, of1]) => `${of.replace(/\d+$/, '')}=${of1.sort().join(',')}`).sort();
+  const stereo = enhancedCenters(c.atoms).map(({ type, atoms }) => `${type}=${atoms.map((a) => at.get(a.id)!).sort().join(',')}`).sort();
   return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',') + (stereo.length ? `|~${stereo.join('~')}` : '') + (repeats.length ? '|' + repeats.sort().join('|') : '');
 }
 
