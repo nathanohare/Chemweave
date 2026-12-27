@@ -542,6 +542,14 @@ describe('AutoSave of an SI project', () => {
     })(p);
     expect(web.autoSave).toBe(false);
   });
+  it('is reloaded from the file it is in once a Save As that was under way is done', async () => {
+    const p = { file: '/w/Example.chemsi', readOnly: false }, read: string[] = [], saved = async (): Promise<void> => { p.file = '/w/Example 2.chemsi'; };
+    await runnable<(p: unknown) => Promise<void>>(body('async function reloadSiFile('), 'reloadSiFile', {
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: saved, siSettled: saved, showError: async () => {}, keepAutoSave: () => {}, ws: { noteChange: () => {}, close: async () => true }, siTabOf: () => ({ autoSave: null }),
+      siWebStates: new Map(), siFileStates: new Map([[p, { counter: { dirty: false, saved: 0, changes: 0 }, autoPaused: false }]]), siFiles: async () => ({ unpack: async (f: string) => { read.push(f); return {}; }, discard: async () => {} }), openSiWorking: async (_: unknown, f: string) => { read.push(f); return {}; },
+    })(p);
+    expect(read).toEqual(['/w/Example 2.chemsi', '/w/Example 2.chemsi']);
+  });
 });
 
 describe('Check Accessibility in an SI project', () => {

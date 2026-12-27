@@ -303,6 +303,15 @@ describe('what others changed, in words', () => {
     expect(list(u.b, none).join()).toMatch(/→ -/);
   });
 
+  it('says what each of two people gave a reference that both added', async () => {
+    const ref = (o: object): Do => async (p) => { await p.folder.writeText('references.json', JSON.stringify([{ title: 'A title', doi: '10.1000/one', ...o }], null, 2) + '\n'); };
+    const t = await apart(ref({ id: 'r-aaaaaa1', volume: '7' }), ref({ id: 'r-bbbbbb2', pages: '11-19' })), { state, who } = t.a.live.session;
+    expect(state.aliases.size).toBe(1);
+    // (as a third person sees it)
+    const said = new Reviewer(state, `${who}x`, { compound: () => null, isMine: () => false }).open(nothing()).flatMap((c) => (c.type === 'conflict' ? [] : c.parts.map((x) => words(x.now)))).join(' | ');
+    expect([said.includes('7'), /11.19/.test(said)], said).toEqual([true, true]);
+  });
+
   it('says a decision about a comment opened again by what it was then, and not by what it became later', async () => {
     const at = compoundAnchor(C, 'yield'), edit = (text: string): Do => async (p) => { await p.project.editFlagNote(at, null, text); }, resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); };
     const t = await apart(none, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); await resolve(true)(p); }), was = seenAll(t.a.live.session.state);

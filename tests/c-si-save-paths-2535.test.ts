@@ -33,8 +33,8 @@ describe('A shared SI project', () => {
     expect(await a.live.saveTo(other)).toBe(true);
     expect((await other.project())!.files.has('.theirs')).toBe(true);
     // (one of a compound that is not here any more is left out; so is one that was deleted here, also after a crash)
-    const dir = [...a.disk.files.keys()].find((p) => p.includes('/') && !p.startsWith('.'))!.split('/')[0], s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: ConstructorParameters<typeof Session>[1]; me: ConstructorParameters<typeof Session>[2] };
-    s.rest.set('3a (gone)/.raw', enc('x')); s.rest.set(`${dir}/.raw`, enc('x'));
+    const dir = [...a.disk.files.keys()].find((p) => p.includes('/') && !p.startsWith('.'))!.split('/')[0], s = a.live.session as unknown as { rest: Files; restFolders: Set<string>; opened: Set<string>; copy: ConstructorParameters<typeof Session>[1]; me: ConstructorParameters<typeof Session>[2] };
+    s.restFolders.add('3a (gone)'); s.rest.set('3a (gone)/.raw', enc('x')); s.rest.set(`${dir}/.raw`, enc('x'));
     for (const isPlain of [true, false]) {
       expect(await a.live.saveTo(other, isPlain)).toBe(true);
       const { files } = (await other.project())!;
@@ -43,6 +43,30 @@ describe('A shared SI project', () => {
     const back = (await Session.resume(a.pc, s.copy, s.me, { who: a.live.who, history: a.live.session.historyFiles() })).session;
     expect(await back.saveTo(other, true)).toBe(true);
     expect((await other.project())!.files.has('.theirs')).toBe(false);
+  });
+  it('is copied with others’ hidden files where their folders are now', async () => {
+    const { a, b, cloud } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
+    const at = (id: string): string => [...a.disk.files.keys()].find((p) => p.includes(`/${id}_`))!.split('/').slice(0, 4).join('/'), one = at(C), gone = at(C2);
+    await b.set(C2, '83'); await b.live.save();
+    const added = ['instrument/.meta', `${one}/.raw`, `${one}/nmr/.raw`, `${gone}/.raw`, `${gone}/nmr/.raw`];
+    b.pc.put('P.chemsi', new Map([...(b.pc.here.get('P.chemsi')!.value as Files), ...added.map((p): [string, Uint8Array] => [p, enc('x')])])); settle(cloud);
+    await a.live.sync();
+    const move = (from: string, to: string | null): void => { for (const [p, x] of [...a.disk.files]) if (p.startsWith(`${from}/`)) { a.disk.files.delete(p); if (to) a.disk.files.set(to + p.slice(from.length), x); } };
+    const name = one.split('/').pop()!;
+    // (one compound in the Trash, one deleted for good)
+    move(one, `trash/compounds/${name}`); move(gone, null);
+    for (const isPlain of [true, false]) {
+      expect(await a.live.saveTo(other, isPlain)).toBe(true);
+      expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort(), String(isPlain)).toEqual(['instrument/.meta', `trash/compounds/${name}/.raw`, `trash/compounds/${name}/nmr/.raw`]);
+    }
+  });
+  it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
+    const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };
+    for (let i = 0; i < 200; i++) { s.rest.set(`.raw/${i}`, enc('x')); s.opened.add(`.raw/${i}`); }
+    let now = 0, most = 0;
+    s.copy.hasFile = async () => { most = Math.max(most, ++now); await new Promise((r) => { setTimeout(r, 1); }); now--; return true; };
+    expect(await a.live.saveTo(new Computer(new Cloud(), 'LAPTOP'), true)).toBe(true);
+    expect([most > 8, most <= 64]).toEqual([true, true]);
   });
   it('is not copied over a file that came to its place after it was chosen', async () => {
     const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP');

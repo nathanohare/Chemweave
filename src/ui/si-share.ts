@@ -8,7 +8,7 @@
 import { pushAll } from '../io/min-max';
 import { DiskFolder, type SiFolder } from '../si/folder';
 import { isEarlier, isFromManuscript, plainFiles, READ_BEFORE } from '../si/merge/history';
-import { ChangeCounter, packSkips, type SiWorking } from '../si/packed';
+import { ChangeCounter, isPackTaken, packSkips, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
 import { CHANGE_FILE_EXT } from '../si/share/change-file';
@@ -67,7 +67,7 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
  * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format
  * only a shared one has: an older version opens it too, and this one doesn't open it as one that can't be shared.
  */
-export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[]) => Promise<unknown>, was?: string | null): Promise<boolean> {
+export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, call: Call, pack: (root: string, file: string, skip: string[], over?: string | null) => Promise<unknown>, was?: string | null): Promise<boolean> {
   const names = (await folder.entries('', { hidden: true })).map((e) => e.name), skip = [...packSkips(names), ...names.filter(isEarlier)];
   const made: string[] = [];
   for (const dir of names.filter((n) => n.toLowerCase() === 'manuscript')) pushAll(made, (await folder.entries(dir, { hidden: true })).map((e) => `${dir}/${e.name}`).filter(isFromManuscript));
@@ -80,7 +80,8 @@ export async function savePlainTo(w: SiWorking, folder: SiFolder, path: string, 
   // (as it is: nothing in it has to be left out or written another way)
   if (isOnlyRead && lowered(held) === held && !names.some((n) => n !== 'snapshots' && n.toLowerCase() === 'snapshots')) {
     if (was !== undefined && await new DiskStore(path, call).stamp() !== was) return false;
-    await pack(w.root, path, skip);
+    // (and once more as it is put there: packing a large project takes a while)
+    try { await pack(w.root, path, skip, was); } catch (e) { if (isPackTaken(e)) return false; throw e; }
     return true;
   }
   const beside = new DiskFolder(w.working, call), name = 'without-history.chemsi', from = new DiskStore(`${w.working}/${name}`, call), to = new DiskStore(path, call), over = was === undefined ? await to.stamp() : was;

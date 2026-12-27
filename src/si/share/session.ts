@@ -23,7 +23,7 @@
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
 import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, plainFiles, rankAll, record, recordOutside, SameEntryError, stateAt, stateOf, withoutHistory, type History } from '../merge/history';
-import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
+import { besideContent, filesOf, foldersWith, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
 import { FORMAT_VERSION } from '../project';
@@ -39,6 +39,8 @@ const COPY_AGAIN_MS = 60_000;
 
 /** The shared folder. Reading gives null for what is not there (yet), and throws for what can't be read now. */
 export interface Store {
+  /** Which of the files that are not the project's content (hidden ones) it writes; not there: all. */
+  hidden?: ReadonlySet<string>;
   /** The project file as it is now: `stamp` changes when it does. */
   project(): Promise<{ files: Files; stamp: string; /** It is gone on with (called only once it was found to be this project's, and could be read). */ accept?(): void } | null>;
   /** The project file's stamp alone; null when it isn't there. */
@@ -62,6 +64,13 @@ export interface Store {
   readCopy(name: string): Promise<Files | null>;
   /** Move such a copy into the Changes folder. */
   putAway(name: string): Promise<void>;
+}
+
+/** Which of these are in the working copy (some at a time: each is asked of the disk). */
+async function hasFiles(copy: Copy, paths: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < paths.length; i += 64) await Promise.all(paths.slice(i, i + 64).map(async (p) => { if (await copy.hasFile!(p)) out.add(p); }));
+  return out;
 }
 
 /** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now; `clash`: it can't hold two files whose names differ only in capitals). */
@@ -418,10 +427,16 @@ export class Session {
       // (only of this file: undoing Empty Trash brings it back into the project)
       // (one that came with someone else's save is not in the working copy, which only takes the project's own content: it goes along)
       const { copy } = this, rest = new Map(this.rest);
-      if (copy.hasFile) for (const p of this.opened) if (rest.has(p) && !(await copy.hasFile(p))) rest.delete(p);
-      // (but not one in the folder of something that was deleted here since)
-      const here = [...(plain ?? this.files).keys()];
-      for (const p of [...rest.keys()]) { const at = p.search(/(?:^|\/)\./); if (at > 0 && !this.opened.has(p) && !here.some((x) => x.startsWith(p.slice(0, at + 1)))) rest.delete(p); }
+      // (but not one in the folder of something that was deleted here since; one in a folder that was moved is in it there)
+      const beside = besideContent([...(plain ?? this.files).keys()], this.restFolders), mine = [...rest.keys()].filter((p) => this.opened.has(p));
+      const isThere = copy.hasFile ? await hasFiles(copy, [...new Set(mine.flatMap((p) => [p, beside(p).to]))]) : null;
+      for (const [p, bytes] of [...rest]) {
+        const { to, isGone } = beside(p), isMine = this.opened.has(p);
+        if (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone) { rest.delete(p); continue; }
+        if (to === p || rest.has(to)) continue;
+        rest.delete(p); rest.set(to, bytes);
+        if (store.hidden?.has(p)) store.hidden = new Set([...store.hidden, to]);
+      }
       const was = over === undefined ? await store.stamp() : over;
       if (plain) return (await store.writeProject(plainFiles(new Map([...rest, ...plain])), was)) !== null;
       // (a history of its own from here on: the synchronized folder's second versions of the one, and the change files of the other, never go into this one)
@@ -542,10 +557,11 @@ export class Session {
     const all = [...this.rest.keys()], { copy } = this;
     if (!isThere || !copy.hasFile) return new Set(all);
     // (saved again by someone else before it was opened here: a file that came with it is not in the working copy)
-    const has = await Promise.all(all.map((p) => copy.hasFile!(p)));
-    return new Set(all.filter((_, i) => has[i]));
+    return hasFiles(copy, all);
   }
-  private keepRest(files: Files): void { this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p))); }
+  /** The folders that had content as those came. */
+  private restFolders: ReadonlySet<string> = new Set();
+  private keepRest(files: Files): void { this.restFolders = foldersWith([...files.keys()].filter(isContent)); this.rest = new Map([...withoutHistory(files)].filter(([p]) => !isContent(p))); }
 
   /** Another version of the project file, read as one of this history. */
   private async openShared(raw: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {

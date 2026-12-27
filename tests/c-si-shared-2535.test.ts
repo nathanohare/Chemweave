@@ -307,7 +307,7 @@ describe('Save a Copy Without History', () => {
     expect([unread.said.at(-1), unread.packed]).toEqual([expect.stringContaining('could not be read'), []]);
   });
   /** A project open by itself, its working copy at /w/x, saved as /d/Copy.chemsi: what is written where. */
-  const alone = async (own: Record<string, string>, o: { isTaken?: boolean } = {}) => {
+  const alone = async (own: Record<string, string>, o: { isTaken?: boolean; comes?: boolean } = {}) => {
     const folder = new MemoryFolder('P'), packs: string[] = [], sent: { at?: string; bytes: Uint8Array }[] = [];
     folder.files = new Map(Object.entries(own).map(([p, x]) => [p, enc(x)]));
     let zip = new Uint8Array();
@@ -319,13 +319,15 @@ describe('Save a Copy Without History', () => {
       if (cmd === 'si_share_replace') { sent.push({ at: opts?.headers.project, bytes: args as Uint8Array }); return o.isTaken ? null : '1:2'; }
       return null;
     }) as Parameters<typeof share.savePlainTo>[3];
-    const pack = async (_root: string, file: string, skip: string[]): Promise<void> => {
+    const pack = async (_root: string, file: string, skip: string[], over?: string | null): Promise<void> => {
       packs.push(file);
+      // (what the desktop app says when another file is there by then)
+      if (o.comes && over !== undefined) throw 'Another program saved a file there, so /d/Copy.chemsi was left as it was.';
       const left = new MemoryFolder('P'); left.files = new Map([...folder.files].filter(([p]) => !skip.includes(p.split('/')[0])));
       zip = new Uint8Array(await packMemoryInTurns(left));
     };
-    const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack);
-    return { done, packs, folder, sent: sent.length, files: unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files };
+    const done = await share.savePlainTo({ root: '/w/x/P', working: '/w/x' } as Parameters<typeof share.savePlainTo>[0], folder as SiFolder, '/d/Copy.chemsi', call, pack, o.comes ? '1:1' : undefined);
+    return { done, packs, folder, sent: sent.length, files: done || sent.length ? unpackToMemory(sent[0]?.bytes ?? zip, 'Copy.chemsi').files : (new Map() as Files) };
   };
   it('gives a copy of a project that is open by itself the format of one that isn’t shared, in one write', async () => {
     const at = await alone({ 'project.json': '{"format_version": 2}', 'notes.txt': 'x', [HISTORY_FILE]: '{}', 'snapshots/a.zip': 'x' });
@@ -334,6 +336,9 @@ describe('Save a Copy Without History', () => {
     expect((await alone({ 'project.json': '{"format_version": 2}' }, { isTaken: true })).done).toBe(false);
     // (one with that format already is packed as any other is)
     expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' })).packs).toEqual(['/d/Copy.chemsi']);
+  });
+  it('is not written over a file that comes to its place while the copy is packed', async () => {
+    expect((await alone({ 'project.json': '{"format_version": 1}', 'notes.txt': 'x' }, { comes: true })).done).toBe(false);
   });
   it('leaves out what was read of a manuscript, one deleted for good too', async () => {
     const files = { 'manuscript/check.json': '{"sources": [{"file": "Draft.docx"}]}', 'manuscript/Draft 2.docx': 'x' };

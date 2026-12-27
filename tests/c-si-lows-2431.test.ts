@@ -617,3 +617,24 @@ it('a second move of a spectrum is not made on a page that a failed first one dr
   await Promise.all([x.move(1), x.move(1)]);
   expect(save).toHaveBeenCalledTimes(1);
 });
+it('an NMR report that another program deleted is not taken for one with a label, and keeps its text when its nucleus is chosen', async () => {
+  const { p } = await openProject(), c = p.compounds[0], mode = makeMode(), body = document.createElement('div');
+  show(mode, tabOf(p));
+  await tick(20);
+  const said = (): string[] => (valuesOf(c).nmr as Json[]).map((r) => `${String(r.nucleus)} ${String(r.text)}`);
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'one' }, { nucleus: '1H', text: 'one', label: 'major' }]);
+  inside(mode).nmrEditor(body, c);
+  const box = (inside(mode).boxes as unknown as SiRichBox[]).at(-2)!;
+  await p.setValue(c, 'nmr', [{ id: 'n-1', nucleus: '1H', text: 'one', label: 'major' }]);
+  box.el.textContent = 'one, typed';
+  box.commit();
+  await tick(40);
+  expect(said()).toEqual(['1H one', '1H one, typed']);
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'two' }]);
+  body.replaceChildren(); inside(mode).nmrEditor(body, c);
+  await p.setValue(c, 'nmr', [{ id: 'n-2', nucleus: '19F', text: 'theirs' }]);
+  const sel = body.querySelector('select')!;
+  sel.value = '13C'; sel.dispatchEvent(new Event('change'));
+  await tick(40);
+  expect(said()).toEqual(['19F theirs', '13C two']);
+});
