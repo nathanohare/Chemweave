@@ -53,6 +53,7 @@ describe('a label whose last atom has its charge, with the same charge beside it
     for (const xml of [node('Unspecified'), node('Fragment', zero)]) {
       const doc = readCdxml(xml).doc, a = [...doc.atoms.values()].find((x) => x.label)!;
       expect(a.charge).toBe(1);
+      doc.edit('Move', () => doc.updateAtom(a.id, { x: a.x + 3 }));
       const saved = writeCdxml(doc), out = new DOMParser().parseFromString(saved, 'application/xml');
       const n = [...out.getElementsByTagName('n')].find((e) => [...e.children].some((c) => c.nodeName === 't' && /NH3|H3N/.test(c.textContent ?? '')))!;
       expect(n.getAttribute('Charge')).toBe('1');
