@@ -65,7 +65,7 @@ describe('Check Data', () => {
   });
   const row = (shift: number, n: number, spread = 0.4): PredictedRow => ({ shift, spread, n, label: 'C1' });
   it('says a peak that took a part of a signal’s hydrogens and is too far away', () => {
-    const r = checkData(read('1H NMR (400 MHz, CDCl3) δ 3.40 (s, 1H), 2.10 (s, 2H).'), [row(2.1, 3)]);
+    const r = checkData(read('1H NMR (400 MHz, CDCl3) δ 3.00 (s, 1H), 2.10 (s, 2H).'), [row(2.1, 3)]);
     expect([r.rows[0].peak, r.extras.map((e) => e.peak)]).toEqual([1, [0]]);
     // (the two protons of a CH2 may be that far apart)
     expect(checkData(read('1H NMR (400 MHz, CDCl3) δ 3.00 (d, 1H), 2.10 (d, 1H).'), [row(2.1, 2)]).extras).toEqual([]);
