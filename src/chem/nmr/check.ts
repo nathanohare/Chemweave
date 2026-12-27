@@ -487,7 +487,7 @@ function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
       runEnd = re.lastIndex;
     }
   }
-  const note = longNumberNote(long, out.peaks.flatMap((p) => [p.lo, p.hi]), leftOut);
+  const note = long.length || leftOut.length ? longNumberNote(long, out.peaks.flatMap((p) => [p.lo, p.hi]), leftOut) : null;
   if (note) out.longNote = note;
   return out;
 }
