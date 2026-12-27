@@ -895,10 +895,12 @@ class Reader {
     }
     // (the theme of either, which the colors of what is drawn on it are from)
     const keepTheme = (type: string, key: 'notesTheme' | 'handoutTheme') => {
-      const path = this.r.relOfType(this.r.relOfType(main, type) ?? '', REL.theme);
-      const own = path ? this.orElse(THEME_WARNING, () => this.keepPart(path), () => null) : null;
-      if (own) this.masterOut[key] = own;
-      else if (path) this.warnings.add(THEME_WARNING);
+      const from = this.r.relOfType(main, type);
+      if (!from) return;
+      // (its list of parts, or the theme, damaged: the theme is lost, not the file)
+      const got = this.orElse(THEME_WARNING, () => { const path = this.r.relOfType(from, REL.theme); return { path, own: path ? this.keepPart(path) : null }; }, () => null, sideRefusal);
+      if (got?.own) this.masterOut[key] = got.own;
+      else if (got?.path) this.warnings.add(THEME_WARNING);
     };
     // (and what else is drawn on them, a logo or a line, kept as it is)
     for (const [type, key, themeKey] of [[REL.notesMaster, 'notesMasterShapes', 'notesTheme'], [REL.handoutMaster, 'handoutMasterShapes', 'handoutTheme']] as const) {
@@ -1482,7 +1484,7 @@ class Reader {
     const art: TemplateArt = { size: { ...this.size } };
     if (this.themePath && (!this.ourMaster || ids?.theme)) {
       const path = this.themePath;
-      const t = this.orElse(THEME_WARNING, () => this.keepPart(path), () => null);
+      const t = this.orElse(THEME_WARNING, () => this.keepPart(path), () => null, sideRefusal);
       if (t) art.theme = t;
     }
     if (!sameMap(this.masterClrMap, USUAL_CLRMAP)) art.clrMap = { ...this.masterClrMap };
@@ -2882,8 +2884,11 @@ class Reader {
    * A table, chart or object and the space it is in: one in a placeholder with no whole place of its own (none, or half of one) where
    * its layout's or master's placeholder is, on the slide, as a picture's and a text's.
    */
+  private readonly placedFrames = new WeakSet<Element>();
   private frameInPlace(layout: Part | null, el: Element, t: Xf): [Element, Xf] {
     const ph = kid(el, 'nvGraphicFramePr', 'nvPr', 'ph'), own = kid(el, 'xfrm') as Element | null, whole: boolean = placed(own);
+    // (put in its place when the slide was read before: that place is the slide's)
+    if (own && this.placedFrames.has(own)) return [el, IDENTITY];
     if (!ph || whole) return [el, t];
     const from = placeFrom(this.inherited(layout, { type: ph.getAttribute('type') ?? 'obj', idx: ph.getAttribute('idx') }));
     if (!placed(from)) return [el, t];
@@ -2892,6 +2897,7 @@ class Reader {
     // (its own turn and flips, where it says them)
     for (const k of TURNS) { const v = own?.getAttribute(k) ?? from.getAttribute(k); if (v != null) xfrm.setAttribute(k, v); }
     if (own) own.replaceWith(xfrm); else el.insertBefore(xfrm, kid(el, 'graphic'));
+    this.placedFrames.add(xfrm);
     return [el, IDENTITY];
   }
 

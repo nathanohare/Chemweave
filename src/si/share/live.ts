@@ -155,7 +155,8 @@ export class LiveProject {
     if (!got) return null;
     this.after(got, at);
     // (also when it could not be written: the next try is a while later, not at every AutoSave)
-    if (this.waits !== null) this.waits = this.now();
+    // (not one that Don't Save stopped before it was tried)
+    if (this.waits !== null && !got.isOff) this.waits = this.now();
     return got;
   }
 

@@ -171,9 +171,18 @@ const NOT_PRINTED = /\.(?:tiff?|emf|wmf|eps|heic|heif|avif)$/i;
 
 /** Whether a file with such a name holds a picture the compile places all the same: a PNG named .tif (it goes by the bytes). */
 async function printsAnyway(p: SiProject, path: string): Promise<boolean> {
-  const bytes = await p.folder.readBytes(path).catch(() => null);
-  return !!bytes && printsAsPicture(path, bytes);
+  // (the check runs after every change: a large picture is read again only once it is another one)
+  const cut = path.lastIndexOf('/'), file = (await p.folder.entries(path.slice(0, cut)).catch(() => [])).find((e) => e.name === path.slice(cut + 1)), as = file && (file.change ?? file.modified) !== undefined ? `${file.size} ${file.modified} ${file.change}` : '';
+  let known = PRINTS.get(p.folder);
+  if (!known) PRINTS.set(p.folder, known = new Map());
+  const had = known.get(path);
+  if (as && had?.as === as) return had.is;
+  const bytes = await p.folder.readBytes(path).catch(() => null), is = !!bytes && printsAsPicture(path, bytes);
+  if (bytes) known.set(path, { as, is });
+  return is;
 }
+/** What was found of each such file, by its folder, and which state of the file that was. */
+const PRINTS = new WeakMap<object, Map<string, { as: string; is: boolean }>>();
 
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {

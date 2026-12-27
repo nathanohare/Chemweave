@@ -398,12 +398,14 @@ export class Session {
       if (isOff?.()) return off();
       const now = await this.store.stamp();
       if (now !== this.stamp || !this.isSure(now)) add(await this.takeIn(true, isOff), true);
+      if (isOff?.()) return off();
       const copies = await this.takeCopies();
       if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
       if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return isOff?.() ? off() : { ...got, saved: false, sawCopies: true };
       // (nothing new for it: not read nor written, so the folder has nothing to send, nor to make a second version of)
       if (this.made && !copies.names.length && this.made.stamp === this.stamp && this.isSure(this.stamp) && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
+        if (isOff?.()) return off();
         await this.tidy(this.whole(this.history, null)).catch(() => {});
         return { ...got, saved: true, sawCopies: true };
       }
@@ -459,8 +461,9 @@ export class Session {
       const isThere = copy.hasFile ? await hasFiles(copy, [...new Set(mine.flatMap((p) => [p, beside(p).to]))]) : null;
       let hidden: Set<string> | null = null;
       for (const [p, bytes] of [...rest]) {
-        const { to, isGone } = beside(p), isMine = this.opened.has(p);
-        if (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone) { rest.delete(p); continue; }
+        const { to, isGone, isOrphan } = beside(p), isMine = this.opened.has(p);
+        // (one of something deleted for good before the project was opened came back with the project file)
+        if (isOrphan || (isMine ? isThere && !isThere.has(p) && !isThere.has(to) : isGone)) { rest.delete(p); continue; }
         if (to === p || rest.has(to)) continue;
         rest.delete(p); rest.set(to, bytes);
         if (store.hidden?.has(p)) (hidden ??= new Set(store.hidden)).add(to);
@@ -478,19 +481,24 @@ export class Session {
 
   /** Put in what the project file and the change files have that is not here. */
   private async takeIn(isOpen: boolean, isOff?: () => boolean): Promise<Got> {
-    const { id } = this.history, had = this.shared, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
+    const { id } = this.history, had = this.shared;
+    let isStopped = false;
+    const got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); isStopped = !!isOff?.(); if (!isStopped) await this.takeChanges(problems); }, () => isStopped);
     // (also when something is not in the project file any more: it may have left the change file long ago)
     if (this.history.id !== id || [...had].some((x) => !this.shared.has(x))) await this.writeOwn(isOff);
     return got;
   }
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
-  private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>): Promise<Got> {
-    const { history, stamp, shared, start, who, readAt } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+  private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>, isStopped?: () => boolean): Promise<Got> {
+    const { history, stamp, shared, start, who, readAt } = this, looked = this.looked.get(''), problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
     // (`readAt` with the rest: a take that was rolled back read nothing that stands, so the next look asks again)
     const back = (): void => { Object.assign(this, { history, stamp, shared, start, who, readAt }); };
     try {
       await take(problems);
+      // (stopped before it was all read: nothing comes into the working copy)
+      // (nor does the next look take the project file for looked at)
+      if (isStopped?.()) { back(); if (looked === undefined) this.looked.delete(''); else this.looked.set('', looked); return { isChanged: false, brought: [], missing: [], problems }; }
       const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
       if (isOpen && this.history === history) return { isChanged: false, brought, missing: [], problems };
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);

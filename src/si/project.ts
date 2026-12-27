@@ -143,9 +143,11 @@ const sameText = (a: string, b: string): boolean => a === b || a.replace(ONE_LIN
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** Whether a structure shows a ChemDraw picture. */
+const hasChemDraw = (s: Json): boolean => !!s.image_override && s.image_source === 'chemdraw';
 /** A structure's ChemDraw picture no longer used; whether it had one. */
 function offChemDraw(s: Json): boolean {
-  if (!s.image_override || s.image_source !== 'chemdraw') return false;
+  if (!hasChemDraw(s)) return false;
   s.image_override = '';
   s.image_source = '';
   return true;
@@ -284,6 +286,9 @@ const putAfter = <T>(list: T[], was: readonly T[], x: T): void => {
   list.splice(before === undefined ? 0 : list.indexOf(before) + 1, 0, x);
 };
 const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - anchorOrder(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/** Files written for a change that could not be saved yet: each with what was written, as another program can write one meanwhile. */
+export type Made = [path: string, bytes: Uint8Array][];
 
 export class SiProject {
   settings: Json = {};
@@ -1165,7 +1170,7 @@ export class SiProject {
     };
     const withKids = (n: Json): Json => ({ ...n, children: kids(n).map((k) => { const got = takeOut(tree, str(k.id)); return got ? joined(got, k) : withKids(k); }) });
     const joined = (now: Json, was: Json): Json => {
-      for (const k of kids(was)) { const here = find(tree, str(k.id)) ?? find(kids(now), str(k.id)); if (here) joined(here, k); else { const whole = withKids(k); now.children = [...kids(now), whole]; } }
+      for (const k of kids(was)) { const here = find(tree, str(k.id)) ?? find(kids(now), str(k.id)); if (here) { joined(here, k); continue; } const whole = withKids(k), list = [...kids(now)]; putAfter(list, kids(was).map((x) => (x === k ? whole : list.find((y) => y.id === x.id) ?? x)), whole); now.children = list; }
       return now;
     };
     const there = find(tree, str(node.id));
@@ -1255,15 +1260,23 @@ export class SiProject {
    * New figures or tables of a section's text (`ids`) and the text that shows them, put in by `add`, which adds the files it
    * makes to `made`. When it fails, those put in already go again with their files: no text would show them.
    */
-  async addObjects(s: SiSection, ids: readonly string[], add: (made: string[]) => Promise<void>): Promise<void> {
-    const made: string[] = [], had = isObj(s.data.figures) ? new Set(Object.keys(s.data.figures)) : null;
+  async addObjects(s: SiSection, ids: readonly string[], add: (made: Made) => Promise<void>): Promise<void> {
+    const made: Made = [], had = isObj(s.data.figures) ? new Set(Object.keys(s.data.figures)) : null;
     try { await add(made); } catch (e) {
       const now = isObj(s.data.figures) ? s.data.figures : {}, next = cloneJson(now);
       for (const id of ids) if (!had?.has(id)) delete next[id];
       // (their entries can't be taken out either: the files they name stay)
       const out = Object.keys(next).length === Object.keys(now).length
         || await this.exclusive(() => this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, had || Object.keys(next).length ? next : null)));
-      if (out) await this.removeMade(made);
+      if (out) {
+        await this.removeMade(made);
+        // (a copied figure's own place on the page is in the project's settings: it goes too)
+        const placed = ids.filter((id) => !had?.has(id) && Object.keys(ownPlacement(this.settings, figureKey(id))).length);
+        if (placed.length) {
+          for (const id of placed) storeOwnPlacement(this.settings, figureKey(id), null);
+          await this.savedQuietly(PROJECT_FILE, () => this.saveSettings());
+        }
+      }
       throw e;
     }
   }
@@ -1676,11 +1689,14 @@ export class SiProject {
     if (left.length && e instanceof Error) e.message += ` ${left.map((x) => `“${x}”`).join(', ')} could not be put back and ${left.length === 1 ? 'is' : 'are'} still in the Trash: restore ${left.length === 1 ? 'it' : 'them'} from there.`;
   }
 
+  /** A page is in its list again after a save without it was refused: the other program's order, which has it, is not one of a page that isn't shown. */
+  private isHere(x: { id: string }): void { if (this.skipped.get(x.id) === '') this.skipped.delete(x.id); }
+
   /** A section's pages as they were (`was`, and the order it was read or saved with), after a save of others failed; another program's order, taken in meanwhile, is followed. */
   private pagesBack(s: SiSection, was: readonly (SiCompound | SiScheme)[], order: Json[string], e: unknown): void {
     s.items.splice(0, s.items.length);
     pushAll(s.items, was);
-    for (const x of was) if (this.skipped.get(x.id) === '') this.skipped.delete(x.id);
+    for (const x of was) this.isHere(x);
     if (e instanceof ChangedOutsideError) this.takeOrder(s.items, s.data.compound_order); else s.data.compound_order = order;
   }
 
@@ -1772,7 +1788,7 @@ export class SiProject {
         // (each caption taken off again, not the figures as they were: a save takes in what another program changed in them)
         restore.push(async () => {
           const back = cloneJson(isObj(s.data.figures) ? s.data.figures : {});
-          for (const c of figures) if (isObj(back[c.id])) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
+          for (const c of figures) if (isObj(back[c.id]) && (back[c.id] as Json)[CAPTION_KEY] === c.caption) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
           await this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, back));
         });
       }
@@ -1783,7 +1799,13 @@ export class SiProject {
         copyFloats(t, next);
         const path = await tableFile(this.folder, s.folder, c.id);
         await this.writeJson(path, next);
-        restore.push(() => this.writeJson(path, t));
+        // (its caption only: what another program changed in it since stays)
+        restore.push(async () => {
+          const now = await this.readTable(s, c.id);
+          if (now?.[CAPTION_KEY] !== c.caption) return;
+          putBackKey(now, CAPTION_KEY, Object.hasOwn(t, CAPTION_KEY) ? [t[CAPTION_KEY]] : [], Object.keys(t));
+          await this.writeJson(path, now);
+        });
       }
       if (formatText !== null && raw !== null) {
         await this.folder.writeText(PREVIEW_FORMAT_FILE, formatText);
@@ -1917,16 +1939,26 @@ export class SiProject {
    * (`others`: extension → bytes, e.g. a drawing's CDXML); gives its path from the section's folder. The files
    * made are added to `made`, for removeMade when what names the picture can't be saved.
    */
-  async addSectionPicture(s: SiSection, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: string[] = []): Promise<string> {
+  async addSectionPicture(s: SiSection, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: Made = []): Promise<string> {
     return this.addPictureIn(s.folder, name, bytes, others, made);
   }
 
   /** Files made for a change that could not be saved go again: nothing would name them. */
-  async removeMade(made: readonly string[]): Promise<void> {
-    for (const path of made) await this.folder.remove(path).catch(() => {});
+  async removeMade(made: Made): Promise<void> {
+    for (const [path, bytes] of made) {
+      // (one that another program has written since is that program's: it stays)
+      const now = await this.folder.readBytes(path).catch(() => null);
+      if (now && sameBytes(now, bytes)) await this.folder.remove(path).catch(() => {});
+    }
+  }
+  /** Store a table made for a text whose save can fail: its file is one of `made`. */
+  async writeMadeTable(s: SiSection, table: Json, made: Made): Promise<void> {
+    await this.writeTable(s, table);
+    const path = await tableFile(this.folder, s.folder, str(table.id)), bytes = await this.folder.readBytes(path);
+    if (bytes) made.push([path, bytes]);
   }
 
-  private async addPictureIn(folder: string, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: string[] = []): Promise<string> {
+  private async addPictureIn(folder: string, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: Made = []): Promise<string> {
     this.checkWritable();
     const s = { folder };
     const clean = safeFilename(name);
@@ -1940,9 +1972,9 @@ export class SiProject {
     let pick = stem;
     for (let n = 2; taken.has(pick.toLowerCase()); n++) pick = newFilename(clean, n, beside).stem;
     const files: [string, Uint8Array][] = [[pick + ext, bytes], ...Object.entries(others).map(([e, b]): [string, Uint8Array] => [`${pick}.${e}`, b])];
-    const here: string[] = [];
+    const here: Made = [];
     try {
-      for (const [file, b] of files) { const path = join(s.folder, 'images', file); await this.folder.writeBytes(path, b); here.push(path); }
+      for (const [file, b] of files) { const path = join(s.folder, 'images', file); await this.folder.writeBytes(path, b); here.push([path, b]); }
     } catch (e) {
       // (a picture without its originals is not kept)
       await this.removeMade(here);
@@ -2055,7 +2087,7 @@ export class SiProject {
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
     if (opts.vector && (TEXT_FIGURE_VECTORS as readonly string[]).includes(vext)) others[vext] = opts.vector;
-    const made: string[] = [];
+    const made: Made = [];
     const rel = await this.addPictureIn(folder, (opts.stem || 'figure') + (ext.startsWith('.') ? ext : `.${ext}`), bytes, others, made);
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
@@ -2080,7 +2112,7 @@ export class SiProject {
    * A copy of a section's picture in `to`'s images/ under a name no picture there has, with the
    * drawing or metafile it was made from beside it; gives its path there (null: the picture is gone).
    */
-  private async copyPicture(from: SiSection, file: string, to: SiSection, made: string[] = []): Promise<string | null> {
+  private async copyPicture(from: SiSection, file: string, to: SiSection, made: Made = []): Promise<string | null> {
     const bytes = isSectionAttachment(file) ? await this.folder.readBytes(join(from.folder, file)) : null;
     if (!bytes) return null;
     const dot = nameOf(file).lastIndexOf('.');
@@ -2100,7 +2132,7 @@ export class SiProject {
    * number (a label typed over the number stays with the one copied) and its own picture file.
    * `caption` is what its copied line showed, for one that keeps no caption (an older project's).
    */
-  async copyTextFigure(from: SiSection, id: string, to: SiSection, newFig: string, caption = '', kept: string[] = []): Promise<void> {
+  async copyTextFigure(from: SiSection, id: string, to: SiSection, newFig: string, caption = '', kept: Made = []): Promise<void> {
     this.checkWritable();
     this.checkThere(to, to.name);
     const figs = isObj(from.data.figures) ? from.data.figures : {};
@@ -2108,7 +2140,7 @@ export class SiProject {
     if (!was) throw new SiProjectError('The copied figure is no longer in the project.');
     const entry = cloneJson(was);
     // (each file once: the picture shown is most often the original of its crop too)
-    const copies = new Map<string, string | null>(), made: string[] = [];
+    const copies = new Map<string, string | null>(), made: Made = [];
     try {
       for (const file of new Set(picturesOf(was))) copies.set(file, await this.copyPicture(from, file, to, made));
       const put = (o: Json, k: string): void => {
@@ -2318,8 +2350,8 @@ export class SiProject {
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
     let file = kind === 'figure' ? await this.ownFile(s, str(fig.file)) : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
     // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
-    let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [];
-    const made: string[] = [];
+    let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [], textSaved = false;
+    const made: Made = [];
     const content = join(s.folder, TEXT_CONTENT_FILE), raw = await this.folder.readBytes(content);
     // (when the text or the figures can't be saved after the files went, all of it is as it was)
     try {
@@ -2360,7 +2392,7 @@ export class SiProject {
         });
       }
       // (every placement of it: one left behind would name a figure or table that is gone)
-      if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'));
+      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n')); textSaved = true; }
       if (kind === 'figure' && Object.hasOwn(figs, id)) {
         const next = cloneJson(figs);
         delete next[id];
@@ -2369,7 +2401,9 @@ export class SiProject {
     } catch (e) {
       const left = lines.filter((l) => !placesObject(l, kind, id)).join('\n');
       // (as it was to the byte; one that can't be written back doesn't show it any more, and it stays in the Trash)
-      const shown = left === text || !raw || (await this.readSectionText(s).catch(() => null)) !== left || await this.folder.writeBytes(content, raw).then(() => true, () => false);
+      // (a text that was saved without it and can't be read now isn't known to show it)
+      const now = left === text ? text : await this.readSectionText(s).catch(() => (textSaved ? null : text));
+      const shown = now !== null && (left === text || now !== left || (!!raw && await this.folder.writeBytes(content, raw).then(() => true, () => false)));
       const back = !trashed || (shown && await this.untrash(trashed, gone[0], gone.slice(1)));
       // (a drawing or an original beside the picture that is open in another program: Restore puts it back beside it)
       const beside: string[] = [];
@@ -2866,7 +2900,7 @@ export class SiProject {
   }
 
   /** Whether what is shown of chemweave-flags.json came from a file. */
-  private get hasFlagFile(): boolean { return [this.flagFile.threads, this.flagFile.notes].some((x) => Object.keys(x).length > 0); }
+  private get hasFlagFile(): boolean { const { threads, notes, other } = this.flagFile; return [threads, notes, other?.top ?? {}, other?.threads ?? {}, other?.notes ?? {}].some((x) => Object.keys(x).length > 0); }
 
   private flagFileToChange(): FlagFile {
     if (this.flagFileUnread) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
@@ -2877,7 +2911,8 @@ export class SiProject {
   private async changeFlagFile(f: (file: FlagFile) => void): Promise<void> {
     // (from the file as it is now, so what another program put in it stays)
     this.flagFileToChange();
-    const text = await this.folder.readText(FLAGS_FILE), now = parseFlagFile(text);
+    // (one that another program deleted is written again as it is here, not with this change alone)
+    const text = await this.folder.readText(FLAGS_FILE), now = text === null ? this.flagFile : parseFlagFile(text);
     if (!now) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
     if (text === null && this.hasFlagFile) this.writtenAgain(FLAGS_FILE);
     const next = JSON.parse(JSON.stringify(now)) as FlagFile;
@@ -2957,6 +2992,9 @@ export class SiProject {
     const drawn = await this.folder.readBytes(path);
     await this.folder.writeText(path, now);
     this.present.add(path);
+    // (another program's picture that came in with the save, put back when it can't be taken off: a later save must not take it off unasked)
+    let theirs: Json | null = null;
+    const agreed = this.agreed.has(path);
     try {
       await this.savedOr([[values, ['structure']]], () => {
         // (the same object, so the numbers in it are written as they were read)
@@ -2968,7 +3006,15 @@ export class SiProject {
         await this.saveCompound(c);
         // (a ChemDraw picture another program saved for its own structure meanwhile came in with that save: it isn't this one's)
         const now = valuesOf(c).structure;
-        if (isObj(now) && offChemDraw(now)) await this.saveCompound(c);
+        if (!isObj(now) || !hasChemDraw(now)) return;
+        // (nobody was asked about that program's version: its structure file is as it was, or it has none)
+        if (was !== undefined && !agreed) {
+          const path = join(c.folder, COMPOUND_FILE);
+          throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Draw it again to replace that picture.`);
+        }
+        const came = cloneJson(now);
+        offChemDraw(now);
+        try { await this.saveCompound(c); } catch (e) { if (!(e instanceof ChangedOutsideError)) theirs = came; throw e; }
       });
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
@@ -2980,6 +3026,7 @@ export class SiProject {
       }
       // (what was agreed to is over; not while the compound's own file is asked about, which makes this change again)
       if (!(e instanceof ChangedOutsideError)) this.structureSaved(path);
+      if (theirs) valuesOf(c).structure = theirs;
       throw e;
     }
     this.structureSaved(path);
@@ -3111,8 +3158,8 @@ export class SiProject {
    * there), saved once. When that fails, none is listed and no file is left that nothing names.
    */
   async attachListed(c: SiCompound, field: FieldEntry, subdir: string, files: readonly { name: string; bytes: Uint8Array; original?: { ext: string; bytes: Uint8Array }; item: (file: string) => Json }[]): Promise<void> {
-    const made: [string, Uint8Array][] = [], items: Json[] = [], key = field.key;
-    const put = async (name: string, bytes: Uint8Array): Promise<string> => { const got = await this.addAttachment(c, subdir, name, bytes); made.push([got, bytes]); return got; };
+    const made: Made = [], items: Json[] = [], key = field.key;
+    const put = async (name: string, bytes: Uint8Array): Promise<string> => { const got = await this.addAttachment(c, subdir, name, bytes); made.push([join(c.folder, subdir, got), bytes]); return got; };
     try {
       for (const f of files) {
         const file = await put(f.name, f.bytes), item = f.item(file);
@@ -3125,12 +3172,7 @@ export class SiProject {
       }, field);
     } catch (e) {
       const now = valuesOf(c)[key], named = new Set((Array.isArray(now) ? now.filter(isObj) : []).flatMap((i) => [i.file, i.original]));
-      for (const [x, bytes] of made) {
-        if (named.has(x)) continue;
-        // (one that another program has written since is that program's: it stays)
-        const path = join(c.folder, subdir, x), now = await this.folder.readBytes(path).catch(() => null);
-        if (now && sameBytes(now, bytes)) await this.folder.remove(path).catch(() => {});
-      }
+      await this.removeMade(made.filter(([path]) => !named.has(path.slice(join(c.folder, subdir).length + 1))));
       throw e;
     }
   }
@@ -3346,6 +3388,7 @@ export class SiProject {
       const kept = srcSaved ? src.list.filter((x) => x !== c) : srcList;
       for (const [list, had] of [[src.list, kept], [dst.list, dstList]] as const) { const to = [...had]; list.length = 0; for (const x of to) list.push(x); }
       if (srcSaved) putAfter(src.list, listed, c);
+      this.isHere(c);
       if (src.scheme) { if (editorWas === undefined) delete src.scheme.data.editor; else src.scheme.data.editor = editorWas; }
       if (srcSaved && !(await saved(src))) {
         // (the file of the page it left still names the copies made for its box: they stay there)
@@ -3366,7 +3409,10 @@ export class SiProject {
     if (c.schemeId) throw new SiProjectError('This compound is already part of a scheme page.');
     const [sectionId, , index] = this.position(c);
     const name = compoundName(c);
+    const { startWithCompound } = await import('./scheme-edit');
     const k = await this.addSchemeNow(sectionId, index, name ? `Scheme: ${name}` : '');
+    // (its step is saved with the compound: no scheme page has one without the other)
+    startWithCompound(k, c);
     try { await this.moveCompoundNow(c.id, sectionId, 0, k.id); } catch (e) {
       // (the compound is a page of its own still: no empty scheme page is left beside it)
       const s = this.section(sectionId);
@@ -3377,8 +3423,6 @@ export class SiProject {
       }
       throw e;
     }
-    const { startWithCompound } = await import('./scheme-edit');
-    await this.savedOr([[k.data, ['editor']]], () => startWithCompound(k, c), () => this.saveScheme(k));
     return k;
   }
 
@@ -3500,6 +3544,7 @@ export class SiProject {
     // (after a save refused for another program's change the scheme is the file's, and stays that)
     const putBack = async (e: unknown): Promise<void> => {
       if (!where.list.includes(c)) where.list.splice(Math.min(index, where.list.length), 0, c);
+      this.isHere(c);
       if (!k) return;
       if (!(e instanceof ChangedOutsideError)) k.data.editor = editorBefore;
       for (const f of copies) await this.setAside(f).catch(() => {});
