@@ -258,6 +258,41 @@ describe('the front page', () => {
     await commit();
     expect([(json(f, 'project.json').authors as Json[])[0], said]).toEqual([expect.objectContaining({ name: 'Renamed', email: 'jdoe@example.com' }), []]);
   });
+  it('drawn again while an author is typed in keeps the text with that author, whose row another program moved', async () => {
+    const { p, f } = await openProject(), mode = makeMode();
+    p.settings.authors = ['Researcher', 'Another', 'Third'].map((name) => ({ name, affiliations: [], corresponding: false, email: '' }));
+    await p.saveSettings();
+    show(mode, tabOf(p));
+    const m = mode as unknown as { pick: object; shownKey: string; refresh(): void };
+    m.pick = { kind: 'project' }; m.shownKey = ''; m.refresh();
+    await tick(20);
+    const box = (label: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+    const names = (): unknown[] => (json(f, 'project.json').authors as Json[]).map((a) => a.name);
+    const type = (at: HTMLInputElement, v: string): void => { at.focus(); at.value = v; at.dispatchEvent(new Event('input', { bubbles: true })); };
+    await elsewhere(f, 'project.json', (o) => { (o.authors as Json[]).reverse(); });
+    // (typed on as the page is about to be drawn again)
+    whileSaving(p, () => type(box('Author 1'), 'Researcher B'));
+    set(box('Title'), 'New');
+    await tick(1200);
+    expect([names(), box('Author 1').value, box('Author 3').value, document.activeElement === box('Author 3')]).toEqual([['Third', 'Another', 'Researcher B'], 'Third', 'Researcher B', true]);
+    // (one that it took off is not typed over another)
+    vi.restoreAllMocks();
+    await elsewhere(f, 'project.json', (o) => { (o.authors as Json[]).splice(1, 1); });
+    whileSaving(p, () => type(box('Author 2'), 'Another B'));
+    set(box('Title'), 'Newer');
+    await tick(1200);
+    expect([names(), box('Author 1').value, box('Author 2').value]).toEqual([['Third', 'Researcher B'], 'Third', 'Researcher B']);
+  });
+  it('takes neither of two authors with one name for the other when another program changed both', async () => {
+    const { p, f, said, type } = await page();
+    p.settings.authors = ['One', 'One', 'Third'].map((name, i) => ({ name, affiliations: [String(i)], corresponding: false, email: '' }));
+    await p.saveSettings();
+    await elsewhere(f, 'project.json', (o) => { const [, b, c] = o.authors as Json[]; o.authors = [{ ...b, affiliations: ['9'] }, c]; });
+    await type('Title', 'New');
+    await type("Author 1's email", 'jdoe@example.com');
+    expect((json(f, 'project.json').authors as Json[]).map((a) => a.email)).toEqual(['', '']);
+    expect(said.at(-1)).toContain('was not saved');
+  });
   it('goes on with the row typed in while another is being moved', async () => {
     const { p, f, box, commit } = await page();
     const up = [...document.querySelectorAll('button')].filter((b) => b.textContent === '▲')[1];

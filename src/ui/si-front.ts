@@ -67,7 +67,9 @@ function rowsNow(was: readonly Json[], now: readonly Json[], name: string): numb
     if (k >= 0) { at[i] = k; taken.add(k); }
   });
   find((a, b) => JSON.stringify(a) === JSON.stringify(b));
-  find((a, b) => !!str(a[name]) && str(a[name]) === str(b[name]));
+  // (of two with one name nobody knows which is which)
+  const named = (l: readonly Json[], x: string): number => l.filter((y) => str(y[name]) === x).length;
+  find((a, b) => !!str(a[name]) && str(a[name]) === str(b[name]) && named(was, str(a[name])) === 1 && named(now, str(a[name])) === 1);
   return at;
 }
 
@@ -134,6 +136,14 @@ export class SiFrontPage {
     const to = this.moved.get(key), at = to ? (to[i] ?? -1) : i;
     if (at === -1) { this.host.flash(`Another program changed the list of ${key === 'authors' ? 'authors' : 'author notes'}, so this was not saved. The page shows the list as it is now.`, 8000); this.host.redraw(); }
     return at;
+  }
+  /** The box of `drawn`, this page drawn again, that is box `x` of a row here, wherever that row is by now (null: it is gone; undefined: `x` is in no row). */
+  boxNow(drawn: SiFrontPage, x: Element): HTMLElement | null | undefined {
+    const row = x.closest('.si-front-author, .si-front-aff');
+    if (!row?.parentElement || !this.el.contains(row)) return undefined;
+    const isAuthor = row.classList.contains('si-front-author'), i = [...row.parentElement.children].indexOf(row), to = this.moved.get(isAuthor ? 'authors' : 'affiliations');
+    const there = drawn.el.querySelectorAll(isAuthor ? '.si-front-author' : '.si-front-aff')[to ? (to[i] ?? -1) : i];
+    return there?.querySelectorAll<HTMLElement>('input')[[...row.querySelectorAll('input')].indexOf(x as HTMLInputElement)] ?? null;
   }
   /** Row `i` of a list is number `at[i]` of it now. */
   private follow(key: ListKey, at: readonly number[], length: number): void {
