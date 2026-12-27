@@ -147,7 +147,15 @@ describe('Electron Count with such an ion', () => {
       const block = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
       doc.edit('Expand Label', () => expandWithMolblock(doc, id, block));
       expect(state(doc, metal), `${label} ${charge}`).toEqual(before);
+      // no source needed: superoxide has an unpaired electron, and a peroxide none
+      expect([...doc.atoms.values()].map((a) => a.radical ?? '').join(''), `${label} ${charge}`).toBe(before[0].charge === -1 ? 'doublet' : '');
     }
+  });
+  it('is one lower than with M–O–O⁻ drawn by hand, a peroxide', () => {
+    // no source needed: M–O–O–H less its H+ has the metal as it was
+    const doc = new Doc();
+    const metal = doc.edit('Draw', () => { const m = doc.addAtom(0, 0, IRON), o = doc.addAtom(14, 0, 8); doc.addBond(m.id, o.id); doc.addBond(o.id, doc.addAtom(28, 0, 8, { charge: -1 }).id); return m.id; });
+    expect(countElectrons(doc, metal)[0].oxidation).toBe(1);
   });
 });
 
