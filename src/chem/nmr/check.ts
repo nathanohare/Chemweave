@@ -537,7 +537,7 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
   // (the comma's own check looks at the character before it, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
-  const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/[Hh][Zz]\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*[Hh][Zz])/g)];
+  const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/[Hh][Zz]\s*(?:and|AND|&)\s*(\d+(?:[.,]\d+)?)(?=\s*[Hh][Zz])/g)];
   for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!read.some((x) => x.v === v)) read.push({ v, at: m.index }); }
   if (read.length) {
     // (as written, for the drawn multiplet, whose first letter has the first J; and largest first, to compare with the predicted ones)

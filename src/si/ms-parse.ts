@@ -218,24 +218,22 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
+  /** The first isolated yield in brackets, where it starts and as it is kept among the other results. */
+  let isolated: { v: string; at: number; inner: string } | undefined;
   // a bracketed second result ("97% (58%: Pd = 3 mol %)") is kept whole as an alternative
   for (const m of all(/\((?=[^()]*%)[^()]*\)/g, t)) {
     const inner = m[0].slice(1, -1);
     const before = t.slice(0, m.index);
     if (new RegExp(String.raw`^\s*${NUM}\s*%\s*$`).test(inner) && !PCT().test(before)) continue; // "(77%)" alone is the value itself
     if (onlySelectivity(inner)) continue; // "92% (95% ee)": the ee of this same result
-    // ("95% NMR yield (85% isolated)": the isolated yield itself)
-    const isolated = ISOLATED_ONLY.exec(inner);
-    if (isolated && !('yield' in found) && COMPILED.some(([k, rx]) => k === 'yield_nmr' && all(rx, before).some((x) => methodYield(before, x, true) === 'yield'))) {
-      found.yield = isolated[1] ?? isolated[2];
-      spans.push([m.index, m.index + m[0].length]);
-      continue;
-    }
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
       spans.push([m.index, m.index + m[0].length]);
+      const own = ISOLATED_ONLY.exec(inner);
+      if (own) isolated ??= { v: own[1] ?? own[2], at: m.index, inner: inner.trim() };
     }
   }
+  let nmrEnd = -1;
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
   for (const [key, rx] of COMPILED) {
     for (const m of all(rx, t)) {
@@ -250,9 +248,16 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
       else if (key === 'loading') v = `${v} mol%`;
+      if (key === 'yield_nmr' && isolated && !t.slice(m.index + m[0].length, isolated.at).trim()) nmrEnd = isolated.at;
       if (!(key in found)) found[key] = v;
       spans.push([m.index, m.index + m[0].length]);
     }
+  }
+  // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
+  if (isolated && nmrEnd === isolated.at && !('yield' in found)) {
+    found.yield = isolated.v;
+    const others = (found.alternative_results as string[]).filter((_, i, l) => i !== l.indexOf(isolated.inner));
+    if (others.length) found.alternative_results = others; else delete found.alternative_results;
   }
   for (const m of all(PCT(), t)) {
     if (taken(m.index, m.index + m[0].length)) continue;

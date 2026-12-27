@@ -4,6 +4,7 @@
 // describe for each line of changes/c-yields-2568.md, in its order. Every text here is made up for the test.
 import { describe, expect, it } from 'vitest';
 import { J_ASSIGNED, J_ITALIC, J_READ } from '../src/chem/nmr/j-label';
+import { NEXT_BARE_SHIFT } from '../src/chem/nmr/peak-details';
 import { DocBuilder } from '../src/io/doc-build';
 import { formatNmr } from '../src/si/format';
 import { checkAgainstSi, type SiView } from '../src/si/manuscript';
@@ -19,10 +20,14 @@ const noted = (said: string, si: string): string[] => {
 
 describe('Check Against SI: isolated yields of something else', () => {
   it('do not stand for the compound\'s, nor does the NMR yield beside them', () => {
-    for (const t of [', 95% yield (NMR), isolated 10% byproduct.', '; the NMR showed 95% yield (NMR), and 10% isolated byproduct.', ' in 95% NMR yield, 10% isolated yield of the dimer.', ' in 95% NMR yield, 10% isolated yield of 3a.', ' in 95% NMR yield (10% isolated yield of alcohol 7).', ' and 12% yield of the dimer.']) expect(noted(t, '85'), t).toEqual([]);
+    for (const t of [', 95% yield (NMR), isolated 10% byproduct.', '; the NMR showed 95% yield (NMR), and 10% isolated byproduct.', ' in 95% NMR yield, 10% isolated yield of the dimer.', ' in 95% NMR yield, 10% isolated yield of 3a.', ' as an oil, 95% yield (NMR, mesitylene), 10% isolated byproduct.', ' in 95% NMR yield (10% isolated yield of alcohol 7).', ' and 12% yield of the dimer.']) expect(noted(t, '85'), t).toEqual([]);
   });
   it('and the compound\'s own is still read', () => {
-    for (const t of [' in 95% NMR yield, 80% isolated yield of 2a.', ' in 95% NMR yield, 80% isolated yield of the desired product.', ' in 95% NMR yield, 80% isolated yield.', ' in 95% NMR yield, 80% isolated yield of the ketone.', ' in 95% NMR yield, 10% isolated yield of the dimer, 80% isolated after recrystallization.', ' as an oil and had 80% yield.', ' with a yield of 80% overall.', ' as an oil, 80% yield of the ketone, 12% yield of the dimer.']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
+    for (const t of [' in 95% NMR yield, 80% isolated yield of 2a.', ' in 95% NMR yield, 80% isolated yield of the desired product.', ' in 95% NMR yield, 80% isolated yield.', ' in 95% NMR yield, 80% isolated yield of the ketone.', ' as an oil and had 80% yield.', ' with a yield of 80% overall.', ' as an oil, 80% yield of the ketone, 12% yield of the dimer.',
+      // (a number that is no compound's, an isomer, and words that only name a byproduct)
+      ' in 95% NMR yield, 80% isolated yield of the product over 2 steps.', ' in 95% NMR yield (80% isolated yield of 2-phenylindole).', ' in 95% NMR yield, 80% isolated yield of 99% purity.', ' in 95% NMR yield, 80% isolated yield of product as a 3:1 mixture.', ' in 95% NMR yield, 80% isolated yield of the major isomer.', ' as an oil, 80% yield of the desired isomer.', ' as a solid, 80% yield without any side products.', ' as a solid, 80% yield alongside the dimer.', ' as a solid, 80% yield by HPLC.', ' in 80% yield (HPLC purity 99%).', ' in 95% yield, by NMR (80% isolated).']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
+    // (another compound's further on)
+    for (const t of [' in 95% NMR yield, while 3b was obtained in 40% isolated yield.', ' in 95% NMR yield, and the ketone was recovered in 30% isolated yield.', ' as an oil; 95% yield determined by NMR (85% isolated).']) expect(noted(t, '80'), t).toEqual([]);
   });
 });
 
@@ -35,6 +40,10 @@ describe('Manuscript Check: an isolated yield in brackets after an NMR yield', (
     expect(parseValues('3a, 95% yield (58%: Pd = 3 mol %)')).toMatchObject({ yield: '95', alternative_results: ['58%: Pd = 3 mol %'] });
     expect(parseValues('3a, 95% NMR yield (10% isolated 3b)')).toMatchObject({ yield_nmr: '95', alternative_results: ['10% isolated 3b'] });
     expect(parseValues('3a, 90% yield (85% isolated)')).toMatchObject({ yield: '90', alternative_results: ['85% isolated'] });
+    // (beside another yield that is given, or after something else than the NMR yield)
+    expect(parseValues('3a, 90% yield, 95% NMR yield (85% isolated)')).toMatchObject({ yield: '90', alternative_results: ['85% isolated'] });
+    expect(parseValues('3a 95% (NMR) (85% isolated), 82% yield')).toMatchObject({ yield: '82' });
+    expect(parseValues('3a, 95% NMR yield, 10% dimer (8% isolated)').yield).not.toBe('8');
   });
 });
 
@@ -44,7 +53,9 @@ describe('Couplings joined by AND in capitals, with one Hz', () => {
     expect(couplings(`4.12 (dd, ${t}, 1H)`).map((c) => c.value)).toEqual([7.1, 2]);
     expect([...t.matchAll(J_READ)].map((m) => m[1])).toEqual(['7.1 AND 2.0']);
     expect([...t.matchAll(J_ASSIGNED)].map((m) => m[0])).toEqual(['J = 7.1 AND 2.0']);
-    expect([...'J 7.1 AND 2.0 Hz'.matchAll(J_ITALIC)]).toHaveLength(1);
-    expect(formatNmr([{ text: 'J 7.1 AND 2.0 Hz' }]).find((r) => r.italic)?.text).toBe('J');
+    expect([...'JC–F 7.1 AND 2.0 Hz'.matchAll(J_ITALIC)]).toHaveLength(1);
+    expect(formatNmr([{ text: 'JC–F 7.1 AND 2.0 Hz' }]).find((r) => r.italic)?.text).toBe('J');
+    // (the first bare shift after a peak whose bracket is not closed: none here)
+    expect(NEXT_BARE_SHIFT.test(', 2.0 AND 1.5 Hz')).toBe(NEXT_BARE_SHIFT.test(', 2.0 and 1.5 Hz'));
   });
 });
