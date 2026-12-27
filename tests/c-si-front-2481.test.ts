@@ -175,6 +175,18 @@ describe('a save refused over one box', () => {
     await settle();
     expect([json(f).title, (json(f).authors as Json[])[1].email, (json(f).toc as Json).title]).toEqual(['Theirs', 'jdoe@example.com', 'Contents']);
   });
+  it('also a box that was refused itself before and typed in again', async () => {
+    const { f, settle } = await page();
+    await elsewhere(f, (o) => { o.title = 'Theirs'; });
+    set(box('Title'), 'Mine');
+    await settle();
+    await elsewhere(f, (o) => { (o.toc as Json | undefined) ??= {}; (o.toc as Json).title = 'Their contents'; });
+    set(box('Title'), 'Mine again');
+    set(box('Contents title'), 'My contents');
+    await settle();
+    await settle();
+    expect([json(f).title, (json(f).toc as Json).title]).toEqual(['Mine again', 'Their contents']);
+  });
   it('does not save what was still being typed in it over that program’s text', async () => {
     const { f } = await shown(), [mine, more] = ['Mine', 'Mine and more'];
     await elsewhere(f, (o) => { o.title = 'Theirs'; });
@@ -198,6 +210,26 @@ it('a row moved on one page and typed in on the next is back in its place, with 
   full();
   second.el.replaceWith(next().el);
   expect([1, 2, 3].map((n) => [box(`Author ${n}`).value, box(`Author ${n}'s email`).value])).toEqual([['Researcher', ''], ['Another', 'another@example.com'], ['Third', '']]);
+});
+
+it('text typed in a row that is then taken off is in its box when neither could be saved, however often the page is drawn', async () => {
+  const { p, front } = await page(), full = failing(p, 'project.json');
+  const next = (): SiFrontPage => new SiFrontPage({ project: p, flash: () => {}, label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+  set(box("Author 2's email"), 'another@example.com');
+  [...document.querySelectorAll('.si-front-author')][1].querySelector<HTMLButtonElement>('[title="Remove this author"]')!.click();
+  const second = next();
+  front.el.replaceWith(second.el);
+  expect([box('Author 1').value, box('Author 2').value]).toEqual(['Researcher', 'Third']);
+  // (moved on this one, and typed in on a third)
+  [...document.querySelectorAll('button')].filter((b) => b.textContent === '▲')[1].click();
+  const third = next();
+  second.el.replaceWith(third.el);
+  expect(box('Author 1').value).toBe('Third');
+  set(box("Author 1's email"), 'third@example.com');
+  await third.settled();
+  full();
+  third.el.replaceWith(next().el);
+  expect([1, 2, 3].map((n) => [box(`Author ${n}`).value, box(`Author ${n}'s email`).value])).toEqual([['Researcher', ''], ['Another', 'another@example.com'], ['Third', 'third@example.com']]);
 });
 
 describe('a box that another program changed too', () => {

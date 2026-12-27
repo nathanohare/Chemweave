@@ -123,7 +123,7 @@ export class SiProjectError extends Error {}
 
 /** A save not made because another program changed the same thing in the file since it was read here (`path`: that file). */
 export class ChangedOutsideError extends SiProjectError {
-  constructor(readonly path: string, message: string, /** A text file: what it holds now. */ readonly text: string | null = null, /** Another file: the values changed in both, as that program has them. */ readonly told: ReadonlyMap<string, string> = new Map(), /** What that file holds now can't be read. */ readonly unreadable = false) { super(message); }
+  constructor(readonly path: string, message: string, /** A text file: what it holds now. */ readonly text: string | null = null, /** Another file: the values changed in both, as that program has them. */ readonly told: ReadonlyMap<string, string> = new Map(), /** What that file holds now can't be read. */ readonly unreadable = false, /** The values this save was refused over (`told` has those of earlier ones as well). */ readonly clashes: readonly string[] = []) { super(message); }
 }
 
 /** The files that are kept in memory whole while the project is open, and saved from there. */
@@ -920,7 +920,7 @@ export class SiProject {
     took?.(was, now);
     for (const c of got.clashes) told.set(c.name, JSON.stringify(c.theirs) ?? '');
     this.told.set(rel, told);
-    throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told));
+    throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told), false, got.clashes.map((c) => c.name));
   }
 
   /** A file of the project that another program deleted or moved is written again by a save: the person is told, as that program's change is undone by it. */
@@ -959,7 +959,12 @@ export class SiProject {
   }
   private sectionSavedQuietly(s: SiSection): Promise<boolean> { return this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSection(s)); }
   /** The person is being asked whose version stays: until they say theirs does (keepMine), a save that comes by itself (a box left) is refused again. */
-  asking(e: ChangedOutsideError): void { this.told.delete(e.path); }
+  asking(e: ChangedOutsideError): void {
+    const told = this.told.get(e.path);
+    // (what they were told of before that stays told)
+    for (const name of e.clashes) told?.delete(name);
+    if (!e.clashes.length || !told?.size) this.told.delete(e.path);
+  }
   /** The person chose their own version over the one another program saved: the next save of it goes in. */
   keepMine(e: ChangedOutsideError): void { if (e.text !== null) this.agreed.set(e.path, e.text); else this.told.set(e.path, new Map(e.told)); }
 
