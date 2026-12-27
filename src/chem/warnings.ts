@@ -405,13 +405,15 @@ function pairToMetals(doc: Doc, a: Atom): number {
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
   // (by the atoms each gives its pair to: a second bond to the same metal is none)
-  const by = new Map<number, Set<number>>();
-  for (const [bid, e] of metalEnds(doc, a.id)) {
+  const by = new Map<number, Set<number>>(), say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
+  // (nor where which atom each starts from is asked already)
+  if (say.several) return 0;
+  for (const [bid, e] of ends) {
     const b = doc.bonds.get(bid)!, other = b.a1 === a.id ? b.a2 : b.a1;
     if (e.gives) by.set(e.k, (by.get(e.k) ?? new Set()).add(other));
   }
-  const twice = [...by].find(([, on]) => on.size > 1), at = twice?.[0] ?? 0, on = twice ? [...twice[1]].filter((x) => metals.has(x)).length : metals.size;
-  const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[at];
+  const g = own ? null : atomLabelGraph(a, 0), shared = [...by].filter(([k, on]) => on.size > 1 && g?.atoms[k]?.z === 7).map(([k, on]) => ({ k, on: [...on].filter((x) => metals.has(x)).length }));
+  const twice = shared.length ? shared.reduce((m, x) => (x.on > m.on ? x : m)) : undefined, at = twice?.k ?? 0, on = twice?.on ?? metals.size, n = g?.atoms[at];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
   // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)
   if (!g || n?.z !== 7 || /^(?:C[45]H(?:8|10)NH|HCN|NCH)$/.test(a.label) || n.charge || n.dummy || (!twice && g.atoms.some((x, i) => i !== at && !x.dummy && LONE_PAIR_DONORS.has(x.z)))) return 0;

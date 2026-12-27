@@ -64,8 +64,31 @@ describe('dative bonds from the label of a salt, an azide or an alkenyl amine', 
       expect(warned(arrows(label, [IRON, IRON])), label).toBe('');
     }
     expect(donors(arrows('CH3COONa', [IRON, IRON], [1])).map((x) => x[0])).toEqual(['O', 'O']);
+    // no source needed: each of two metals on an O of its own; two bonds drawn at two O need no question
+    expect(new Set(donors(arrows('CH3COONa', [IRON, IRON]))).size).toBe(2);
+    expect(donors(arrows('CH3COONa', [IRON, IRON], [4, undefined]))).toEqual(['O3', 'O4']);
+    expect(warned(arrows('CH3COONa', [IRON, IRON], [4, 5]))).toBe('');
     // no source needed: boron takes no π-bond, and an iron may
     expect(donors(arrows('CH2=CHCH2NH2', [IRON, BORON]))).toEqual(['C1', 'N4']);
+  });
+});
+
+describe('a dative bond drawn at a letter of a salt or an azide', () => {
+  it('stays on that atom', () => {
+    // no source needed: the letter that each is drawn at, counted from 0 (an oxygen, nitrogen or sulfur has a pair, and a chlorine keeps its bond)
+    for (const [label, at, want] of [['CH3NHCH2CH2SNa', [3, 11], ['N2', 'S5']], ['CH3NHCH2CH2SNa', [3, undefined], ['N2', 'S5']], ['HOCH2CH2ONa', [1, 8], ['O1', 'O4']], ['H2NCH2CH2ONa', [2, undefined], ['N1', 'O4']],
+      ['CH3SCH2CH2N3', [3, 3], ['S2', 'S2']], ['H2NCH2CH2Cl', [9, undefined], ['Cl4', 'N1']]] as const) {
+      const doc = arrows(label, [IRON, IRON], at);
+      expect(donors(doc), `${label} ${at}`).toEqual(want);
+      expect(donors(again(doc)), `${label} ${at}`).toEqual(want);
+      if (label.endsWith('Na')) expect(warned(doc), `${label} ${at}`).toBe('');
+    }
+    // no source needed: an azide's other donor, an amine's N or a sulfide's S, gives its pair first, and which one is still asked
+    for (const [label, want] of [['CH3SCH2CH2N3', 'S2'], ['H2NCH2CH2N3', 'N1']] as const) {
+      expect(donors(arrows(label, [IRON])), label).toEqual([want]);
+      expect(warned(arrows(label, [IRON, IRON])), label).toMatch(SEVERAL);
+      expect(warned(arrows(label, [IRON, IRON])), label).not.toMatch(/lone pair/);
+    }
   });
 });
 
@@ -96,6 +119,8 @@ describe('Check Structure for dative bonds from a label', () => {
     expect(warned(arrows('PhCH2NH2', [IRON, BORON]))).not.toMatch(/metals/);
     // no source needed: two N, three bonds
     expect(warned(arrows('H2NCH2CH2NH2', [IRON, IRON, BORON]))).toMatch(/one lone pair to a metal and another atom/);
+    // no source needed: one N on two borons and the other on two irons
+    expect(warned(arrows('H2NCH2CH2NH2', [BORON, IRON, BORON, IRON]))).toMatch(/one lone pair to two metals/);
     expect(warned(arrows('PhCH2NH2', Array<number>(13).fill(IRON)))).toMatch(/more than two metals/);
   });
 });
@@ -111,6 +136,6 @@ describe('a phosphonium salt with brackets in its cation', () => {
   });
   it('is not read with a bracket that closes another', async () => {
     // no source needed: no formula
-    for (const label of ['[HP(Cy)3][BF4)', '[HPCy3][BF4)']) expect(await smiles(label), label).toBeNull();
+    for (const label of ['[HP(Cy)3][BF4)', '[HPCy3][BF4)', '[HP(-Me)3]Cl', '[HP(t--Bu)3][BF4]']) expect(await smiles(label), label).toBeNull();
   });
 });

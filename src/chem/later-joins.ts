@@ -138,23 +138,20 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const g = NICKNAMES[label] || saltAnionAt(label) !== null ? null : wholeLabel(label, 0, true) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
     if (!g) {
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
-      const minus = saltAnionAt(label);
-      if (minus !== null && minus >= 0) {
-        const salt = labelGraph(label, 0), oxygens = (k: number) => [8, 16].includes(salt?.atoms[k]?.z ?? 0), next = (k: number) => (salt?.bonds ?? []).filter((b) => b.a === k || b.b === k).map((b) => (b.a === k ? b.b : b.a));
-        for (const b of lines) {
-          // (one of several drawn at another O or S of it starts there)
-          const c = lines.length > 1 ? charAt(b) : undefined, k = c ? labelJoinAt(label, 0, c, 0, true).k : undefined;
-          if (!k || !oxygens(k)) out.set(b.id, { k: minus, gives: true });
-        }
-        // (on two metals, which of a carboxylate's two O has each isn't told; an alkoxide or a thiolate has one)
-        if (say && given && lines.length > 1 && !lines.some(charAt) && next(minus).some((x) => next(x).some((y) => y !== minus && oxygens(y)))) say.several = true;
-      }
-      // (an organic azide, PhN3, gives its pair from the N on the carbon or from the last: the first of them, and asked about)
-      else if (given) {
-        const n = azideStart(label);
-        if (n >= 0) for (const b of lines) out.set(b.id, { k: n, gives: true });
-        if (say && n >= 0 && lines.some((b) => !charAt(b))) say.several = true;
-      }
+      const minus = saltAnionAt(label), salt = (minus !== null && minus >= 0) || given ? labelGraph(label, 0) : null;
+      const n = salt && minus === null ? azideStart(salt) : minus ?? -1;
+      if (!salt || n < 0 || (minus === null && !given)) return out;
+      // (one drawn at an atom that has a pair starts there: the N of H2NCH2CH2SNa, the S of MeSCH2CH2N3)
+      const pins = lines.map((b) => (given ? drawnAt(label, salt, charAt(b)) : null)), taken = new Set<number>();
+      lines.forEach((b, i) => { const k = pins[i]; if (typeof k === 'number') { out.set(b.id, { k, gives: true }); taken.add(k); } });
+      const loose = lines.filter((_, i) => pins[i] === null), around = (k: number) => salt.bonds.filter((b) => b.a === k || b.b === k).map((b) => (b.a === k ? b.b : b.a));
+      // (an azide's other donor gives its pair before it, the N of H2NCH2CH2N3; the two O of a carboxylate take a metal each)
+      const others = plainDonors(salt).filter((k) => k !== n), alike = minus === null ? [] : around(n).flatMap(around).filter((k) => k !== n && salt.atoms[k].z === salt.atoms[n].z && around(k).length === 1);
+      const pool = minus === null ? [...others.slice(0, 1), n] : [n, ...alike], untaken = pool.filter((k) => !taken.has(k));
+      const each = lines.length > 1 && minus !== null && untaken.length ? untaken : pool.slice(0, 1);
+      loose.forEach((b, i) => out.set(b.id, { k: each[i % each.length], gives: true }));
+      // (which atom isn't told: an azide has one at each end, and a carboxylate's O are alike with a metal on each)
+      if (say && given && loose.length && (minus === null || (lines.length > 1 && new Set([...pool, ...others]).size - taken.size > 1))) say.several = true;
       return out;
     }
     if (g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
@@ -167,19 +164,16 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     // (of several, those drawn at a letter start there, and what follows is for the others)
     const loose: Bond[] = [], taken = new Set<number>(), several = lines.length > 1;
-    const onPi = (k: number) => g.atoms[k].z === 6 && bondsOf(k).some((x) => x.order >= 2 && g.atoms[x.to].z === 6);
     for (const b of lines) {
-      const c = charAt(b), k = c ? labelJoinAt(label, 0, c, 0, true).k : null;
-      // (a carbon's letter gives no pair, as for one alone, but a C=C's or C≡C's may be its π-bond)
-      if (!several || k === null || k === undefined || !donors.includes(k)) { if (!several || !k || !onPi(k)) loose.push(b); continue; }
-      out.set(b.id, { k, gives: true });
-      taken.add(k);
+      const k = several ? drawnAt(label, g, charAt(b)) : null;
+      if (k === null) loose.push(b);
+      else if (typeof k === 'number' && donors.includes(k)) { out.set(b.id, { k, gives: true }); taken.add(k); }
     }
     if (!loose.length) return out;
     const at = several ? undefined : charAt(loose[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
     // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. Boron takes none, so a dative bond to it drawn at no letter is from the N or O of an allyl group)
-    const boron = loose.filter((b) => !otherIsMetal(doc, b, id) && isBoron(doc, metal(b))), pi = onPi(drawn);
+    const boron = loose.filter((b) => !otherIsMetal(doc, b, id) && isBoron(doc, metal(b))), pi = onPi(g, drawn);
     if (pi && (at || !boron.length)) return out;
     /** The lines whose atom is looked for. */
     const asked = pi ? boron : loose;
@@ -246,14 +240,43 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   return out;
 }
 
+/** Is an atom of a label a carbon of a C=C or C≡C, whose π-bond may be what is given? */
+const onPi = (g: MiniGraph, k: number): boolean => g.atoms[k].z === 6 && g.bonds.some((b) => (b.a === k || b.b === k) && b.order >= 2 && g.atoms[b.a === k ? b.b : b.a].z === 6);
+
+/**
+ * The atom of a label that a dative bond is drawn at, where it has a pair to give; 'kept' for another atom it stays on as before (a C=C's carbon, a
+ * chlorine); null where it is drawn at no letter, or at one whose atom has none (a carbon, a metal), and the atom is to be looked for.
+ */
+function drawnAt(label: string, g: MiniGraph, at: number | undefined): number | 'kept' | null {
+  const k = at ? labelJoinAt(label, 0, at, 0, true).k : null, x = k === null || k === undefined ? undefined : g.atoms[k];
+  if (!x || k === null || k === undefined || isMetal(x.z) || (x.z === 6 && !onPi(g, k))) return null;
+  return DONORS.has(x.z) && x.charge <= 0 ? k : 'kept';
+}
+
+/** The bonds of each atom of a label in it, in one pass over them. */
+function bondsOfEach(g: MiniGraph): { to: number; order: number }[][] {
+  const out: { to: number; order: number }[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) { out[b.a].push({ to: b.b, order: b.order }); out[b.b].push({ to: b.a, order: b.order }); }
+  return out;
+}
+
+/** The neutral N, O, P and S of a label at their lowest valence with single bonds only, none of them beside a double bond that shares their pair (an amide's N, a sulfonyl's O). */
+function plainDonors(g: MiniGraph): number[] {
+  const on = bondsOfEach(g);
+  return g.atoms.map((_, k) => k).filter((k) => {
+    const x = g.atoms[k];
+    return DONORS.has(x.z) && x.z <= 16 && !x.charge && !x.aromatic && on[k].every((b) => b.order === 1 && !on[b.to].some((y) => y.order >= 2))
+      && (x.hCount === undefined || valenceOfBonds(on[k].map((b) => b.order), x.z) + x.hCount === lowestValence(x.z));
+  });
+}
+
 /** The N by which an organic azide that is whole on its own, PhN3, N3CH2Ph or TMSN3, is bonded to its group; −1 for any other label (CH2N3, which has a bond to make, or HN3). */
-function azideStart(label: string): number {
-  const g = /N3/.test(label) ? labelGraph(label, 0) : null;
-  if (!g || !g.atoms.every((x, k) => x.hCount === undefined || x.aromatic || !!x.charge || filled(g, k) >= (lowestValence(x.z) ?? 0))) return -1;
-  const joined = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
+function azideStart(g: MiniGraph): number {
+  const on = bondsOfEach(g);
   // (the middle N has two double bonds, one to the N with a group on it)
-  const middle = g.atoms.findIndex((x, k) => x.z === 7 && x.charge === 1 && joined(k).filter((b) => b.order === 2).length === 2);
-  return (middle < 0 ? undefined : joined(middle).find((b) => g.atoms[b.to].z === 7 && !g.atoms[b.to].charge && joined(b.to).some((x) => x.to !== middle && g.atoms[x.to].z !== 7))?.to) ?? -1;
+  const middle = g.atoms.findIndex((x, k) => x.z === 7 && x.charge === 1 && on[k].filter((b) => b.order === 2).length === 2);
+  if (middle < 0 || !g.atoms.every((x, k) => x.hCount === undefined || x.aromatic || !!x.charge || valenceOfBonds(on[k].map((b) => b.order), x.z) + x.hCount >= (lowestValence(x.z) ?? 0))) return -1;
+  return on[middle].find((b) => g.atoms[b.to].z === 7 && !g.atoms[b.to].charge && on[b.to].some((x) => x.to !== middle && g.atoms[x.to].z !== 7))?.to ?? -1;
 }
 
 /**
