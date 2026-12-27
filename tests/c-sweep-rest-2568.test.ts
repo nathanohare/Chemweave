@@ -25,6 +25,9 @@ describe('A manuscript file whose name starts with a dot', () => {
     expect(await addManuscriptFile(p, '..docx', strToU8('x'))).toBe('file.docx');
     expect(await addManuscriptFile(p, '~$.docx', strToU8('x'))).toBe('file (2).docx');
     expect(await addManuscriptFile(p, '.draft.docx', strToU8('x'))).toBe('draft.docx');
+    // (nor does it take the place of another file that has the name it is kept under)
+    expect(await addManuscriptFile(p, '..docx', strToU8('y'), true)).toBe('file (3).docx');
+    expect(await addManuscriptFile(p, 'draft.docx', strToU8('y'), true)).toBe('draft.docx');
   });
 });
 
@@ -33,6 +36,7 @@ describe('NMR reports', () => {
     const raised = (nucleus: string) => nmrSentence({ nucleus, text: 'δ 170.5, 21.0' }, {} as never).filter((r) => r.valign === 'super').map((r) => r.text);
     expect(raised('13C{1H, 19F}')).toEqual(['13', '1', '19']);
     expect(raised('13C{ 1H }')).toEqual(['13', '1']);
+    expect(raised('13C{7Li}')).toEqual(['13', '7']);
     expect(raised('13C')).toEqual(['13']);
     // (a frequency is no nucleus)
     expect(raised('13C{1H, 500MHz}')).toEqual(['13', '1']);
@@ -40,6 +44,7 @@ describe('NMR reports', () => {
   it('read couplings joined by "AND", or with more spaces after the Hz', () => {
     expect(withoutUncertainties('J = 7.1 Hz AND 2.0 Hz')).toBe('J = 7.1, 2.0 Hz');
     expect(withoutUncertainties('J = 7.1 Hz,  and 2.0 Hz')).toBe('J = 7.1, 2.0 Hz');
+    expect(withoutUncertainties('J = 7.1 Hz AND    2.0 Hz')).toBe('J = 7.1, 2.0 Hz');
   });
 });
 
@@ -53,6 +58,12 @@ describe('Yields in a manuscript', () => {
     expect([noted(' in 95% NMR yield (CH2Br2 as standard) (85% isolated).', '85'), noted(' in 95% NMR yield (CH2Br2 as standard) (85% isolated).', '80')]).toEqual([[], ['85%']]);
     expect(noted(' in 95% NMR yield and isolated 10% byproduct.', '85')).toEqual([]);
     expect(noted(' in 95% NMR yield (along with the dimer) and isolated 10% dimer.', '85')).toEqual([]);
+    for (const other of ['isolated 10% of the dimer', 'isolated 10% of a minor by-product', 'isolated 10% minor byproduct', '10% isolated by-product', 'isolated 10% starting material']) {
+      expect(noted(` in 95% NMR yield (CH2Br2 as standard) and ${other}.`, '85'), other).toEqual([]);
+      expect(noted(` in 95% NMR yield, ${other}.`, '85'), other).toEqual([]);
+    }
+    expect(noted(' in 95% NMR yield and isolated 85% after removal of byproducts.', '80')).toEqual(['85%']);
+    expect(noted(' in 95% NMR yield, isolated 85% of the product.', '80')).toEqual(['85%']);
     expect(noted(' in 95% 13C NMR yield, 85% isolated yield.', '80')).toEqual(['85%']);
   });
 });
@@ -64,6 +75,13 @@ describe('Names and words', () => {
     expect(mentionRanges('see @İrem Researcher now', [dotted])).toEqual([[4, 20]]);
     expect(mentionsIn(`@${dotted}`, ['İrem Researcher', 'Jane Doe'])).toEqual(['İrem Researcher']);
     expect(mentionRanges('@Jan and @Janet', ['Jan'])).toEqual([[0, 4]]);
+    // (the longest name that fits, however its letters are typed; and never past the text's end)
+    expect(mentionRanges('@İAİB X', ['i\u0307ai\u0307b', 'İAİB X'])).toEqual([[0, 7]]);
+    expect(mentionRanges('@İx', ['i\u0307x'])).toEqual([[0, 3]]);
+    // (a very long name is given up at its first letter that differs)
+    const from = performance.now();
+    mentionRanges('@İ' + 'a'.repeat(100000) + 'c', ['i\u0307' + 'a'.repeat(100000) + 'b']);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
   it('a word of the dictionary with a non-breaking hyphen or an en dash is left as typed', async () => {
     const p = await project();
