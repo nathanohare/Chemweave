@@ -48,6 +48,7 @@ describe('Contract Label', () => {
     }
     expect(chain(4, 2).ed.contractLabel('Et', ['Et'])).toBeNull();
   });
+  // (no source needed: trifluoromethyl, made up here under another name)
   it('leaves an abbreviation that is another group’s as it is', () => {
     addNicknames({ Qz2579: 'C(F)(F)F' });
     expect(chain(5, 2).ed.contractLabel('Qz2579')).toMatch(/already an abbreviation/);

@@ -5,5 +5,5 @@ Fixed: Canvas: Contract Label leaves an attachment point that is selected with t
 Fixed: Canvas: a porphyrin label that can't be read, such as ZnTPPS4 or FeTPPF20, can be typed and drawn; it gave an error, and a ChemDraw file with one could not be shown.
 Fixed: Canvas: a label between two bonds with an abbreviation in it, such as CH(Qa)CH2, is joined at the right atoms after the abbreviation is defined or deleted.
 Fixed: Canvas: O3- is counted as ozonide, with one negative charge, not three.
-Fixed: Canvas: the look chosen for n-, i-, s- and t- no longer turns a label into the name of one of your own abbreviations.
+Fixed: Canvas: the style chosen for n-, i-, s- and t- no longer turns a label into the name of a custom abbreviation.
 Fixed: Canvas: Aromatic Rings: Circle or Kekulé leaves a ring with two double bonds on one atom as it is, instead of making it a benzene with two more hydrogens.
