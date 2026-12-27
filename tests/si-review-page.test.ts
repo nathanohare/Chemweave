@@ -264,6 +264,36 @@ describe('comments, marks and the width of the Reviewing Pane', () => {
     expect(b.live.session.state.entries.some((e) => e.note?.text === 'Checked the trace')).toBe(true);
   });
 
+  it('leaves the box a comment is being written in where it is, so nothing of the page is undone', async () => {
+    const { page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    await press('.si-review-tabs', 'Reviewed (1)');
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.focus(); t.value = 'Looked at the trace'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    // (the same box, still the one being typed in: the pane is not made again under it)
+    expect($('.si-review-why')).toBe(t);
+    expect(document.activeElement).toBe(t);
+    // (the button alone changes: the comment can be sent now)
+    expect([...document.querySelectorAll<HTMLButtonElement>('.si-review-card button')].find((x) => x.textContent === 'Comment')?.disabled).toBe(false);
+  });
+
+  it('keeps a comment being written on the card it was started on, and not on a later change of the same field', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    // (the same field is changed again by the other person, so there is a card of its own for it under Updates)
+    await b.set(C2, '85'); await b.live.save(); settle(cloud); await a.live.save(); at.m.reviewNow(a.project); await tick(150);
+    await press('.si-review-tabs', 'Reviewed (1)');
+    await press('.si-review-card', 'Add Comment');
+    expect($('.si-review-why')).not.toBe(null);
+    await press('.si-review-tabs', tabs()[1]);
+    expect($('.si-review-why')).toBe(null);
+    expect(texts('.si-review-card').join(' ')).toContain('Add Comment');
+  });
+
   it('leaves the marks another window made after a decision, when that decision is undone', async () => {
     const { a, page: at } = await changed();
     at.show({ kind: 'compound', id: C }); await tick();

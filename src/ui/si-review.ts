@@ -89,7 +89,8 @@ class Shared {
   tab: Tab = 'conflicts';
   /** The card that Accept, Reject, Previous and Next go on from, and the one a comment is being written on. */
   current = '';
-  asked: { id: string; text: string; wasOpen: boolean } | null = null;
+  /** `kind` and `at`: the card it was started on, so that it stays there and not on another card of the same field. */
+  asked: { id: string; text: string; wasOpen: boolean; kind: 'open' | 'done'; at: string } | null = null;
   who = '';
   private at = '';
   private seenAt = 0;
@@ -413,13 +414,16 @@ export class SiReview {
     if (this.el.hidden || this.isComposing) return;
     // (made again only when it says something else, so that what is being read or written there stays)
     // (whether the comment box has anything in it, which says whether Comment can be pressed)
-    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, !!s.asked?.text.trim(), s.most, isFixed];
+    // (not whether the comment box has anything in it: that would make the box again under what is being typed,
+    // which takes the keys away and puts the page's own Undo in the middle of it. The Comment button is set apart.)
+    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, s.asked?.kind, s.asked?.at, s.most, isFixed];
     if (of.length === this.painted.length && of.every((x, i) => x === this.painted[i])) return;
     this.painted = of;
     const { open, done } = s, l = { conflicts: open.filter((c) => c.type === 'conflict'), updates: open.filter((c) => c.type === 'update'), reviewed: done };
     // (a comment being written when someone else decides that card: the card is under Reviewed now, so the pane
     // goes there with the comment, which stays as it was typed instead of going with the card)
-    if (s.asked?.wasOpen && !open.some((c) => c.id === s.asked!.id) && done.some((c) => c.id === s.asked!.id)) { s.asked = { ...s.asked, wasOpen: false }; s.tab = 'reviewed'; s.current = s.asked.id; }
+    const went = s.asked?.wasOpen ? done.find((c) => c.id === s.asked!.id && !open.some((x) => x.id === s.asked!.id)) : undefined;
+    if (s.asked && went) { s.asked = { ...s.asked, wasOpen: false, kind: 'done', at: this.lastOf(went) }; s.tab = 'reviewed'; s.current = s.asked.id; }
     const top = this.el.querySelector('.si-review-list')?.scrollTop ?? 0, hadKeys = document.activeElement instanceof HTMLElement && this.el.contains(document.activeElement) ? document.activeElement.dataset.key ?? '' : null, was = document.activeElement instanceof HTMLTextAreaElement ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const head = el('div', 'si-review-head'), title = el('span', 'si-review-title', 'Reviewing Pane'), shut = el('button', 'si-mini', '✕');
     shut.type = 'button'; shut.title = 'Close the Reviewing Pane'; shut.setAttribute('aria-label', 'Close the Reviewing Pane'); shut.dataset.key = 'close';
@@ -469,7 +473,7 @@ export class SiReview {
     for (const r of c.remarks) e.append(remark(r));
     if (c.type !== 'done') e.append(this.buttons(s, c, isFixed, true));
     else {
-      const row = el('div', 'si-review-acts'), asks = s.asked?.id === c.id;
+      const row = el('div', 'si-review-acts'), asks = this.isAsked(s, c);
       if (asks) row.append(this.whyBox(s, c, isFixed));
       const b = el('button', 'si-btn', 'Reopen');
       b.type = 'button'; b.disabled = isFixed; b.dataset.key = `reopen ${c.id}`;
@@ -481,7 +485,7 @@ export class SiReview {
         const say = el('button', 'si-btn', asks ? 'Comment' : 'Add Comment');
         say.type = 'button'; say.disabled = isFixed || (asks && !s.asked?.text.trim()); say.dataset.key = `comment ${c.id}`;
         say.title = asks ? 'Put this comment on the card, for everyone to see' : 'Say something about this, for everyone to see';
-        say.addEventListener('click', () => { if (asks) void this.remark(s, c); else { s.current = c.id; s.asked = { id: c.id, text: '', wasOpen: false }; this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); } });
+        say.addEventListener('click', () => { if (asks) void this.remark(s, c); else { s.current = c.id; s.asked = this.asking(c, false); this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); } });
         row.append(say);
       }
       e.append(row);
@@ -489,12 +493,29 @@ export class SiReview {
     return e;
   }
 
+  /** A comment being written, on the card it was started on. */
+  private asking(c: ReviewCard, wasOpen: boolean): NonNullable<Shared['asked']> {
+    return { id: c.id, text: '', wasOpen, kind: c.type === 'done' ? 'done' : 'open', at: this.lastOf(c) };
+  }
+  /** Whether what is being written is being written on this card: another card of the same field is another card. */
+  private isAsked(s: Shared, c: ReviewCard): boolean {
+    const a = s.asked;
+    return !!a && a.id === c.id && a.kind === (c.type === 'done' ? 'done' : 'open') && a.at === this.lastOf(c);
+  }
+  /** The last change a card shows, where it shows any. */
+  private lastOf(c: ReviewCard): string { return (c.type === 'update' || c.type === 'done' ? c.entries?.at(-1) : undefined) ?? ''; }
+
   /** The box a comment is written in, on a card of any kind. */
   private whyBox(s: Shared, c: ReviewCard, isFixed: boolean, by = ''): HTMLTextAreaElement {
     const t = el('textarea', 'si-review-why');
     t.value = s.asked?.text ?? ''; t.rows = 2; t.dataset.key = `why ${c.id}`; t.setAttribute('aria-label', 'Comment on this decision');
     t.placeholder = `Why? ${by || 'Everyone'} will see this.`;
-    t.addEventListener('input', () => { if (s.asked) s.asked.text = t.value; this.paintPane(s, isFixed); });
+    t.addEventListener('input', () => {
+      if (s.asked) s.asked.text = t.value;
+      // (the button alone: the box itself is left where it is, with the keys in it)
+      const key = `comment ${c.id}`;
+      for (const b of this.el.querySelectorAll('button')) if (b.dataset.key === key) b.disabled = isFixed || !t.value.trim();
+    });
     t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); s.asked = null; this.paintPane(s, isFixed); } });
     return t;
   }
@@ -513,7 +534,7 @@ export class SiReview {
 
   /** Accept and Reject (`isPane`: with Add Comment). */
   private buttons(s: Shared, c: Open, isFixed: boolean, isPane: boolean): HTMLElement {
-    const row = el('div', 'si-review-acts'), asks = isPane && s.asked?.id === c.id, isCheck = c.type === 'conflict' && !c.reject, by = c.type === 'conflict' ? c.otherBy : c.by;
+    const row = el('div', 'si-review-acts'), asks = isPane && this.isAsked(s, c), isCheck = c.type === 'conflict' && !c.reject, by = c.type === 'conflict' ? c.otherBy : c.by;
     const btn = (text: string, title: string, key: string, f: () => void): HTMLButtonElement => { const b = el('button', 'si-btn', text); b.type = 'button'; b.title = title; b.disabled = isFixed; b.dataset.key = `${key} ${c.id}`; b.addEventListener('click', f); return b; };
     const say = (): string => s.asked?.text ?? '';
     if (asks) row.append(this.whyBox(s, c, isFixed, by));
@@ -521,7 +542,7 @@ export class SiReview {
     const more = asks ? ' with Comment' : '';
     row.append(btn(`Accept${more}`, yes, 'accept', () => void this.decide(s, [c], true, asks ? say() : '')));
     if (this.canReject(c)) row.append(btn(`Reject${more}`, no, 'reject', () => void this.decide(s, [c], false, asks ? say() : '')));
-    if (isPane && !asks) row.append(btn('Add Comment', 'Say why, for everyone to see', 'comment', () => { s.current = c.id; s.asked = { id: c.id, text: '', wasOpen: true }; this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); }));
+    if (isPane && !asks) row.append(btn('Add Comment', 'Say why, for everyone to see', 'comment', () => { s.current = c.id; s.asked = this.asking(c, true); this.paintPane(s, isFixed); this.el.querySelector<HTMLElement>('.si-review-why')?.focus(); }));
     return row;
   }
 
