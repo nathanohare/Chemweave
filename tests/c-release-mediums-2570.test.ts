@@ -107,6 +107,10 @@ describe('a contents bookmark kept from a Word file, beside one that has its new
     const names = [...xml.matchAll(/<w:bookmarkStart[^>]*w:name="(_Toc[^"]*)"/g)].map((m) => m[1]);
     expect(names).toHaveLength(3);
     expect(new Set(names).size).toBe(3);
+    // (nor a form field's)
+    const named = doc([{ ...N, text: 'Old\n' }, { ...N, obj: 2, text: OBJ }, { ...N, text: '\n' }, { ...N, obj: 1, text: OBJ }, { ...N, text: '\nIntroduction' }], [{ marks: [tocMark(3)] }, {}, {}, { style: 'Heading1' }], { 1: { kind: 'toc', levels: 3 }, 2: { kind: 'form', type: 'text', name: `${tocMark(3)}_kept`, value: '' } as never });
+    const own = [...strFromU8(unzipSync(await writeDocx(named, docxDeps))['word/document.xml']).matchAll(/<w:bookmarkStart[^>]*w:name="(_Toc[^"]*)"/g)].map((m) => m[1]);
+    expect(own).toContain(`${tocMark(3)}_kept2`);
   });
 });
 
@@ -181,5 +185,6 @@ describe('a name for a block with one end that moves in an old Excel file', () =
     expect(text(4, 4, 0x4000, 0xff)).toBe('Data!A$5:$IV$5');
     expect(text(0, 65535, 0x8001, 2)).toBe('Data!$B1:$C$65536');
     expect(text(0, 65535, 1, 2)).toBe('Data!$B:$C');
+    expect(text(0, 65535, 0x8000, 255)).toBe('Data!1:$65536');
   });
 });

@@ -16,7 +16,8 @@ import { writePptx, type DeckData } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { structureAltText, isMadeAlt } from '../src/io/ooxml';
 import { moveFormula, type Mover } from '../src/io/xlsx-relocate';
-import { fInvTail, fTail } from '../src/sheet/stats';
+import { fInvTail, fPdf, fTail } from '../src/sheet/stats';
+import { Workbook } from '../src/sheet/workbook';
 import { isPercent, percentEntry, percentToEdit } from '../src/sheet/values';
 import * as siMode from '../src/ui/si-mode';
 import { SiRichBox } from '../src/ui/si-rich';
@@ -91,10 +92,17 @@ describe('the F distribution with very many degrees of freedom', () => {
     const t = performance.now();
     for (let i = 0; i < 3; i++) expect(fInvTail(0.5, 1e18, 1e18 + i * 1e14)).toBeCloseTo(1, 8);
     expect(performance.now() - t).toBeLessThan(1000);
+    // (nor for a density with more than can be held: no spread left)
+    expect(fPdf(2, 1e308, 1e308)).toBe(0);
     // (and it is the value with that chance, at every size)
     // (far out too, where a step by the chance itself gets only a little nearer)
     for (const [a, b] of [[1e6, 1e4], [1e4, 1e6], [1e7, 1e7]]) for (const p of [1e-200, 1e-300]) expect(fTail(fInvTail(p, a, b), a, b) / p).toBeCloseTo(1, 6);
     for (const [a, b] of [[1, 1], [3, 7], [2, 1e6], [1e6, 1e6], [1e10, 5]]) for (const p of [1e-12, 0.01, 0.3, 0.5, 0.99]) expect(fTail(fInvTail(p, a, b), a, b) / p).toBeCloseTo(1, 9);
+    // (a chance next to 1: with 1 and 2 degrees of freedom the chance of a value at or below f is √(f/(f + 2)), the integral of the
+    // density, so of 2^-53 it is 2^-105)
+    const s = new Workbook().sheets[0];
+    s.setInput(0, 0, '=F.INV.RT(1-2^-53,1,2)');
+    expect((s.value(0, 0) as number) * 2 ** 105).toBeCloseTo(1, 9);
   });
 });
 
@@ -130,6 +138,13 @@ describe('Format Painter with merged cells over cells that hold values', () => {
       expect(s.merges, how).toContainEqual({ r1: 4, c1: 3, r2: 4, c2: 4 });
       expect(s.cell(4, 4)?.input, how).toBe('2');
       expect(g.flashes.join(), how).toContain('merged cells now cover other values');
+      // (values a property column works out too, with nothing typed in them)
+      g.flashes.length = 0;
+      g.wb.edit('column', () => { s.setInput(11, 6, '3'); s.setColDef(8, { kind: 'mw', formula: '=2*G11', firstRow: 10 } as never); });
+      select(11, 7);
+      await go();
+      expect(s.merges, how).toContainEqual({ r1: 11, c1: 7, r2: 11, c2: 8 });
+      expect(g.flashes.join(), how).toContain('merged cells now cover other values');
     }
   });
 });
@@ -141,6 +156,8 @@ describe('the alt text of a polymer\'s picture', () => {
     expect(t).toBe('Chemical structure (SMILES): CCCC, a polymer with each repeat unit written once');
     expect(isMadeAlt(t)).toBe(true);
     expect(structureAltText('C[C@H](O)CC |&1:1,Sg:n:3:n:ht|')).toBe('Chemical structure (SMILES): C[C@H](O)CC, racemic, a polymer with each repeat unit written once');
+    // (beside another species, dichloromethane: only one of them is a polymer)
+    expect(structureAltText('CCCC.ClCCl |Sg:n:1,2:n:ht|')).toBe('Chemical structure (SMILES): CCCC.ClCCl, with a polymer with each repeat unit written once');
   });
 });
 
@@ -171,5 +188,32 @@ describe('HTML dropped on an SI text box while someone else\'s changes come in',
     // (nothing left of it: its plain text)
     again(event('<img src="x" onerror="alert(1)">', 'plain'))!();
     expect(put).toEqual([['insertText', 'plain']]);
+    put.length = 0;
+    // (nor the browser's own drop where there is no text either, and words alone go in as the copied text has them)
+    again(event('<img src="x" onerror="alert(1)">', ''))!();
+    expect(put).toEqual([]);
+    again(event('<pre>a\nb</pre>', 'a\nb'))!();
+    expect(put).toEqual([['insertText', 'a\nb']]);
+  });
+  it('goes only into the box it was dropped on', async () => {
+    const put: string[] = [], said: string[] = [];
+    document.execCommand = ((_: string, __: boolean, text: string) => { put.push(`${(document.activeElement as HTMLElement).id}: ${text}`); return true; }) as never;
+    const pane = document.createElement('div'), page = document.createElement('div'), [a, b] = ['first', 'second'].map((id) => Object.assign(document.createElement('textarea'), { id, title: id }));
+    page.append(a, b); pane.append(page); document.body.append(pane);
+    const mode = { page, pane, project: {}, host: { flash: (t: string) => said.push(t) } };
+    const hold = () => ((siMode.SiMode.prototype as unknown as { holdPlace: () => (isDrawn: boolean) => Promise<void> }).holdPlace).call(mode);
+    const type = (at: HTMLElement) => at.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }));
+    a.focus();
+    let done = hold();
+    type(a);
+    await done(true);
+    expect([put, said]).toEqual([['first: x'], []]);
+    // (the person went on to the next box: not put in there, and said)
+    done = hold();
+    type(a);
+    b.focus();
+    await done(true);
+    expect(put).toEqual(['first: x']);
+    expect(said.join()).toContain('Type them again');
   });
 });

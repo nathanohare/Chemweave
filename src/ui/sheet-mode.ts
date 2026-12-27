@@ -1421,7 +1421,7 @@ export class SheetMode {
       const same = block.colStyles && all.rows && target.r1 > 0;
       if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}), covers: () => { covers = true; } }, { merges: true, conditional: true });
     }, () => target)) return;
-    if (!whole || covers) this.host.flash(whole ? VALUES_UNDER : TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3289,7 +3289,7 @@ export class SheetMode {
     const said = [
       whole ? '' : TOO_MANY_PIECES,
       whole && passed ? `${passed === 1 ? '1 cell was left as it was' : `${passed.toLocaleString('en-US')} cells were left as they were`}: only numbers can be added, subtracted, multiplied or divided.` : '',
-      whole && covers ? VALUES_UNDER : '',
+      covers ? VALUES_UNDER : '',
     ].filter(Boolean).join(' ');
     if (said) this.host.flash(said, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
@@ -3438,7 +3438,7 @@ export class SheetMode {
       sh.takeColumns(again);
       if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
-    if (!whole || covers) this.host.flash(whole ? VALUES_UNDER : TOO_MANY_PIECES, 7000);
+    if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
       sh.clear(cutClip.range, 'all');

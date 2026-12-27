@@ -2655,6 +2655,8 @@ class DocxWriter {
     const old = (m: string, at: number) => { const p = tocMarkPara(m); return p >= 0 && p !== at && this.tocTargets.has(p); };
     if (!allTexts(t).some(({ paras }, k) => paras?.some((p, i) => p?.marks?.some((m) => old(m, k ? -1 : i))))) return t;
     const taken = new Set([...allTexts(t)].flatMap(({ paras }) => (paras ?? []).flatMap((p) => (p?.marks ?? []).map((m) => m.toLowerCase()))));
+    // (and form fields' names, which Word keeps as bookmarks)
+    for (const o of Object.values(t.objects)) if (o?.kind === 'form') taken.add(formName(o).toLowerCase());
     const freeName = (m: string): string => {
       const had = this.oldToc.get(m.toLowerCase());
       if (had) return had;

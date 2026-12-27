@@ -1788,7 +1788,7 @@ class OdtReader {
     const colEls: Element[] = [], colStyles: (string | null)[] = [];
     const tableFill = this.lookOf('table', attr(el, 'table', 'style-name')).fill;
     /** Each cell's look, by the cell as it was read (a copy a repeat makes has its own cell with the same). */
-    const looks = new WeakMap<TableCell, CellLook>();
+    const looks = new WeakMap<TableCell, CellLook>(), styleLooks = new Map<string, CellLook>();
     const collect = (e: Element) => { for (const k of kids(e)) { if (k.localName === 'table-column') colEls.push(k); else if (/^table-(header-)?columns$|^table-column-group$/.test(k.localName)) collect(k); } };
     collect(el);
     // (no wider than Word's 63 columns, whatever a repeat count says; a table saved here, which
@@ -1842,7 +1842,10 @@ class OdtReader {
         // (its own style, else its row's or its column's for their cells: table:default-cell-style-name, ODF 1.3 Part 3, 19.615)
         const ownStyle = attr(c, 'table', 'style-name') ?? attr(r.el, 'table', 'default-cell-style-name');
         const dress = (to: TableCell, styleName: string | null): void => {
-          const look = this.lookOf('table-cell', styleName), dir = this.cellDir(styleName);
+          const key = styleName ?? '';
+          let look = styleLooks.get(key);
+          if (!look) styleLooks.set(key, (look = this.lookOf('table-cell', styleName)));
+          const dir = this.cellDir(styleName);
           looks.set(to, look);
           // (a cell with no shading of its own shows its row's, and a row its table's)
           const fill = look.fill ?? this.lookOf('table-row', attr(r.el, 'table', 'style-name')).fill ?? tableFill;
@@ -1901,18 +1904,24 @@ class OdtReader {
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
     const cellLooks = table.rows.map((row) => row.map((c) => looks.get(c)));
     this.tableLook(table, cellLooks);
-    // (the margins most cells have are the table's, and a cell with others keeps its own)
-    const pads = cellLooks.flat().flatMap((l) => (l ? [{ ...DEFAULT_MARGINS, ...l.pad }] : [])), counts = new Map<string, number>();
-    for (const p of pads) counts.set(JSON.stringify(p), (counts.get(JSON.stringify(p)) ?? 0) + 1);
+    // (the margins most cells have are the table's, and a cell with others keeps its own; written out once for each look, as very many cells have the same)
+    const keys = new Map<CellLook, string>(), counts = new Map<string, number>();
+    for (const row of cellLooks) for (const l of row) {
+      if (!l) continue;
+      let key = keys.get(l);
+      if (key === undefined) keys.set(l, (key = JSON.stringify({ ...DEFAULT_MARGINS, ...l.pad })));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
     const most = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
     if (most) {
-      const usual = JSON.parse(most) as CellMargins;
+      const usual = JSON.parse(most) as CellMargins, others = new Map<CellLook, Partial<CellMargins>>();
       if (SIDES.some((s) => Math.abs(usual[s] - DEFAULT_MARGINS[s]) > 0.01)) table.pad = usual;
-      table.rows.forEach((row, r) => row.forEach((c, k) => {
-        const l = cellLooks[r][k], p = l && { ...DEFAULT_MARGINS, ...l.pad };
-        const other = p ? SIDES.filter((s) => Math.abs(p[s] - usual[s]) > 0.01) : [];
-        if (other.length) c.pad = Object.fromEntries(other.map((s) => [s, p![s]]));
-      }));
+      for (const [l, key] of keys) {
+        if (key === most) continue;
+        const p = { ...DEFAULT_MARGINS, ...l.pad }, other = SIDES.filter((s) => Math.abs(p[s] - usual[s]) > 0.01);
+        if (other.length) others.set(l, Object.fromEntries(other.map((s) => [s, p[s]])));
+      }
+      if (others.size) table.rows.forEach((row, r) => row.forEach((c, k) => { const own = others.get(cellLooks[r][k]!); if (own) c.pad = { ...own }; }));
     }
     if (!into) {
       // (the page whose number it starts again, by its own style or its title's; a page break alone is before it: blocksIn)

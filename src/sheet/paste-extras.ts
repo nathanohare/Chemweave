@@ -83,10 +83,19 @@ function shownRuns(runs: Run[], out: (k: number) => boolean): Run[] {
   return kept;
 }
 
+/** Whether a property column works out some of a merged cell's cells in column `c`, other than its first cell. */
+function hasOwn(s: Sheet, n: Range, c: number): boolean {
+  for (let r = c === n.c1 ? n.r1 + 1 : n.r1, end = Math.min(n.r2, s.lastDataRow); r <= end; r++) if (s.defAt(r, c)) return true;
+  return false;
+}
+
 /** Whether some of a sheet's merged cells (`put`) have something under them besides their first cell's value. */
 function coversValues(s: Sheet, put: readonly Range[]): boolean {
   const ours = new Set(put.map((n) => keyOf(n.r1, n.c1)));
   const all: Range = { r1: minOf(put.map((n) => n.r1)), c1: minOf(put.map((n) => n.c1)), r2: maxOf(put.map((n) => n.r2)), c2: maxOf(put.map((n) => n.c2)) };
+  // (a property column works out a value in each of its rows with nothing typed in it)
+  const columns = [...s.colDefs.keys()];
+  if (put.some((n) => columns.some((c) => c >= n.c1 && c <= n.c2 && hasOwn(s, n, c)))) return true;
   return s.keysIn(all).some((k) => {
     const c = s.cells.get(k);
     // (a lone apostrophe is an empty cell typed as text)
