@@ -148,7 +148,7 @@ fn remove(path: &Path) -> Result<(), String> {
 }
 
 /// Whether what is there now is not the version with the stamp `over`, or can't be told to be.
-fn is_another(target: &Path, over: Option<&str>) -> bool {
+pub(crate) fn is_another(target: &Path, over: Option<&str>) -> bool {
     !stamp_at(target).is_ok_and(|s| s.as_deref() == over)
 }
 
