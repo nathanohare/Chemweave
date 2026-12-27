@@ -604,8 +604,7 @@ setStereoEngine((jobs) => chem.stereo(jobs));
 const live = new LiveStereo(doc, askStereo);
 doc.stereo = live;
 live.onChange = (atoms, bonds) => {
-  checks.recheck(atoms);
-  checks.recheck(bonds.flatMap((id) => { const b = doc.bonds.get(id); return b ? [b.a1] : []; }));
+  checks.recheck(atoms, bonds);
   const all = renderer.previewStereo;
   for (const id of atoms) {
     const a = doc.atoms.get(id);
