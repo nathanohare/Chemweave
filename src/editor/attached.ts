@@ -604,9 +604,11 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * works the stereochemistry out as it was before it held a wedge's sense at a centre with like
  * neighbours and the H-dots (stereoSig); `withDistances` false leaves out how far apart the
  * atoms are (distanceSig), as in a signature saved before it held them, and 'v1' uses the first
- * distance signature (distanceSigV1), as in one saved between them and its walks of five and six.
+ * distance signature (distanceSigV1), as in one saved between them and its walks of five and six;
+ * `olderGroups` leaves out the and/or stereo groups and the chiral flags, as in a signature saved
+ * before the name said rac- and rel-.
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy, olderGroups = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
@@ -633,6 +635,14 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
   }
   // (a name says the configuration too, so it is worked out again when a wedge or a geometry changes)
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
+  // (and it says rac- and rel-, so a group or a flag changed is a name worked out again: nameSig holds the same)
+  if (withStereo && !olderGroups) {
+    const enh = [...w.atoms].sort((a, b) => a - b).flatMap((id) => {
+      const e = doc.atoms.get(id)?.enhStereo;
+      return e ? [`${id}:${e.type}${e.group ?? ''}`] : [];
+    });
+    more.push(`enh:${enh.join(',')}`, `flags:${[...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${x.frag}:${x.flag}`))].sort().join(',')}`);
+  }
   // (and how far apart its atoms are, which the ranks can miss)
   if (withDistances) more.push(distancePart(doc, atoms, withDistances));
   if (legacy) return legacyStructureSig(doc, atoms, more);
@@ -650,13 +660,18 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   const named = showsName(a);
   const sig = descriptorSig(doc, atoms, m, groups, named);
   if (sig === a.sig) return { sig, current: true };
+  // (every signature below is worked out the older way, without the and/or stereo groups and the chiral flags)
+  const older = (withStereo: boolean, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy): string =>
+    descriptorSig(doc, atoms, m, groups, withStereo, legacy, olderStereo, withDistances, true);
+  // (one saved before the groups and the flags were part of it, so a name saved then is not asked for again)
+  if (named && a.sig !== undefined && a.sig === older(true)) { a.sig = sig; return { sig, current: true }; }
   // (one saved before it held the stereochemistry, or before atoms were told apart by where they sit)
   // (or before the distances between atoms were part of it)
-  if (a.sig !== undefined && ((named && a.sig === descriptorSig(doc, atoms, m, groups, false))
-    || a.sig === descriptorSig(doc, atoms, m, groups, named, false, false, false) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, false, false, false))
-    || a.sig === descriptorSig(doc, atoms, m, groups, named, true) || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, true))
+  if (a.sig !== undefined && ((named && a.sig === older(false))
+    || a.sig === older(named, false, false, false) || (named && a.sig === older(false, false, false, false))
+    || a.sig === older(named, true) || (named && a.sig === older(false, true))
     // (or with the first distance signature, before walks of five and six bonds and bond orders)
-    || a.sig === descriptorSig(doc, atoms, m, groups, named, false, false, 'v1') || (named && a.sig === descriptorSig(doc, atoms, m, groups, false, false, false, 'v1')))) {
+    || a.sig === older(named, false, false, 'v1') || (named && a.sig === older(false, false, false, 'v1')))) {
     a.sig = sig;
     return { sig, current: true };
   }
@@ -667,14 +682,14 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   // structure is next changed; the other way, every name saved before would be marked out of date at once
   // (one saved before like centres were told apart by where they sit, coordinators #936: the same
   // trade-off, for a name saved then for another isomer of a structure with like centres)
-  if (named && a.sig !== undefined && a.sig === descriptorSig(doc, atoms, m, groups, true, false, 'v2')) {
+  if (named && a.sig !== undefined && a.sig === older(true, false, 'v2')) {
     a.sig = sig;
     return { sig, current: true };
   }
   if (named && a.sig !== undefined) {
     for (const legacy of [false, true]) {
       // (with or without the distances: one saved before them, or since with the older stereochemistry)
-      if (a.sig === descriptorSig(doc, atoms, m, groups, true, legacy, true) || (!legacy && (a.sig === descriptorSig(doc, atoms, m, groups, true, false, true, false) || a.sig === descriptorSig(doc, atoms, m, groups, true, false, true, 'v1')))) {
+      if (a.sig === older(true, legacy, true) || (!legacy && (a.sig === older(true, false, true, false) || a.sig === older(true, false, true, 'v1')))) {
         a.sig = sig;
         return { sig, current: true };
       }

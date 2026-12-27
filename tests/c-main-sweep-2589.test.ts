@@ -6,7 +6,17 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import { Doc } from '../src/model';
+import { descriptorSig, descriptorSigNow } from '../src/editor/attached';
+import { plainMeasure } from '../src/chem/reaction';
+import { is3D, flattenPart } from '../src/io/molfile-3d';
+import { isRxn, parseRxn, reactionFileGroups, splitReactionSmiles } from '../src/chem/reaction-io';
+import { addMolfile, countQueries, queryNotes, readMolfile } from '../src/io/chem-formats';
+import { atomsBox } from '../src/editor/arrange';
+import { pastedReactionNote } from '../src/editor/can-run';
+import { newArrowSizes } from '../src/style';
+import { moveStructure } from '../src/chem/move-structure';
 import { structureRemover } from '../src/chem/move-structure';
 import { repeatGroupOf } from '../src/chem/polymer';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
@@ -14,6 +24,13 @@ import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
 const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
 /** The body of a function of main.ts, up to the line that closes it. */
 const fn = (head: string): string => { const i = main.indexOf(head); expect(i, head).toBeGreaterThan(-1); return main.slice(i, main.indexOf('\n}\n', i)); };
+/** The same, with the closing brace, so it can be run. */
+const fnWhole = (head: string): string => `${fn(head)}\n}\n`;
+/** A function of main.ts made runnable, with what it uses from the rest of the app passed in. */
+function runnable<T>(src: string, name: string, deps: Record<string, unknown>): T {
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+}
 
 describe('what the Assistant is told about the drawing', () => {
   it('leaves out what the person hid, as the live link does', () => {
@@ -99,7 +116,7 @@ describe('a structure whose repeat group has no count', () => {
     const b = fn('async function checkStepBalance(');
     // (the species are read with the polymers told apart, and such a species is said to be unread)
     expect(b).toContain('await stepSpecies(got, false, false, false, true)');
-    expect(b).toContain("r.polymer ? `${r.name || 'a structure'} (it has a repeat group with no count)`");
+    expect(b).toContain("r.polymer ? `${called(r)} (it has a repeat group with no count)`");
     expect(b).toContain('const counts = (r: StepSpecies) => !!r.formula && !r.polymer;');
   });
 });
@@ -107,11 +124,14 @@ describe('a structure whose repeat group has no count', () => {
 describe('the automatic name of a racemate', () => {
   it('is worked out from what the structure is looked up by, which says its stereo groups', () => {
     const b = fn('async function descriptorName(');
-    expect(b).toContain('await nameOf(nameKey(r), ex.molblock)');
+    expect(b).toContain('const key = nameKey(r);');
+    expect(b).toContain('await nameOf(key, ex.molblock)');
+    // (and a structure whose key could not be written is not named at all, as it is not looked up)
+    expect(b).toContain('if (!key) return null;');
     // (and the name is kept and looked for under that same key, in the panel as in the descriptors)
-    expect(main).toContain('const nameKey = (r: LookedUp): string => lookupOf(r) || r.smiles;');
+    expect(main).toContain('const nameKey = (r: LookedUp): string => lookupOf(r);');
     expect(main).toContain('nameStates.get(nameKey(r))');
-    expect(main).toContain('void nameForPanel(nameKey(r), exports[i].molblock);');
+    expect(main).toContain('void nameForPanel(k, exports[i].molblock);');
   });
 
   it('has those groups worked out before it is named, where the descriptors are attached or kept up', () => {
@@ -132,5 +152,107 @@ describe('an RXN file whose stereochemistry is only in its 3-D coordinates', () 
     expect(b.indexOf('await flat(mols!.reactants)')).toBeLessThan(b.indexOf('const readable = (mb: string)'));
     // (and what could not be laid out flat is said with the rest of what the paste changed)
     expect(b).toContain('...flatNote,');
+  });
+});
+
+/** Ethanol with its three heavy atoms off the plane, as a V2000 molfile: its stereochemistry is in its geometry. */
+const IN_3D = [
+  '', '  Example', '', '  3  2  0  0  0  0  0  0  0  0999 V2000',
+  '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+  '    1.2000    0.3000    0.7000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+  '    2.4000   -0.3000   -0.7000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+  '  1  2  1  0', '  2  3  1  0', 'M  END', '',
+].join('\n');
+/** Methane, flat, as a V2000 molfile. */
+const FLAT = '\n  Example\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+
+describe('a pasted RXN file whose species are 3-D', () => {
+  const run = async (flatten: (m: string) => Promise<{ molblock: string; flattened: boolean; failed: boolean }>) => {
+    const doc = new Doc();
+    const flashes: string[] = [];
+    const given: string[] = [];
+    const paste = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(fnWhole('async function pasteReaction('), 'pasteReaction', {
+      is3D, flatten3D: flatten, flattenPart, pastedReactionNote,
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
+      isRxn, parseRxn, splitReactionSmiles, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {},
+      readMolfile: (mb: string) => { given.push(mb); return readMolfile(mb); },
+      sameDrawing: () => ({ left: () => false }),
+      flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
+      editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {}, changed: () => {} },
+      placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      moveStructure, keepPasteInsideTold: () => {},
+    });
+    await paste(`$RXN\n\n      Example\n\n  1  1\n$MOL\n${IN_3D}$MOL\n${FLAT}`, { x: 0, y: 0 });
+    return { doc, flashes, given };
+  };
+
+  it('is laid out flat by the engine before any of it is read or drawn', async () => {
+    // (the fixture is 3-D as the app reads it, and the flat one is not: the test's own reading, not the code's)
+    expect(is3D(IN_3D)).toBe(true);
+    expect(is3D(FLAT)).toBe(false);
+    const flat = IN_3D.replace('  1  2  1  0', '  1  2  1  1');
+    const { given, doc } = await run(async (m) => (is3D(m) ? { molblock: flat, flattened: true, failed: false } : { molblock: m, flattened: false, failed: false }));
+    // (what was read is the flat structure, with the wedge the engine put on it, and the flat species as it came)
+    expect(given).toContain(flat);
+    expect(given).not.toContain(IN_3D);
+    expect(given).toContain(FLAT);
+    expect(doc.atoms.size).toBe(4);
+  });
+
+  it('says so when the engine could not lay one out flat, with the rest of what the paste changed', async () => {
+    const { flashes } = await run(async (m) => ({ molblock: m, flattened: false, failed: is3D(m) }));
+    expect(flashes.join(' ')).toContain(flattenPart(1));
+    // (one message, not one of its own: it is said with everything else the paste did)
+    expect(flashes.length).toBe(1);
+    expect(flashes[0]).toMatch(/^Pasted the reaction; /);
+  });
+});
+
+describe("a descriptor's name and the structure's stereo groups", () => {
+  const ethanol = (): { doc: Doc; atoms: Set<number> } => {
+    const doc = new Doc();
+    let a = 0, b = 0, c = 0, d = 0;
+    doc.edit('Draw', () => {
+      a = doc.addAtom(0, 0, 6).id;
+      b = doc.addAtom(14.4, 0, 6).id;
+      c = doc.addAtom(28.8, 0, 8).id;
+      d = doc.addAtom(14.4, 14.4, 7).id;
+      doc.addBond(a, b, 1);
+      doc.addBond(b, c, 1, 'wedge');
+      doc.addBond(b, d, 1);
+    });
+    return { doc, atoms: new Set([a, b, c, d]) };
+  };
+
+  it('is worked out again when the structure is made racemic, so the name no longer says one enantiomer', () => {
+    const { doc, atoms } = ethanol();
+    const m = plainMeasure(doc);
+    const before = descriptorSig(doc, atoms, m, [], true);
+    doc.edit('And1', () => doc.updateAtom([...atoms][1], { enhStereo: { type: 'and', group: 1 } }));
+    expect(doc.atoms.get([...atoms][1])?.enhStereo?.type).toBe('and');
+    expect(descriptorSig(doc, atoms, plainMeasure(doc), [], true)).not.toBe(before);
+    // (and the masses alone, which say nothing of it, are not worked out again for it)
+    expect(descriptorSig(doc, atoms, plainMeasure(doc), [], false)).toBe(descriptorSig(doc, atoms, m, [], false));
+  });
+
+  it('leaves a name saved before the groups were part of the signature as it is', () => {
+    const { doc, atoms } = ethanol();
+    const m = plainMeasure(doc);
+    const older = descriptorSig(doc, atoms, m, [], true, false, false, true, true);
+    const now = descriptorSigNow(doc, { role: 'descriptors', atoms: [...atoms], show: ['name'], sig: older } as never, atoms, m, []);
+    expect(now.current).toBe(true);
+    // (and it carries the signature as it is now, so it is not asked about again)
+    expect(now.sig).toBe(descriptorSig(doc, atoms, m, [], true));
+  });
+});
+
+describe('Check Balance with nothing readable on one side', () => {
+  it('says why, and calls a polymer a structure rather than one unit of it', () => {
+    const b = fn('async function checkStepBalance(');
+    expect(b).toContain("const called = (r: StepSpecies) => (r.name && !(r.polymer && r.name === r.formula) ? r.name : 'a structure');");
+    // (the reason beside each message, and only the species of the side it is about)
+    expect(b).toContain("flash(`None of the starting materials could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`");
+    expect(b).toContain("flash(`None of the products could be read as a compound.${why(unreadAs((role) => role === 'Product'))}`");
+    expect(b).not.toContain("flash('None of the products could be read as a compound.'");
   });
 });
