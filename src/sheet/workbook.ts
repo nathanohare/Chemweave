@@ -6378,6 +6378,17 @@ const GROWN_KEPT = 500;
 /** The cells round a selection that are looked at one by one for a merged block across its edge; one with more is grown by the blocks' sides. */
 const EDGE_CELLS = 1000;
 
+/**
+ * The borders a cell shows: its own, and for the first cell of a merged block also those on its far sides that a bottom or right border
+ * put on the block, here or in Excel, left on the block's last row and column.
+ */
+export function shownBorders(s: Sheet, r: number, c: number): CellStyle['borders'] {
+  const own = s.shownStyleAt(r, c)?.borders, m = s.mergeAt(r, c);
+  if (!m) return own;
+  const right = own?.right ?? (m.c2 > c ? s.shownStyleAt(r, m.c2)?.borders?.right : undefined), bottom = own?.bottom ?? (m.r2 > r ? s.shownStyleAt(m.r2, c)?.borders?.bottom : undefined);
+  return right || bottom ? { ...own, ...(right ? { right } : {}), ...(bottom ? { bottom } : {}) } : own;
+}
+
 /** The selection grown to take in whole merged blocks it touches. */
 export function growToMerges(sheet: Sheet, r: Range): Range {
   const list = sheet.merges, out = normRange(r);

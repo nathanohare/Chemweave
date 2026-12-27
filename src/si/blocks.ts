@@ -125,10 +125,10 @@ export function headerEnd(t: string, at: number): number {
   return -1;
 }
 
-/** A nucleus's letters with the one it is decoupled from, C{1H}, that one's mass number raised. */
+/** A nucleus's letters with those it is decoupled from, C{1H} or C{1H, 19F}, their mass numbers raised. */
 function nucleusRuns(t: string, look: Partial<Run>): Run[] {
-  const m = /^([A-Z][a-z]?\s?\{)(\d{1,3})([A-Z][a-z]?\})$/.exec(t);
-  return m ? [R(m[1], look), R(m[2], { ...look, valign: 'super' }), R(m[3], look)] : [R(t, look)];
+  if (!/^[A-Z][a-z]?\s?\{[^{}]{1,60}\}$/.test(t)) return [R(t, look)];
+  return t.split(/(\d{1,3})(?=(?:H|Li|B|C|N|O|F|Na|Al|Si|P|Se|Rh|Cd|Sn|Te|W|Pt|Hg|Tl|Pb)(?![A-Za-z]))/).map((x, i) => R(x, i % 2 ? { ...look, valign: 'super' } : look)).filter((x) => x.text);
 }
 
 /** One peak report as a sentence, starting with its bold "¹H NMR". */

@@ -18,7 +18,7 @@ import * as clipboard from '../src/io/clipboard';
 import { copyMarkIn } from '../src/io/table-clip';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
-import { mayBeRaised } from '../src/sheet/raised-text';
+import { mayBeRaised, RAISES } from '../src/sheet/raised-text';
 import { siDrawingStyle } from '../src/si/drawing-style';
 import { htmlToRich } from '../src/text/html';
 
@@ -34,7 +34,7 @@ function run<T>(name: string, deps: Record<string, unknown>): T {
 }
 const { looksLikeCdxml, mayHoldOwnDrawing, readWebClipboard } = clipboard;
 const app = {
-  refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => null, copyMarkIn, mayBeRaised,
+  refusedCopyDrawing: () => null, nativeClipboard: false, readPasteEvent: async () => null, copiedCellsHtml: () => null, copyMarkIn, mayBeRaised, RAISES,
   looksLikeCdxml, mayHoldOwnDrawing, readWebClipboard, readMenuClipboard: clipboard.readMenuClipboard,
 };
 /** The browser's clipboard, and how often the person would be asked about it. */
