@@ -2582,6 +2582,19 @@ export class SiMode {
    * and writing it early would cut a burst of typing into more than one step of Undo).
    */
   commitAll(preview = true): Promise<void> {
+    const done = this.committing(preview);
+    this.writing += 1;
+    void done.then(() => { this.writing -= 1; }, () => { this.writing -= 1; });
+    return done;
+  }
+
+  /** Whether something typed in a project, or being written to one, has not reached its folder yet:
+   *  the browser page closing asks about it, as the tab reads saved until the writing is done. */
+  typingLeft(): boolean { return this.isTyped || this.composing || this.writing > 0; }
+
+  /** What `commitAll` does; it counts the writing itself, for `typingLeft`. */
+  private writing = 0;
+  private committing(preview: boolean): Promise<void> {
     const p = this.project;
     if (preview) this.isTyped = false;
     for (const f of this.flushers) f();

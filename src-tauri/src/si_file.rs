@@ -616,7 +616,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let from = into.join(&moved);
             let mut to_name = moved.clone();
             let mut n = 0;
-            while project.join(&to_name).exists() {
+            while taken_in_project(&project, &to_name) {
                 n += 1;
                 if n > 1000 {
                     return Err(format!("{} could not be opened: no name was left for its file \"{moved}\".", file.display()));
@@ -836,7 +836,9 @@ fn temp_save(name: &str) -> bool {
 }
 
 /// The names in an unpacked folder that are not the project's own folder: what the project file
-/// held beside it (a zip of the folder, with other files put in beside that folder).
+/// held beside it (a zip of the folder, with other files put in beside that folder). The app's own
+/// files and what a zip made in the Finder or by Windows puts beside a folder are not the person's,
+/// and are left where they are: the save leaves them out wherever they sit (files_of).
 fn beside_project(into: &Path, project: &Path) -> Result<Vec<String>, String> {
     let mut names: Vec<String> = std::fs::read_dir(into)
         .map_err(|e| format!("Could not read {}: {e}", into.display()))?
@@ -844,10 +846,18 @@ fn beside_project(into: &Path, project: &Path) -> Result<Vec<String>, String> {
         .map(|e| e.path())
         .filter(|p| p != project)
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|n| !app_file(n) && !n.starts_with("~$") && !n.starts_with("._") && !n.eq_ignore_ascii_case("__MACOSX") && !n.eq_ignore_ascii_case("Thumbs.db") && !n.eq_ignore_ascii_case("desktop.ini") && !crate::ai::is_key_file_name(n))
         .collect();
     // (in one order, so what a file holds is moved the same way wherever it is opened)
     names.sort();
     Ok(names)
+}
+
+/// Whether a name moved into the project would be taken there: something of that name is there
+/// already, or it is one of the app's own folders, which the save leaves out (files_of, OWN_FOLDERS),
+/// so a file moved under it would be dropped at the next save.
+fn taken_in_project(project: &Path, name: &str) -> bool {
+    project.join(name).exists() || OWN_FOLDERS.iter().any(|own| name.eq_ignore_ascii_case(own))
 }
 
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
@@ -2672,7 +2682,7 @@ mod tests {
         {
             let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
             let o = SimpleFileOptions::default();
-            for (name, text) in [("My SI/project.json", "{}"), ("My SI/notes.md", "notes"), ("readme.txt", "read me"), ("extra/data.csv", "a,b"), ("notes.md", "beside")] {
+            for (name, text) in [("My SI/project.json", "{}"), ("My SI/notes.md", "notes"), ("readme.txt", "read me"), ("extra/data.csv", "a,b"), ("notes.md", "beside"), ("build/left.txt", "dropped at every save"), ("__MACOSX/My SI/._project.json", "finder"), (".DS_Store", "finder")] {
                 z.start_file(name, o).unwrap();
                 z.write_all(text.as_bytes()).unwrap();
             }
@@ -2690,11 +2700,16 @@ mod tests {
         // (and the person is told where they went)
         assert!(renamed.iter().any(|n| n == "readme.txt → My SI/readme.txt"), "{renamed:?}");
         assert!(renamed.iter().any(|n| n == "notes.md → My SI/_notes.md"), "{renamed:?}");
+        // (a folder of the app's own name is told apart, since the save leaves that name out)
+        assert_eq!(std::fs::read_to_string(root.join("_build/left.txt")).unwrap(), "dropped at every save");
+        // (what a zip made in the Finder puts beside the folder is not the person's, and is left where it is)
+        assert!(!root.join("__MACOSX").exists() && !root.join(".DS_Store").exists(), "{renamed:?}");
+        assert!(!renamed.iter().any(|n| n.contains("MACOSX") || n.contains("DS_Store")), "{renamed:?}");
         // (so a save gives back everything the file held)
         let saved = base.join("again.chemsi");
         pack_working(&root, &saved, &[]).unwrap();
         let names = names_in(&saved);
-        for want in ["project.json", "notes.md", "_notes.md", "readme.txt", "extra/data.csv"] {
+        for want in ["project.json", "notes.md", "_notes.md", "readme.txt", "extra/data.csv", "_build/left.txt"] {
             assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
         }
         std::fs::remove_dir_all(&base).unwrap();

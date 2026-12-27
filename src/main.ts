@@ -14018,7 +14018,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
     const changes = st.counter.changes;
     // (the file as it is now, for the save to refuse to replace anything written over it while it
     // packs: the check above is made before the pack, which takes a while for a large project)
-    const onlyOver = over !== undefined || fresh || to ? over : await siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }).then((x) => x ?? undefined).catch(() => undefined);
+    const onlyOver = over !== undefined || fresh || to ? over : await siCall<string | null>('si_share_stamp', { project: packed.asSiFile(file) }).catch(() => undefined);
     try {
       const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
@@ -14029,7 +14029,13 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string, ov
     } catch (e) {
       // (stopped because Don't Save was chosen: nothing to say, the file is as it was, and AutoSave goes on if the close is taken back)
       if (how === 'autosaved' && (st.discarded || String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED))) return false;
-      if (packed.isPackTaken(e)) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+      if (packed.isPackTaken(e)) {
+        const taken = `${baseName(file)} was changed somewhere else while it was being saved, so nothing was saved over it.`;
+        // (AutoSave says it once and stops for the file, as it does where the file changed before it: a modal from a save nobody asked for would be in the way)
+        if (how === 'autosaved') { if (!st.autoPaused) flash(`${taken} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) asks what to keep.`, 10000); st.autoPaused = true; }
+        else await showError(`${taken} Your changes are kept: Save (Ctrl+S) again to choose what to keep, or File ▸ Save As to save them elsewhere.`);
+        return false;
+      }
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
@@ -14093,6 +14099,9 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
     ], 'cancel');
     if (pick !== 'reload') { st.autoPaused = paused; return; }
   }
+  // (what the question was about, or what there was when Reload was pressed: anything committed
+  // from here on, while the file is settled and read, is asked about in its turn)
+  const made = st.counter.changes;
   // (and a save asked for some other way while the question was up: in another file now, it is not the one asked about)
   await siSettled(st);
   if (st.closed || p.file !== file) { st.autoPaused = paused; return; }
@@ -14101,9 +14110,10 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   const autoSave = tab.autoSave;
   if (st.live) {
     // (what was saved is in the project file or the change file beside it, and comes back from there)
-    const made = st.counter.changes;
     if (await fileMissing(file) !== false) { st.autoPaused = paused; await showError(`${baseName(file)} is not there now, so the project was left as it is.`); return; }
     // (committed while the file was looked for: asked about rather than dropped with the rest)
+    // (what is being typed goes into the project first, so it is counted among them)
+    await siMode?.saved(p).catch(() => {});
     if (st.counter.changes !== made && !(await dropChangesSince(baseName(file)))) { st.autoPaused = paused; return; }
     const had = st.counter.saved;
     st.discarded = true;
@@ -14118,10 +14128,14 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   let w: SiWorkingT;
   // (stamped before it is read: a change written meanwhile is then seen at the next save)
   const stamp = await stampOf({ kind: 'path', path: file });
-  const made = st.counter.changes;
   try { w = await files.unpack(file); } catch (e) { st.autoPaused = paused; await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
-  // (committed while the file was read: asked about rather than dropped with the rest)
+  // (committed while the file was read: asked about rather than dropped with the rest, with what is
+  // being typed written into the project first so that it is counted among them)
+  await siMode?.saved(p).catch(() => {});
   if (st.counter.changes !== made && !(await dropChangesSince(baseName(file)))) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
+  // (a save asked for while that question was up finishes first, and one to another file leaves this reload behind)
+  await siSettled(st);
+  if (st.closed || p.file !== file) { st.autoPaused = paused; await files.discard(w).catch(() => {}); return; }
   const saved = st.counter.saved;
   st.discarded = true;
   // (closed without asking again: the changes were dropped above)
@@ -14137,7 +14151,7 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
  * about in their turn rather than dropped with them. True to go on and discard them.
  */
 async function dropChangesSince(name: string): Promise<boolean> {
-  const pick = await askChoice('Reload Project', `${name} was changed while it was read. Reload it from the last saved version? Those changes will be discarded as well.`, [
+  const pick = await askChoice('Reload Project', `You changed this project while ${name} was being reloaded. Reload it from the last saved version? Those changes will be discarded as well.`, [
     { value: 'reload', label: 'Reload' },
     { value: 'cancel', label: 'Cancel', primary: true },
   ], 'cancel');
@@ -14557,11 +14571,13 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
       // (changed while this save packed: nothing is written over it, as the desktop app's save
       // refuses the file it was not told it could replace)
-      const since = checked !== undefined && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : checked;
-      if (checked !== undefined && !sameStamp(checked, since ?? null)) {
+      // (one that could not be read before the pack says nothing about a change in it: that was asked about already)
+      const since = checked && ref.kind === 'handle' ? (await readWebStamp(ref.handle)).now : null;
+      if (checked && ref.kind === 'handle' && !sameStamp(checked, since)) {
         const msg = `${name} was changed somewhere else while it was being saved, so nothing was saved over it.`;
         if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg} AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) asks what to keep.`, 10000); st.autoPaused = true; }
         else await showError(`${msg} Your changes are kept: Save (Ctrl+S) again to choose what to keep, or File ▸ Save As to save them elsewhere.`);
+        // (as the desktop app's save says it: si_file.rs put_packed refuses the file it was not told it could replace)
         return false;
       }
       await writeFile(ref, name, data, CHEMSI);
@@ -14749,16 +14765,19 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
       ], 'cancel');
       if (pick !== 'reload') return;
     }
+    // (what the question was about: anything committed from here on is asked about in its turn)
+    const made = st.counter.changes;
     // (and a save asked for some other way while the question was up)
     await siSavesDone(st);
     // the file is read first: if it can't be, the tab stays as it is
     const ref = st.ref;
     // (stamped before it is read: a change written meanwhile is then seen at the next save)
     const stamp = await stampOf(ref);
-    const made = st.counter.changes;
     const bytes = await readRef(ref);
     if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
-    // (committed while the file was read: asked about rather than dropped with the rest)
+    // (committed while the file was read: asked about rather than dropped with the rest, with what is
+    // being typed written into the project first so that it is counted among them)
+    await siMode?.saved(p).catch(() => {});
     if (st.counter.changes !== made && !(await dropChangesSince(st.name))) return;
     const name = st.name;
     const saved = st.counter.saved, autoSave = tab.autoSave;
@@ -19827,16 +19846,19 @@ if (isTauri()) {
   // a setting changed just before the page goes is written at once, not lost with the timer
   window.addEventListener('pagehide', () => { void flushSettings(); });
   window.addEventListener('beforeunload', (e) => {
+    // (a value typed in an SI project is written to it by finishTab, which only starts the writing:
+    // looked at here before that, as the tab reads saved until the writing is done)
+    const typedSi = !!siMode?.typingLeft();
     // (a structure being drawn in a cell or figure counts as unsaved work too)
     finishTab();
     void flushSettings();
     // reloading for a new version: the unsaved tabs were just copied, and are offered when the page is back
     // (anything changed after the copy, and the question asks again)
-    if (webReloading && keeper.workKept() && !siWebDirty() && !library.busy) { void diagnostics.write(); return; }
+    if (webReloading && keeper.workKept() && !siWebDirty() && !typedSi && !library.busy) { void diagnostics.write(); return; }
     // (a PDF still being attached in the library too)
     // (and the library's own listener asks for what it has not written yet: the copies stay for
     // that as well, as the page may be staying after all, and a keeper that has ended never starts again)
-    const asking = ws.anyDirty || siWebDirty() || library.busy || (!isTauri() && library.unwritten);
+    const asking = ws.anyDirty || siWebDirty() || typedSi || library.busy || library.unwritten;
     if (asking) e.preventDefault();
     // with nothing unsaved the copies can go; otherwise they stay, in case the page is left
     else void keeper.end();

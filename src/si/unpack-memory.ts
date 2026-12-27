@@ -289,22 +289,33 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (what the file held beside the project's own folder goes into that folder, as the desktop app
   // does it (si_file.rs beside_project): a save packs the project's folder alone, so anything left
   // out here would be dropped from the file the next time it is saved)
+  // (a whole top name is moved at once, as the desktop app moves whole entries, so a folder beside
+  // the project never merges into one of the project's own)
   const beside = new Map<string, string>();
   if (root !== '') {
-    const taken = new Set([...byPath.keys()].filter(under).map((p) => p.slice(root.length).toLowerCase()));
+    // (names of the project's own, and the app's own folders, which a save leaves out: a file
+    // moved under one of those would be dropped at the next save)
+    const taken = new Set([...[...byPath.keys()].filter(under).map((p) => p.slice(root.length).split('/')[0].toLowerCase()), ...OWN_FOLDERS]);
+    const tops = new Map<string, string>();
     for (const p of [...byPath.keys()].filter((x) => !under(x)).sort()) {
-      let rel = p;
-      for (let n = 0; taken.has(rel.toLowerCase()); n += 1) {
-        // (refused rather than left out, so a later save never loses the file)
-        if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p}".`);
-        const parts = p.split('/');
-        parts[parts.length - 1] = bumpedName(parts[parts.length - 1], n + 1);
-        rel = parts.join('/');
+      const top = p.split('/')[0];
+      // (not the app's own files, nor what a zip made in the Finder or by Windows puts beside a
+      // folder: the save leaves them out wherever they sit, and the person never put them in the project)
+      if (isAppFile(top) || top.startsWith('~$') || top.startsWith('._') || ['__macosx', 'thumbs.db', 'desktop.ini'].includes(top.toLowerCase())) continue;
+      let as_ = tops.get(top.toLowerCase());
+      if (as_ === undefined) {
+        as_ = top;
+        for (let n = 1; taken.has(as_.toLowerCase()); n += 1) {
+          // (refused rather than left out, so a later save never loses the file)
+          if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${top}".`);
+          as_ = bumpedName(top, n);
+        }
+        taken.add(as_.toLowerCase());
+        tops.set(top.toLowerCase(), as_);
+        const note = `${top} → ${root}${as_}`;
+        if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
       }
-      taken.add(rel.toLowerCase());
-      beside.set(p, rel);
-      const note = `${p} → ${root}${rel}`;
-      if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
+      beside.set(p, as_ + p.slice(top.length));
     }
   }
   for (const [p, v] of byPath) {

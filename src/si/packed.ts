@@ -139,9 +139,23 @@ function renamedItems(renamed: readonly string[]): RenamedItem[] {
   return [...out];
 }
 
-/** The note for files and folders renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder). */
+/**
+ * The note for what a project file held beside the project's own folder, which is moved into the
+ * project as it is opened (si_file.rs beside_project, unpack-memory.ts): its old and new paths are
+ * of different depths, which nothing renamed inside the project is.
+ */
+function movedNote(moved: readonly string[]): string {
+  const shown = moved.slice(0, 3).join(', ') + (moved.length > 3 ? ` and ${moved.length - 3} more` : '');
+  const one = moved.length === 1;
+  return `${one ? 'A file or folder' : 'Files or folders'} in the project file sat beside the project's folder rather than in it, so ${one ? 'it was' : 'they were'} moved into the project: ${shown}. Saving the project keeps ${one ? 'it' : 'them'} there.`;
+}
+
+/** The note for files and folders renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder), and for what was moved into the project from beside its folder. */
 export function renamedNote(renamed: readonly string[]): string {
-  const items = renamedItems(renamed);
+  // (moved, not renamed: its new path is one folder deeper than its old one)
+  const moved = renamed.filter((r) => { const paths = splitRename(r); return !!paths && paths[0].replace(/\/$/, '').split('/').length !== paths[1].replace(/\/$/, '').split('/').length; });
+  if (moved.length === renamed.length) return movedNote(moved);
+  const items = renamedItems(renamed.filter((r) => !moved.includes(r)));
   const one = items.length === 1;
   const list = items.map((x) => (x.files > 1 ? `${x.shown} (${x.files} files)` : x.shown));
   const shown = list.slice(0, 3).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
@@ -164,7 +178,8 @@ export function renamedNote(renamed: readonly string[]): string {
     : unsafe + long === 0
       ? `${subject} ${one ? 'shares a name' : 'share names'} with ${one ? 'another file or folder' : 'other files or folders'} in the project file`
       : `${subject} have names that could not be kept as they were (names Windows can't use${long ? ', names too long for this computer,' : ','} or names shared with another file or folder)`;
-  return `${reason}, so ${one ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${one ? 'it' : 'them'} by the old name won't find ${one ? 'it' : 'them'}, and saving keeps the new ${one ? 'name' : 'names'}.`;
+  const said = `${reason}, so ${one ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${one ? 'it' : 'them'} by the old name won't find ${one ? 'it' : 'them'}, and saving keeps the new ${one ? 'name' : 'names'}.`;
+  return moved.length ? `${said} ${movedNote(moved)}` : said;
 }
 
 /** Where an open project file's copy is: `working` is deleted when it closes; `root` is the project's folder in it. */
