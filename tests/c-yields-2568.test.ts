@@ -26,6 +26,12 @@ describe('Check Against SI: isolated yields of something else', () => {
     for (const t of [' in 95% NMR yield, 80% isolated yield of 2a.', ' in 95% NMR yield, 80% isolated yield of the desired product.', ' in 95% NMR yield, 80% isolated yield.', ' in 95% NMR yield, 80% isolated yield of the ketone.', ' as an oil and had 80% yield.', ' with a yield of 80% overall.', ' as an oil, 80% yield of the ketone, 12% yield of the dimer.',
       // (a number that is no compound's, an isomer, and words that only name a byproduct)
       ' in 95% NMR yield, 80% isolated yield of the product over 2 steps.', ' in 95% NMR yield (80% isolated yield of 2-phenylindole).', ' in 95% NMR yield, 80% isolated yield of 99% purity.', ' in 95% NMR yield, 80% isolated yield of product as a 3:1 mixture.', ' in 95% NMR yield, 80% isolated yield of the major isomer.', ' as an oil, 80% yield of the desired isomer.', ' as a solid, 80% yield without any side products.', ' as a solid, 80% yield alongside the dimer.', ' as a solid, 80% yield by HPLC.', ' in 80% yield (HPLC purity 99%).', ' in 95% yield, by NMR (80% isolated).']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
+    // (what else is said beside NMR)
+    for (const t of [' as an oil, 95% yield (NMR, 99% conversion).', ' as an oil, 95% yield (NMR, 10:1 ratio).', ' as an oil, 95% yield (¹H NMR; ratio 10:1).']) expect(noted(t, '85'), t).toEqual([]);
+    expect(noted(' as an oil, 80% yield (NMR ratio 10:1).', '85')).toEqual(['80%']);
+    for (const t of [' as an oil, 95% yield (NMR, 99% conversion) (80% isolated).', ' as an oil in 95% NMR yield; the desired product (80% isolated).']) expect([noted(t, '80'), noted(t, '85')], t).toEqual([[], ['80%']]);
+    // (one of two isolated yields, and a ketone's)
+    for (const t of [' as an oil in 80% isolated yield (65% isolated after recrystallization).', ' as an oil in 95% NMR yield with the ketone (10% isolated).', ' in 95% NMR yield, and a ketone (10% isolated).', ' in 95% NMR yield, 12% ketone (10% isolated).']) expect(noted(t, '80'), t).toEqual([]);
     // (another compound's further on)
     for (const t of [' in 95% NMR yield, while 3b was obtained in 40% isolated yield.', ' in 95% NMR yield, and the ketone was recovered in 30% isolated yield.']) expect(noted(t, '80'), t).toEqual([]);
     // (with an NMR yield in brackets, or by a note, before it)
@@ -35,7 +41,7 @@ describe('Check Against SI: isolated yields of something else', () => {
 
 describe('Manuscript Check: an isolated yield in brackets after an NMR yield', () => {
   it('is the yield', () => {
-    for (const t of ['3a, 95% NMR yield (85% isolated)', '3a, 95% yield by NMR (85% isolated yield)', '3a 95% (NMR) (isolated yield: 85%)', '3a, 95% GC yield (85% isol.)']) expect(parseValues(t), t).toMatchObject({ yield: '85', yield_nmr: '95' });
+    for (const t of ['3a, 95% NMR yield (85% isolated)', '3a, 95% yield by NMR (85% isolated yield)', '3a 95% (NMR) (isolated yield: 85%)', '3a, 95% GC yield (85% isol.)', '3a, 95% NMR yield\t(85% isolated)']) expect(parseValues(t), t).toMatchObject({ yield: '85', yield_nmr: '95' });
     expect(parseValues('3a, 95% NMR yield (85% isolated)')).not.toHaveProperty('alternative_results');
   });
   it('and other second results are kept as before', () => {

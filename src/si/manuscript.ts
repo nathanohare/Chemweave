@@ -709,11 +709,20 @@ const OF_COMPOUND = /^\s?(?:yields?\s)?of\s(?:(?!(?:after|from|over|by|with|and|
 
 /** Whether a yield is compound `id`'s, by the words `after` it: not "10% isolated yield of the dimer" or "of 3a". */
 const ownAfter = (after: string, id: string): boolean => { const of = OF_COMPOUND.exec(after)?.[1]; return of ? normId(of) === normId(id) : !OF_BYPRODUCT.test(after); };
-/** What before an isolated yield in brackets says that it is another product's: "10% dimer (8% isolated)". */
-const OTHERS = /(?:products?|dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\s?\($/i;
+/**
+ * Whether the words before an isolated yield in brackets, "(85% isolated)", say that it is the yield of what they gave one of the
+ * mixture for: "95% NMR yield (", "95% yield by NMR against a standard (", "the desired product (". Not another product's, "10% dimer (",
+ * "95% NMR yield with a ketone (". The words since the last percentage, 160 characters at most.
+ */
+function ofTheSame(before: string): boolean {
+  if (/(?:desired|title|target)\s(?:product|compound)\s?\($/i.test(before)) return true;
+  if (/(?:(?:by-?|side[\s-]?)products?|dimers?|trimers?|oligomers?|starting\smaterial|isomers?)\s?\($/i.test(before)) return false;
+  const since = before.slice(before.lastIndexOf('%') + 1);
+  return /NMR|GC|HPLC|yield|conv|ratio|standard/i.test(since) && !/\b(?:and|while|whereas|plus|along|together)\b|;|,\s?(?!(?:as|by|determined|measured|based)\b)[a-z]|\bwith\b(?![^()]{0,40}\b(?:standard|reference)\b)/i.test(since);
+}
 
-/** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)", nor " by HPLC", which can be how it was purified. */
-const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?![A-Za-z]|-(?!yield)|[^()]{0,24}\b(?:pur|ratio|conv))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
+/** What after "95% yield" says that it is one of the reaction mixture: " (NMR)", " (¹H NMR, mesitylene)", " by GC"; not " (NMR purity 99%)" or " (NMR ratio 9:1)", nor " by HPLC", which can be how it was purified. */
+const MIXTURE_YIELD = /^\s?(?:yield)?\s?(?:\(\s?(?:by\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?![A-Za-z]|-(?!yield)|[^()]{0,24}\bpur|[^(),;]{0,24}\b(?:ratio|conv))|by\s(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC)(?![A-Za-z]))/i;
 
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
@@ -748,7 +757,7 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
     else {
       const more = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 160));
-      const later = [...more.matchAll(ISOLATED)].find((x) => (x.index < after.length || more[x.index - 1] === '(') && ownAfter(text.slice(a.end + x.index + x[0].length), a.id) && !OTHERS.test(more.slice(0, x.index)));
+      const later = [...more.matchAll(ISOLATED)].find((x) => (more[x.index - 1] === '(' ? ofTheSame(more.slice(0, x.index)) : x.index < after.length) && ownAfter(text.slice(a.end + x.index + x[0].length), a.id));
       if (later) out.push({ m, value: later[1] });
     }
   });
@@ -759,10 +768,16 @@ function sentenceYields(words: string, ms: Mention[]): { m: Mention; value: stri
       return null;
     };
     // (of a compound isolated in 85% yield, "(HPLC)" says how)
-    const ofMixture = (x: RegExpMatchArray, after: string): boolean => MIXTURE_YIELD.test(after) && !(/^[^)]{0,12}HPLC/.test(after) && /\b(?:was|were)\sisolated\b/i.test(text.slice(0, x.index)));
+    const ofMixture = (x: RegExpMatchArray, after: string): boolean => MIXTURE_YIELD.test(after) && !(/^[^)]{0,12}HPLC/.test(after) && /\b(?:was|were)\sisolated\b/i.test(text.slice(Math.max(0, x.index! - 160), x.index)));
     const y = first(/(\d+(?:\.\d+)?|quant\.?)\s?%?(?=\s?yield)/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id))
       ?? first(/yield\sof\s(\d+(?:\.\d+)?)\s?%/gi, (x, after) => !ofMixture(x, after) && ownAfter(after, ms[0].id));
-    const isolated = first(ISOLATED, (x, after) => text[x.index! - 1] === '(' && ownAfter(after, ms[0].id) && !OTHERS.test(text.slice(0, x.index)));
+    // (in brackets, after one of the mixture; "80% isolated yield (65% isolated after recrystallization)" gives another before it, and none is noted)
+    let earlier = false;
+    const isolated = first(ISOLATED, (x, after) => {
+      const inBrackets = text[x.index! - 1] === '(', is = inBrackets && !earlier && ownAfter(after, ms[0].id) && ofTheSame(text.slice(Math.max(0, x.index! - 160), x.index));
+      earlier ||= !inBrackets;
+      return is;
+    });
     if (isolated && (!y || nmrYield(text))) out.push({ m: ms[0], value: isolated[1] });
     else if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
