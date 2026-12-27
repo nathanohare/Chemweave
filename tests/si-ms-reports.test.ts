@@ -85,12 +85,16 @@ describe('reading report files as SI Assistant does', () => {
   const storedSheets = (n: number, sizes?: { packed?: number; unpacked?: number }): Uint8Array => {
     const parts: Record<string, Uint8Array> = {};
     for (let i = 1; i <= n; i++) parts[`xl/worksheets/sheet${i}.xml`] = sheetXml;
+    // (a packed size past the end of the file is refused by fflate itself: an unread part after
+    // the sheets makes the file long enough for the sizes claimed)
+    if (sizes?.packed !== undefined) parts['xl/media/pad.bin'] = new Uint8Array(sizes.packed + MB);
     const zip = zipSync(parts, { level: 0 });
     if (!sizes) return zip;
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     let patched = 0;
     for (let o = 0; o + 46 <= zip.length; o++) {
       if (view.getUint32(o, true) !== 0x02014b50) continue;
+      if (new TextDecoder().decode(zip.subarray(o + 46, o + 46 + view.getUint16(o + 28, true))).endsWith('pad.bin')) continue;
       if (sizes.packed !== undefined) view.setUint32(o + 20, sizes.packed, true);
       if (sizes.unpacked !== undefined) view.setUint32(o + 24, sizes.unpacked, true);
       patched++;
