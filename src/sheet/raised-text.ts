@@ -12,7 +12,7 @@ import type { Cell, CellBlock } from './workbook';
 export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d/.test(text);
 
 /** Is anything in the HTML raised or lowered? (Excel's names a vertical-align for every cell: only one that moves text counts.) */
-const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
+export const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
 /** A list item's own number or bullet, which the text has and the HTML's words don't. */
 const MARKER = /^(?:[(]?(?:\d{1,4}|[a-z]|[ivxl]{1,8})[.)]|[•·◦▪o§*–-])$/i;
 
