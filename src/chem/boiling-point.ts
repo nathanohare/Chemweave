@@ -261,7 +261,7 @@ export function withoutVapor(text: string): string {
       const last = [...clause.slice(Math.max(0, m.index - 60), m.index).matchAll(TEMPERATURE)].pop(), boils = last ? Math.min(...endsInC(last)) : NaN;
       let end = m.index;
       // (a second vapor pressure straight after the first is of the same boiling point)
-      for (;;) {
+      for (;;) { // bounded: each step takes at least a digit of the clause
         const lead = /^[\s)]*(?:, ?\(?|\() ?(?=\.?\d)/.exec(clause.slice(end, end + 12))?.[0].length ?? 0, near = clause.slice(end + lead, end + lead + 200), n = lead ? pressureLength(near) : 0;
         if (!n) break;
         const said = vaporSaid(near.slice(n)), its = said ? null : itsTemperature(near.slice(n));
