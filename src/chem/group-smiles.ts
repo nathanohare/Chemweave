@@ -13,7 +13,7 @@ import { inCisRing } from './stereo-ring';
 import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { bondsAt, givenPairs, headDonations, metalZ } from './given-pairs';
+import { bondsAt, givenPairs, headDonations, ionOnMetal, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -48,7 +48,9 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
-    const a = doc.atoms.get(id);
+    const drawn = doc.atoms.get(id);
+    // (superoxide and the like on a metal, however typed, in its one spelling)
+    const a = drawn && (ionOnMetal(doc, drawn) ?? drawn);
     if (!a || a.attach) return null;
     index.set(id, g.atoms.length);
     if (a.label) {
@@ -384,7 +386,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
-  if ([...set].some((id) => givesMetalPair(doc, id, set) || takesPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
+  if ([...set].some((id) => givesMetalPair(doc, id, set) || takesPair(doc, id, set) || ionOnMetal(doc, doc.atoms.get(id)!)?.charge === 0)) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   const why: { join?: 'later' | 'gives' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)
