@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
+import { besideOxides, AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -3323,6 +3323,16 @@ class LabelBuilder {
           for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
           made();
           return;
+        }
+        // (and the three of MoO3(py)3 or ReO3(OSiMe3) and the four of OsO4(py), before ligands in brackets that the metal has places for)
+        if (z === 8 && (n === 3 || n === 4) && more && !t.charge && this.g.atoms.length === 1) {
+          const ligands = items.slice(k + 1).map((x) => (!isBond(x) && 'group' in x && !x.order ? { name: x.group.map(itemText).join(''), count: Math.max(1, x.count) } : { name: '', count: 1 }));
+          const charge = [this.g.atoms[b].charge, ...items.slice(k + 1).map((x) => (!isBond(x) && 'group' in x && x.charge ? signedCharge(x.charge) : 0))].reduce((x, y) => x + y, 0);
+          if (besideOxides(ligands, (HIGHEST_STATE[SYMBOLS[this.g.atoms[b].z]] ?? 0) - 2 * n - charge - this.ext)) {
+            for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
+            made();
+            return;
+          }
         }
         const oxo = written ? 0 : Math.max(0, Math.min(n > 1 && !more && t.charge && signedCharge(t.charge) < 0 ? n - 1 : n, Math.floor((room - (more ? 1 : 0)) / 2)));
         for (let r = 0; r < oxo; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
