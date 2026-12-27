@@ -469,7 +469,8 @@ export class SiXrayPage {
       const first = readCif(file.text).filter((b) => b.rows('_atom_site_label').length)[0]?.name ?? '';
       if (c.name !== first) block = c.name;
     } else if (c.name && c.name !== (this.block.name ?? '')) block = c.name;
-    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true, attach);
+    // (the typed values of the table are the other structure's, as when it is chosen on the page)
+    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block, table_values: {} } : {}) }, true, attach);
   }
 }
 

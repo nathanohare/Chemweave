@@ -4,10 +4,12 @@
 // taken for one compound, and a crystal structure shown for another. The peak lists, spectra and cells are made up.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { labeledIon } from '../src/chem/analysis';
+import { parseAdduct as parsePanelAdduct } from '../src/chem/hrms';
 import { infoFromCounts, ionMz, labeledFormula, molFacts, type Peak } from '../src/si/chem';
 import { compileSi, type CompileHost } from '../src/si/compile-doc';
 import { compareStructures } from '../src/si/ms-check';
-import { chooseMatch, peaksNear, readMzdata, readMzml, readMzxml, readReport, tableValues, type ReportData } from '../src/si/ms-reports';
+import { chooseMatch, peaksNear, readMgf, readMzdata, readMzml, readMzxml, readReport, summary, tableValues, type ReportData } from '../src/si/ms-reports';
 import { xrayError } from '../src/si/project-warnings';
 import type { SiSection } from '../src/si/project';
 import { SiXrayPage } from '../src/ui/si-xray';
@@ -35,13 +37,30 @@ describe('a table of masses', () => {
     const two = table('Measured,Note\n181.0497,a\nCalculated,Measured\nm/z,m/z\n203.0315,203.0321')!;
     expect([two.mz, two.calculated]).toEqual([[181.0497, 203.0321], [203.0315]]);
   });
-  it('gives no peak of no intensity as the found mass', () => {
+  it('is read on past a note, a title or a missing mass', () => {
+    const head = 'Compound,Calculated m/z,Found m/z\n1a,181.0495,181.0497\n', rest = '\n1c,219.0054,219.0059';
+    for (const row of ['1b,n/a,not found', '1b,n/a,not observed', 'Masses found by ESI-TOF,,', 'Calculated for [M+Na]+,,', 'Target compounds,,', 'Calculated compounds,,', 'Found values are the mean,,', ',m/z,m/z', ',Calculated,Found']) {
+      const d = table(head + row + rest)!;
+      // (no source needed: a made-up peak)
+      expect([row, d.mz, d.calculated]).toEqual([row, [181.0497, 219.0059], [181.0495, 219.0054]]);
+    }
+    expect(table('Measured m/z,Intensity\n181.0497,100\nCalculated product,,\n203.0315,50')!.mz).toEqual([181.0497, 203.0315]);
+    // (an "Observed" over row numbers names no masses)
+    expect(table('No,Found m/z\n1,181.0497\nObserved ions,\n3,219.0059')!.mz).toEqual([181.0497, 219.0059]);
+  });
+  it('gives no peak of no intensity as the found mass', async () => {
     const d = table('m/z,Intensity\n181.0495,0\n181.0501,840\n203.0315,0')!;
     // (no source needed: a made-up peak)
     expect([d.mz, found(d, 181.0495), found(d, 203.0315)]).toEqual([[181.0501], 181.0501, null]);
     const none = table('m/z,Intensity\n181.0495,0\n203.0315,0')!;
     expect([none.mz, none.noIntensity]).toEqual([[], true]);
+    // (nor read again as running text; and what is said of the file)
+    const csv = await readReport(new TextEncoder().encode('m/z,Intensity\n181.0495,0\n203.0315,0'), 'a.csv');
+    expect([csv.mz, summary(csv)]).toEqual([[], 'peak list: none of its peaks has any intensity, so no m/z values could be read from it.']);
+    // (an error of 0 is none)
+    for (const name of ['Deviation (%)', '% Error', 'Difference (%)', 'Relative error (ppm)']) expect(table(`Found m/z,${name}\n181.0495,0.0\n203.0315,-0.4`)!.mz).toHaveLength(2);
     // (twice in the list, once with nothing)
+    // (no source needed: a made-up peak)
     expect(table('m/z,Intensity\n181.0495,12\n181.0495,0')!.mz).toEqual([181.0495]);
     // (a list with no header, whose second column may be errors in ppm)
     expect(table('181.0495,0\n203.0315,0.4\n219.0054,1.2')!.mz).toHaveLength(3);
@@ -65,10 +84,16 @@ describe('a file with scans of positive and of negative ions', () => {
     // (no source needed: a made-up peak)
     expect(peaksNear(d, 181.0495, -1).map(([mz]) => mz)).toEqual([181.0495]);
   });
-  it('takes any scan where the file does not say', () => {
+  it('reads the sign of a charge in an MGF file', () => {
+    const d = readMgf('BEGIN IONS\nMSLEVEL=1\nCHARGE=1-\n181.0495 100\n150.0000 20\nEND IONS\n');
+    // (no source needed: a made-up peak)
+    expect([found(d, 181.0495, 1), found(d, 181.0495, -1)]).toEqual([null, 181.0495]);
+  });
+  it('takes any scan where the file does not say', async () => {
     const d = both[1][2](both[1][1]('+', 181.0495).replace(' polarity="+"', ''));
     expect([found(d, 181.0495, 1), found(d, 181.0495, -1)]).toEqual([181.0495, 181.0495]);
-    expect(readReport(new TextEncoder().encode('m/z,Intensity\n181.0495,5\n203.0315,8'), 'a.csv').polarity).toBeUndefined();
+    const csv = await readReport(new TextEncoder().encode('m/z,Intensity\n181.0495,5\n203.0315,8'), 'a.csv');
+    expect([csv.mz, csv.polarity]).toEqual([[181.0495, 203.0315], undefined]);
   });
 });
 
@@ -76,8 +101,13 @@ describe('an adduct that loses and adds the same element', () => {
   const formula = (m: string, adduct: string) => ionMz(infoFromCounts(labeledFormula(m)), adduct).formula;
   it('loses the labeled atom of the compound, not the one it adds', () => {
     // (ethanol with an 18O: its water goes, and methanol brings an O of its own)
-    expect(formula('C2H6[18O]', '[M-H2O+MeOH+H]+')).toBe(formula('C2H6O', '[M-H2O+MeOH+H]+'));
-    expect(formula('C2H6[18O]', '[M+MeOH+H-H2O]+')).toBe(formula('C2H6O', '[M-H2O+MeOH+H]+'));
+    expect(formula('C2H6[18O]', '[M-H2O+MeOH+H]+')).toBe('C3H9O');
+    expect(formula('C2H6[18O]', '[M+MeOH+H-H2O]+')).toBe('C3H9O');
+    // (the same in the Analysis panel, whose m/z is then that of the unlabeled compound)
+    const base = new Map([['C', 2], ['H', 6], ['O', 1]]), swap = parsePanelAdduct('[M-H2O+MeOH+H]+')!;
+    const labeled = labeledIon(base, swap, 'CC[18OH]')!, plain = labeledIon(base, swap, 'CCO')!;
+    expect(Object.fromEntries(labeled.counts!)).toEqual({ C: 3, H: 9, O: 1 });
+    expect(labeled.loss! - plain.loss!).toBeCloseTo(2.0042, 4); // 18O over 16O: 17.99916 − 15.99491 u (NIST, Atomic Weights and Isotopic Compositions)
     // (only one of two O: the unlabeled one first, as before)
     expect(formula('C2H4O[18O]', '[M-H2O+MeOH+H]+')).toContain('18O');
   });
@@ -93,9 +123,17 @@ describe('Manuscript Check: salts drawn with neutral pieces', () => {
   const mol = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_molblock(); } finally { m.delete(); } };
   const compare = async (a: string, b: string) => (await compareStructures(facts, a, mol(b)))[0];
   it('of two amines with one acid are two compounds', async () => {
-    // (benzylamine and cyclohexylamine benzoates, and as ions)
-    expect(await compare('NCc1ccccc1.OC(=O)c1ccccc1', 'NC1CCCCC1.OC(=O)c1ccccc1')).toBe('different');
-    expect(await compare('[NH3+]Cc1ccccc1.[O-]C(=O)c1ccccc1', '[NH3+]C1CCCCC1.[O-]C(=O)c1ccccc1')).toBe('different');
+    // (lidocaine and procaine benzoates, and as ions)
+    const lido = 'CCN(CC)CC(=O)Nc1c(C)cccc1C', pro = 'CCN(CC)CCOC(=O)c1ccc(N)cc1', acid = 'OC(=O)c1ccccc1';
+    expect(await compare(`${lido}.${acid}`, `${pro}.${acid}`)).toBe('different');
+    expect(await compare('CC[NH+](CC)CC(=O)Nc1c(C)cccc1C.[O-]C(=O)c1ccccc1', 'CC[NH+](CC)CCOC(=O)c1ccc(N)cc1.[O-]C(=O)c1ccccc1')).toBe('different');
+  });
+  it('of one acid with two simple amines are two salts of it', async () => {
+    // (naproxen with triethylamine, dicyclohexylamine and cyclohexylamine; its magnesium and calcium salts)
+    const acid = 'COc1ccc2cc(ccc2c1)C(C)C(=O)O', ion = acid.slice(0, -1) + '[O-]';
+    expect(await compare(`${acid}.CCN(CC)CC`, `${acid}.C1CCCCC1NC1CCCCC1`)).toBe('salt');
+    expect(await compare(`${acid}.CCN(CC)CC`, `${acid}.NC1CCCCC1`)).toBe('salt');
+    expect(await compare(`${ion}.${ion}.[Mg+2]`, `${ion}.${ion}.[Ca+2]`)).toBe('salt');
   });
   it('of one amine with two acids, and an acid beside its salt, still agree', async () => {
     expect(await compare('NCc1ccccc1.OC(=O)c1ccccc1', 'NCc1ccccc1.OC(=O)C(=O)O')).toBe('salt');

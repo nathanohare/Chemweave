@@ -654,6 +654,9 @@ export type FactsOf = (mols: string[]) => Promise<(MolFacts | null)[]>;
 
 const formulaOf = (info: { formula: string; charge: number }): string => info.formula + (info.charge ? (Math.abs(info.charge) > 1 ? String(Math.abs(info.charge)) : '') + (info.charge > 0 ? '+' : '-') : '');
 
+/** The atoms of a formula but its hydrogens. */
+const heavyAtoms = (formula: string): number => [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((t, [, el, n]) => t + (el === 'H' || el === 'D' || el === 'T' ? 0 : Number(n || 1)), 0);
+
 const keysMemo = new Map<string, Keys | null>();
 
 /**
@@ -794,10 +797,11 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   for (const x of ca) { const y = cb.find((p) => p.key === x.key); if (y) { pair = [x, y]; break; } }
   if (!pair && ca.length && cb.length) pair = [ca[0], cb[0]];
   if (!pair) return ['different', f, a.formula, b.formula];
-  // (two salts of one acid with different amines, or of one anion with different organic cations, each no usual counter-ion: these are the compounds)
-  const bases = (k: Keys): PieceKeys[] => k.pieces.filter((p) => p.key && !p.listed && (p.amine || p.cation) && !p.solvent);
+  // (two salts of one acid with different amines, or of one anion with different organic cations, each larger than it: these are the
+  // compounds. A smaller one, as the triethylamine or cyclohexylamine of an acid's salts, is a counter-ion like any other)
+  const bases = (k: Keys, acid: PieceKeys): PieceKeys[] => k.pieces.filter((p) => p.key && !p.listed && (p.amine || p.cation) && !p.solvent && heavyAtoms(p.formula) > heavyAtoms(acid.formula));
   if (!pair[0].amine && !pair[0].cation) {
-    const ba = bases(a), bb = bases(b), same = (p: PieceKeys, q: PieceKeys): boolean => p.key.slice(0, 25) === q.key.slice(0, 25);
+    const ba = bases(a, pair[0]), bb = bases(b, pair[1]), same = (p: PieceKeys, q: PieceKeys): boolean => p.key.slice(0, 25) === q.key.slice(0, 25);
     if (ba.length && bb.length && !ba.some((p) => bb.some((q) => same(p, q)))) pair = [ba[0], bb[0]];
   }
   const [ma, mb] = pair, ra = besides(a, ma), rb = besides(b, mb);
