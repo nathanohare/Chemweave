@@ -65,17 +65,69 @@ describe('authors that another program changed too', () => {
     await settle();
     expect([(json(f).authors as Json[]).map((a) => a.email), said]).toEqual([['jdoe@example.com', '', 'third@example.com'], []]);
   });
+  it('one typed in after another box was refused goes in its row, and what that program changed stays', async () => {
+    const { p, f, said, front, settle } = await page();
+    await elsewhere(f, (o) => { const [a, b, c] = o.authors as Json[]; o.title = 'Theirs'; o.authors = [b, a, { ...c, email: 'third@example.com' }]; });
+    set(box('Title'), 'Mine');
+    await settle();
+    const again = new SiFrontPage({ project: p, flash: (m: string) => said.push(m), label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+    front.el.replaceWith(again.el);
+    said.length = 0;
+    set(box("Author 1's email"), 'jdoe@example.com');
+    await again.commit();
+    expect([(json(f).authors as Json[]).map((a) => [a.name, a.email]), said]).toEqual([[['Another', 'jdoe@example.com'], ['Researcher', ''], ['Third', 'third@example.com']], []]);
+  });
+  it('one typed in while the change of another is being refused is saved', async () => {
+    const { p, f, settle } = await page();
+    await elsewhere(f, (o) => { (o.authors as Json[])[0].email = 'theirs@example.com'; });
+    whileSaving(p, () => set(box("Author 2's email"), 'jdoe@example.com'));
+    set(box("Author 1's email"), 'mine@example.com');
+    await settle();
+    expect((json(f).authors as Json[]).map((a) => a.email)).toEqual(['theirs@example.com', 'jdoe@example.com', '']);
+  });
+  it('one that could not be saved after that is not left in the settings', async () => {
+    const { p, f, settle } = await page();
+    await elsewhere(f, (o) => { (o.authors as Json[])[2].email = 'third@example.com'; });
+    whileSaving(p, () => set(box("Author 2's email"), 'jdoe@example.com'));
+    const real = p.folder.writeText.bind(p.folder);
+    let n = 0;
+    vi.spyOn(p.folder, 'writeText').mockImplementation(async (rel: string, text: string) => { if (rel === 'project.json' && ++n === 2) throw new Error('The disk is full.'); await real(rel, text); });
+    set(box("Author 1's email"), 'one@example.com');
+    await settle();
+    const saved = ['one@example.com', '', 'third@example.com'];
+    expect([(json(f).authors as Json[]).map((a) => a.email), (p.settings.authors as Json[]).map((a) => a.email)]).toEqual([saved, saved]);
+  });
+  it('one typed in on a page drawn again during the save goes in its row', async () => {
+    const { p, f, front, settle } = await page();
+    await elsewhere(f, (o) => { (o.authors as Json[]).unshift(author('New')); });
+    let again!: SiFrontPage;
+    whileSaving(p, () => {
+      again = new SiFrontPage({ project: p, flash: () => {}, label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+      front.el.replaceWith(again.el);
+    });
+    set(box('Title'), 'New title');
+    await settle();
+    set(box('Author 1'), 'Researcher B');
+    await again.commit();
+    expect((json(f).authors as Json[]).map((a) => a.name)).toEqual(['New', 'Researcher B', 'Another', 'Third']);
+  });
   it('are joined only where each row is known', () => {
-    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(author), typed = { ...a, email: 'jdoe@example.com' }, rowsOf = outside.rowsOf;
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(author), typed = { ...a, email: 'jdoe@example.com' }, joinRows = outside.joinRows;
     // (typed in here, moved there; and the other way around)
-    expect(rowsOf([a, b, c], [typed, b, c], [c, b, a])).toEqual([c, b, typed]);
-    expect(rowsOf([a, b, c], [c, a], [typed, b, c])).toEqual([c, typed]);
+    expect(joinRows([a, b, c], [typed, b, c], [c, b, a])).toEqual([c, b, typed]);
+    expect(joinRows([a, b, c], [c, a], [typed, b, c])).toEqual([c, typed]);
     // (changed on both sides, taken off there, or one of two that are the same)
-    expect(rowsOf([a, b], [typed, b], [d, b])).toBeNull();
-    expect(rowsOf([a, b, c], [typed, b, c], [b, c])).toBeNull();
-    expect(rowsOf([a, a, c], [typed, a, c], [c, a, a])).toBeNull();
+    expect(joinRows([a, b], [typed, b], [d, b])).toBeNull();
+    expect(joinRows([a, b, c], [typed, b, c], [b, c])).toBeNull();
+    expect(joinRows([a, a, c], [typed, a, c], [c, a, a])).toBeNull();
+    // (both sides agree already on what is newer than `base`; rows typed in go with their rows)
+    expect(joinRows([a, b, c], [b, { ...a, email: 'x' }, c], [b, a, c])).toEqual([b, { ...a, email: 'x' }, c]);
+    expect(joinRows([a, b], [typed, { ...b, email: 'x' }], [b, a])).toEqual([{ ...b, email: 'x' }, typed]);
+    expect(joinRows([a, b], [typed, b], [b, d])).toBeNull();
+    // (moved on both sides)
+    expect(joinRows([a, b, c], [b, a, c], [b, c, a])).toBeNull();
     // (two empty rows, one filled in)
-    expect(rowsOf([a, d, d], [a, d, b], [typed, d, d])).toEqual([typed, d, b]);
+    expect(joinRows([a, d, d], [a, d, b], [typed, d, d])).toEqual([typed, d, b]);
   });
 });
 
@@ -88,6 +140,20 @@ it('text typed in a row while the move of another can’t be saved stays with it
   typing(box('Author 1'), 'Researcher B');
   await tick(1200);
   expect([(json(f).authors as Json[]).map((a) => a.name), box('Author 1').value]).toEqual([['Researcher B', 'Another', 'Third'], 'Researcher B']);
+});
+
+it('text typed in a row that was moved meanwhile, and could not be saved, is in that row’s box', async () => {
+  const { p, f, front } = await page(), real = p.folder.writeText.bind(p.folder);
+  let n = 0;
+  vi.spyOn(p.folder, 'writeText').mockImplementation(async (rel: string, text: string) => { if (rel === 'project.json' && ++n === 2) throw new Error('The disk is full.'); await real(rel, text); });
+  [...document.querySelectorAll('button')].filter((b) => b.textContent === '▲')[1].click();
+  set(box('Author 1'), 'Researcher B');
+  await front.settled();
+  const again = new SiFrontPage({ project: p, flash: () => {}, label: () => '', mentionable: () => [], titleChanged: () => {}, redraw: () => {} } as never);
+  front.el.replaceWith(again.el);
+  expect([box('Author 1').value, box('Author 2').value]).toEqual(['Another', 'Researcher B']);
+  await again.commit();
+  expect((json(f).authors as Json[]).map((a) => a.name)).toEqual(['Another', 'Researcher B', 'Third']);
 });
 
 describe('a box that another program changed too', () => {
@@ -109,6 +175,17 @@ describe('a box that another program changed too', () => {
     set(box("Author 1's email"), 'jdoe@example.com');
     await settle();
     expect([json(f).title, said.filter((x) => x.includes('Title') && x.includes('Theirs')).length]).toEqual(['Mine', 1]);
+  });
+  it('says nothing when that program changed something else', async () => {
+    const { p, f, said, settle } = await page();
+    // (a heading as it is by itself is stored as none)
+    set(box('Cover heading'), box('Cover heading').placeholder);
+    await settle();
+    await elsewhere(f, (o) => { (o.authors as Json[])[2].email = 'third@example.com'; });
+    whileSaving(p, () => typing(box('Cover heading'), 'SI'));
+    set(box('Title'), 'New');
+    await settle();
+    expect(said).toEqual([]);
   });
   it('is asked about again when the next save was waiting as the first was refused', async () => {
     const { p, f, said, settle } = await page();

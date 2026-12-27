@@ -1079,14 +1079,14 @@ export class SiProject {
   /** The section tree as it was here when project.json was last read or saved. */
   private treeRead: Json[] = [];
 
-  /** `taking`: called before what another program changed is put into the settings here; what it gives back is then called with the settings as that program's change left them in the file. */
-  private async writeSettings(tree: Json[], going?: () => void, taking?: () => (theirs: Json) => void): Promise<void> {
+  /** `taking`: called before what another program changed is put into the settings here; what it gives back is then called with the settings as they are written, with that program's change, and as its file has them. */
+  private async writeSettings(tree: Json[], going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     // (copies: the settings here can be changed while the file is read and written, and that is kept for the next save)
     const sent = cloneJson(this.settings);
     const out: Json = { format_version: FORMAT_VERSION, saved_by_version: this.programVersion || this.savedBy, ...cloneJson(sent), section_tree: tree };
     copyFloats(sent, out);
     going?.();
-    await this.writeJson(PROJECT_FILE, out, () => {
+    await this.writeJson(PROJECT_FILE, out, (_, file) => {
       // (the same object: a page may hold it)
       const now: Json = { ...defaultSettings(nameOf(this.folder.where.replace(/\\/g, '/'))), ...out };
       copyFloats(out, now);
@@ -1096,7 +1096,7 @@ export class SiProject {
       else {
         for (const c of takeOutside(sent, this.settings, now, { rows: ROWS }).clashes) this.leftUndone.push(`Another program changed the same thing in ${PROJECT_FILE} (${c.name}) while you were changing it, so yours was kept.`);
       }
-      taken?.(now);
+      taken?.(now, file as Json);
     });
     this.savedTree = cloneJson(tree);
     if (this.shownTree) this.arrange(tree);
@@ -1124,7 +1124,7 @@ export class SiProject {
   }
 
   /** `going`: called as the settings are taken to be written; a change made after that isn't in this save. */
-  async saveSettings(going?: () => void, taking?: () => (theirs: Json) => void): Promise<void> {
+  async saveSettings(going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     this.checkWritable();
     await this.writeSettings(await this.treeToSave(), going, taking);
   }

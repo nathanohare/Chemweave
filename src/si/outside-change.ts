@@ -52,22 +52,37 @@ export function orderOf(base: readonly string[], mine: readonly string[], theirs
   return out;
 }
 
+/** Whether two rows are plainly one, changed: they share a text. */
+const kin = (a: unknown, b: unknown): boolean => isObj(a) && isObj(b) && Object.entries(a).some(([k, v]) => typeof v === 'string' && !!v && own(b, k) === v);
+
 /**
- * A list of rows without IDs (a paper's authors) that both sides changed, when one of them only typed in its rows
- * or changed places (it has as many as before): the other's list, with each of those rows where it is there. Null when a row was
- * changed on both sides, or can't be told from another.
+ * A list of rows without IDs (a paper's authors) that both sides changed: joined where each row is known, with what each
+ * side typed in its rows. One side may have moved, added or taken off rows meanwhile, not both. Null when a row was changed
+ * on both sides, or can't be told from another. (`base` can be older than what both sides already agree on.)
  */
-export function rowsOf(base: unknown, mine: unknown, theirs: unknown): unknown[] | null {
+export function joinRows(base: unknown, mine: unknown, theirs: unknown): unknown[] | null {
   if (!Array.isArray(base) || !Array.isArray(mine) || !Array.isArray(theirs)) return null;
-  const put = (edited: readonly unknown[], other: readonly unknown[]): unknown[] | null => {
-    if (edited.length !== base.length) return null;
+  const has = (l: readonly unknown[], x: unknown): boolean => l.some((y) => same(x, y));
+  // (as many rows on both sides, in one order: each that differs is as it was on one of them)
+  if (mine.length === theirs.length) {
+    const at = mine.flatMap((x, i) => (same(x, theirs[i]) ? [] : [i])), [ms, ts] = [at.map((i): unknown => mine[i]), at.map((i): unknown => theirs[i])];
+    const known = at.every((i) => {
+      const [m, t] = [mine[i], theirs[i]] as [unknown, unknown], [mWas, tWas] = [has(base, m), has(base, t)];
+      return mWas !== tWas && !has(ts, m) && !has(ms, t) && (same(base[i], mWas ? m : t) || kin(m, t));
+    });
+    if (known) return mine.map((x: unknown, i) => (at.includes(i) && has(base, x) ? theirs[i] : x));
+  }
+  const put = (typed: readonly unknown[], other: readonly unknown[]): unknown[] | null => {
+    if (typed.length !== base.length) return null;
+    const at = base.flatMap((x, i) => (same(x, typed[i]) ? [] : [i])), [was, now] = [at.map((i): unknown => base[i]), at.map((i) => typed[i])];
+    if (now.some((x) => has(was, x))) return null;
     const out = [...other];
-    for (const [i, row] of base.entries()) {
-      if (same(row, edited[i])) continue;
-      const at = other.flatMap((x, k) => (same(x, row) ? [k] : []));
-      const k = other.length === base.length && at.includes(i) ? i : at.length === 1 && base.filter((x) => same(x, row)).length === 1 ? at[0] : -1;
+    for (const i of at) {
+      const there = other.flatMap((x, k) => (same(x, base[i]) ? [k] : []));
+      if (!there.length && has(other, typed[i])) continue;
+      const k = other.length === base.length && there.includes(i) ? i : there.length === 1 && base.filter((x) => same(x, base[i])).length === 1 ? there[0] : -1;
       if (k < 0) return null;
-      out[k] = edited[i];
+      out[k] = typed[i];
     }
     return out;
   };
@@ -75,7 +90,7 @@ export function rowsOf(base: unknown, mine: unknown, theirs: unknown): unknown[]
 }
 
 export interface OutsideRules {
-  /** Names at the top that are lists of rows without IDs: joined row by row (rowsOf). */
+  /** Names at the top that are lists of rows without IDs: joined row by row (joinRows). */
   rows?: ReadonlySet<string>;
   /** Names at the top that are lists of page IDs in their order. */
   orders?: ReadonlySet<string>;
@@ -132,7 +147,7 @@ export function takeOutside(base: unknown, mine: unknown, theirs: unknown, rules
       return m;
     }
     // (a whole list or value that can't be changed where it is)
-    const joined = rules.rows?.has(at) ? rowsOf(b, m, t) : null;
+    const joined = rules.rows?.has(at) ? joinRows(b, m, t) : null;
     if (joined) { if (!same(joined, m)) took = true; return cloneJson(joined); }
     if (top && same(b, m) && Array.isArray(m) && Array.isArray(t)) { took = true; replaceContents(m, t); return m; }
     return clash(at, m, t);
