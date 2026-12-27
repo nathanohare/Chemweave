@@ -340,7 +340,8 @@ describe('window and pane drags (batch #818 review)', () => {
       const css = readFileSync(join(__dirname, '..', 'src', 'app.css'), 'utf8');
       const value = (line: string, name: string): string => {
         const at = css.split('\n').find((l) => l.startsWith(line)) ?? '';
-        return (new RegExp(`${name}:\\s*([^;]+);`).exec(at) ?? ['', ''])[1].trim();
+        const from = at.indexOf(`${name}:`);
+        return from < 0 ? '' : at.slice(from + name.length + 1, at.indexOf(';', from)).trim();
       };
       // (the pane keeps the Reviewing Pane's width as padding, which the list's own width is measured inside)
       expect(value('#si-pane.si-reviewing {', 'padding-right')).toBe('var(--si-review-pad)');
@@ -349,7 +350,7 @@ describe('window and pane drags (batch #818 review)', () => {
       // list's only when the padding is taken off: without that it is drawn over the page)
       for (const [line, tree] of [['.si-tree-grip {', '#si-pane {'], ['#si-pane.si-live-off > .si-tree-grip {', '#si-pane.si-live-off {']] as const) {
         const left = value(line, 'left');
-        expect(left).toMatch(/var\(--si-review-pad, 0px\)/);
+        expect(left).toContain('var(--si-review-pad, 0px)');
         expect(`calc(${value(tree, '--si-tree').replace('100%', '100% - var(--si-review-pad, 0px)')} - 3px)`).toBe(left);
       }
     });

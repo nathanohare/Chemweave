@@ -13,6 +13,7 @@ import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { putHtml } from './si-insert';
 import { newId } from '../si/ids';
+import type { Made } from '../si/project';
 import { WORD_ENDS } from '../text/chemtext';
 import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
@@ -76,6 +77,15 @@ export interface FigureCopy { from: string; id: string; caption: string }
  */
 export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string) => boolean {
   return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
+}
+
+/** Each box's host and whether it holds several lines, by its element. */
+const BOXES = new WeakMap<Element, { host: SiRichHost; multiline: boolean }>();
+
+/** HTML from outside as a box takes it when pasted: plain text with only its bold, italic, underline, raised and lowered text and the links it keeps. */
+export function htmlFor(el: Element, html: string): { html: string; /** A structure this box can't hold was left out: its plain text, which still names it, must not go in instead. */ out: boolean } {
+  const box = BOXES.get(el), left = { out: false };
+  return { html: cleanPastedHtml(html, box?.multiline ?? false, refKeeper(box?.host ?? {}), left), out: left.out };
 }
 
 export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
@@ -357,7 +367,7 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 }
 
 /** Figures pasted in a box: their IDs, and what puts those that `text` still shows in the project (the files it makes go in `made`). */
-export interface PastedFigures { ids: readonly string[]; add: (text: string, made: string[]) => Promise<void> }
+export interface PastedFigures { ids: readonly string[]; add: (text: string, made: Made) => Promise<void> }
 
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
@@ -382,6 +392,7 @@ export class SiRichBox {
     el.spellcheck = true;
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
+    BOXES.set(el, { host, multiline });
     if (multiline) el.setAttribute('aria-multiline', 'true');
     this.knew = [text];
     this.show(text);

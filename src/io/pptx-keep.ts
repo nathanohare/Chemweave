@@ -285,7 +285,10 @@ const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
 /** The run's looks as read, set on what it kept once the run's own values are final. */
 export function finishRunKept(r: TextRun): TextRun {
   if (!r.pfx) return r;
-  const k = JSON.parse(r.pfx) as RunKept;
+  let k: RunKept | null = null;
+  try { k = JSON.parse(r.pfx) as RunKept | null; } catch { /* damaged: dropped below */ }
+  // (from a damaged or made-up drawing: the run goes on without what it kept)
+  if (!k || typeof k !== 'object' || Array.isArray(k)) { const { pfx: _, ...rest } = r; return rest; }
   Object.assign(k, { c: r.color ?? null, f: r.font ?? null, sh: !!r.shadow, un: !!r.underline, sk: !!r.strike, p: r.sub ? -1 : r.sup ? 1 : 0, nf: !!r.noFill, tr: r.transparency ?? null });
   return { ...r, pfx: JSON.stringify(k) };
 }

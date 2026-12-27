@@ -725,6 +725,8 @@ function around(label: string, at: number, spans: BracketSpans): string {
 }
 
 export function tokenize(label: string): Token[] {
+  // (superoxide, and S2 or N2 with only the sign raised, O2⁻: two atoms with one charge, as they are read (severalAtoms), drawn O₂⁻)
+  if (/^[OSN]2⁻$/.test(label)) return [{ kind: 'el', text: label[0], count: 2, charge: '−', explicit: true, countAt: 1, chargeAt: 2, at: 0 }];
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
   const raised = raisedCharge(label), last = raised && !/[+\-−]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {
@@ -2567,7 +2569,7 @@ function ligandCharge(items: Item[], i: number): number {
   if ('group' in it) {
     const [a, b] = it.group, name = it.group.map(itemText).join('');
     if (OXYANION_LIGANDS[name]) return n * OXYANION_LIGANDS[name].ends.length;
-    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') ? 2 * n : isH(a) ? n : 0;
+    if (it.group.length === 1) return !isBond(a) && 'tok' in a && a.tok.kind === 'nick' ? n * nickCharge(a.tok.text) : plainItem(a, 'O') || (it.order === 2 && (plainItem(a, 'S') || plainItem(a, 'Se'))) ? 2 * n : isH(a) ? n : 0;
     // (an ether, water, a phosphine, an amine and CO have a pair to give, and no charge)
     if (plainItem(a, 'P') || plainItem(a, 'As') || plainItem(a, 'N') || name === 'CO' || name === 'OC' || (isH(a) && !isBond(b))) return 0;
     return plainItem(a, 'O') || plainItem(a, 'S') ? (it.group.length === 2 && !isBond(b) && 'tok' in b && b.tok.count > 1 ? 0 : n) : n;
@@ -4297,20 +4299,22 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   const pseudo = n === 3 && el(written[1], 'C') && el(written[2], 'N') ? (el(written[0], 'O') ? 'NCO' : el(written[0], 'S') ? 'NCS' : '') : '';
   const end = pseudo || (n === 2 || (n === 3 && (el(written[2], 'S') || el(written[2], 'O'))) || onCarbon(written[2])) && el(written[0], 'N') && el(written[1], 'C') ? pseudo || 'CN' : el(written[0], 'N', 3) ? 'N3'
     : (el(written[0], 'O', 2) && el(written[1], 'N')) || (el(written[0], 'N') && el(written[1], 'O', 2)) ? 'NO2' : '';
-  const lead = end ? [nick(end), ...written.slice(pseudo ? 3 : end === 'N3' ? 1 : 2)] : written, bare = lead.every((it) => terminal(it));
+  // (an oxide written first with its double bond, O=Pd(PPh3)2, is on the metal)
+  const bond = n === 2 ? written[1] : undefined, oxide = bond && isBond(bond) && bond.bond === 2 && ['O', 'S', 'Se'].some((sym) => el(written[0], sym));
+  const lead: Item[] = end ? [nick(end), ...written.slice(pseudo ? 3 : end === 'N3' ? 1 : 2)] : oxide ? [{ group: [written[0]], count: 1, charge: '', order: 2 }] : written, bare = !!oxide || lead.every((it) => terminal(it));
   // (a halogen or an abbreviation first has no bond left for the structure, whatever valences a halogen can have; a
   // sulfonate is on the metal by its O, MeSO3Pd(PPh3)2, and a formyl by its C, OCHPd(PPh3)2 and CHOPd(PPh3)2 as HC(O)Pd(PPh3)2)
   const formyl = n === 3 && ['C', 'H', 'O'].every((sym) => written.some((it) => el(it, sym)));
   // (with one of these first, the metal needs no ligand of its own: NCPdCl, NCCH2ZnBr, OCHPd; any other label with the metal last or halogens alone after it reads from its metal already)
   const alone = (!!end || formyl) && rest.every((it) => 'tok' in it && it.tok.kind === 'el' && oneBond(elementNumber(it.tok.text) ?? 0) && !isH(it));
   if (!rest.length && !alone) return null;
-  if (!end && !formyl && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
+  if (!end && !formyl && !(oxide && ext) && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
   const [c, h, o] = ['C', 'H', 'O'].map((sym) => written.find((it) => el(it, sym)));
   const before = bare ? null : formyl && c && h && o ? [c, h, { group: [o], count: 1, charge: '' }] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
   if ((!before && !bare) || (!ext && n === 2 && el(written[0], 'C') && el(written[1], 'O'))) return null;
   const on: Item[] = [items[k], ...(before ? [{ group: before, count: 1, charge: '', hang: true }] : lead)];
   // (alkoxides or thiolates counted without brackets, CpTiOiPr3 and Cp2TiOMe2: not an ether)
-  const m = items[k], counted = bare && !end && 'tok' in m && rest.length === 2 ? countedLigand([m, ...lead, ...rest], k + 1, m.tok.text, ext) : null;
+  const m = items[k], counted = bare && !end && 'tok' in m && rest.length === 2 ? countedLigand([m, ...lead, ...rest], 1 + lead.length, m.tok.text, ext) : null;
   if (counted && 'group' in counted && (counted.count > 1 || plainItem(rest[0], 'S', 1))) return [m, ...lead, counted];
   // (one ligand with no brackets around it too, ClAuPPh3 or ClAuP(OMe)3)
   const donor = ['P', 'As', 'Sb', 'S', 'Se', 'N'].some((sym) => el(rest[0], sym));
@@ -4399,10 +4403,13 @@ function groupsFirst(items: Item[], ext: number, link: boolean): { items: Item[]
 function chainFirst(items: Item[], read: Item[], ext: number, bonds: number): Item[] | null {
   if (!ext || !items.some(isBond)) return null;
   const whole = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny() && !b.joinsLike(); };
-  if (whole(read)) return null;
+  // (S=Pd(PPh3)2 and Se=Pd(PPh3)2 on two bonds too, whose S or Se has room for them: on the metal, as O=Pd(PPh3)2)
+  const [first, second, third] = items, sulfide = (plainItem(first, 'S', 1) || plainItem(first, 'Se', 1)) && isBond(second) && second.bond === 2 && !!third && !isBond(third) && 'tok' in third && third.tok.kind === 'el' && isMetal(elementNumber(third.tok.text) ?? 0);
+  if (!sulfide && whole(read)) return null;
   // (on a metal with its ligands after it, PhC≡CPd(PPh3)2: joined by the metal, not through a phosphine with the other on its P)
   const onMetal = metalInside(items, bonds);
   if (onMetal) return onMetal;
+  if (sulfide && whole(read)) return null;
   // (HC≡CPd(PPh3)2 on its own reads so as it is written)
   if (!bonds) { const b = new LabelBuilder(0); b.seq(items); if (b.finish() && b.hasLigands() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike()) return null; }
   let before: Item[] | null = null, order = 0, own: Item[] = [], parts = 0;

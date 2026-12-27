@@ -280,6 +280,19 @@ describe('comments, marks and the width of the Reviewing Pane', () => {
     expect([...document.querySelectorAll<HTMLButtonElement>('.si-review-card button')].find((x) => x.textContent === 'Comment')?.disabled).toBe(false);
   });
 
+  it('keeps a comment being written on an open card when the other person changes that field again', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-tabs', tabs()[1]);
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Which run is this?'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    // (the other person saves once more on that very field, so the card has a change more than it had)
+    await b.set(C2, '85'); await b.live.save(); settle(cloud); await a.live.save(); at.m.reviewNow(a.project); await tick(150);
+    expect($<HTMLTextAreaElement>('.si-review-why')?.value).toBe('Which run is this?');
+  });
+
   it('keeps a comment being written on the card it was started on, and not on a later change of the same field', async () => {
     const { a, b, cloud, page: at } = await changed();
     at.show({ kind: 'compound', id: C2 }); await tick();
