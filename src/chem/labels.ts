@@ -4306,7 +4306,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   // (with one of these first, the metal needs no ligand of its own: NCPdCl, NCCH2ZnBr, OCHPd; any other label with the metal last or halogens alone after it reads from its metal already)
   const alone = (!!end || formyl) && rest.every((it) => 'tok' in it && it.tok.kind === 'el' && oneBond(elementNumber(it.tok.text) ?? 0) && !isH(it));
   if (!rest.length && !alone) return null;
-  if (!end && !formyl && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
+  if (!end && !formyl && !(oxide && ext) && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
   const [c, h, o] = ['C', 'H', 'O'].map((sym) => written.find((it) => el(it, sym)));
   const before = bare ? null : formyl && c && h && o ? [c, h, { group: [o], count: 1, charge: '' }] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
   if ((!before && !bare) || (!ext && n === 2 && el(written[0], 'C') && el(written[1], 'O'))) return null;

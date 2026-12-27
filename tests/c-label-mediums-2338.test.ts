@@ -49,7 +49,7 @@ describe('an oxide written before its metal', () => {
     // no source needed: each label's own ligands, on the metal it names
     for (const [label, want] of [
       ['O=Pd(PPh3)2', ['[CH3][Pd]=[O]', PPh3, PPh3]], ['O=PdCl(PPh3)', ['[CH3][Pd](=[O])[Cl]', PPh3]], ['O=PdPPh3', ['[CH3][Pd]=[O]', PPh3]],
-      ['O=Ru(PPh3)2Cl', ['[CH3][Ru](=[O])[Cl]', PPh3, PPh3]], ['O=Re(CO)3', ['[C-]#[O+]', '[C-]#[O+]', '[C-]#[O+]', '[CH3][Re]=[O]']],
+      ['S=Pd(PPh3)2', ['[CH3][Pd]=[S]', PPh3, PPh3]], ['O=Ru(PPh3)2Cl', ['[CH3][Ru](=[O])[Cl]', PPh3, PPh3]], ['O=Re(CO)3', ['[C-]#[O+]', '[C-]#[O+]', '[C-]#[O+]', '[CH3][Re]=[O]']],
     ] as const) {
       const doc = onCarbon(label);
       expect((await smiles(doc))?.split('.').sort(), label).toEqual([...want].sort());
@@ -68,13 +68,19 @@ describe('an oxide written before its metal', () => {
 describe('a phosphonium salt with brackets in its cation', () => {
   it('is read as the same salt without them', async () => {
     const alone = (label: string) => { const doc = new Doc(); doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label })); return doc; };
-    for (const [label, same] of [['[P(tBu)3H][BF4]', '[PtBu3H][BF4]'], ['[HP(tBu)3][BF4]', '[PtBu3H][BF4]'], ['[P(tBu)3H][PF6]', '[PtBu3H][PF6]'], ['[P(tBu)3H]2SO4', '[PtBu3H]2SO4'], ['[P(tBu)3H]2[PtCl4]', '[PtBu3H]2[PtCl4]']]) {
+    const tBu3 = 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C';
+    // no source needed: the ions written, tri-tert-butylphosphonium and tetrafluoroborate
+    expect(await smiles(alone('[P(tBu)3H][BF4]'))).toBe(`${tBu3}.F[B-](F)(F)F`);
+    for (const [label, same] of [['[P(tBu)3H][BF4]', '[PtBu3H][BF4]'], ['[HP(tBu)3][BF4]', '[PtBu3H][BF4]'], ['[P(tBu)3H][PF6]', '[PtBu3H][PF6]'], ['[P(tBu)3H]2SO4', '[PtBu3H]2SO4'], ['[P(tBu)3H]2[PtCl4]', '[PtBu3H]2[PtCl4]'], ['[HP(Cy)3]Cl', '[HPCy3]Cl'], ['[P(Ph)3H][BF4]', '[PPh3H][BF4]']]) {
       const want = await smiles(alone(same));
       expect(want, same).toContain('[PH+]');
       expect(await smiles(alone(label)), label).toBe(want);
       expect(await smiles(again(alone(label))), label).toBe(want);
       expect(warned(alone(label)), label).toBe('');
     }
+    // (a phosphine on a metal is no cation of its own)
+    expect(await smiles(alone('[Pd(P(tBu)3H)2][BF4]'))).toContain('[Pd');
+    expect((await smiles(alone('Na[P(tBu)3H]'))) ?? '').not.toContain('Pt');
   });
 });
 
@@ -89,7 +95,7 @@ describe('several dative bonds from one label', () => {
   });
   it('start from one atom each where the label has several alike', () => {
     // no source needed: two N of ethylenediamine, two O of a diether or a sulfone
-    for (const [label, want] of [['H2NCH2CH2NH2', ['N1', 'N4']], ['MeOCH2CH2OMe', ['O1', 'O5']], ['MeSO2Me', ['O3', 'O4']]] as const) {
+    for (const [label, want] of [['H2NCH2CH2NH2', ['N1', 'N4']], ['MeOCH2CH2OMe', ['O1', 'O5']], ['MeSO2Me', ['O3', 'O4']], ['N2', ['N1', 'N2']]] as const) {
       const { doc } = onMetals(label, 2);
       expect(donors(doc), label).toEqual(want);
       expect(donors(again(doc)), label).toEqual(want);
@@ -108,5 +114,6 @@ describe('Check Structure for a dative bond from a label', () => {
     for (const label of ['PhCH2NH2', 'PhCH2CN', 'MeCN']) expect(warned(onMetals(label, 2).doc), label).toMatch(/one lone pair to two metals/);
     // no source needed: one N for each metal
     expect(warned(onMetals('H2NCH2CH2NH2', 2).doc)).toBe('');
+    expect(warned(onMetals('H2NCH2CH2NH2', 3).doc)).toMatch(/one lone pair to two metals/);
   });
 });
