@@ -581,10 +581,10 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
     if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
     const ri = Math.min(...ni), rj = Math.min(...nj);
     // (an end whose first group is in line with the bond is read by its other one, across from it, as the engine reads it;
-    // with none off the line the picture says nothing)
+    // with none off the line, by the first, however little it is off)
     const straight = ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
-    const si = ni.find((x) => x === ri && !inLine(i, j, i, x)) ?? ni.find((x) => !inLine(i, j, i, x)), sj = nj.find((x) => x === rj && !inLine(i, j, j, x)) ?? nj.find((x) => !inLine(i, j, j, x));
-    const pic = si === undefined || sj === undefined ? 0 : sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
+    const si = ni.find((x) => x === ri && !inLine(i, j, i, x)) ?? ni.find((x) => !inLine(i, j, i, x)) ?? ri, sj = nj.find((x) => x === rj && !inLine(i, j, j, x)) ?? nj.find((x) => !inLine(i, j, j, x)) ?? rj;
+    const pic = sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
     // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or Z
     // in its depths; beside a chair or boat the depths come first, since the ring's tilt can show
     // the picture the other way round; review of #795)
