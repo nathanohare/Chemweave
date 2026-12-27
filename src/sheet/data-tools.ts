@@ -827,7 +827,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
  */
-export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, covers?: () => void): Range {
+export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, /** Told of each cell an operation passes over: one of the two holds text or a structure. */ passed?: () => void, /** Told once when a merged cell it makes covers cells with values, which stay. */ covers?: () => void): Range {
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
@@ -864,7 +864,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
       const richGoes = !!from?.rich && !op && !block.foreign && block.from === s.wb && (o.what === 'all' || o.what === 'no-borders' || valuesOnly);
       const blank = !from?.input && !from?.structure && !richGoes && !spilled;
-      if (o.skipBlanks && blank) continue;
+      // (a picture in a cell is no number, and an empty cell is 0, so times or divided by it changes a number: neither is done to text or a structure)
+      const counts = !!from?.structure || (!!from?.rich && !from.input) || o.op === 'multiply' || o.op === 'divide';
+      if (o.skipBlanks && blank) { if (op && from?.rich) passed?.(); continue; }
       const old = s.cell(r, c);
       if (o.what === 'notes') {
         const n = block.notes?.[si]?.[sj];
@@ -892,13 +894,13 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
-      if (op && (from?.structure || old?.structure)) continue;
+      if (op && (from?.structure || old?.structure || (from?.rich && !from.input))) { if (counts || input) passed?.(); continue; }
       if (op) {
         // (empty over empty stays empty, however big the block)
         if (!input && !s.effectiveInput(r, c)) input = undefined;
         else {
           const combined = combineInputs(s, r, c, input, op);
-          if (combined === null) continue;
+          if (combined === null) { if (counts || input) passed?.(); continue; }
           input = combined;
         }
       }

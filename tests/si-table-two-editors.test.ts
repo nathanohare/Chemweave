@@ -194,6 +194,8 @@ describe('the editor itself', () => {
       give({ kind: 'text', text: '' });
       await new Promise((r) => setTimeout(r, 20));
       expect(into).toEqual([box(2, 1)]);
+      // (and the keys go back to the box that had them)
+      expect(document.activeElement).toBe(box(1, 0));
     } finally { document.execCommand = had; }
   });
 
