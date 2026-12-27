@@ -102,6 +102,48 @@ describe('Draw Next Intermediate at a carbon on a metal', () => {
   });
 });
 
+describe('Draw Next Intermediate at an alkene or an allyl on a metal by a line to each carbon', () => {
+  // (attack from outside: the pair of the double bond becomes the bond from the other carbon to the metal; an allyl gives an
+  // alkene on it. Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 40)
+  const step = (allyl: boolean, head: 'full' | 'none' = 'full') => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    const x = doc.edit('d', () => {
+      const c = [[0, 0], [0.87, 0.5], [1.73, 0]].slice(0, allyl ? 3 : 2).map(([u, v]) => doc.addAtom(100 + u * L, 100 + v * L).id), pd = doc.addAtom(100 + 0.8 * L, 100 - 1.4 * L, 46).id;
+      const cc = doc.addBond(c[0], c[1], 2)!.id;
+      if (allyl) doc.addBond(c[1], c[2]);
+      for (const id of c) doc.addBond(pd, id);
+      return { c, pd, cc, o: doc.addAtom(100 - L, 100 + 2 * L, 8, { charge: -1 }).id };
+    });
+    if (head === 'full') draw(doc, { kind: 'atom', id: x.o }, { kind: 'atom', id: x.c[0] });
+    draw(doc, { kind: 'bond', id: x.cc }, { kind: 'atom', id: x.pd });
+    const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+    expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
+    const out = productDrawing(doc, r)!, orders = (p: number, q: number) => out.bondBetween(p, q)?.order ?? 0;
+    return { ...x, orders };
+  };
+  it('leaves the attacked carbon off the metal, and the others on it by single bonds', () => {
+    for (const allyl of [false, true]) {
+      const { c, pd, o, orders } = step(allyl);
+      expect([orders(o, c[0]), orders(c[0], c[1]), orders(c[0], pd), orders(c[1], pd), ...(allyl ? [orders(c[1], c[2]), orders(c[2], pd)] : [])], `${allyl}`).toEqual([1, 1, 0, 1, ...(allyl ? [1, 1] : [])]);
+    }
+  });
+  it('refuses a fifth bond at a carbene and at a carbon between two metals', () => {
+    for (const bridge of [false, true]) {
+      const doc = new Doc(), L = doc.style.bondLength;
+      const { c, br } = doc.edit('d', () => {
+        const c = doc.addAtom(100, 100).id;
+        doc.addBond(c, doc.addAtom(100 + L, 100, 44).id, bridge ? 1 : 2);
+        if (bridge) doc.addBond(c, doc.addAtom(100 - L, 100, 44).id);
+        for (const x of [-0.5, 0.5]) doc.addBond(c, doc.addAtom(100 + L * x, 100 - 0.87 * L).id);
+        return { c, br: doc.addAtom(100, 100 + 3 * L, 35, { charge: -1 }).id };
+      });
+      draw(doc, { kind: 'atom', id: br }, { kind: 'atom', id: c });
+      const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+      expect(r.issues.filter((i) => i.level === 'error' && i.atoms.includes(c)).map((i) => i.text), `${bridge}`).toEqual([expect.stringMatching(/5 bonds.*more than an octet/)]);
+    }
+  });
+});
+
 describe('The π system of a carbonyl with a hydrogen bond to its O', () => {
   const acrolein = (more?: (doc: Doc, o: number) => void) => {
     const doc = new Doc();
@@ -119,6 +161,20 @@ describe('The π system of a carbonyl with a hydrogen bond to its O', () => {
     const want = [[[0, 1, 0], [1, 1, 0], [2, 1, 0], [3, 1, 0]]];
     expect(acrolein()).toEqual(want);
     expect(acrolein((doc, o) => { doc.addBond(doc.addAtom(60, 7, 8).id, o, 1, 'hydrogen'); })).toEqual(want);
+  });
+  it('is the same where the O is written as a label', () => {
+    expect(acrolein((doc, o) => { doc.updateAtom(o, { label: 'O' }); doc.addBond(doc.addAtom(60, 7, 8).id, o, 1, 'hydrogen'); })).toEqual([[[0, 1, 0], [1, 1, 0], [2, 1, 0], [3, 1, 0]]]);
+  });
+  it('is not calculated for a whole selected molecule either where its O gives a metal its pair', () => {
+    const doc = new Doc();
+    const ids = doc.edit('d', () => {
+      const a = [[0, 0, 6], [12, 7, 6], [24, 0, 6], [36, 7, 8], [60, 7, 30]].map(([x, y, z]) => doc.addAtom(x, y, z).id);
+      doc.addBond(a[0], a[1], 2); doc.addBond(a[1], a[2], 1); doc.addBond(a[2], a[3], 2); doc.addBond(a[3], a[4], 1, 'dative');
+      return a;
+    });
+    expect(piSystems(doc, ids, true)).toBe('metal');
+    // (a part of it that is selected for itself is)
+    expect(piSystems(doc, ids.slice(0, 2), true)).toHaveLength(1);
   });
   it('is not calculated without the O where that gives a metal its pair', () => {
     expect(acrolein((doc, o) => { doc.addBond(o, doc.addAtom(60, 7, 30).id, 1, 'dative'); })).toBe('metal');
@@ -193,6 +249,17 @@ describe('Cut while the clipboard is still taking the copy', () => {
     const got = await copyForCut(doc, sel([a]), async () => { doc.edit('Link', () => doc.updateCaption(c, { attach: { atoms: [a], side: 'below' } as never })); return { message: '', onClipboard: true }; });
     expect(got.kept).toBe('changed');
   });
+  it('leaves the structure when the last other atom its text is linked to goes meanwhile', async () => {
+    const doc = new Doc();
+    const { a, b, c } = doc.edit('d', () => {
+      const a = doc.addAtom(100, 100).id, b = doc.addAtom(114, 100).id, c = doc.addAtom(128, 100).id;
+      doc.addBond(a, b); doc.addBond(b, c);
+      doc.addCaption({ x: 114, y: 120, runs: [{ text: '1' }], attach: { atoms: [a, b, c], side: 'below' } } as never);
+      return { a, b, c };
+    });
+    const got = await copyForCut(doc, sel([a, b]), async () => { doc.edit('Delete', () => doc.removeAtom(c)); return { message: '', onClipboard: true }; });
+    expect(got.kept).toBe('changed');
+  });
   it('still cuts when a text was only typed in', async () => {
     const { doc, a, c } = drawing();
     const got = await copyForCut(doc, sel([a]), async () => { doc.edit('Type', () => doc.updateCaption(c, { runs: [{ text: 'solvent' }] })); return { message: '', onClipboard: true }; });
@@ -232,6 +299,23 @@ describe('An area chart whose axis ends inside its values', () => {
     const at = (f: number) => xs[0] + (xs[3] - xs[0]) * f;
     expect(xs[1]).toBeCloseTo(at(0.4), 6); expect(xs[2]).toBeCloseTo(at(0.6), 6);
     expect(ys[1]).toBeCloseTo(ys[0], 6); expect(ys[2]).toBeCloseTo(ys[3], 6);
+  });
+  it('fills as much with very many clipped peaks as they do', () => {
+    // (every fifth value a peak over the axis' end at 50, the others 0. One of height h is over 50 for 2(1 − 50/h) of its two steps and
+    // rises and falls in the rest, half filled: (2(1 − 50/h) + 50/h)/5 of the plot; geometry, no source needed)
+    for (const h of [60, 1000]) {
+      const [a] = areas({ min: 0, max: 50 }, [Array.from({ length: 150000 }, (_, i) => (i % 5 ? 0 : h))]), edge = a.slice(0, -2), bottom = Math.max(...edge.map((p) => p.y)), topY = Math.min(...edge.map((p) => p.y));
+      let filled = 0;
+      for (let i = 1; i < edge.length; i++) filled += ((bottom - edge[i].y + bottom - edge[i - 1].y) / 2) * (edge[i].x - edge[i - 1].x);
+      expect(Math.abs(filled / ((bottom - topY) * (edge.at(-1)!.x - edge[0].x)) - (2 - 50 / h) / 5), `${h}`).toBeLessThan(0.03);
+    }
+  });
+  it('is cut off at the top for a value too large to have a place', () => {
+    const [a] = areas({ min: 0, max: 1 }, [[0, 1e307, 0]]);
+    expect(a.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+    const xs = a.map((p) => p.x), mid = (Math.min(...xs) + Math.max(...xs)) / 2, topY = Math.min(...a.map((p) => p.y));
+    expect(topY).toBeLessThan(a[0].y - 50);
+    expect(top(a, mid)).toBeCloseTo(topY, 6);
   });
   it('is drawn point by point inside the axis', () => {
     expect(areas({ min: 0, max: 200 }, [[10, 100, 30]])[0]).toHaveLength(5);

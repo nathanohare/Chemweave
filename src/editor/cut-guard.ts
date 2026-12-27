@@ -7,6 +7,7 @@
 import type { Doc } from '../model';
 import type { Selection } from './editor';
 import { copiedIds } from '../io/extract-drawing';
+import { attachedAtoms } from './attached';
 
 /** Strings longer than this (a picture's data URL) are compared as they are, not written out. */
 const LONG = 1024;
@@ -22,7 +23,12 @@ export function cutContents(doc: Doc, took: Selection): { text: string; long: st
   const long: string[] = [];
   const of = <T>(set: Set<number>, m: Map<number, T>) => [...set].sort((x, y) => x - y).map((id) => [id, m.get(id) ?? null]);
   // (and which text is tied to its structures: a caption linked meanwhile would go with them, uncopied)
-  const tied = [...doc.captions.values()].filter((c) => !ids.captions.has(c.id) && c.attach?.atoms.some((id) => ids.atoms.has(id))).map((c) => c.id);
+  // (with the atoms each is linked to: with the last of the others gone, it goes with those cut; and so does a chiral flag)
+  const held = (at: number) => [...doc.fragmentOf(at)].filter((id) => !ids.atoms.has(id)).sort((x, y) => x - y);
+  const tied = [
+    ...[...doc.captions.values()].filter((c) => !ids.captions.has(c.id) && c.attach?.atoms.some((id) => ids.atoms.has(id))).map((c) => [c.id, [...attachedAtoms(doc, c.attach!)].sort((x, y) => x - y)]),
+    ...[...doc.shapes.values()].filter((s) => !ids.shapes.has(s.id) && s.pin?.on === 'atom' && ids.atoms.has(s.pin.ref[0])).map((s) => [s.id, held(s.pin!.ref[0])]),
+  ];
   const text = JSON.stringify([tied, of(ids.atoms, doc.atoms), of(ids.bonds, doc.bonds), of(ids.captions, doc.captions), of(ids.arrows, doc.arrows), of(ids.shapes, doc.shapes)],
     (_k, v: unknown) => (typeof v === 'string' && v.length > LONG ? `\u0000${long.push(v) - 1}:${v.length}` : v));
   return { text, long };

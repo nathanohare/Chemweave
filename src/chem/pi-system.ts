@@ -106,7 +106,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (!picked.length) continue;
     if (only && picked.length >= 2 && picked.length < comp.length) comp = picked;
     if (comp.length < 2) continue;
-    if (!only && comp.some((i) => f.sites[i].nbrs.some((x) => cut[x.to]))) { why = 'metal'; continue; }
+    if (comp.some((i) => f.sites[i].nbrs.some((x) => cut[x.to] && (!only || want.has(f.sites[x.to].id))))) { why = 'metal'; continue; }
     if (comp.length > MAX_PI_ATOMS) { why = 'large'; continue; }
     const on = new Set(comp);
     if (comp.some((i) => doc.neighbors(f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }

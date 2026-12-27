@@ -141,7 +141,8 @@ function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: numb
   if (inner.some((b) => b.order !== 1)) return null;
   const v = valenceElectrons(head.z);
   if (v === null) return null;
-  const outer = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  // (a hydrogen bond takes none of its electrons, and is no bond of its valence)
+  const outer = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen');
   if (outer.some((b) => outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)))) return null;
   const order = outer.reduce((t, b) => t + b.order, 0);
   // (written C, a neutral carbon double-bonded to an N or O and to nothing else has no hydrogens, as in a file: the C=O form of carbon monoxide)
@@ -872,7 +873,7 @@ export function arrowsBetween(f: Frame, a: Lewis, b: Lewis): Flow[] | null {
 /** One of the structures as a drawing: the drawn structure with its bonds, charges, lone pairs and dots changed. Atoms and bonds keep their ids. */
 export function drawLewis(r: Pick<Resonance, 'base' | 'frame'>, s: Lewis): Doc {
   const { base, frame: f } = r, a = f.drawn;
-  const reading: PushReading = { steps: [], dn: new Map(), de: new Map(), after: new Map(), issues: [] };
+  const reading: PushReading = { steps: [], dn: new Map(), de: new Map(), after: new Map(), slipped: new Map(), issues: [] };
   const moved = new Set<number>();
   f.links.forEach((l, k) => {
     const d = 2 * (s.pi[k] - a.pi[k]);
