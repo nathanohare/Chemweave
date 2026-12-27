@@ -525,8 +525,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }
-  // (an N and an O apart may be a nitride and oxides or parts of a group: not read; NO together is the nitrosyl)
-  if (ligands.includes('N') && ligands.includes('O')) return null;
+  // (an N and an O apart may be a nitride and oxides or parts of a group: read only with the N in brackets, Os(N)(O)Cl2; NO together is the nitrosyl)
+  if (ligands.includes('N') && ligands.includes('O') && !(m[2].includes('(N)') && ligands.filter((l) => l === 'N').length === 1 && NITRIDO_METALS.has(m[1]))) return null;
   if (boxed) return boxedParts(boxed, { z, ligands, orders });
   // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too, and so is every anion
   // of a metal whose places are taken, Co(NH3)6Cl3)
@@ -1044,6 +1044,11 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   const g = groupNumber(z);
   if (g === null) return false;
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
+  // (a nitride beside oxides, Os(N)(O)Cl2 or [OsO3(N)]−: M≡N and M=O)
+  if (bare.length > 1 && NITRIDO_METALS.has(SYMBOLS[z]) && bare.filter((l) => l === 'N').length === 1 && bare.every((l) => l === 'N' || l === 'O')) {
+    const others = ligands.filter((l) => l !== 'N' && l !== 'O').reduce((t, l) => t + (SPELLED_ANIONS[l] ?? labelClass(l, 1, 0).x), 0);
+    return 3 + 2 * (bare.length - 1) + others + charge <= Math.min(g, HIGHEST_STATE[SYMBOLS[z]] ?? 10);
+  }
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
   // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)

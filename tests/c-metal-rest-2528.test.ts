@@ -46,6 +46,9 @@ describe('a nitride in a metal’s label', () => {
     same('Os(N)(SnMe3)Cl', 'N#[Os](Cl)[Sn](C)(C)C');
     same('Os(N)(O)Cl2', 'N#[Os](=O)(Cl)Cl');
     same('[OsO3(N)]-', 'N#[Os-](=O)(=O)=O');
+    // (osmium(VII); the osmiamate ion's osmium(VIII): Greenwood and Earnshaw, chapter 25)
+    expect(count('Os(N)(O)Cl2')).toEqual([7, 15, '1 N X3, 1 O X2, 2 Cl X']);
+    expect(count('[OsO3(N)]-')).toEqual([8, 18, '3 O X2, 1 N X3']);
     // (between two metals it has a single bond to each)
     for (const x of ['(TPP)Fe(N)Fe(TPP)', 'Fe(TPP)(N)(Co(TPP))', 'Os(N)(Cl5Os)']) expect(read(x).smiles, x).not.toMatch(/\[N\]#|#\[N\]/);
   });
