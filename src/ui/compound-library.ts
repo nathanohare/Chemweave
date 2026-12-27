@@ -72,7 +72,7 @@ export interface CompoundLibraryHost {
   /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
   fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
   /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed), and into `said` what the chemistry engine said when it stopped, and on how many. */
-  fromMolfiles(molfiles: string[], notes?: string[], said?: { stopped: string; missed?: number; leftOut?: number }): Promise<(StructureIn | null)[]>;
+  fromMolfiles(molfiles: string[], notes?: string[], said?: LeftOut): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
   insert(c: LibCompound): string;
   /** What Insert puts it in ("the drawing", "the cell B4"), or null when it can't (nothing that takes a structure is showing). */
@@ -592,7 +592,7 @@ export class CompoundLibraryWindow {
     const { records: recs, truncated } = readSdRecords(f.text);
     if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.${truncated ? ` ${truncatedNote(truncated)}` : ''}`, truncated ? 9000 : undefined); return; }
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
-    const flatNotes: string[] = [], said: { stopped: string; missed?: number; leftOut?: number } = { stopped: '' };
+    const flatNotes: string[] = [], said: LeftOut = { stopped: '' };
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes, said);
     // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
@@ -610,10 +610,11 @@ export class CompoundLibraryWindow {
     });
     const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
     // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
-    // (one left out on purpose, such as a record of one unit of a longer molecule, is said by fromMolfiles itself)
-    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.leftOut ?? 0);
+    // (one left out because only one unit of it is drawn is said by its own reason, as Add Selected says it)
+    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0);
     const notes = [
       ...(missed ? [missed === 1 ? `1 record of ${f.name} was skipped: ${said.stopped}` : `${missed} records of ${f.name} were skipped: the chemistry engine stopped or took too long on them. It was restarted and works for everything else.`] : []),
+      ...(said.repeats ? leftOutNotes({ stopped: '', repeats: said.repeats }) : []),
       ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),

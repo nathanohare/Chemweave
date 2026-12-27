@@ -7786,6 +7786,9 @@ function deckChanged(deck: Deck): void {
     outlineView.sync();
     notesView.sync();
   }
+  // (the notes box follows the slide where nothing is being typed in it: an Undo of a notes change
+  // would otherwise be put back by the next keystroke in the box)
+  if (!notesFor && (deck.current?.notes ?? '') !== notesBox.value) showNotes(deck.current);
   showSlideState();
   if (ws.active.mode === 'design') showDesignState();
   if (deck.inMasterView || document.body.classList.contains('master-view')) showMasterView();
@@ -9965,11 +9968,10 @@ const compoundHost = {
     const polymers = await Promise.all(forms.map(polymerFrom));
     const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const numbered = left.filter(Boolean).length;
-    // (said here, so the caller doesn't count these records among those it couldn't read)
-    said.leftOut = (said.leftOut ?? 0) + numbered;
-    const numberedNote = numbered ? `${numbered === 1 ? 'A record was' : `${numbered} records were`} left out: ${numbered === 1 ? 'it has' : 'they have'} a numbered repeat group that can't be drawn out, so only one unit of ${numbered === 1 ? 'it' : 'each'} is drawn (another compound).` : '';
-    const note = [flattenNoteFor(flat, (i) => !!made[i]), numberedNote, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
+    // (counted as the structures left out of Add Selected are, so the caller says it in the same words
+    // and doesn't count these records among those it couldn't read)
+    said.repeats = (said.repeats ?? 0) + left.filter(Boolean).length;
+    const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
   },
@@ -15467,6 +15469,8 @@ function viewOfPart(part: CanvasPart | undefined, size: { w: number; h: number }
 const onCanvasAt = (r: Rect, v: { k: number; x: number; y: number }): Rect => ({ x1: r.x1 / v.k + v.x, y1: r.y1 / v.k + v.y, x2: r.x2 / v.k + v.x, y2: r.y2 / v.k + v.y });
 /** Said where a canvas slide's figure is not the canvas as it is drawn, so a finding is not in the same place on it. */
 const CANVAS_MOVED_WHY = 'This keyframe shows parts where its animations have left them, so this is not in the same place on the canvas. Change it on the canvas itself.';
+/** Said where a keyframe shows its own window of the canvas, so a fix worked out from the figure would land elsewhere. */
+const CANVAS_WINDOW_WHY = 'This keyframe shows its own window of the canvas, at its own size, so this is not the same size or in the same place there. Change it on the canvas itself.';
 /** Whether a canvas keyframe's figure is the canvas as it is drawn (its own place, nothing moved between keyframes). */
 const canvasAsDrawn = (v: { k: number; x: number; y: number; moved: boolean } | null): boolean => !v || (!v.moved && Math.abs(v.k - 1) < 1e-9 && v.x === 0 && v.y === 0);
 
@@ -15474,6 +15478,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
   const [m, { preflight }, { enlargeText, thickenLines, useArial, fixAsItIsNow }] = await Promise.all([import('./ui/preflight-pane'), import('./preflight'), import('./preflight-fix')]);
   const pane: PreflightPane = new m.PreflightPane({
     figure: () => {
+      figureView = null;
       if (sheetActive() || docActive()) return null;
       const deck = deckNow();
       if (deck) {
@@ -15486,7 +15491,6 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         figureView = viewOfPart(at.part, deck.size);
         return { items: recordSlide(at.page, at.doc), box: { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, page: true };
       }
-      figureView = null;
       const pic = recordPicture(doc, 0);
       return pic ? { items: pic.items, box: pic.box } : null;
     },
@@ -15509,7 +15513,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       finishTyping();
       // (the places a finding holds are of the keyframe's window, scaled to the slide: a fix made from
       // them would be made to whatever lies there on the canvas, so it is left to be made on the canvas)
-      if (!canvasAsDrawn(figureView)) { flash(CANVAS_MOVED_WHY, 8000); return false; }
+      if (!canvasAsDrawn(figureView)) { flash(figureView?.moved ? CANVAS_MOVED_WHY : CANVAS_WINDOW_WHY, 8000); return false; }
       // measured afresh for each step (text made bigger has a bigger box)
       const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;

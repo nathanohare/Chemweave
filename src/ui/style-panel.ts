@@ -1736,14 +1736,14 @@ export class StylePanel {
           const now = new Set(x.show ?? []);
           if (v) now.add(d.key); else now.delete(d.key);
           // keep the usual order; the text is worked out again
-          return { show: choices.map((y) => y.key).filter((k) => now.has(k)), sig: undefined, keepText: undefined };
+          return { show: choices.map((y) => y.key).filter((k) => now.has(k)), sig: undefined, keepText: undefined, problem: undefined };
         }));
       }
       const ions: Opt<string>[] = COMMON_ADDUCTS.map((x) => [x, x]);
       const ion = desc[0].attach!.adduct ?? '[M+H]+';
       if (!COMMON_ADDUCTS.includes(ion)) ions.push([ion, ion]);
-      this.select('Ion (m/z, HRMS)', ions, ion, (v) => setA('Ion', (x) => (x.role === 'descriptors' ? { adduct: v, sig: undefined, keepText: undefined } : {})));
-      this.check('Update when the structure changes', !desc[0].attach!.keepText, (v) => setA(v ? 'Update descriptors' : 'Keep descriptor text', (x) => (x.role === 'descriptors' ? { keepText: v ? undefined : true, sig: v ? undefined : x.sig } : {})),
+      this.select('Ion (m/z, HRMS)', ions, ion, (v) => setA('Ion', (x) => (x.role === 'descriptors' ? { adduct: v, sig: undefined, keepText: undefined, problem: undefined } : {})));
+      this.check('Update when the structure changes', !desc[0].attach!.keepText, (v) => setA(v ? 'Update descriptors' : 'Keep descriptor text', (x) => (x.role === 'descriptors' ? { keepText: v ? undefined : true, sig: v ? undefined : x.sig, problem: undefined } : {})),
         'Uncheck to keep the text unchanged, for example after editing it manually.');
     }
     button('Reset to Default Style', 'Give it the ID label or caption style and position set in File ▸ Drawing Style', () =>

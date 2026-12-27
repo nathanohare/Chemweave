@@ -68,7 +68,8 @@ describe('an SD record with a numbered repeat group', () => {
     // (and one whose group can't be drawn out is left out, as such a structure in a drawing is)
     expect(b).toContain('const left = docs.map((d) => !!d && numberedLeft(d, [...d.atoms.keys()]));');
     expect(b).toContain('if (!r || !d || left[i]) return null;');
-    expect(b).toContain('const numberedNote = numbered ?');
+    // (counted as the structures Add Selected leaves out are, so it is said once and in the same words)
+    expect(b).toContain("said.repeats = (said.repeats ?? 0) + left.filter(Boolean).length;");
   });
 });
 
@@ -125,14 +126,15 @@ describe('a drawing whose own file type leaves something out', () => {
     expect(drawingFileLoses(drawn((d) => arrow(d)), 'ket')).toBe(false);
     expect(drawingFileLoses(drawn((d) => arrow(d, { sweep: 0.4 })), 'ket')).toBe(true);
     expect(drawingFileLoses(drawn((d) => arrow(d)), 'mol')).toBe(true);
-    // (an RXN or CML file holds the first reaction step, so one arrow and no more)
-    expect(drawingFileLoses(drawn((d) => arrow(d)), 'rxn')).toBe(false);
+    // (an RXN file holds one reaction step: more arrows than one, or an arrow with no reaction to
+    // write, which the writer refuses, are both something the file can't be given)
+    expect(drawingFileLoses(drawn((d) => arrow(d)), 'rxn')).toBe(true);
     expect(drawingFileLoses(drawn((d) => { arrow(d); arrow(d, { tail: { x: 0, y: 80 }, head: { x: 40, y: 80 } }); }), 'rxn')).toBe(true);
   });
 
-  it('is copied as a Chemweave file by Save Workspace, as a workbook read from a CSV file is', () => {
+  it('is copied as a .cdxml file by Save Workspace, as a workbook read from a CSV file is copied as a workbook', () => {
     const w = readFileSync('src/workspace.ts', 'utf8').replace(/\r\n/g, '\n');
-    expect(w).toContain("const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);");
+    expect(w).toContain("const drawingLoses = t.mode === 'drawing' && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);");
     expect(w).toContain('const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension');
   });
 });

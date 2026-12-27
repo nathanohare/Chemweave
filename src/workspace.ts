@@ -10,7 +10,7 @@ import { isPictureNote, isPivotLostNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, carryStereo, keepOnPage, type Contents, type PageSetup } from './model';
-import { repeatGroups } from './chem/polymer';
+import { repeatGroups, withoutIons } from './chem/polymer';
 import { STEREO_LEFT_OUT, stereoReady, stereoReadyFor } from './chem/off-screen-stereo';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
@@ -313,21 +313,31 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // (an MOL or SD file holds structures alone; an RXN or CML file the first reaction step, so only its arrow)
   const keepsArrows = type !== MOL && type !== SDF;
   const oneStep = type === RXN || type === CML;
-  // (a CML or ChemDoodle file keeps no repeat brackets; the others keep a labeled repeat group as an SRU)
-  const keepsRepeats = type !== CML && type !== CDJSON;
-  // (an RXN file holds a reaction and nothing else: with no arrow there is none to write)
-  if (type === RXN && doc.arrows.size === 0) return true;
   // (a + sign between the species is the file's own: an RXN or CML file writes one for each)
   const plusText = (c: { runs: readonly { text: string }[] }) => { const t = c.runs.map((r) => r.text).join('').trim(); return t === '+' || t === '＋'; };
   if (!keepsText && [...doc.captions.values()].some((c) => !(oneStep && plusText(c)))) return true;
   if ((!keepsArrows && doc.arrows.size > 0) || (oneStep && doc.arrows.size > 1)) return true;
-  // (an arrow none of them write: curved, bent, or glued to a structure, as every writer passes it over)
-  if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.from || a.to)) return true;
-  // (both brackets of a labeled repeat group, which is kept as an SRU: a bracket of its own repeats nothing)
+  // (an arrow none of them write: curved, bent, elbowed, or glued to a structure)
+  if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.elbow || a.from || a.to)) return true;
+  // (a shape, picture, table or chart: no exchange file holds one. Both brackets of a labeled repeat
+  // group are kept, as an SRU, by the files that write repeat units, so those two are not shapes left out)
   const kept = new Set<number>();
-  if (keepsRepeats) for (const g of repeatGroups(doc)) { if (g.text) { kept.add(g.label.id); kept.add(g.other.id); } }
-  return [...doc.shapes.values()].some((x) => !kept.has(x.id));
+  // (a bracket marked with an ion's charge repeats nothing, and is written by none of them: withoutIons)
+  if (type !== CML && type !== CDJSON) for (const g of withoutIons(repeatGroups(doc))) { if (g.text) { kept.add(g.label.id); kept.add(g.other.id); } }
+  if ([...doc.shapes.values()].some((x) => !kept.has(x.id))) return true;
+  // (and what the writer itself says it couldn't keep, which is what it knows best: a quadruple, ionic
+  // or partial bond, a multicentre bond, enhanced stereo, a repeat label the file has no room for, a
+  // label it could not read as chemistry; a file it can't write at all, such as an RXN of no reaction)
+  try {
+    const written = exchangeFile(doc, type, 'figure');
+    return (written.notes ?? []).some((n) => !V3000_NOTE.test(n)) || written.unknown.length > 0;
+  } catch {
+    return true;
+  }
 }
+
+/** A writer's note that the file was written in the V3000 form, which keeps everything: not something left out. */
+const V3000_NOTE = /written as V3000/;
 
 /**
  * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values
@@ -476,13 +486,13 @@ export function exchangeKeeps(type: FileType): string {
     : type === CML ? 'structures and the first reaction step only' : 'structures, straight arrows and text only';
 }
 
-function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string } {
+function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string; notes?: string[]; unknown: string[] } {
   const stem = name.replace(/\.[^.]+$/, '');
   const got = type === MOL ? writeMolFile(doc, stem, { v3000 }) : type === SDF ? writeSdfFile(doc, { v3000 }) : type === RXN ? writeRxnFile(doc, stem, { v3000 })
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
   const kept = exchangeKeeps(type);
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
-  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
+  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []), notes: got.notes, unknown: got.unknown };
 }
 
 /** Tabs already told, this session, how their structures look in Office (said once, not on every save). */
@@ -2371,7 +2381,7 @@ export class Workspace {
         // into the workspace folder, under a name no other file there has
         // (a drawing whose own file type can't keep everything in it is copied as a Chemweave file, as a
         // workbook read from a CSV file is copied as a workbook: the copy is the tab's file from then on)
-        const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);
+        const drawingLoses = t.mode === 'drawing' && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);
         const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension
           : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         const first = safeFileName(withExtension(t.name, ext));
