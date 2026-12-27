@@ -80,10 +80,11 @@ export function isotopesOf(el: string): [number, number][] | undefined {
 /** The element a counts key stands for when it is a labeled atom ([18O] for O, D for H), else null. */
 const labelElement = (k: string): string | null => (k === 'D' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(k)?.[1] ?? null);
 
-/** What an adduct adds (+) or takes away (−), per element, over all its parts. Null when a part is no formula. */
-function adductChange(adduct: Adduct): Map<string, number> | null {
+/** What an adduct adds (+) or takes away (−), per element, over all its parts (`lost`: only what its parts take away). Null when a part is no formula. */
+function adductChange(adduct: Adduct, lost = false): Map<string, number> | null {
   const net = new Map<string, number>();
   for (const p of adduct.parts) {
+    if (lost && p.sign > 0) continue;
     const c = formulaCounts(p.formula);
     if (!c) return null;
     for (const [el, n] of c) net.set(el, (net.get(el) ?? 0) + p.sign * p.count * n);
@@ -107,10 +108,19 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
   // (losses before gains, so a loss never takes an atom the adduct itself brings: [M-H+D]- of CT4
   // is CT3D; and among the losses, the atoms it names with their label, D or [13C], before the
   // plain element's, which would take them: [M-H-D]2- and [M-D-H]2- are the same ion)
-  const rank = ([x, n]: [string, number]): number => (n < 0 ? (labelElement(x) ? 0 : 1) : 2);
+  // (what is lost of an element that is also added: an 18O goes with the water of [M-H2O+MeOH+H]+, whose methanol brings another
+  // O. Hydrogens only by what is lost in all: the water of [M+H-H2O]+ takes the added one with it. As in si/chem.ts)
+  const both = new Map([...adductChange(adduct, true)!].filter(([el, n]) => el !== 'H' && el !== 'D' && !labelElement(el) && n < 0 && (net.get(el) ?? 0) > n));
+  // (one of those is a loss too, whatever is left of it in all: before a labeled atom the adduct brings)
+  const rank = ([x, n]: [string, number]): number => (n < 0 || both.has(x) ? (labelElement(x) ? 0 : 1) : 2);
   const order = [...net].sort((x, y) => rank(x) - rank(y));
   for (const [el, n] of order) {
-    let d = n;
+    let d = n, back = 0;
+    if (both.has(el)) {
+      const own = [...out].reduce((t, [k, c]) => t + (k === el || labelElement(k) === el ? Math.max(0, c) : 0), 0);
+      d = -Math.min(-both.get(el)!, own);
+      back = n - d;
+    }
     if (d < 0) {
       const own = Math.max(0, out.get(el) ?? 0);
       // (only labeled atoms there are: a D the adduct's own loss of D already took, so it is short, is none, and the
@@ -123,7 +133,7 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
         d += take;
       }
     }
-    out.set(el, (out.get(el) ?? 0) + d);
+    out.set(el, (out.get(el) ?? 0) + d + back);
   }
   for (const [el, n] of out) {
     if (n < 0) return null;
@@ -187,7 +197,9 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
     // element with no SMILES to say, else those the SMILES labels ([14CH3]C(=O)O losing H or H2O
     // loses no carbon, so its m/z stands)
     const marked = smiles ? labeledElements(smiles) : null;
-    const loses = [...(adductChange(adduct) ?? [])].some(([el, n]) => n < 0 && (!marked || marked.has(el)));
+    // (also an element another part of the adduct adds, as ionCounts takes it)
+    const away = [...(adductChange(adduct) ?? []), ...[...(adductChange(adduct, true) ?? [])].filter(([el]) => el !== 'H')];
+    const loses = away.some(([el, n]) => n < 0 && (!marked || marked.has(el)));
     // (a D that the loss takes, with no H left, weighs more than the H its mass is worked out with)
     const kept = loses ? null : ionCounts(base, adduct);
     return { counts: null, loss: kept ? labeledLoss(base, kept, adduct.n, adduct) : null };

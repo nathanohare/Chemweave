@@ -16,6 +16,8 @@ export interface SiFolder {
    * such links (one in memory).
    */
   readOrLink?(rel: string): Promise<Uint8Array | null | 'link'>;
+  /** What the step of Undo that is open wrote to this file is taken off again, and another program's save stays in it (journal.ts). */
+  leaveOut?(rel: string): void;
   /** Write a file whole (through a temporary file, so a failure never leaves half of one); folders it needs are made. */
   writeText(rel: string, text: string): Promise<void>;
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
