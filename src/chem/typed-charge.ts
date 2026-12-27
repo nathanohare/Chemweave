@@ -13,6 +13,25 @@ export function plainSigns(text: string): string {
   return /[⁺⁻]$/.test(text) ? text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/, (s) => [...s].map((c) => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')) : text;
 }
 
+/**
+ * A label whose charge is typed another way at its end, in superscript characters, as splitCharge reads it in a text box: in
+ * brackets, NH3(+) or SO4(2-), after a caret, Fe^2+ or NH4^+, or with an en dash for the minus, CO2–. Any other label as it is.
+ */
+export function chargeAsUsual(text: string): string {
+  const m = /[A-Za-z0-9₀-₉)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
+  if (!m) return text;
+  const before = text.slice(0, m.index + 1), one = /^(?:[A-Z][a-z]?[\d₀-₉]|\[[A-Z][a-z]?[\d₀-₉]\])$/.exec(before.trim());
+  // (D(+), L(−), R(+) and S(+) are how sugars, amino acids and sulfoxides are described; and after one element with a count, O2(−),
+  // S2(2−) or Fe2(3+), the digit could be read as the charge's: left as typed, to be read as an ion only where the label is alone)
+  if (!m[5] && (one || (m[2] && !m[1] && (/^[DLR]$/.test(before.trim()) || (m[2] === '+' && before.trim() === 'S'))))) return text;
+  // (a dash alone is a minus on the line, whose digit before it is told as usual: CO2–, SO42–, or a lone O–. After a group, Me– or
+  // MeO–, it is a bond's line or a hyphen the writing turned into a dash: chargeOnTheLine)
+  if (m[5]) return !/[\d₀-₉]$/.test(before) && !/^\s{0,3}(?:O|S|F|Cl|Br|I|O2C|O3S|O2S|S2C)$/.test(before) ? text : `${before}−`;
+  // (one with no number is on the line, NH3+)
+  if (!m[1] && !m[3]) return `${before}${(m[2] ?? m[4]) === '+' ? '+' : '−'}`;
+  return `${before}${'⁰¹²³⁴⁵⁶⁷⁸'[Number(m[1] || m[3])]}${(m[2] ?? m[4]) === '+' ? '⁺' : '⁻'}`;
+}
+
 /** A label or formula whose raised charge has its sign first, Fe⁺² or SO₄⁻², with its number first, as the others are written: Fe²⁺, SO₄²⁻. */
 export function numberFirst(text: string): string {
   return /[⁺⁻][²³⁴-⁸]$/.test(text) ? text.slice(0, -2) + text.slice(-1) + text.slice(-2, -1) : text;

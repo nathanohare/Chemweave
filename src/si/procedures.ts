@@ -82,9 +82,10 @@ export function fillSentence(sentence: string, typed: Json, auto: Record<string,
         if (m.index! > pos) out.push({ ...r, text: r.text.slice(pos, m.index) });
         const k = gpKey(m[1]);
         let value: Run[];
-        if (AUTO_WINS.includes(k) && auto[k]) value = auto[k];
+        const known = Object.hasOwn(auto, k) ? auto[k] : undefined;   // ("{constructor}" is no value)
+        if (AUTO_WINS.includes(k) && known) value = known;
         else if (given.has(k)) value = srcOf ? valueRuns(given.get(k)!).map((v) => ({ ...v, src: srcOf(typedKey.get(k)!) })) : valueRuns(given.get(k)!);
-        else if (auto[k]) value = auto[k];
+        else if (known) value = known;
         else {
           value = [R(`[${m[1].trim()}]`)];
           problems?.push(`no value for {${m[1].trim()}}`);
