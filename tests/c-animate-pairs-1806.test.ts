@@ -89,6 +89,11 @@ describe('Animate Reaction: which atom becomes which', () => {
     expect(pairing(6, from, other, 0, 1)).toEqual({ to: [0, 1, -1, 3, 4], broken: 1, formed: 1 });
     // (nitromethane → nitroethane, its N=O and N–O⁻ the other way round)
     expect(pairing(7, [methyl, oxo, { z: 8, dir: 30, charge: -1 }], [ethyl, { z: 8, dir: -90, charge: -1 }, { z: 8, dir: 30, order: 2 }], 0, 1).to).toEqual([0, 1, 3, 4]);
+    // (the minus typed in the label, O- or O⁻)
+    for (const label of ['O-', 'O−', 'O⁻']) {
+      const typed = (list: On[]): On[] => list.map((g) => (g.charge ? { z: 8, dir: g.dir, label } : g));
+      expect(pairing(6, typed(from), typed(other), 0, 1), label).toEqual({ to: [0, 1, -1, 3, 4], broken: 1, formed: 1 });
+    }
     // (sulfate → hydrogensulfate, only turned: the S=O bonds stay double)
     const sulfate = (last: On): On[] => [{ z: 8, dir: 0, order: 2 }, { z: 8, dir: 90, order: 2 }, { z: 8, dir: 180, charge: -1 }, last];
     const turned = pairing(16, sulfate({ z: 8, dir: 270, charge: -1 }), sulfate({ z: 8, dir: 270 }), 60, 1);
@@ -109,6 +114,14 @@ describe('Animate Reaction: which atom becomes which', () => {
     const to: On[] = [{ z: 6, dir: 150, on: [{ z: 6, dir: 210, order: 2, on: [{ z: 6, dir: 150 }] }] }, oxo, { z: 17, dir: 30 }];
     for (const [turn, flip] of WAYS) expect(pairing(6, from, to, turn, flip, [[2, 3], [1, 2]]).to, `${turn} ${flip}`).toEqual([0, 1, 2, 3, 4, -1]);
     expect(() => pairing(6, from, to, 0, 1, [[2, 3], [0, 1]])).toThrow('that bond is single in the product too');
+  }));
+  it('keeps the pairing a slide set by hand was made for: its double bond leaves the bond it slides from', arial(() => {
+    // (pent-1-en-3-ol → pent-1-en-3-one, the vinyl drawn where the ethyl was: the C=C slides onto the C–O bond, the old vinyl is the ethyl)
+    const vinyl = (dir: number, to: number): On => ({ z: 6, dir, on: [{ z: 6, dir: to, order: 2 }] }), chain = (dir: number, to: number): On => ({ z: 6, dir, on: [{ z: 6, dir: to }] });
+    const from: On[] = [vinyl(150, 210), chain(30, -30), { z: 8, dir: -90 }], to: On[] = [chain(150, 210), vinyl(30, -30), oxo];
+    expect(pairing(6, from, to, 0, 1, [[1, 2], [0, 5]]).to).toEqual([0, 1, 2, 3, 4, 5]);
+    // (with no slide, each group stays what it is)
+    expect(pairing(6, from, to, 0, 1).to).toEqual([0, 3, 4, 1, 2, 5]);
   }));
   it('keeps the pairs chosen by hand where a saved slide no longer fits', arial(() => {
     // (4-chlorobut-1-ene → but-2-en-1-ol, the Cl paired with the O by hand, and a slide onto C3–C4, single in both)

@@ -427,6 +427,24 @@ describe('Map Atoms with a structure redrawn across an equivalency sign', () => 
   const arrowAt = (doc: Doc, x1: number, x2: number) =>
     doc.addArrow({ tail: { x: x1, y: -5 }, head: { x: x2, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never);
 
+  // But-3-en-1-ol oxidized to but-3-enal (Clayden ch. 23), a slide saved for the redrawn copy that has no place in it:
+  // the lines of the animation don't change which molecule it is.
+  it('takes a copy with a saved slide that no longer fits as the same molecule', arial(() => {
+    const doc = new Doc();
+    let left: number[] = [], right: number[] = [];
+    doc.edit('Draw', () => {
+      left = chainOf(doc, 0, 1, [6, 6, 6, 6, 8], [2, 1, 1, 1]);
+      sign(doc, 62, 72);
+      right = chainOf(doc, 134, -1, [6, 6, 6, 6, 8], [2, 1, 1, 1]);
+      arrowAt(doc, 147, 212);
+      chainOf(doc, 227, 1, [6, 6, 6, 6, 8], [2, 1, 1, 2]);
+      doc.updateAtom(right[0], { turnMorph: { slides: [[[left[0], left[1]], [left[2], left[3]]]] } });
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(new Set(left.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3, 4, 5]));
+    expect(new Set(right.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3, 4, 5]));
+  }));
+
   // Review of the fix above: with the usual space around the sign, the far copy was still taken as
   // more starting material (the same ethanol to ethanal oxidation, Clayden ch. 23).
   it('gives the copy its numbers with space around the sign too', arial(() => {

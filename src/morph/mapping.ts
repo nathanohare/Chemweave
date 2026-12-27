@@ -153,7 +153,7 @@ function notCrossed(A: MScene, B: MScene, m: NodeMap, forced: NodeMap): NodeMap 
     const keyA = new Map(xs.map((x) => [x, branchKey(A, c, x, all.get(x)!)])), keyB = new Map(ys.map((y) => [y, branchKey(B, d, y, into.get(y)!)]));
     // (the =O and the O⁻ of a carboxylate, nitro or phosphate group that go to one another: drawn in its other form, only its electrons move)
     const isO = (sc: MScene, k: string, order: number, at: string) => {
-      const n = sc.nodes.get(k)!, minus = (n.charge?.value ?? 0) < 0 || /[-−]$/.test(n.label?.canon ?? '');
+      const n = sc.nodes.get(k)!, minus = (n.charge?.value ?? 0) < 0 || /[-−]$/.test(n.label?.shown ?? '');
       return massOf(n).split('^')[0] === '8' && sc.nbr.get(k)!.length === 1 && sc.bonds.get(sc.bondBetween(at, k)!)!.order === order && minus === (order === 1);
     };
     const others = (from: number, to: number) => xs.filter((x) => { const y = m.get(x); return y !== undefined && ys.includes(y) && isO(A, x, from, c) && isO(B, y, to, d); });
@@ -265,6 +265,12 @@ function withMoves(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): Mappin
   return { nmap, bmap, shifts, slides };
 }
 
+/** How many of the slides set by hand leave a bond that the pairing carries onto a double bond of the product, from which no line has left. */
+function stillDouble(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): number {
+  const at = (k: string) => nmap.get(k) ?? '';
+  return (cfg.slides ?? []).filter(([[u, v]]) => B.bonds.get(B.bondBetween(at(u), at(v)) ?? '')?.order === 2).length;
+}
+
 /** Whether every shift and slide set by hand can be made with this pairing. */
 function fits(cfg: StepConfig, A: MScene, B: MScene, nmap: NodeMap): boolean {
   try { withMoves(cfg, A, B, nmap); return true; }
@@ -342,7 +348,11 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     const found = known ?? eachToItsOwn(P, B, nmap, forced);
     nmap = notCrossed(P, B, found, forced);
     // (a slide or shift set by hand on the pairing as it was found, which has no place in this one, keeps that one)
-    if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found && !fits(cfg, A, B, withTurned(P, B, nmap)) && fits(cfg, A, B, withTurned(P, B, found))) nmap = found;
+    // (nor has a slide off a bond that would still be double)
+    if ((cfg.slides?.length || cfg.shifts?.length) && nmap !== found) {
+      const now = withTurned(P, B, nmap), before = withTurned(P, B, found);
+      if ((!fits(cfg, A, B, now) || stillDouble(cfg, A, B, now) > stillDouble(cfg, A, B, before)) && fits(cfg, A, B, before)) nmap = found;
+    }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
   return withMoves(cfg, A, B, nmap);
