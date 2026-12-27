@@ -209,8 +209,10 @@ function isPnictine(label: string): boolean {
   if (!g || !head || ![15, 33, 51].includes(head.z) || head.charge || netCharge(g) !== 0) return false;
   const own = g.bonds.filter((b) => !b.a || !b.b), orders: number[][] = g.atoms.map(() => []);
   for (const b of g.bonds) { orders[b.a].push(b.order); orders[b.b].push(b.order); }
-  // (a later atom with a bond to give, the CH2 of PPh2CH2 or the O of PPh2CH2O, typed with no hydrogen)
-  const open = (m: MiniAtom, k: number) => (m.hCount !== undefined || [7, 8, 16].includes(m.z)) && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(orders[k], m.z), m.charge) > (m.hCount ?? 0);
+  // (a selenium only where the label is joined by it, PH2CH2Se: AsPh2Se is not read with a bond)
+  const byEnd = ![15, 33, 51].includes(labelGraph(label, 1)?.atoms[0].z ?? 15);
+  // (a later atom with a bond to give, the CH2 of PPh2CH2, or the O of PPh2CH2O, typed with no hydrogen)
+  const open = (m: MiniAtom, k: number) => (m.hCount !== undefined || [7, 8, 16].includes(m.z) || (byEnd && m.z === 34)) && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(orders[k], m.z), m.charge) > (m.hCount ?? 0);
   return !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
 }
 
