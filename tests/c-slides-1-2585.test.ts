@@ -21,11 +21,14 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
+const asked = vi.hoisted(() => ({ n: 0 }));
 const mapping = vi.hoisted(() => ({ read: null as null | (() => unknown[]) }));
 vi.mock('../src/morph/numbers', async (load) => { const real = await load<Record<string, unknown>>(); return { ...real, readMapping: (...a: unknown[]) => (mapping.read ? mapping.read() : (real.readMapping as (...x: unknown[]) => unknown)(...a)) }; });
-vi.mock('../src/io/files', async (load) => ({ ...await load<Record<string, unknown>>(), openFileDialog: async () => ({ name: 'p.mapping.json', text: '{}' }) }));
+vi.mock('../src/io/files', async (load) => ({ ...await load<Record<string, unknown>>(), openFileDialog: async () => ({ name: 'p.mapping.json', text: '{}' }), saveFileDialog: async () => { asked.n++; return null; } }));
 
-import { Doc, type Arrow } from '../src/model';
+import { mirrorFileLabels } from '../src/chem/stereo';
+import { remapFrames } from '../src/io/remap-refs';
+import { Doc, type Arrow, type Bond } from '../src/model';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
 import * as watch from '../src/ui/watch-object-file';
 import * as newman from '../src/design/newman';
@@ -88,6 +91,22 @@ describe('Work on a Copy while a save is under way', () => {
   });
 });
 
+describe('a Save waiting for its turn when Work on a Copy is chosen', () => {
+  it('asks where the copy goes', async () => {
+    disk.clear();
+    const { ws, host } = workspace();
+    disk.set('/w/d.cdxml', { data: drawing(1), modified: 10 });
+    await ws.openBytes(drawing(1), 'd.cdxml', { kind: 'path', path: '/w/d.cdxml' });
+    host.edit('add', () => host.addAtom(40, 0, 8));
+    ws.noteChange();
+    const tab = ws.active, before = asked.n;
+    onWrite = () => copyOf(tab);
+    const [, second] = await Promise.all([ws.save(tab, 'autosaved'), ws.save(tab)]);
+    onWrite = null;
+    expect([second, asked.n - before, tab.dirty, tab.ref.kind]).toEqual([false, 1, true, 'none']);
+  });
+});
+
 describe('an embedded object saved in its program as its tab closes', () => {
   const settle = () => new Promise((r) => setTimeout(r, 0));
   const zip = (n: number) => { const b = new Uint8Array(n + 22); b.set([0x50, 0x4b, 3, 4]); b.set([0x50, 0x4b, 5, 6], n); return b; };
@@ -117,6 +136,33 @@ describe('an embedded object saved in its program as its tab closes', () => {
     ws.cancelClose();
     expect(await ws.close(tab)).toBe(true);
     expect(calls).toEqual([undefined, tab]);
+  });
+  it('leaves the document to a window opened meanwhile', async () => {
+    let opened: Tab | null = null;
+    const w = workspace({ bringIn: async () => { opened = w.ws.newWindow(first); } } as Partial<WorkspaceHooks>), first = w.ws.newDocument();
+    expect(await w.ws.close(first)).toBe(true);
+    expect(w.ws.tabs).toContain(opened);
+    expect(opened!.windowOf ?? null).toBeNull();
+  });
+  it('never holds the closing up for good, and takes no text file emptied for a moment', async () => {
+    vi.useFakeTimers();
+    try {
+      const missed = vi.fn(), got: number[] = [];
+      const stuck = watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1]), changed: () => new Promise(() => {}), alive: () => true, missed }, 's1');
+      let over = false;
+      void watch.bringInObjectSaves().then(() => { over = true; });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([over, missed.mock.calls.length]).toEqual([true, 1]);
+      stuck();
+      let b = new Uint8Array(0), now = 's2';
+      const text = watch.watchObjectFile({ stamp: async () => now, read: async () => b, changed: (x) => { got.push(x.length); }, alive: () => true, emptyOk: true }, 's1');
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(900);
+      b = new Uint8Array(5); now = 's3';
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(got).toEqual([5]);
+      text();
+    } finally { vi.useRealTimers(); }
   });
   it('is not taken while only part of the file is there', async () => {
     vi.useFakeTimers();
@@ -152,6 +198,17 @@ describe('a label typed over one with bonds at its later letters', () => {
     d.edit('Draw', () => { a = d.addAtom(0, 0, 6, { label: 'CF3CO2' }).id; for (let i = 0; i < 4; i++) d.updateBond(d.addBond(a, d.addAtom(20 * i, 20, 6).id)!.id, { beginAttach: i + 1 }); });
     d.edit('Label', () => d.updateAtom(a, { label: 'OTf' }));
     expect([...d.bonds.values()].map((b) => b.beginAttach)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('a loop over an atom\'s bonds that changes them', () => {
+  it('meets each of them: a structure mirrored turns the label of every bond', () => {
+    const d = new Doc();
+    let a = 0;
+    d.edit('Draw', () => { a = d.addAtom(0, 0, 6).id; for (let i = 0; i < 4; i++) d.updateBond(d.addBond(a, d.addAtom(20 * i, 20, 6).id)!.id, { stereoLabel: { text: '(R)', fromFile: true } as Bond['stereoLabel'] }); });
+    const ids = new Set(d.atoms.keys());
+    d.edit('Flip', () => mirrorFileLabels(d, ids, [a], () => true));
+    expect([...d.bonds.values()].map((b) => b.stereoLabel?.text)).toEqual(['(S)', '(S)', '(S)', '(S)']);
   });
 });
 
@@ -211,6 +268,8 @@ describe('a crystal with a site shared by three metals and one shared by two hal
     const f = formulaOf([at('Fe', 0.4, 0), at('Co', 0.3, 0), at('Ni', 0.3, 0), at('Cl', 0.5, 2.3), at('Br', 0.5, 2.3)], notes);
     expect(f).toBe('ClFe');
     expect(notes.join(' ')).toContain('count as one atom each');
+    // no source needed: two sites two fifths there come to four fifths of an atom, which is one
+    expect(formulaOf([at('C', 1, 5), at('C', 1, 7), at('Fe', 0.2, 0), at('Co', 0.2, 0), at('Cl', 0.2, 2.3), at('Br', 0.2, 2.3)])).toBe('C2Fe');
   });
 });
 
@@ -240,6 +299,10 @@ describe('a Newman projection saved before its structure\'s last change was draw
     expect(stale(d)).toBe(0);
     d.edit('Element', () => d.updateAtom(x, { z: 35 }));
     expect(stale(d)).toBe(1);
+    // (and a copy of it made before then)
+    const back = readCdxml(writeCdxml(d)).doc, same = (ids: Iterable<number>) => new Map([...ids].map((id) => [id, id]));
+    back.edit('Copy', () => remapFrames(back, { atoms: same(back.atoms.keys()), captions: same(back.captions.keys()), arrows: same(back.arrows.keys()), shapes: same(back.shapes.keys()) } as never));
+    expect(newman.staleNewman(back)).toHaveLength(1);
   });
 });
 

@@ -2931,12 +2931,13 @@ export class Doc {
       }
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
-      const old = this.bonds.get(id);
+      const old = this.bonds.get(id), to = e as Bond | null | undefined;
+      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
-        this.detach(old.a1, id);
-        this.detach(old.a2, id);
+        if (!stays) { this.detach(old.a1, id); this.detach(old.a2, id); }
         this.dirtyAtoms.add(old.a1);
         this.dirtyAtoms.add(old.a2);
         this.noteAtom(old.a1);
@@ -2950,8 +2951,7 @@ export class Doc {
         this.noteAtom(b.a1);
         this.noteAtom(b.a2);
         this.bonds.set(id, b);
-        this.attach(b.a1, id);
-        this.attach(b.a2, id);
+        if (!stays) { this.attach(b.a1, id); this.attach(b.a2, id); }
         this.noteBondLength(b);
       } else {
         this.bonds.delete(id);
@@ -3176,8 +3176,7 @@ export class Doc {
     this.rawSet('a', id, n);
     if ('label' in patch && n.label !== a.label) {
       // the label characters its bonds met (ChemDraw's BeginAttach/EndAttach) no longer name the same ones
-      // (a copy of the list: setting a bond takes it out and puts it at the end)
-      for (const bid of [...(this.adj.get(id) ?? [])]) {
+      for (const bid of this.adj.get(id) ?? []) {
         const b = this.bonds.get(bid);
         const key = b?.a1 === id ? 'beginAttach' : 'endAttach';
         if (!b || b[key] === undefined) continue;

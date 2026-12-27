@@ -620,7 +620,9 @@ export class CompoundLibraryWindow {
     // what is selected: a search may hide some of them)
     // (each record's to the compound it became, by the isomer drawn too: cisplatin and transplatin have one SMILES)
     const became = new Map<string, LibCompound[]>(), isomer = keptIsomers();
-    for (const c of new Map([...(got?.added ?? []), ...(got?.known ?? [])].map((x) => [x.id, x])).values()) { const l = became.get(c.smiles); if (l) l.push(c); else became.set(c.smiles, [c]); }
+    const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
+    // (in the library's order, as it looks for them itself: one drawn as neither isomer is the first)
+    for (const c of this.lib.now.compounds) if (ids.has(c.id)) { const l = became.get(c.smiles); if (l) l.push(c); else became.set(c.smiles, [c]); }
     // (the same compound in two records: what each gives is kept, not only the last record's)
     const all = new Map<string, SdDetails[]>();
     list.forEach((s, i) => {

@@ -3969,12 +3969,20 @@ function newmanWhenShown(key: object, id: number): void {
   newmanLater.set(key, ids);
 }
 /** Called each frame: the projections left waiting for the drawing showing now. */
-let newmanSeen: object | null = null;
+let newmanSeen: object | null = null, newmanVersion = -1;
+/** Those taken up in each drawing: once each, so an Undo of it stays undone and one that can't be calculated is said once. */
+const newmanTaken = new WeakMap<object, Set<number>>();
 function redoWaitingNewman(): void {
-  // (a drawing just shown: those its file was saved with half a second too early)
-  if (newmanSeen !== doc.contentsKey) {
+  // (those a file was saved with half a second too early, in a drawing just shown or in one pasted into it)
+  if (newmanSeen !== doc.contentsKey || newmanVersion !== doc.version) {
     newmanSeen = doc.contentsKey;
-    for (const id of staleNewman(doc)) newmanWhenShown(newmanSeen, id);
+    newmanVersion = doc.version;
+    for (const id of staleNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      newmanWhenShown(newmanSeen, id);
+    }
   }
   const ids = newmanLater.get(doc.contentsKey);
   if (!ids) return;
@@ -9511,7 +9519,9 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
   watchObjectFile({
-    stamp, read: () => readRef({ kind: 'path', path }), changed, gone: discard,
+    stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
+    // (one that comes in after all, its tab kept open, is no longer missed)
+    changed: (b) => { missed = false; return changed(b); },
     alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
     emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b),
     missed: () => { missed = true; flash(`${written.name} was still being saved in its program, so its last changes are not in the document. They are in ${path}.`, 12000); },

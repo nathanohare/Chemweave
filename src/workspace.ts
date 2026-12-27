@@ -1737,12 +1737,18 @@ export class Workspace {
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
+    // (an embedded object saved in its program a moment ago is brought in, unless another window of the document goes on watching it)
+    if (tab.document && this.hooks.bringIn && !this.tabs.some((w) => w.windowOf === tab)) {
+      await this.hooks.bringIn(tab);
+      if (!this.tabs.includes(tab)) return true;
+      if (tab.windowOf) { this.drop(tab); return true; }
+      if (tab === this.active) this.hooks.closing?.(tab);
+      this.noteChange(tab);
+    }
     const heir = this.handOver(tab);
     if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
-    // (and an embedded object saved in its program a moment ago)
-    if (tab.document && this.hooks.bringIn) { await this.hooks.bringIn(tab); if (this.tabs.includes(tab)) this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
@@ -2176,6 +2182,8 @@ export class Workspace {
       // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
+        // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
+        else if (!this.savesInPlace(tab)) got = 'save-as';
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
       } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own);
     } finally {
@@ -2215,7 +2223,8 @@ export class Workspace {
     let changes = 0;
     const was = tab.ref;
     // (Work on a Copy chosen while a save to the tab's own file was under way: that file is someone else's to save now)
-    const movedOff = () => ref === was && tab.ref !== was && !sameRef(tab.ref, was);
+    const moved = (from: FileRef) => tab.ref !== from && !sameRef(tab.ref, from), movedOff = () => ref === was && moved(was);
+    const saidMoved = () => { this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${tab.name} is still to be saved.`, 9000); return false; };
     let enc;
     try {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2280,10 +2289,7 @@ export class Workspace {
       return false;
     }
     // (the write had begun by then: the copy stays a copy, unsaved, and what went to the file is said)
-    if (movedOff()) {
-      this.hooks.flash(`${name} was already being saved when the copy was made, so your last changes are in it too. ${tab.name} is still to be saved.`, 9000);
-      return false;
-    }
+    if (movedOff()) return saidMoved();
     if (!drawing) {
       tab.savedEdits = edits;
       tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
@@ -2298,7 +2304,9 @@ export class Workspace {
     delete tab.wordInside;
     tab.savedAt = Date.now();
     tab.savedHow = how;
-    tab.stamp = await stampOf(ref);
+    const stamp = await stampOf(ref);
+    if (ref.kind !== 'none' && moved(ref)) return saidMoved();
+    tab.stamp = stamp;
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
     // (typed in while its stamp was read, in another window too: that is unsaved)

@@ -4,6 +4,7 @@
 // the web: drag to turn, Shift+drag to turn in the page, the wheel to magnify, drag a label to move
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
+import { pushAll } from '../io/min-max';
 import { MAX_SIDE_PT } from './size-units';
 import { readCif, type CifBlock } from '../chem/cif';
 import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
@@ -607,7 +608,7 @@ function sharedGroups<A extends { el: string }>(sites: readonly A[][]): { mixed:
     const els = new Set(site.map((a) => a.el)), met = out.filter((g) => g.mixed.some((e) => els.has(e)));
     const into = met[0] ?? { mixed: [], sites: [] };
     if (!met.length) out.push(into);
-    for (const g of met.slice(1)) { into.mixed.push(...g.mixed); into.sites.push(...g.sites); out.splice(out.indexOf(g), 1); }
+    for (const g of met.slice(1)) { pushAll(into.mixed, g.mixed); pushAll(into.sites, g.sites); out.splice(out.indexOf(g), 1); }
     for (const e of els) if (!into.mixed.includes(e)) into.mixed.push(e);
     into.sites.push(site);
   }
@@ -768,8 +769,12 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
   const counted = new Map(allMixed.map((e) => [e, n.get(e) ?? 0]));
   let given = false;
   // (the elements that share sites with one another at a time: a Fe/Co/Ni site rounded to none is not made up for by a Cl/Br one rounded to two)
-  for (const { mixed, sites } of sharedGroups(allSites)) {
-    const allowed = Math.round(mixed.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6);
+  const groups = sharedGroups(allSites), total = (els: readonly string[]) => els.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6;
+  // (each group has the whole atoms of its shares; the atoms the parts left over add up to go to the groups with most left)
+  const extra = Math.round(total(allMixed)) - groups.reduce((t, g) => t + Math.floor(total(g.mixed)), 0);
+  const rest = groups.map((g, i) => ({ i, left: total(g.mixed) % 1 })).sort((p, q) => (Math.abs(q.left - p.left) > 1e-6 ? q.left - p.left : p.i - q.i)).slice(0, Math.max(0, extra)).map((x) => x.i);
+  for (const [i, { mixed, sites }] of groups.entries()) {
+    const allowed = Math.floor(total(mixed)) + (rest.includes(i) ? 1 : 0);
     // bounded: each pass takes one atom off a positive count, so at most as many passes as the atoms counted
     while (mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) > allowed) {
       const up = mixed.filter((e) => (n.get(e) ?? 0) > (sums.get(e) ?? 0) + 1e-6);

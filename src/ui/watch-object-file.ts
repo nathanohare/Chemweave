@@ -122,7 +122,7 @@ export function watchObjectFile(o: {
   /** What closing the tab does: a save not seen yet is read as soon as the file stops changing. */
   const bringIn = async () => {
     const limit = Date.now() + BRING_IN_MS;
-    let was = '', late = false;
+    let was = '', late = false, since2 = 0;
     const settle = async (): Promise<boolean> => {
       for (;;) { // bounded: by `limit`
         const now = await o.stamp();
@@ -130,23 +130,28 @@ export function watchObjectFile(o: {
         if (now === was) {
           const bytes = await o.read();
           if (late) return true;
-          if (bytes && (bytes.length || o.emptyOk) && (o.whole?.(bytes) ?? true)) {
+          // (an empty text file must stay so as long as the looks have it: its editor may be about to write it)
+          if (bytes && (bytes.length || (o.emptyOk && Date.now() - since2 >= EMPTY_LOOKS * (WATCH_EVERY_MS - 500))) && (o.whole?.(bytes) ?? true)) {
             // (a look under way would hand the same save over again)
             if (now !== seen) { look++; since = null; put(now, bytes); }
             return true;
           }
-        }
+        } else since2 = Date.now();
         was = now;
         if (Date.now() >= limit) return false;
         await new Promise((r) => { setTimeout(r, BRING_IN_EVERY_MS); });
       }
     };
-    let timer2: ReturnType<typeof setTimeout> | undefined;
-    const done = await Promise.race([settle().catch(() => false), new Promise<boolean>((r) => { timer2 = setTimeout(() => r(false), BRING_IN_MS); })]);
-    clearTimeout(timer2);
+    const within = async (p: Promise<boolean>, ms: number): Promise<boolean> => {
+      let t: ReturnType<typeof setTimeout> | undefined;
+      const got = await Promise.race([p.catch(() => false), new Promise<boolean>((r) => { t = setTimeout(() => r(false), ms); })]);
+      clearTimeout(t);
+      return got;
+    };
+    const read = await within(settle(), BRING_IN_MS + BRING_IN_EVERY_MS);
     late = true;
-    await putting;
-    if (!done) o.missed?.();
+    // (its new picture may take a moment, or never come)
+    if (!(await within(putting.then(() => true), LOOK_LIMIT_MS)) || !read) o.missed?.();
   };
   const watch = { owner: o.owner, bringIn };
   watches.add(watch);
