@@ -56,4 +56,16 @@ describe('a vapor pressure beside a boiling point (coordinators issue 2534)', ()
     expect(inOneUnit('100 °C (212 °F), 10 mm Hg, 150 °C / 302 °F at 50 mm Hg')).toBe('100 °C, 10 mm Hg, 150 °C at 50 mm Hg');
     expect(inOneUnit('100 °C (212 °F), 1.5 x 102 Pa')).toBe('100 °C, 1.5 x 102 Pa');
   });
+  it('is not made of the boiling point\'s own pressure where another one can be the vapor\'s', () => {
+    for (const t of ['100 °C, 10 cm Hg, vapor pressure <1 mm Hg at 25 °C', '100 °C, 10 cm Hg, vapor pressure ~1 mm Hg at 25 °C', '100 °C, 10 cm Hg, vapor pressure at 25 °C: 1 mm Hg', '100 °C, 10 cm Hg, vapor pressure .1 mm Hg', '100 °C, 10 cm Hg, vapor pressure not known', '100 °C, 10 cm Hg (25 °C: 0.1 mm Hg)', '100 °C, 10 cm Hg (25 °C): 0.1 mm Hg', '100 °C, 10 cm Hg (25 °C in high vacuum)', '100 °C, 10 cm Hg (25 °C under reduced pressure)', '100 °C, 10 cm Hg, 1 mm Hg at 25 °C']) {
+      expect(read(t), t).toBe('100 at 10 cm Hg');
+      expect(cell(t), t).not.toBe(100);
+    }
+    expect(read('100 °C at 10 mm Hg, 1 mm Hg (vapor pressure, 25 °C)')).toBe('100 at 10 mm Hg');
+    for (const t of ['100 °C, 10 mm Hg (vapor pressure measured at 25 °C)', '100 °C, 10 mm Hg at 25 °c', '100 °C, 1.5 × 10⁻³ [mm Hg] at 25 °C', '100 °C,10 mm Hg: 50 °C', '100 °C, .5 mm Hg: 50 °C']) expect([read(t), cell(t)], t).toEqual([100, 100]);
+    expect(cell('100 °C; 212 °F at 1 x 102 µm Hg')).not.toBe(100);
+    // (the °C of another reading, a range or one under vacuum)
+    expect(cell('212 °F, 10 mm Hg at 25 °C, 100-120 °C')).toBe(100);
+    expect(cell('80 °C at 100 mm Hg, 5 mm Hg at 25 °C / 302 °F')).toBe(150);
+  });
 });

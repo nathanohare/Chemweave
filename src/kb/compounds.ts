@@ -116,7 +116,7 @@ function pressureAfter(rest: string, ranged = false, c = NaN): { mmHg: number; l
     // (after a comma only, "100 °C, 5 mm pressure", where no other temperature comes that it could be of: "100 °C, 10 mm Hg: 120 °C")
     // (nor after a bracket, "78 °C (172 °F), 44 mm Hg (vapor pressure)"; the same temperature in another unit is no other, "100 °C, 10 mm Hg (212 °F)")
     const past = at && other ? rest.slice(at[0].length + other.length).replace(ANY_TEMP, (m, v: string, u1?: string, u2?: string, u3?: string) => (Math.abs(toCelsius(v, (u1 ?? u2 ?? u3)!.toUpperCase()) - c) <= 1.5 ? '' : m)) : '';
-    if (at && /,$/.test(at[0].trim()) && other && (/^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
+    if (at && /,$/.test(at[0].trim()) && other && (/^ ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r(?: (?:pressure|tension))?\b(?! [a-z])/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(past.split(';')[0]))) return null;
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   // (a gauge pressure, "at 1 atm gauge", isn't the one it boiled at)
@@ -268,7 +268,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // "77 °F (25 °C)", "98 °F, 37 °C", "588 K (315 °C)": the source's own °C is taken rather than worked out
   if (h.unit === 'F' || h.unit === 'K') {
     const next = hits[hits.indexOf(h) + 1];
-    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && (!p.slice(h.end, next.at).includes(';') || Math.abs(toCelsius(next.a, 'C') - toCelsius(h.a, h.unit)) <= 3)) h = next;
+    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && (!p.slice(h.end, next.at).includes(';') || (next.mmHg === h.mmHg && next.unread === h.unread && next.breaks === h.breaks && (next.b === undefined) === (h.b === undefined) && Math.abs(toCelsius(next.a, 'C') - toCelsius(h.a, h.unit)) <= 1.5 && (h.b === undefined || Math.abs(toCelsius(next.b!, 'C') - toCelsius(h.b, h.unit)) <= 1.5)))) h = next;
     // (after a ";" only the same temperature again: another one is another boiling point)
   }
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
