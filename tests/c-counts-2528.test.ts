@@ -130,7 +130,7 @@ describe('A porphyrin in brackets after a group and its metal', () => {
 describe('A nitride on a metal', () => {
   it('has a triple bond, and what follows is on the metal', () => {
     same('Os(N)Cl3', 'N#[Os](Cl)(Cl)Cl');
-    // (an N between two metals, [(TPP)Fe]2N, is no terminal nitride: no triple bond, and no bond between the metals)
+    // (no source needed: only that there is no triple bond, by what the label says. An N between two metals, [(TPP)Fe]2N, is no terminal nitride: no triple bond, and no bond between the metals)
     for (const t of ['Fe(TPP)(N)Fe(TPP)', 'OsCl4(N)OsCl4']) { const s = read(t, 0, false).smiles; expect(s ?? '', t).not.toMatch(/#|\[(?:Fe|Os)[^\]]*\]\[(?:Fe|Os)/); }
     same('Mo(N)(OtBu)3', 'N#[Mo](OC(C)(C)C)(OC(C)(C)C)OC(C)(C)C');
     same('[Cr(N)Cl4]2-', 'N#[Cr-2](Cl)(Cl)(Cl)Cl');
