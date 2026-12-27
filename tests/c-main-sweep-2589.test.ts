@@ -84,12 +84,16 @@ describe('a structure put in place of one in repeat brackets', () => {
     expect([...doc.shapes.values()].some((x) => repeatGroupOf(doc, x))).toBe(false);
   });
 
-  it('is what the Assistant and the live link take out, brackets and all', () => {
-    for (const head of ['async function applyAssistantAction(', '  insert: async (cdxml, replace, who, notes = []) => {']) {
-      const b = fn(head);
-      expect(b, head).toContain('structureRemover(doc)(');
-      expect(b, head).not.toMatch(/for \(const id of (atoms|old)\) doc\.removeAtom\(id\);/);
-    }
+  it('is what the Assistant takes out, brackets and all', () => {
+    const b = fn('async function applyAssistantAction(');
+    expect(b).toContain('structureRemover(doc)(atoms)');
+    expect(b).not.toMatch(/for \(const id of atoms\) doc\.removeAtom\(id\);/);
+  });
+
+  it('is what the live link takes out, brackets and all', () => {
+    const b = fn('  insert: async (cdxml, replace, who, notes = []) => {');
+    expect(b).toContain('structureRemover(doc)(old)');
+    expect(b).not.toMatch(/for \(const id of old\) doc\.removeAtom\(id\);/);
   });
 });
 
