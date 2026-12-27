@@ -2088,11 +2088,12 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const lostStereoNicknames = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
-    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
+    // (those with a sign in their text last: how one is read depends on the label it is bonded to, a metal's PtCl3)
+    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of [...pendingLabels.filter((p) => !p.signed), ...pendingLabels.filter((p) => p.signed)]) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
       // would go on the CH2)
-      if (signed && signedTextValences(doc, atom, signed.text).some((ext) => signIsTheTexts(signed.text, bare, atom.charge, ext, signed.inner))) {
+      if (signed && signedTextValences(doc, atom, signed.text).some((ext) => signIsTheTexts(signed.text, bare, atom.charge, ext, signed.inner, doc.degree(atom.id) > 0))) {
         text = signed.text;
         atom.charge = 0;
         delete atom.hideCharge;

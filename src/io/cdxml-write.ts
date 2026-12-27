@@ -1539,7 +1539,7 @@ class CdxmlWriter {
     if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
     return signedTextValences(this.doc, a, a.label).some((ext) => {
       const g = labelGraph(a.label!, ext);
-      return !!g && !unreadIon(a.label!, ext, 0) && signIsTheTexts(a.label!, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const));
+      return !!g && !unreadIon(a.label!, ext, 0) && signIsTheTexts(a.label!, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const), this.doc.degree(a.id) > 0);
     });
   }
 

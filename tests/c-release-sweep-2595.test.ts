@@ -3,14 +3,15 @@
 // What a sweep of the release found in the spreadsheet and Office code (coordinators #2595). Everything is built in the test.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Doc, type Selection } from '../src/model';
+import { Doc } from '../src/model';
+import type { Selection } from '../src/editor/editor';
 import { structuresLeft, withoutLeftOut } from '../src/io/extract-drawing';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { toMolfile } from '../src/chem/molfile';
 import { structureAltText } from '../src/io/ooxml';
 import { pasteSpecial, type PasteSpecialOptions } from '../src/sheet/data-tools';
-import { fPdf } from '../src/sheet/stats';
+import { fPdf, tPdf } from '../src/sheet/stats';
 import { shownBorders, Workbook, type Range } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
 
@@ -38,7 +39,8 @@ describe('a merged block whose first cell had lines before the merge', () => {
 });
 
 describe('Paste Special with an operation', () => {
-  const PIC = { kind: 'image', mediaId: 'm1' } as never;
+  // (a picture placed in a cell, as Excel's file has it where it gives no value for the cell)
+  const PIC = { vm: 1 };
   const options = (o: Partial<PasteSpecialOptions>): PasteSpecialOptions => ({ what: 'all', op: 'none', skipBlanks: false, transpose: false, ...o });
   const paste = (o: Partial<PasteSpecialOptions>, picture: [number, number], from: string) => {
     const wb = new Workbook(['A']), s = wb.sheet;
@@ -66,6 +68,8 @@ describe('F.DIST\'s density with more degrees of freedom than can be multiplied'
     expect(fPdf(3, 2, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-3), 12);
     expect(fPdf(1e-3, 2, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-1e-3), 12);
     expect(fPdf(3, Number.MAX_VALUE, 2)).toBeCloseTo(Math.exp(-1 / 3) / 9, 12);
+    // (Student's t is the normal distribution then: 1.3.6.6.4)
+    expect(tPdf(1, Number.MAX_VALUE)).toBeCloseTo(Math.exp(-0.5) / Math.sqrt(2 * Math.PI), 12);
   });
 });
 
@@ -79,7 +83,7 @@ describe('a molecule selected by the frame round it, with a bond of it taken out
       cl = doc.addBond(ids[1], ids[2], 1)!.id;
       frame = doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 34, y2: 17, frame: { atoms: ids, captions: [], arrows: [], shapes: [], padX: 7, padY: 7 } } as never).id;
     });
-    const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([frame]), leftOut: new Set([cl]) };
+    const sel: Selection = { atoms: new Set([ids[2]]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([frame]), leftOut: new Set([cl]) };
     const from = withoutLeftOut(doc, sel);
     expect(structuresLeft(doc, from, [new Set(ids)], sel.atoms).map((s) => [...s])).toEqual([ids.slice(0, 2), [ids[2]]]);
   });
@@ -87,18 +91,36 @@ describe('a molecule selected by the frame round it, with a bond of it taken out
 
 describe('ChemDraw files: a ligand on a metal with a charge typed in its text', () => {
   // (the first N or P gives the metal its lone pair, κN or κP, and the ammonium N keeps the charge)
+  const drawn = (label: string, charge: number, z: number, metal: string | number, metalFirst = false): Doc => {
+    const doc = new Doc();
+    doc.edit('new', () => {
+      const add = { m: () => doc.addAtom(-20, 0, typeof metal === 'number' ? metal : 78, typeof metal === 'number' ? {} : { label: metal }).id, l: () => doc.addAtom(0, 0, z, { label, charge }).id };
+      const m = metalFirst ? add.m() : 0, l = add.l();
+      doc.addBond(metalFirst ? m : add.m(), l, 1);
+    });
+    return doc;
+  };
+  const atoms = (d: Doc) => toMolfile(d, d.atoms.keys()).molblock.split('\n').filter((l) => /^M {2}(?:V30 \d+ [A-Z]|CHG)/.test(l)).map((l) => l.replace(/ -?\d+\.\d+/g, '')).sort();
+  const ligand = (d: Doc) => { const a = [...d.atoms.values()].find((x) => /N/.test(x.label ?? ''))!; return [a.label, a.charge]; };
   it.each([['H2NCH2CH2NH3+', 7, 78], ['Me2NCH2CH2NMe3+', 7, 46], ['Ph2PCH2CH2NMe3+', 15, 46]] as const)('%s has it on its last atom alone, and opens as it was', (label, z, metal) => {
     for (const charge of [0, 1]) {
-      const doc = new Doc();
-      doc.edit('new', () => { doc.addBond(doc.addAtom(0, 0, z, { label, charge }).id, doc.addAtom(-20, 0, metal).id, 1); });
-      const xml = writeCdxml(doc), outer = new DOMParser().parseFromString(xml, 'text/xml').querySelector('fragment > n[NodeType]')!;
+      const doc = drawn(label, charge, z, metal), xml = writeCdxml(doc), outer = new DOMParser().parseFromString(xml, 'text/xml').querySelector('fragment > n[NodeType]')!;
       expect(outer.getAttribute('Charge')).toBe(null);
       expect([...outer.querySelectorAll('n[Charge]')].map((n) => [n.getAttribute('Element'), n.getAttribute('Charge')])).toEqual([['7', '1']]);
-      const back = readCdxml(xml).doc, a = [...back.atoms.values()].find((x) => x.label)!;
-      expect([a.label, a.charge]).toEqual([label, 0]);
-      const atoms = (d: Doc) => toMolfile(d, d.atoms.keys()).molblock.split('\n').filter((l) => /^M {2}(?:V30 \d+ [A-Z]|CHG)/.test(l)).map((l) => l.replace(/ -?\d+\.\d+/g, ''));
+      const back = readCdxml(xml).doc;
+      expect(ligand(back)).toEqual([label, 0]);
       expect(atoms(back)).toEqual(atoms(doc));
     }
+  });
+  it('opens as it was on a metal with a label of its own, whichever comes first in the file', () => {
+    for (const first of [true, false]) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, 'PtCl3', first))).doc), `${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
+  });
+  it('stays on the atom at the metal where the file has it there', () => {
+    // (the inner atom that joins the rest given the charge of the last one)
+    const xml = writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, 78)), d = new DOMParser().parseFromString(xml, 'text/xml');
+    const inner = [...d.querySelectorAll('n > fragment > n[Element="7"]')], from = inner.find((n) => n.getAttribute('Charge'))!, to = inner.find((n) => n !== from)!;
+    from.removeAttribute('Charge'); to.setAttribute('Charge', '1');
+    expect(ligand(readCdxml(new XMLSerializer().serializeToString(d)).doc)).toEqual(['H2NCH2CH2NH3', 1]);
   });
 });
 

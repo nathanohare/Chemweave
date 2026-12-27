@@ -113,6 +113,7 @@ export function tTail(t: number, df: number): number {
 
 /** Student's t density. */
 export function tPdf(t: number, df: number): number {
+  df = most(df);
   // (as flat as can be told next to 0)
   const at = Math.max(Math.abs(t), 1e-8), q = (at * at) / df;
   return q === Infinity ? 0 : betaFront(1 / (1 + q), q / (1 + q), df / 2, 0.5) / at;
