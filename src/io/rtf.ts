@@ -1081,9 +1081,9 @@ class RtfReader {
     while (j < s.length && /[a-zA-Z]/.test(s[j])) j++;
     const word = s.slice(this.i, j);
     let k = j;
-    if (s[k] === '-' || /\d/.test(s[k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    // (a minus sign with no digits after it is no number)
-    const num = k > j && s.slice(j, k) !== '-' ? Number(s.slice(j, k)) : null;
+    // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
+    if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
+    const num = k > j ? Number(s.slice(j, k)) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -2109,7 +2109,7 @@ class RtfReader {
       if (c === '\\') {
         if (s[this.i + 1] === '\'') { this.i += 4; n--; continue; }
         // another control word counts as one character
-        const m = /^\\[a-zA-Z]+-?\d* ?/.exec(s.slice(this.i, this.i + 32));
+        const m = /^\\[a-zA-Z]+(?:-?\d+)? ?/.exec(s.slice(this.i, this.i + 32));
         this.i += m ? m[0].length : 2;
         n--;
         continue;
@@ -2337,14 +2337,20 @@ class RtfReader {
   /** A paragraph of a note, text box or header with the bookmarks read in it. */
   private withOwnMarks(p: ParaStyle): ParaStyle { return this.marks.length ? { ...p, marks: this.marks } : p; }
 
+  /** The paragraphs of a note, text box, header or footer that ends with a \\par, with the bookmarks after it on the last. */
+  private withLateMarks(paras: ParaStyle[]): ParaStyle[] {
+    const last = paras[paras.length - 1];
+    return this.marks.length && last ? [...paras.slice(0, -1), { ...last, marks: [...(last.marks ?? []), ...this.marks] }] : paras;
+  }
+
   private endBox(): void {
     const n = this.notes.pop()!;
     this.returnBody(n);
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
-    const paras = [...n.paras];
+    let paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) { runs = rt.sliceRuns(runs, 0, text.length - 1); paras = this.withLateMarks(paras); }
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     text = rt.plainText(runs);
     this.ps = n.ps;
@@ -2385,9 +2391,9 @@ class RtfReader {
     if (n.heldMarks) { this.xe = n.heldMarks.xe; this.ta = n.heldMarks.ta; }
     let runs = rt.normalizeRuns(n.runs);
     const text = rt.plainText(runs);
-    const paras = [...n.paras];
+    let paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) { runs = rt.sliceRuns(runs, 0, text.length - 1); paras = this.withLateMarks(paras); }
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     this.ps = n.ps;
     this.soft = n.soft;
@@ -2584,7 +2590,7 @@ class RtfReader {
     if (whole) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(whole) + whole.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     // (text after the last \par is a paragraph too)
-    const all = endsPara(runs, text) ? n.paras : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
+    const all = endsPara(runs, text) ? this.withLateMarks(n.paras) : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
@@ -4259,6 +4265,8 @@ class RtfWriter {
       if (sec) this.inSec = secs.indexOf(sec);
       if (sec && brk) {
         if (out.endsWith('\\par\n')) out = out.slice(0, -'\\par\n'.length);
+        // (a paragraph end put in or deleted with Track Changes too, {\deleted…\par}: \sect ends the paragraph in its place)
+        else if (out.endsWith('\\par}\n')) { const at = out.lastIndexOf('{'); if (/^\{\\(?:deleted|revised)/.test(out.slice(at, at + 9)) && !out.slice(at, -2).includes('}')) out = out.slice(0, at); }
         out += `\\sect\n${await this.sectionStart(brk, sec)}`;
         after = null;
       }
@@ -4266,7 +4274,7 @@ class RtfWriter {
       // a table is a paragraph of its own
       const tb = tableAt(p);
       // (a column break before it is in a paragraph a point high: a table has none of its own)
-      if (tb) { out += (paras[p].colBreak && p > 0 ? COLUMN_GAP : after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
+      if (tb) { out += (paras[p].colBreak && !paras[p].pageBreak && p > 0 ? COLUMN_GAP : after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p], runsOf[p].find((r) => r.text)?.rev); after = tb.table; continue; }
       after = null;
       out += `${await this.lines(g, runsOf, paras, li, at, ends, false, ownOf)}${this.end(ends[g[g.length - 1]]).trimEnd()}\n`;
     }

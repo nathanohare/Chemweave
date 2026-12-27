@@ -442,8 +442,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
     const relBlock = cells !== 'own' && here && !whole && !!r.b && (!r.a.absRow || !r.b.absRow);
     const relative = relBlock || (cells !== 'own' && here && !whole && !r.b && !r.a.absRow);
-    // ('gone': the formula's own row was taken out, so its single cells are not known, while a block's ends are as the grid lists them)
-    if (relative && (went === 'unknown' || (went === 'gone' && !r.b))) { lost = true; return r; }
+    // ('gone': the formula's own row was taken out, so how it came to where it is can't be told: cut and pasted, its rows are as the grid lists them; sorted, they went with it)
+    if (relative && (went === 'unknown' || went === 'gone')) { lost = true; return r; }
     const stays = relative && went === 'stay';
     const listedEnds = (stays || (relBlock && went !== 'with')) && !!o.rowListed;
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
@@ -906,7 +906,9 @@ function unmet(next: Int32Array, k: number): number {
 function cellsByCol(keys: Iterable<number>, at: (k: number) => Wrote, blocks: Iterable<Range>): ByCol {
   const out: ByCol = new Map();
   const wanted = new Set<number>();
-  for (const b of blocks) for (let c = b.c1; c <= b.c2 && wanted.size < MAX_COLS; c++) wanted.add(c);
+  // (each column once, however many wide blocks there are)
+  let next = 0;
+  for (const b of [...blocks].sort((a, z) => a.c1 - z.c1)) for (next = Math.max(next, b.c1); next <= Math.min(b.c2, MAX_COLS - 1); next++) wanted.add(next);
   if (wanted.size) for (const k of keys) {
     const c = colOf(k), h = wanted.has(c) ? spillHash(at(k)) : 0;
     if (!h) continue;

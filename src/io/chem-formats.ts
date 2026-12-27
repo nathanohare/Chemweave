@@ -2452,14 +2452,48 @@ function molBox(m: FMol): { x1: number; y1: number; x2: number; y2: number } {
   return m.atoms.length ? { x1, y1, x2, y2 } : { x1: 0, y1: 0, x2: 0, y2: 0 };
 }
 
+/** The same with the brackets of its repeat groups, which reach past its atoms: another molecule inside them would be read as repeated too. */
+function boxWithBrackets(m: FMol): ReturnType<typeof molBox> {
+  const b = molBox(m);
+  for (const r of m.repeats ?? []) for (const [x1, y1, x2, y2] of r.brackets) { b.x1 = Math.min(b.x1, x1, x2); b.y1 = Math.min(b.y1, y1, y2); b.x2 = Math.max(b.x2, x1, x2); b.y2 = Math.max(b.y2, y1, y2); }
+  return b;
+}
+
+/**
+ * A bracket moved nearer its molecule, where it is farther than `out` from every atom, and cut where it reaches farther past the
+ * molecule's box. It keeps its slant (a slanted chain's stands across the chain) and its side of the atoms.
+ */
+function bracketNear(m: FMol, [x1, y1, x2, y2]: [number, number, number, number], out: number): [number, number, number, number] {
+  const long = Math.hypot(x2 - x1, y2 - y1);
+  if (!long) return [x1, y1, x2, y2];
+  const ux = (x2 - x1) / long, uy = (y2 - y1) / long, off = m.atoms.map((a) => (a.y - y1) * ux - (a.x - x1) * uy);
+  const by = minOf(off) > out ? minOf(off) - out : maxOf(off) < -out ? maxOf(off) + out : 0;
+  const x = x1 - by * uy, y = y1 + by * ux, b = molBox(m);
+  // how much of it, from 0 to `long` along it, is within the box and `out` round it
+  let from = 0, to = long;
+  for (const [at, step, lo, hi] of [[x, ux, b.x1 - out, b.x2 + out], [y, uy, b.y1 - out, b.y2 + out]]) {
+    if (Math.abs(step) < 1e-9) continue;
+    const p = (lo - at) / step, q = (hi - at) / step;
+    from = Math.max(from, Math.min(p, q));
+    to = Math.min(to, Math.max(p, q));
+  }
+  if (from >= to) { from = 0; to = long; }
+  return [x + from * ux, y + from * uy, x + to * ux, y + to * uy];
+}
+
 /**
  * A reaction with no arrow of its own (an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, then the products, in the file's units with y upwards.
  */
 function layOutReaction(scene: FScene, unit: number): void {
   const gap = unit * 1.2;
+  // (a molecule at a larger scale than the rest has its brackets as far out as its own bonds are long: drawn in to where the
+  // arrow and the + signs, set out by the scene's bond length, still reach the molecule itself)
+  for (const m of scene.mols) {
+    if (m.atoms.length) for (const r of m.repeats ?? []) r.brackets = r.brackets.map((k) => bracketNear(m, k, 1.5 * unit));
+  }
   const moveTo = (m: FMol, left: number, midY: number) => {
-    const b = molBox(m);
+    const b = boxWithBrackets(m);
     const dx = left - b.x1, dy = midY - (b.y1 + b.y2) / 2;
     for (const a of m.atoms) { a.x += dx; a.y += dy; }
     for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
@@ -2477,7 +2511,7 @@ function layOutReaction(scene: FScene, unit: number): void {
   const tail = x;
   let ax = tail + gap * 0.5;
   for (const m of scene.mols.filter((q) => q.role === 'agent')) {
-    const b = molBox(m);
+    const b = boxWithBrackets(m);
     const h = b.y2 - b.y1;
     ax += moveTo(m, ax, unit * 0.8 + h / 2) + gap * 0.5;
   }
@@ -2485,6 +2519,20 @@ function layOutReaction(scene: FScene, unit: number): void {
   scene.arrows.push({ x1: tail, y1: 0, x2: head, y2: 0, kind: 'synthesis' });
   x = head + gap;
   row('product');
+  // (the molecules beside the reaction, below it as they stand to one another, where one of them would be in it)
+  const boxes = (role: boolean) => scene.mols.filter((m) => !!m.role === role && m.atoms.length).map(boxWithBrackets);
+  const beside = boxes(false), own = boxes(true);
+  if (!beside.length || !own.length) return;
+  const x1 = minOf(own.map((b) => b.x1)), x2 = Math.max(x, maxOf(own.map((b) => b.x2))), y1 = Math.min(0, minOf(own.map((b) => b.y1))), y2 = Math.max(0, maxOf(own.map((b) => b.y2)));
+  // (farther below or above the arrow than what is read as its conditions stands)
+  const clear = 2.5 * unit;
+  if (!beside.some((b) => b.x1 < x2 + gap && b.x2 > x1 - gap && b.y1 < y2 + clear && b.y2 > y1 - clear)) return;
+  const dx = x1 - minOf(beside.map((b) => b.x1)), dy = y1 - clear - maxOf(beside.map((b) => b.y2));
+  for (const m of scene.mols) {
+    if (m.role) continue;
+    for (const a of m.atoms) { a.x += dx; a.y += dy; }
+    for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([p, q, s, t]) => [p + dx, q + dy, s + dx, t + dy]);
+  }
 }
 
 /**
