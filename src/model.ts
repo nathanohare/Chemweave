@@ -3313,6 +3313,16 @@ export class Doc {
     return b;
   }
 
+  /**
+   * Whether a wedge just drawn on a ring atom's bond to a group gives the group's face: not one narrow at the group's
+   * own atom, which is that atom's, nor one that was there and is only turned over (Flip, Mirror).
+   */
+  private saysFace(was: Bond, now: Bond): boolean {
+    if (now.a1 === was.a1 && (was.display === 'wedge' || was.display === 'hashWedge' || was.display === 'hollowWedge')) return false;
+    const inRing = (at: number) => (this.adj.get(at) ?? []).some((bid) => bid !== now.id && this.ringThroughBond(bid) !== null);
+    return inRing(now.a1) || !inRing(now.a2);
+  }
+
   updateBond(id: number, patch: Partial<Bond>): void {
     const b = this.bonds.get(id);
     if (!b) return;
@@ -3328,7 +3338,7 @@ export class Doc {
     // other look, plain bold say, gives no face and keeps the note; a ring S=O's =O keeps its note,
     // as Bond.faceGuessed says)
     if ('display' in patch && next.order === 1 && !('faceGuessed' in patch)
-      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
+      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge') && this.saysFace(b, next)) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if (!next.sigma) delete next.sigma;

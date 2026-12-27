@@ -331,7 +331,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     copy.bulk(() => {
       for (const id of f) {
         const a = doc.atoms.get(id)!, m = stand.moves.get(id);
-        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}) });
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}), ...(stand.dots?.has(id) ? { hDot: stand.dots.get(id) } : {}) });
       }
       for (const b of bondsWithin(doc, f)) {
         const n = stand.bonds.get(b.id);
@@ -348,7 +348,10 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
     const given = new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
       .filter((r) => r.deep).map((r) => [r.bid, r.was]));
-    return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(unmark.length ? { unmark } : {}), ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+    return cleanUpOptions(copy, f, seeds, false, given).map((o) => (o.held ? {
+      // (left as drawn: the chair or boat itself, not the flat one it was tried from)
+      ...o, pos: new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }])), displays: new Map([...o.displays.keys()].map((id) => [id, doc.bonds.get(id)!.display])),
+    } : { ...o, ...(stand.dots ? { hDot: new Map([...stand.dots, ...(o.hDot ?? [])]) } : {}), ...(unmark.length ? { unmark } : {}), ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
   const ways = cleanUpWays(doc, f, seeds, given);
   if (!ways.length) return [];
@@ -571,16 +574,21 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
   const puckeredAt = new Map<number, boolean>();
   for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if (b.a1 !== id || b.order !== 2 || !index.has(b.a2)) continue;
+    // (one drawn crossed says that its E or Z is not known, and stays crossed)
+    if (b.a1 !== id || b.order !== 2 || b.display === 'wavy' || !index.has(b.a2)) continue;
     const i = index.get(b.a1)!, j = index.get(b.a2)!;
     const ni = nbr[i].filter((x) => x !== j), nj = nbr[j].filter((x) => x !== i);
     if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
     const ri = Math.min(...ni), rj = Math.min(...nj);
-    const pic = sideSense(i, j, ri, rj, before);
+    // (an end whose first group is in line with the bond is read by its other one, across from it, as the engine reads it;
+    // with none off the line the picture says nothing)
+    const straight = ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
+    const si = ni.find((x) => x === ri && !inLine(i, j, i, x)) ?? ni.find((x) => !inLine(i, j, i, x)), sj = nj.find((x) => x === rj && !inLine(i, j, j, x)) ?? nj.find((x) => !inLine(i, j, j, x));
+    const pic = si === undefined || sj === undefined ? 0 : sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
     // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or Z
     // in its depths; beside a chair or boat the depths come first, since the ring's tilt can show
     // the picture the other way round; review of #795)
-    const unclear = dist(before[i], before[j]) < 0.3 * L || ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
+    const unclear = dist(before[i], before[j]) < 0.3 * L || straight;
     const d3 = unclear || [i, j, ...ni, ...nj].some((k) => puckeredSixRing(doc, ids[k], puckeredAt)) ? sense3d(i, j, ri, rj) : 0;
     out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3 });
   }

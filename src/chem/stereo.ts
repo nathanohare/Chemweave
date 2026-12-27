@@ -7,7 +7,7 @@
 // that can't be read rank above every real atom.
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { groupText, labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
@@ -897,7 +897,14 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
   for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an element between each two in the CIP order that the structure has, B counted as one)
   const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
-  for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  // (each of those between, where the structure has one with no stand-in there too, gallium or iron: the middle one may be on one side of it only)
+  const others = [...new Set(table.atoms.map((a) => a.sym))].filter((s) => s !== 'Og' && !PROBE_VALENCE[s]).map((s) => elementNumber(s) ?? 0);
+  for (let k = 1; k < present.length; k++) {
+    if (present[k] - present[k - 1] < 2) continue;
+    const between = PROBE_ORDER.slice(present[k - 1] + 1, present[k]), [lo, hi] = [present[k - 1], present[k]].map((i) => elementNumber(PROBE_ORDER[i])!);
+    if (others.some((z) => z > lo && z < hi)) for (const e of between) elements.add(e);
+    else elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
     const sym = new Map<number, string>();

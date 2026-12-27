@@ -20,6 +20,7 @@ import { plainMeasure } from '../src/chem/reaction';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { stereoTags } from '../src/chem/stereo';
+import { readCml, writeCml } from '../src/io/cml';
 
 window.requestAnimationFrame = () => 0;
 
@@ -121,6 +122,68 @@ describe('A ring drawn as a chair gives no configuration to a carbon that had no
   }
 });
 
+describe('A chair beside a group whose own wedge is on the bond between them', () => {
+  /** 1-(1-Fluoroethyl)-2-methylcyclohexane as a chair, the wedge of the fluoroethyl's carbon on its bond to the ring, `more` done to it flat; that bond's id. */
+  const chair = (display: 'wedge' | 'wavy', more: (doc: Doc, own: number, ring: number) => void = () => {}): { doc: Doc; bond: number; own: number; ring: number } => {
+    const doc = drawn('CC1CCCCC1C(C)F');
+    const own = [...doc.atoms.values()].find((a) => a.z === 6 && doc.neighbors(a.id).some((n) => n.z === 9))!.id;
+    const ring = doc.neighbors(own).find((n) => doc.degree(n.id) === 3)!.id, bond = doc.bondBetween(own, ring)!.id;
+    doc.bulk(() => { doc.updateBond(bond, { a1: own, a2: ring, display }); more(doc, own, ring); });
+    shape(doc, 'chair');
+    return { doc, bond, own, ring };
+  };
+  it('gives the ring no configuration when that wedge is turned over or drawn anew', () => {
+    const { doc, bond, own } = chair('wedge');
+    doc.edit('Flip', () => doc.updateBond(bond, { display: 'hashWedge' }));
+    expect(smilesOf(doc).match(/@+/g)).toHaveLength(1);
+    doc.edit('Plain', () => doc.updateBond(bond, { display: 'solid' }));
+    doc.edit('Wedge', () => doc.updateBond(bond, { display: 'wedge', a1: own }));
+    expect(smilesOf(doc).match(/@+/g)).toHaveLength(1);
+  });
+  it('nor when that bond is wavy', () => {
+    expect(smilesOf(chair('wavy').doc)).not.toContain('@');
+  });
+  it('nor after a round trip through a CML file', () => {
+    const { doc } = chair('wedge'), was = smilesOf(doc), back = new Doc();
+    const got = readCml(writeCml(doc.contents(), 'g'));
+    expect(got).not.toBeNull();
+    back.bulk(() => back.restoreContents(got as never));
+    expect(smilesOf(back)).toBe(was);
+  });
+  it('keeps the ring’s H-Dots when no other bond of the group can take its wedge', () => {
+    // (both other bonds of the group's carbon drawn bold: no plain one is left)
+    const { doc, own, ring } = chair('wedge', (d, c, at) => {
+      for (const a of [...d.atoms.values()]) if (d.degree(a.id) === 3 && a.id !== c) d.updateAtom(a.id, { hDot: 'dot' });
+      for (const bid of [...d.adj.get(c)!]) { const b = d.bonds.get(bid)!; if (b.a1 !== at && b.a2 !== at) d.updateBond(bid, { display: 'bold' }); }
+    });
+    expect(doc.atoms.get(ring)!.hDot).toBeUndefined();
+    const was = smilesOf(doc);
+    expect(was.match(/@+/g)).toHaveLength(3);
+    shape(doc, 'flat');
+    expect([smilesOf(doc), doc.atoms.get(ring)!.hDot, doc.neighbors(own).length]).toEqual([was, 'dot', 3]);
+  });
+});
+
+it('a ring drawn as a chair keeps an H-Dot of a carbon whose group is drawn into the ring', () => {
+  for (const [a, b] of [['dot', 'dot'], ['dot', 'dash']] as const) {
+    const doc = marked(a, b), me = [...doc.atoms.values()].find((x) => doc.degree(x.id) === 1)!, on = doc.neighbors(me.id)[0];
+    doc.bulk(() => doc.updateAtom(me.id, { x: on.x - 0.6 * (me.x - on.x), y: on.y - 0.6 * (me.y - on.y) }));
+    const was = smilesOf(doc);
+    expect(was.match(/@+/g)).toHaveLength(2);
+    shape(doc, 'chair');
+    expect(smilesOf(doc), `${a} ${b}`).toBe(was);
+  }
+});
+
+it('a ring seen from its edge, whose H-Dots say nothing, gets no configuration as a chair', () => {
+  const doc = marked('dot', 'dash'), turn = Math.PI / 2;
+  doc.bulk(() => { for (const a of [...doc.atoms.values()]) { const y = a.y - 200; doc.updateAtom(a.id, { y: 200 + y * Math.cos(turn), depth: y * Math.sin(turn) }); } });
+  const was = smilesOf(doc);
+  expect(was).not.toContain('@');
+  shape(doc, 'chair');
+  expect(smilesOf(doc)).toBe(was);
+});
+
 describe('Clean Up takes off an H-Dot that says nothing as drawn', () => {
   /** The all-cis H-Dots, turned nearly on edge, one methyl then moved off the ring's sheet; and the atom that methyl is on. */
   const tilted = (): { doc: Doc; on: number } => {
@@ -177,6 +240,26 @@ describe('Clean Up gives no E or Z to a ring double bond drawn straight on', () 
       expect(smilesOf(copy)).toBe(was);
     }
   });
+});
+
+it('Clean Up keeps the E or Z of a ring double bond with one of its two groups in line with it, and lays out a crossed one', () => {
+  const doc = drawn('C1CCC/C(C)=C\\CC1');
+  const db = [...doc.bonds.values()].find((b) => b.order === 2)!, p = doc.degree(db.a1) === 3 ? db.a1 : db.a2, q = db.a1 === p ? db.a2 : db.a1;
+  const P = doc.atoms.get(p)!, Q = doc.atoms.get(q)!;
+  for (const n of doc.neighbors(p).filter((a) => a.id !== q)) {
+    const copy = extractDrawing(doc, null);
+    copy.bulk(() => copy.updateAtom(n.id, { x: 2 * P.x - Q.x, y: 2 * P.y - Q.y }));
+    const was = smilesOf(copy);
+    expect(was).toMatch(/[/\\]/);
+    expect(cleanUpWays(copy, copy.fragments()[0]).some((w) => w.moves.length)).toBe(true);
+    for (const w of cleanUpWays(copy, copy.fragments()[0])) {
+      const to = extractDrawing(copy, null);
+      to.bulk(() => { for (const [id, at] of w.moves) to.updateAtom(id, { x: at.x, y: at.y }); });
+      expect(smilesOf(to)).toBe(was);
+    }
+    copy.bulk(() => copy.updateBond(db.id, { display: 'wavy' }));
+    expect(cleanUpWays(copy, copy.fragments()[0]).some((w) => w.moves.length)).toBe(true);
+  }
 });
 
 describe('R and S next to an R group with tin or germanium in the structure', () => {
