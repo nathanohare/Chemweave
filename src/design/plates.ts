@@ -162,7 +162,7 @@ export function spotRows(text: string, kind: PlateKind = 'gel'): SpotRow[] {
 /** Convert gel sizes, keeping the descriptions: "1500bp" (in the unit it names) and both ends of "100-500" too. A row that is no size is given back as it is. */
 export function scaleBandSizes(rows: SpotRow[], from: PlateData['unit'], to: PlateData['unit']): SpotRow[] {
   return rows.map((row) => {
-    const m = /^(\d+\.?\d*|\.\d+)(?:([-–−])(\d+\.?\d*|\.\d+))?(bp|kb|kda)?$/i.exec(row.rf.trim());
+    const m = /^(\d+(?:\.\d*)?|\.\d+)(?:([-–−])(\d+(?:\.\d*)?|\.\d+))?(bp|kb|kda)?$/i.exec(row.rf.trim());
     const named = m?.[4]?.toLowerCase(), scale = gelSizeScale(named === 'kda' ? 'kDa' : named === 'bp' || named === 'kb' ? named : from, to);
     if (!m || scale === null) return row;
     const sized = (t: string): string => String(Number((Number(t) * scale).toPrecision(15)));
