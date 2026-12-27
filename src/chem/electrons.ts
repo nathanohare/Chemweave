@@ -770,6 +770,12 @@ function spelledAnionAt(text: string): string | null {
   return null;
 }
 
+/** Whether a metal's label says the complex's charge, typed or by counterions written with it, K3[Fe(CN)5] or [Co(NH3)5]Cl2, on so many bonds. */
+export function labelSaysCharge(label: string, bonds = 0): boolean {
+  const parts = metalLabelParts(label, false, bonds) ?? metalLastParts(label);
+  return !!parts && (!!parts.charge || parts.counter.length > 0);
+}
+
 /**
  * A label with its metal written last (Cl2Pd, Br2Ni, (Ph3P)2Pd, MePd), read as metalLabelParts reads
  * it metal first, or null. Only where what comes before splits into whole ligands either way round:

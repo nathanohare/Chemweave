@@ -153,12 +153,13 @@ describe('Electron Count with such an ion', () => {
   });
   it('is left as typed on a metal whose label says its own charge', () => {
     // no source needed: nothing is drawn, so nothing changes
-    for (const [label, charge] of SUPEROXIDE) {
+    const metals = ['Fe2+', 'K3[Fe(CN)5]', '[Co(NH3)5]Cl2', '[Co(NH3)5]2+', 'Cu(MeCN)3PF6', 'K2PtCl3', 'Na[Fe(CO)4]'];
+    for (const [label, charge, own] of [...SUPEROXIDE.map(([l, q]) => [l, q, metals[0]] as const), ...metals.map((m) => ['O2⁻', 0, m] as const)]) {
       const { doc, id, metal } = onMetal(label, charge);
-      doc.edit('Type', () => doc.updateAtom(metal, { label: 'Fe2+' }));
-      const block = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
-      doc.edit('Expand Label', () => expect(expandWithMolblock(doc, id, block)).toEqual([]));
-      expect([doc.atoms.size, doc.atoms.get(id)?.label], label).toEqual([2, label]);
+      doc.edit('Type', () => doc.updateAtom(metal, { label: own }));
+      const asked = expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!), block = RDKit.get_mol(asked)!.get_molblock();
+      doc.edit('Expand Label', () => expect(expandWithMolblock(doc, id, block), own).toEqual([]));
+      expect([doc.atoms.size, doc.atoms.get(id)?.label], `${label} ${own}`).toEqual([2, label]);
     }
   });
   it('is one lower than with M–O–O⁻ drawn by hand, a peroxide', () => {

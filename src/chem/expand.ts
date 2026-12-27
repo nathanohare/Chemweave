@@ -14,6 +14,7 @@ import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
+import { labelSaysCharge } from './electrons';
 import { haptoBonds } from './hapto';
 import { LONE_PAIR, drawnComplex, givenPairs, ionOnMetal, labelGivesPair, labelOnMetal } from './given-pairs';
 import { labelBridge } from './diatomic-bridge';
@@ -727,8 +728,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (superoxide on a plain line, O2⁻: its unpaired electron is on the far atom and its − on the metal, M⁻–O–O•, as Electron Count reads
   // the label; M–O–O⁻ is a peroxide, one oxidation state higher)
   const shared = !!nb && !!old && !gives && !outsideValence(old) && ionOnMetal(doc, doc.atoms.get(labelId)!)?.charge === -1;
-  // (on a metal whose label says its own charge, Fe2+, there is no place for that −: left as it is)
-  if (shared && labelCharge(nb.label)) return [];
+  // (on a metal whose label says its charge, Fe2+, or has counterions, K3[Fe(CN)5], there is no place for that −: left as it is)
+  if (shared && nb.label && (labelCharge(nb.label) || labelSaysCharge(nb.label, 1))) return [];
   const crossed = givesEZ(a, old && !outsideValence(old) ? joinValence(old) : 0);
   const dummy = raw.atoms.findIndex((x) => isDummy(x.sym));
   const first = dummy >= 0 ? raw.bonds.find((b) => b[0] === dummy || b[1] === dummy) : undefined;
