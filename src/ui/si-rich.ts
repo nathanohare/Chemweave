@@ -78,6 +78,15 @@ export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string)
   return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
 }
 
+/** Each box's host and whether it holds several lines, by its element. */
+const BOXES = new WeakMap<Element, { host: SiRichHost; multiline: boolean }>();
+
+/** HTML from outside as a box takes it when pasted: plain text with only its bold, italic, underline, raised and lowered text and the links it keeps. */
+export function htmlFor(el: Element, html: string): string {
+  const box = BOXES.get(el);
+  return cleanPastedHtml(html, box?.multiline ?? false, refKeeper(box?.host ?? {}));
+}
+
 export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
 
 /** A figure's or table's tag in the text (with the host's objectTitle). */
@@ -366,6 +375,7 @@ export class SiRichBox {
     el.spellcheck = true;
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
+    BOXES.set(el, { host, multiline });
     if (multiline) el.setAttribute('aria-multiline', 'true');
     this.knew = [text];
     this.show(text);

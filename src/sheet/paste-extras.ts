@@ -5,7 +5,7 @@
 import { pushAll } from '../io/min-max';
 import type { CondFormat } from './conditional';
 import { nameFormulaAt, transposeFormula } from './formula';
-import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, within, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, rangeMinus, rangesOverlap, within, type Range } from './refs';
 import { CONDITIONAL, VALIDATION, onRanges, readsAlike, type Kind } from './rule-moves';
 import type { Validation } from './validation';
 import type { CellBlock, Sheet } from './workbook';
@@ -23,7 +23,7 @@ export interface BlockExtras {
 export interface ExtraKinds { merges?: boolean; conditional?: boolean; validation?: boolean }
 
 /** Where the block goes: `down` and `across` times over, turned with `transpose`, leaving out the rows `skip` names (one copied row over a filtered list) and those above `from` (whole columns painted from a row down). */
-export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean; from?: number }
+export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean; from?: number; /** Told once when a merged cell put there has values under it. */ covers?: () => void }
 
 /** The most pieces a rule, or the merged cells, are pasted in: a pattern of rows repeated down a whole column would keep the sheet busy. */
 export const MAX_PIECES = 5_000;
@@ -133,6 +133,8 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     if (merges) {
       const put = merges, kept = s.merges.filter((m) => !used.some((r) => within(m, r)) && !put.some((n) => rangesOverlap(n, m)));
       if (put.length || kept.length !== s.merges.length) s.setMerges([...kept, ...put]);
+      // (as in Excel, what is under them stays, and formulas go on counting it: unlike Merge)
+      if (to.covers && put.some((n) => s.keysIn(n).some((k) => { const c = k === keyOf(n.r1, n.c1) ? undefined : s.cells.get(k); return !!(c?.input || c?.structure || c?.rich); }))) to.covers();
     }
   }
 

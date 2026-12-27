@@ -827,7 +827,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
  */
-export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void): Range {
+export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void, covers?: () => void): Range {
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
@@ -945,7 +945,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   }
   s.takeColumns(again);
   // (with an operation or Skip Blanks the cells there are changed, not replaced: they keep their own)
-  if (looks && !op && !o.skipBlanks && block.extras && !pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose }, { merges: true, conditional: true, validation: o.what !== 'formats' })) leftOut?.();
+  if (looks && !op && !o.skipBlanks && block.extras && !pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose, covers }, { merges: true, conditional: true, validation: o.what !== 'formats' })) leftOut?.();
   return target;
 }
 

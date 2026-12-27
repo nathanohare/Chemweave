@@ -80,7 +80,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, htmlFor, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -9033,7 +9033,7 @@ export function guessSpectrum(name: string): string {
 }
 
 /** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
-function typedAgain(e: InputEvent): (() => void) | null {
+export function typedAgain(e: InputEvent): (() => void) | null {
   const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
   const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
   if (simple) return run(simple);
@@ -9042,7 +9042,9 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
   const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
-  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
+  // (cleaned as a paste is: a page's own pictures, links and scripts are not put in)
+  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : '';
+  return clean ? (box ? () => { putHtml(box, clean); } : run('insertHTML', clean)) : text ? run('insertText', text) : null;
 }
 
 /**

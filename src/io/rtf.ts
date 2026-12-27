@@ -1054,9 +1054,9 @@ class RtfReader {
     while (j < s.length && /[a-zA-Z]/.test(s[j])) j++;
     const word = s.slice(this.i, j);
     let k = j;
-    if (s[k] === '-' || /\d/.test(s[k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    // (a minus sign with no digits after it is no number)
-    const num = k > j && s.slice(j, k) !== '-' ? Number(s.slice(j, k)) : null;
+    // (a minus sign with no digits after it is no number: it ends the word and is text, as in {\super-})
+    if (/\d/.test(s[s[k] === '-' ? k + 1 : k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
+    const num = k > j ? Number(s.slice(j, k)) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);

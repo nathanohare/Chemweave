@@ -127,7 +127,7 @@ export function isPercent(numFmt: string | undefined, n = 1): boolean {
   // (with conditions, [=0]0;0.0%, the part that shows this number)
   const shows = /\[[<>=]/.test(plain) ? plain.split(';').slice(0, 3).map((part) => ({ part, at: /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/.exec(part) })) : [];
   const shown = shows.find(({ at }) => at && meets(n, at[1], Number(at[2]))) ?? shows.find(({ at }) => !at);
-  if (shown?.part.replace(/\[[^\]]*\]/g, '').includes('%')) return true;
+  if (shown) return shown.part.replace(/\[[^\]]*\]/g, '').includes('%');
   const parts = plain.replace(/\[[^\]]*\]/g, '').split(';').slice(0, 2);
   return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || (!/[0#?]/.test(parts[1]) && !(n < 0 && /general/i.test(parts[1]))));
 }

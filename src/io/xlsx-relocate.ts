@@ -442,8 +442,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
     const relBlock = cells !== 'own' && here && !whole && !!r.b && (!r.a.absRow || !r.b.absRow);
     const relative = relBlock || (cells !== 'own' && here && !whole && !r.b && !r.a.absRow);
-    // ('gone': the formula's own row was taken out, so its single cells are not known, while a block's ends are as the grid lists them)
-    if (relative && (went === 'unknown' || (went === 'gone' && !r.b))) { lost = true; return r; }
+    // ('gone': the formula's own row was taken out, so how it came to where it is can't be told: cut and pasted, its rows are as the grid lists them; sorted, they went with it)
+    if (relative && (went === 'unknown' || went === 'gone')) { lost = true; return r; }
     const stays = relative && went === 'stay';
     const listedEnds = (stays || (relBlock && went !== 'with')) && !!o.rowListed;
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known

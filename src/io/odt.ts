@@ -1261,7 +1261,8 @@ class OdtReader {
     const p = look.para;
     const written = this.levels.get(ctx.list?.style ?? '')?.get((ctx.list?.level ?? 0) + 1);
     // (a level with no number at all: its paragraphs are plain ones, indented as the level is)
-    const list = ctx.list?.none ? null : ctx.list;
+    // (nine levels here, as in Word, of ODF's ten and any list deeper in others: those are at the last, with their own numbers)
+    const list = ctx.list?.none ? null : ctx.list && ctx.list.level > LAST_LEVEL ? { ...ctx.list, level: LAST_LEVEL } : ctx.list;
     const scheme = list?.kind === 'number' ? this.schemes.get(list.style ?? '') : undefined;
     const bullet = list?.kind === 'bullet' && written?.bullet && written.bullet !== defaultBullet(list.level) ? written.bullet : undefined;
     // (the border's room is inside the margins in ODF, and outside the indents here)
@@ -1305,7 +1306,7 @@ class OdtReader {
       number();
       // (counting here starts again after a paragraph outside the list or a table, and the numbers of the levels above would show as 1:
       // where they are others, as the 2 of a heading 2.1 under some text, they are kept as words of the label)
-      const { levels } = schemeOf(ps.scheme), above = Array.from(run.n, (x) => x ?? 1);
+      const { levels } = schemeOf(ps.scheme), above = [...Array.from({ length: level }, (_, i) => run.n[i] ?? 1), want];
       if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, above)) {
         const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, above)));
         const kept = ownSchemeId(levels.map((l, i) => (i === level ? { ...l, text } : l)));
@@ -2294,6 +2295,8 @@ const linesBetween = (paras: ParaStyle[]): ParaStyle[] => paras.map((p, i) => {
 
 /** How far each list level is further in than the one above, and its number or bullet hangs (points). */
 const LIST_STEP = 18;
+/** The last list level there is here (0 the first). */
+const LAST_LEVEL = 8;
 
 /** A numbered level's label as ODF has it: what goes before and after its number, and how many levels' numbers it shows, with dots between them. */
 function levelLabel(l: SchemeLevel, level: number): { before: string; after: string; shown: number; fmt: string } {

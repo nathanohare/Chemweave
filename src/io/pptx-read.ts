@@ -895,10 +895,12 @@ class Reader {
     }
     // (the theme of either, which the colors of what is drawn on it are from)
     const keepTheme = (type: string, key: 'notesTheme' | 'handoutTheme') => {
-      const path = this.r.relOfType(this.r.relOfType(main, type) ?? '', REL.theme);
-      const own = path ? this.orElse(THEME_WARNING, () => this.keepPart(path), () => null) : null;
-      if (own) this.masterOut[key] = own;
-      else if (path) this.warnings.add(THEME_WARNING);
+      const from = this.r.relOfType(main, type);
+      if (!from) return;
+      // (its list of parts, or the theme, damaged: the theme is lost, not the file)
+      const got = this.orElse(THEME_WARNING, () => { const path = this.r.relOfType(from, REL.theme); return { path, own: path ? this.keepPart(path) : null }; }, () => null, sideRefusal);
+      if (got?.own) this.masterOut[key] = got.own;
+      else if (got?.path) this.warnings.add(THEME_WARNING);
     };
     // (and what else is drawn on them, a logo or a line, kept as it is)
     for (const [type, key, themeKey] of [[REL.notesMaster, 'notesMasterShapes', 'notesTheme'], [REL.handoutMaster, 'handoutMasterShapes', 'handoutTheme']] as const) {
@@ -1482,7 +1484,7 @@ class Reader {
     const art: TemplateArt = { size: { ...this.size } };
     if (this.themePath && (!this.ourMaster || ids?.theme)) {
       const path = this.themePath;
-      const t = this.orElse(THEME_WARNING, () => this.keepPart(path), () => null);
+      const t = this.orElse(THEME_WARNING, () => this.keepPart(path), () => null, sideRefusal);
       if (t) art.theme = t;
     }
     if (!sameMap(this.masterClrMap, USUAL_CLRMAP)) art.clrMap = { ...this.masterClrMap };
