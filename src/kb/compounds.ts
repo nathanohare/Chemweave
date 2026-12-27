@@ -5,7 +5,7 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
-import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, inOneUnit, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
+import { ESTIMATE_NOTE, GAUGE_AFTER, boilingAtOneAtm, carriedToOneAtm, inOneUnit, nearNormal, nextOnesApart, pressureAtStart, pressureBefore, withoutLengths, withoutVapor } from '../chem/boiling-point';
 import { AGAINST_GAS, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
@@ -200,7 +200,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
-  const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), p = boiling ? inOneUnit(joinedMinus(near)) : near;
+  const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), one = boiling ? inOneUnit(joinedMinus(near)) : near;
+  // (a vapor pressure is no boiling point's: "100 °C, 10 mm Hg at 25 °C"; as the Analysis panel reads it)
+  const p = boiling ? nextOnesApart(withoutVapor(one)) : near;
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
@@ -289,7 +291,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   }
   const value = shown(q, a, range);
   // a value worked out from °F or K, or a source that says more: its own text behind the "i"
-  const converted = own !== t || (h.unit === 'F' || h.unit === 'K') || t !== p && /±|\+\s*\/|\+\s*or/i.test(t);
+  const converted = own !== t || p !== one || (h.unit === 'F' || h.unit === 'K') || t !== p && /±|\+\s*\/|\+\s*or/i.test(t);
   const note = converted || (b !== null && range === null) || saysMore(p, h.at, h.end, { flash: kind === 'flash', sameC: a }) ? noteText(t) : null;
   return { value, note };
 }

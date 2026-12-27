@@ -154,7 +154,7 @@ const SAME_AGAIN = /^\)?\s?(?:[(/=,;]|\bor\b)\s?$/i;
 /** What stands between that and its pressure: "(212 °F), (10 mm Hg)", "or 212 °F at 10 mm Hg". No ";": what follows one is another value. */
 const TO_PRESSURE = /^\)?\s?[,/]?\s?[([]?\s?(?:(?:at|@|under)\s?(?:a pressure of\s)?)?[([]?\s?/i;
 /** What follows a pressure that is not this boiling point's: "10 mm Hg at 25 °C", "10 mm Hg (approx. 25 °C)" and "10 mm Hg vapor pressure" are its vapor's, "10 mm Hg: 40 °C" the next one's. What the compound does at another temperature, "10 mm Hg, decomposes at 150 °C", is no such thing. */
-const OF_ANOTHER = /^(?! ?[)\]]? ?,? ?[(\[]? ?(?:and |with |slowly |may |it |also ){0,3}(?:dec\b|decomp|subl|explo|polymeri|melt|m\.? ?p\b|flash|auto-?ignit)) ?[)\]]? ?(?::|[^;(\d]{0,20}?(?:\(?[^;()\d]{0,12}?(?:[^A-Za-z;\d]|\bP)vapou?r\b|\(? ?(?:\bat|@) ?(?:(?:room|ambient)\b|(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|to\b|[-–−]))|[(,] ?(?:(?:room|ambient) temp|r\.? ?t\b|(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?[-−]?\d{1,4}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[-−]?\d{1,4}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b(?! ?(?:at\b|@|[(\/=]|or\b)))))/i;
+const OF_ANOTHER = /^(?! ?[)\]]? ?,? ?[(\[]? ?(?:and |with |slowly |may |it |also ){0,3}(?:dec\b|decomp|subl|explo|polymeri|melt|m\.? ?p\b|flash|auto-?ignit)) ?[)\]]? ?(?::|[^;(\d]{0,20}?(?:\(?[^;()\d]{0,12}?(?:[^A-Za-z;\d]|\bP)vapou?r\b|\(? ?(?:\bat|@) ?(?:(?:room|ambient)\b|(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|to\b|[-–−]))|[(,] ?(?:(?:room|ambient) temp|r\.? ?t\b|(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?[-−]?\d{1,4}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?[-−]?\d{1,4}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b(?! ?(?:at\b|@|(?:[(\/=]|or\b)(?! ?[-−]?\d{1,4}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK]\b ?\)?(?:$|[;.]|,(?! ?\d))))))))/i;
 /** The two ends of a temperature read by TEMPERATURE in °C, the second with its own sign. */
 function endsInC(m: RegExpExecArray): number[] {
   const unit = m[3].toUpperCase(), lo = toC(toNum(m[1]), unit);
@@ -197,7 +197,7 @@ export function inOneUnit(text: string): string {
     // (at normal pressure nothing is wrong with either)
     if (p !== null && (nearNormal(p.mmHg) || OF_ANOTHER.test(past.slice(p.length)))) continue;
     // (a power of ten, "1.5X10-3 mm Hg", is told but not read here)
-    if (p === null && !/^(?:in )?(?:vacuo|(?:high )?vacuum|reduced pressure)|^\d{1,4}(?:\.\d{1,4})? ?[x×] ?10(?: ?[-−^⁻]|\d{1,2}(?!\d))/i.test(past)) continue;
+    if (p === null && !/^(?:in )?(?:vacuo|(?:high )?vacuum|reduced pressure)|^\d{1,4}(?:\.\d{1,4})? ?[x×] ?10(?: ?[-−^⁻]|\d{1,2} ?\[?(?:[mc]?m(?![a-z])|[cm]m ?Hg|in\.? ?Hg|microns?|m?torr|m?bar|[hkM]?Pa|atm|psi))/i.test(past)) continue;
     // ("(212 °F, 10 mm Hg)": its bracket goes on around the pressure)
     const open = between.trimEnd().endsWith('('), after = open ? (rest.startsWith(')') ? rest.slice(1) : ` (${rest.replace(/^[\s,]{1,3}/, '')}`) : rest;
     out = out.slice(0, a.index) + (/C$/i.test(now[0]) ? now[0] : a[0]) + (between.startsWith(')') ? ')' : '') + after;
@@ -207,25 +207,85 @@ export function inOneUnit(text: string): string {
 
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
 
-/** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
-const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?,? ?\(?(?=(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b)/gi;
-/** A pressure after a comma with about room temperature after it, ", 10 mm Hg at 25 °C", ", 10 mm Hg (approx. 25 °C)": a vapor pressure and what it was measured at. Not where that temperature has a pressure too. */
-const VAPOR_AT = /, ?\d{1,6}(?:\.\d{1,4})? ?(?:mm(?: ?| of )(?:Hg|mercury)|mm|torr|mbar|[hkM]?Pa|atm|bar|psi) ?(?:(?:at|@) ?|\( ?(?:at|@|about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)(\d{1,3}(?:\.\d{1,3})?) ?(?:°|deg[a-z.]{0,5})? ?([CFK])\b(?: ?\( ?\d{1,3}(?:\.\d{1,3})? ?(?:°|deg[a-z.]{0,5})? ?[CFK] ?\))?\)?(?!\)? ?(?:[,(/=]? ?(?:at\b|@|under\b|or\b)|[,([]? ?\d))/gi;
-/** The text without such vapor pressures: those at 15 to 30 °C, after a boiling point well above that. */
-const withoutVaporAt = (text: string): string => text.replace(VAPOR_AT, (all: string, v: string, unit: string, at: number) => {
-  const c = toC(Number(v), unit.toUpperCase()), last = [...text.slice(Math.max(0, at - 60, text.lastIndexOf(';', at) + 1), at).matchAll(TEMPERATURE)].pop();
-  return c >= 15 && c <= 30 && last && Math.min(...endsInC(last)) > c + 10 ? '; ' : all;
-});
+/** What says after a pressure that it is a vapor pressure: ", 44 mm Hg (vapor pressure)". */
+const VAPOR_SAID = /^ ?,? ?\(?(?:sat(?:urated|\.)? )?(?:P_?)?vapou?r\b/i;
+/** A pressure with raised digits, at the start of a text: "1.5 × 10⁻³ mm Hg". */
+const RAISED_PRESSURE = /^(?:(?:\d{1,4}(?:\.\d{1,4})? ?[x×*·] ?)?10 ?(?:\^ ?[-−–+]?\d{1,2}|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|\d{1,4}(?:\.\d{1,4})? ?[x×*·] ?10 ?[-−–+]?\d{1,2}) ?(?:mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|m?bar|[hkM]?Pa|atm|psi)(?![A-Za-z])/i;
+/** How long the pressure is that a text starts with; 0: none. */
+const pressureLength = (text: string): number => {
+  if (/^\.\d/.test(text)) return Math.max(0, pressureLength(`0${text}`) - 1);
+  const m = pressureIn(text);
+  return m?.index === 0 ? m[0].length : RAISED_PRESSURE.exec(text)?.[0].length ?? 0;
+};
+/** What leads from a vapor pressure to the temperature it was measured at: " at ", " (approx. ", " (". */
+const TO_ITS_TEMPERATURE = /^ ?(?:(?:at|@) ?(?:(?:about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?|\( ?(?:(?:at|@|about|approx[a-z.]{0,8}|ca\.?|~|≈) ?)?)(?=\d)/i;
+/** The same temperature in another unit after it, and its bracket: " (77 °F))", " / 77 °F". */
+const OTHER_UNIT = /^(?: ?[(/] ?\d{1,3}(?:\.\d{1,3})?(?: ?(?:to|[-–−]) ?\d{1,3}(?:\.\d{1,3})?)? ?(?:°|deg[a-z.]{0,5})? ?[CFK](?![A-Za-z]) ?\)?)?\)?/;
+/** The temperature a text starts with after "at" or "(approx.", in °C, and what follows it; or null. */
+function itsTemperature(text: string): { c: number[]; rest: string } | null {
+  const lead = TO_ITS_TEMPERATURE.exec(text), at = lead ? text.slice(lead[0].length) : '';
+  const m = at ? at.matchAll(TEMPERATURE).next().value : undefined;
+  if (!m || m.index !== 0) return null;
+  const rest = at.slice(m[0].length);
+  return { c: endsInC(m), rest: rest.slice(OTHER_UNIT.exec(rest)![0].length) };
+}
+/** Whether what follows a temperature gives it a pressure of its own: " at 5 mm Hg", ", 5 mm Hg", but not the ", 20 mm Hg at 30 °C" that has a temperature itself. */
+function hasPressureAfter(rest: string): boolean {
+  if (/^ ?[,(/=]? ?(?:at\b|@|under\b|or\b)/i.test(rest)) return true;
+  const own = rest.replace(/^ ?[,([]? ?/, ''), n = pressureLength(own);
+  return n > 0 && !itsTemperature(own.slice(n)) && !VAPOR_SAID.test(own.slice(n));
+}
+/**
+ * The text without the vapor pressures given after a comma: one said to be that, ", 44 mm Hg (vapor pressure)", and one with about
+ * room temperature after it (15 to 30 °C, after a boiling point well above that), ", 10 mm Hg at 25 °C", ", 1.5e-3 Torr (approx. 25 °C)".
+ * Not where that temperature has a pressure too.
+ */
+export function withoutVapor(text: string): string {
+  let out = '', done = 0, boils = NaN;
+  for (const m of text.matchAll(/, ?(?=\.?\d)/g)) {
+    // (the comma of "1,000 mm Hg")
+    if (m.index < done || (m[0] === ',' && /\d/.test(text.charAt(m.index - 1)))) continue;
+    const from = m.index + m[0].length, near = text.slice(from, from + 160), n = pressureLength(near);
+    if (!n) continue;
+    let end = from + n;
+    if (!VAPOR_SAID.test(near.slice(n))) {
+      const its = itsTemperature(near.slice(n));
+      if (!its || hasPressureAfter(its.rest) || Math.min(...its.c) < 15 || Math.max(...its.c) > 30) continue;
+      // (a second vapor pressure straight after the first is of the same boiling point)
+      const last = done && done === m.index ? undefined : [...text.slice(Math.max(0, m.index - 60, text.lastIndexOf(';', m.index) + 1), m.index).matchAll(TEMPERATURE)].pop();
+      if (last) boils = Math.min(...endsInC(last));
+      else if (!done || done !== m.index) continue;
+      if (!(boils > Math.max(...its.c) + 10)) continue;
+      end = from + near.length - its.rest.length;
+    } else boils = NaN;
+    out += `${text.slice(done, m.index)}; `;
+    done = end;
+  }
+  return out + text.slice(done);
+}
 /** A pressure after a comma that a colon gives to the next temperature: the ", 10 mm Hg: " of "100 °C, 10 mm Hg: 120 °C". */
 const AHEAD_OF_NEXT = /^ ?\)? ?, ?\(?(?:\d{1,6}(?:\.\d{1,8})?(?:e-?\d{1,3})?)(?: ?(?:to|[-–−]) ?\d{1,6}(?:\.\d{1,8})?)? ?[a-z µμ.]{2,12}\)? ?: ?$/i;
 /** Whether the text between two temperatures gives its pressure to the next one, also after a size: " (2 mm × 5 mm), 10 mm Hg: ". */
 const forNext = (between: string): boolean => AHEAD_OF_NEXT.test(between) || AHEAD_OF_NEXT.test(withoutLengths(between).replace(/^ ?\)? ?(?:(?:[([]\s{0,3}[)\]]|, )\s{0,2}){1,4}(?=, )/, ''));
+/** The text with a ";" before each pressure that a colon gives to the next temperature: "100 °C, 10 mm Hg: 120 °C" as "100 °C; 10 mm Hg: 120 °C". */
+export function nextOnesApart(text: string): string {
+  let out = '', done = 0, end = 0;
+  for (const m of text.matchAll(TEMPERATURE)) {
+    const between = text.slice(end, m.index), comma = between.lastIndexOf(', ');
+    if (end && comma >= 0 && forNext(between)) {
+      out += `${text.slice(done, end + comma)};`;
+      done = end + comma + 1;
+    }
+    end = m.index + m[0].length;
+  }
+  return out + text.slice(done);
+}
 /** The boiling points one text gives, each with the pressure written with it. */
 function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
   // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
-  for (const clause of withoutVaporAt(inOneUnit(tidy(text))).replace(VAPOR_AFTER, '; ').split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
+  for (const clause of withoutVapor(inOneUnit(tidy(text))).split(/;|(?:^|[^A-Za-z]|\bP)vapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
