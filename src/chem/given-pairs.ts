@@ -2,6 +2,7 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
+import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
@@ -13,6 +14,37 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
 const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
+
+/** Superoxide, peroxide, disulfide and diselenide (IUPAC Red Book 2005, table IX), with their charge raised, typed on the line or after brackets, or beside the label: O2⁻, S2²⁻, [O2]2−, O22−. */
+const ATOMS_ION = /^(\[?)(O|S|Se)2(\]?)([\^ ]?)([2²]?[−⁻]|−−|⁻⁻)?$/;
+
+/**
+ * A label on one single line to a metal that is an ion of two atoms of one element, spelled one way however it is typed: with
+ * one −, its atoms with the − beside them (O2 with −1, joined by its first atom: M–O–O⁻), and with two, as typed on the line (O22−, which
+ * gives the metal a pair). Null for any other label, for O2− or S2− on the line, an oxide or a sulfide, for Se2⁻, a selenide as everywhere, and for O2(−), which says neither.
+ */
+export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
+  if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0) return null;
+  // (only the count of the atoms may be lowered: the second 2 of S₂₂⁻ is no charge)
+  const own = drawn.label.trim(), low = /^\[?(?:O|S|Se)₂/.test(own), a = oneCharge({ ...drawn, label: low ? own.replace('₂', '2') : own });
+  const text = a.label!, m = ATOMS_ION.exec(numberFirst(text).replace(/[-–]/g, '−'));
+  if (!m || !m[1] !== !m[3] || !m[5] === !a.charge || (!m[5] && m[4]) || !onOneMetal(doc, a)) return null;
+  const [, box, el, , apart, sign] = m, body = `${el}2`;
+  // (nor where a name of the person's own is one of its spellings; and with the 2 lowered or the sign set apart, O₂− or O2 −, the 2 counts the atoms)
+  if (NICKNAMES[own] || NICKNAMES[text] || NICKNAMES[body] || (sign === '−' && !box && !low && !apart) || (text === 'Se2⁻' && !low)) return null;
+  const q = a.charge || (sign.length === 2 ? -2 : -1);
+  if (q === -2 && NICKNAMES[`${body}2−`]) return null;
+  return q === -1 ? { ...a, label: body, charge: -1 } : q === -2 ? { ...a, label: `${body}2−`, charge: 0 } : null;
+}
+
+/** Whether an atom's only bond is a single line, or a dative one, to a metal (a hydrogen bond or an ionic contact beside it is no bond of its own, as in carboxylateOnMetal). */
+function onOneMetal(doc: Doc, a: Atom): boolean {
+  const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative'), b = own[0];
+  return own.length === 1 && b.order === 1 && otherIsMetal(doc, b, a.id);
+}
+
+/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal), and a charge its label says too said once (oneCharge). */
+export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oneCharge(drawn);
 
 /** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
 export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
@@ -36,8 +68,11 @@ export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
  */
 export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
-  const a = oneCharge(drawn);
-  if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (!drawn.label || outsideValence(b) || !otherIsMetal(doc, b, drawn.id)) return false;
+  const ion = ionOnMetal(doc, drawn), a = ion ?? oneCharge(drawn);
+  if (!a.label || a.charge > 0 || isMetalAtom(a)) return false;
+  // (a peroxide or disulfide gives its pair along a wedge too, as CO does: with an ordinary bond it would be another ion)
+  if (ion?.charge === 0) return true;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
