@@ -115,7 +115,7 @@ type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its ro
 /** A one-bit mask inside a record: where it starts counting from, where its header and bits are, and what is done where it is 0 (a raster operation's index; 0xAA leaves what is there). */
 interface BlitMask { back: number; x: number; y: number; bmiOff: number; bmiSize: number; bitsOff: number; bitsSize: number }
 /** What some bitmap records have beside a plain one: a mask, a color left out (a ColorRef), the parallelogram it fills. */
-interface BlitMore { mask?: BlitMask; clear?: number; to?: M; whole?: readonly number[] }
+interface BlitMore { mask?: BlitMask; clear?: number; to?: M; whole?: readonly number[]; /** The size is negative: the part is counted back from its corner. */ back?: boolean }
 /** `n` counted round and round a side `of` long. */
 const wrap = (n: number, of: number): number => ((n % of) + of) % of;
 
@@ -630,7 +630,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless the record counts
       // them from the top or the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       let { w, h, rgba } = dib;
-      if ((sw > 0 && (sx >= w || sx + sw <= 0)) || (sh > 0 && (sy >= h || sy + sh <= 0))) return;
+      // (but for a BitBlt or MaskBlt with a negative size, whose part is counted back from its corner: the bitmap is shown)
+      if (!more.back && ((sw > 0 && (sx >= w || sx + sw <= 0)) || (sh > 0 && (sy >= h || sy + sh <= 0)))) return;
       const x0 = Math.max(0, Math.min(w, sx));
       const y0 = Math.max(0, Math.min(h, fromTop || dib.topDown ? sy : h - sy - (sh || h)));
       if (w - x0 <= 0 || h - y0 <= 0) return;
@@ -1110,10 +1111,10 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // ---- bitmaps
       case 76: case 77: case 114: { // BitBlt, StretchBlt, AlphaBlend
         const rop = type === 114 ? SRCCOPY : u32(o + 40);
-        const { dest, src } = type === 76 ? sameSize(o) : { dest: [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)] as [number, number, number, number], src: [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)] as [number, number, number, number] };
+        const { dest, src, by } = type === 76 ? sameSize(o) : { by: [0, 0], dest: [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)] as [number, number, number, number], src: [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)] as [number, number, number, number] };
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, inSource(o + 52, src), blend, true, blend ? { whole: src } : {});
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, inSource(o + 52, src), blend, true, blend ? { whole: src } : { back: by[0] < 0 || by[1] < 0 });
         break;
       }
       case 78: { // MaskBlt ([MS-EMF] EMR_MASKBLT)
@@ -1124,7 +1125,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         if (bytes[o + 42] === 0xaa && (!mask || mask.back === 0xaa)) break;
         const { dest, src, by } = sameSize(o);
         if (mask) { mask.x += by[0]; mask.y += by[1]; }
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, inSource(o + 52, src), undefined, true, { mask });
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, inSource(o + 52, src), undefined, true, { mask, back: by[0] < 0 || by[1] < 0 });
         break;
       }
       case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] EMR_PLGBLT)
