@@ -14,7 +14,7 @@ import { redrawPi, shows } from '../src/chem/pi-orbitals';
 import { ORBITAL_LOBE } from '../src/design/geo';
 import { applyStyle } from '../src/drawing-styles';
 import { addFigure } from '../src/cli/figures';
-import { aoKind } from '../src/design/mo';
+import { aoKind, moCounts, type MoLevel } from '../src/design/mo';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Doc, Shape } from '../src/model';
 import type { Selection } from '../src/editor/editor';
@@ -233,7 +233,11 @@ describe('an MO diagram from the command line', () => {
     await expect(lobes({ atoms: undefined, molecule: 'H2O', pictures: true })).rejects.toThrow(/not for a ready-made molecule/);
   });
   it('has no picture for a d orbital or one of ligands named by symmetry, and says so', async () => {
-    expect(['1s', '2p_{x}', 'sp^{3}', 'H', '3d', '3d_{z^{2}}', 'd_{xy}', 'a_{1g}', '2e', 'B_{2u}, B_{3u}'].map(aoKind)).toEqual(['s', 'p', 'sp3', 's', null, null, null, null, null, null]);
+    expect(['1s', '2p_{x}', 'sp^{3}', 'H', '3d', '3d_{z^{2}}', 'd_{xy}', 'a_{1g}', '2e', 'B_{2u}, B_{3u}', 'E', 'π', 'HOMO'].map(aoKind)).toEqual(['s', 'p', 'sp3', 's', null, null, null, null, null, null, null, null, null]);
+    // (the bond order counts such levels all the same)
+    const filled = (label: string, column: MoLevel['column'], e: number, electrons: number, from?: string): MoLevel => ({ label, column, e, n: 1, electrons, ...(from ? { from } : {}) });
+    const levels = [filled('3d', 'left', 0, 0), filled('a_{1g}', 'right', -2, 2), filled('σ', 'middle', -3, 2, '3d, a_{1g}'), filled('σ*', 'middle', 1, 0, '3d, a_{1g}')];
+    expect(moCounts(levels)).toMatchObject({ bondOrder: 1, moElectrons: 2 });
     const { doc } = build([], []), level = (label: string, column: string, e: number, from?: string) => ({ label, column, e, electrons: 0, ...(from ? { from } : {}) });
     const got = await addFigure(doc, 'mo', { pictures: true, levels: [level('3d', 'left', 0.5), level('2p', 'right', 0.4), level('σ', 'middle', 0.2, '3d, 2p')] });
     expect(JSON.stringify(got)).toContain('no picture of 3d, or of a molecular orbital made from it: only s, p and hybrid orbitals have one');
