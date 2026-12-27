@@ -35,14 +35,16 @@ function takesArray(name: string, k: number): boolean {
  * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
  * old-style formula (`old`) not those inside an argument Excel works out as an array.
  */
-function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false): void {
+function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>): void {
+  const isBlockName = (x: Node): boolean => x.t === 'name' && !!names?.has(nameParts(x.v).name.toUpperCase());
   switch (n.t) {
+    case 'name': if (value && !inArray && isBlockName(n)) out.push(n.i ?? 0); return;
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among); return;
-    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among); valueBlocks(n.r, true, out, old, inArray, place, among); return;
-    case 'call': valueBlocks(n.f, false, out, old); n.args.forEach((a) => valueBlocks(a, false, out, old)); return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among, names); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among, names); valueBlocks(n.r, true, out, old, inArray, place, among, names); return;
+    case 'call': valueBlocks(n.f, false, out, old, false, false, false, names); n.args.forEach((a) => valueBlocks(a, false, out, old, false, false, false, names)); return;
     case 'fn': {
       const name = n.name;
       n.args.forEach((a, k) => {
@@ -55,11 +57,12 @@ function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArra
         else v = takesOneValue(name, k);
         // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
         if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
+        if (!old && !inArray && k === 0 && isBlockName(a) && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (=SUM(ROW(INDIRECT("1:5"))*1) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good, but not for
-        // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))))
-        if (!old && !place && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
+        // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))); a TRANSPOSE gave an error there)
+        if (!old && (!place || name === 'TRANSPOSE') && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
-        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes));
+        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes), names);
       });
       return;
     }
@@ -83,14 +86,14 @@ function tree(text: string): Node | null {
   try { return parseFormula(text); } catch { return null; }
 }
 
-/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. */
-export function legacyFormula(text: string): string {
-  // only a block (A1:B9, A:A, 1:3) or a spill (A1#) can take an @, and each is written with : or #
-  if (!text.includes(':') && !text.includes('#')) return text;
+/** A formula from a file that doesn't mark it as a dynamic array formula, with @ where Excel would show one. `names`: those that stand for blocks (namesOfBlocks). */
+export function legacyFormula(text: string, names?: ReadonlySet<string>): string {
+  // only a block (A1:B9, A:A, 1:3), a spill (A1#) or a name for one can take an @, and the first two are written with : or #
+  if (!text.includes(':') && !text.includes('#') && !(names?.size && tokens(text)?.all.some((t) => t.t === 'name' && names.has(nameParts(t.v).name.toUpperCase())))) return text;
   const t = tree(text);
   if (!t) return text;
   const marks: number[] = [];
-  valueBlocks(t, true, marks, true);
+  valueBlocks(t, true, marks, true, false, false, false, names);
   if (!marks.length) return text;
   const toks = tokens(text);
   if (!toks) return text;
@@ -103,15 +106,48 @@ export function legacyFormula(text: string): string {
  * old way)? Formulas that spilled always do; others when they use blocks as values (=SUM(A1:A9*B1:B9))
  * or functions that only exist with dynamic arrays.
  */
-export function needsDynamic(text: string): boolean {
+export function needsDynamic(text: string): boolean { return isDynamicWith(text, undefined); }
+
+/** needsDynamic, in a workbook with these names that stand for blocks, in capitals (=SUM(ROW(data))). */
+export function isDynamicWith(text: string, names: ReadonlySet<string> | undefined): boolean {
   const toks = tokens(text);
   if (!toks) return false;
   if (toks.all.some((t) => (t.t === 'fn' && DYNAMIC_FUNCTIONS.has(t.v)) || (t.t === 'ref' && t.v.spill))) return true;
   const t = tree(text);
   if (!t) return false;
   const marks: number[] = [];
-  valueBlocks(t, true, marks);
+  valueBlocks(t, true, marks, false, false, false, false, names);
   return marks.length > 0;
+}
+
+/** Whether a text made in a formula is the address of a block, as far as its written parts say: "A1:A3", or "A1:A"&B1. */
+function writesBlock(text: Node): boolean {
+  // (a list, not a call for each part: a file's name can join a hundred thousand of them)
+  const todo: Node[] = [text];
+  // bounded: each part of the formula is taken once
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (n.t === 'str' && n.v.includes(':')) return true;
+    if (n.t === 'bin' && n.op === '&') todo.push(n.l, n.r);
+  }
+  return false;
+}
+
+/** The names that stand for more than one cell, in capitals: a block, OFFSET with a height or width or from a block, INDIRECT with a : in its text ("A1:A"&B1), or another such name. */
+export function namesOfBlocks(names: readonly { name: string; formula: string }[]): Set<string> {
+  const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
+  for (const { name, formula } of names) {
+    const low = name.toUpperCase();
+    let n = tree(formula);
+    // (moved by rows and columns alone, it is as large as what it is moved from)
+    while (n?.t === 'fn' && n.name === 'OFFSET' && n.args.length < 4) n = n.args[0] ?? null; // bounded: one step for each OFFSET in the formula
+    if (n?.t === 'ref' && (n.v.kind !== 'cell' || n.v.spill)) todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'OFFSET') todo.push(low);
+    else if (n?.t === 'fn' && n.name === 'INDIRECT' && n.args[0] && writesBlock(n.args[0])) todo.push(low);
+    else if (n?.t === 'name') { const of = nameParts(n.v).name.toUpperCase(), list = users.get(of); if (list) list.push(low); else users.set(of, [low]); }
+  }
+  for (let k = 0; k < todo.length; k++) if (!out.has(todo[k])) { out.add(todo[k]); for (const user of users.get(todo[k]) ?? []) if (!out.has(user)) todo.push(user); } // bounded: each name is added once by the name it stands for
+  return out;
 }
 
 /** Does a formula call a defined name like a function (a LAMBDA one)? Excel saves those as dynamic array formulas. `names` in capitals. */

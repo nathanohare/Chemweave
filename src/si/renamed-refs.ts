@@ -44,7 +44,8 @@ export function renamedMoves(notes: readonly string[], root: string): RenamedMov
     const now = paths[1].split('/');
     // (renaming changes names only, never how deep a file is)
     if (from.length !== now.length || from.length <= depth) continue;
-    if (depth && now.slice(0, depth).join('/') !== root) continue;
+    // ("Example" and "example" are one folder: unpackToMemory)
+    if (depth && now.slice(0, depth).join('/').toLowerCase() !== root.toLowerCase()) continue;
     for (let i = depth + 1; i <= from.length; i++) add(from.slice(depth, i).join('/'), now.slice(depth, i).join('/'));
   }
   return [...to].filter((e): e is [string, string] => e[1] !== null);
@@ -414,7 +415,7 @@ const OWN_FOLDERS = new Set([SECTIONS_DIR, TRASH_DIR, 'front', 'manuscript', 'sn
 export async function recoveredRenamedRoot(folder: SiFolder, notes: readonly string[]): Promise<string> {
   const now = notes.map((n) => splitRename(n)?.[1] ?? '').filter((n) => n.includes('/'));
   const root = now[0]?.split('/')[0] ?? '';
-  if (!root || !now.every((n) => n.startsWith(root + '/'))) return '';
+  if (!root || !now.every((n) => n.toLowerCase().startsWith(root.toLowerCase() + '/'))) return '';
   for (const n of now) if (await folder.exists(n).catch(() => false)) return '';
   if (!OWN_FOLDERS.has(root.toLowerCase())) return root;
   for (const n of now) if (await folder.exists(n.slice(root.length + 1)).catch(() => false)) return root;

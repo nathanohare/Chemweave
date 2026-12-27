@@ -344,6 +344,13 @@ describe('structures saved as ChemDraw objects', () => {
     const got = await open(f);
     expect([got.at(1, 1, 0), got.at(1, 2, 1), ...got.said]).toEqual(['R1 R2', 'R2 R1']);
   });
+  it('are the ones their objects show in a cell of its own under merged cells left out', async () => {
+    const f = await book([[ether(R1, R2), ether(R2, R1)]], objects);
+    // (A2:B3 lies over B1:B3 and is left out: A3 is a cell of its own)
+    edit(f, sheetFile(1), (t) => t.replace('</sheetData>', '</sheetData><mergeCells count="2"><mergeCell ref="B1:B3"/><mergeCell ref="A2:B3"/></mergeCells>'));
+    const got = await open(f);
+    expect([got.at(1, 1, 0), got.at(1, 2, 0), ...got.said]).toEqual(['R1 R2', 'R2 R1']);
+  });
   it('stay as they are in a file nobody changed', async () => {
     const got = await open(await book([[ether(R1, R2), ether(R2, R1)]], objects));
     expect([got.at(1, 1, 0), got.at(1, 2, 0), ...got.said, ...got.objects]).toEqual(['R1 R2', 'R2 R1', 0]);
