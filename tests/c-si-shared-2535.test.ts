@@ -280,7 +280,7 @@ describe('Save a Copy Without History', () => {
       siTabOf: () => tab, siFileStates: { get: () => st }, siWebStates: new Map(), CHEMSI: [], flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siMode: null, rememberFile: () => {},
       ws: { tabs: [tab] }, baseName: (x: string) => x.split('/').pop(), samePath: (a: string, b: string) => a === b, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: async () => {}, siCall: async () => null,
       saveFileDialog: async (name: string) => { said.push(name); return { ref: { kind: 'path', path: '/d/Copy.chemsi' } }; }, siFiles: async () => ({ pack: async () => {} }),
-      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
+      load: async (m: string) => (m.endsWith('merge/items') ? { HISTORY_FILE } : m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, saveSharedTo: async () => true, hasChangesBeside: async () => false, savePlainTo: async (_w: unknown, _f: unknown, file: string) => { packed.push(file); return true; } }),
       ...o,
     };
     const run = new Function(...Object.keys(deps), `${js}; return saveSiWithoutHistory;`)(...Object.values(deps)) as (p: unknown) => Promise<void>;
@@ -298,11 +298,11 @@ describe('Save a Copy Without History', () => {
     const link = command({ siCall: async () => '10:20' });
     await link.run('/d/Example SI.chemsi');
     expect([link.said.at(-1), link.packed]).toEqual([expect.stringContaining('is the project itself'), []]);
-    const beside = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => true }) });
+    const beside = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, hasChangesBeside: async () => true }) });
     await beside.run('/d/Example SI.chemsi');
     expect([beside.said.at(-1), beside.packed]).toEqual([expect.stringContaining('has a folder of changes beside it'), []]);
     // (nor where it can't be told)
-    const unread = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { hasChangesBeside: async () => { throw new Error('no'); } }) });
+    const unread = command({ load: async (m: string) => (m.endsWith('merge/history') ? { isEarlier, isHistory } : { asSiFile: (x: string) => x, hasChangesBeside: async () => { throw new Error('no'); } }) });
     await unread.run('/d/Example SI.chemsi');
     expect([unread.said.at(-1), unread.packed]).toEqual([expect.stringContaining('could not be read'), []]);
   });

@@ -101,6 +101,8 @@ const skipped = (p: string): boolean => {
   const low = p.toLowerCase();
   return low.startsWith('build/') || low === HISTORY_FILE || low.startsWith(HISTORY_DIR + '/');
 };
+/** Where a compound's, section's or scheme's folder stands in the project: another folder can have a name like theirs, and what is left of one in the Trash is shown there. */
+const ENTITY_PLACE = /^sections\/[^/]+(?:\/compounds\/[^/]+)?$/;
 const inTrash = (p: string): boolean => p.startsWith(TRASH_DIR + '/');
 
 /** The folders that belong to an ID: one each (a second folder with the same ID stays plain files), the one outside the Trash first (none in a private folder, where people keep files of their own). */
@@ -141,7 +143,7 @@ export function besideContent(now: readonly string[], had: ReadonlySet<string>):
       const was = parts.slice(0, i + 1).join('/'), id = own >= 0 && i >= own ? undefined : ENTITY.exec(dirs[i])?.[1], folder = id && !there.has(at) ? owned.get(id) : undefined;
       // (a folder with an ID inside one that is empty now is where it was moved: a section's compounds folder goes with its last compound)
       if (folder) { at = folder; to = `${at}/${parts.slice(i + 1).join('/')}`; isGone = isOrphan = false; }
-      else if (id && !there.has(at)) isGone = isOrphan = true;
+      else if (id && !there.has(at)) { isGone = true; isOrphan = ENTITY_PLACE.test(at); }
       if (had.has(was) && !there.has(at)) isGone = true;
     }
     return { to, isGone, isOrphan };

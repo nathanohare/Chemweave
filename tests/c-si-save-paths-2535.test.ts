@@ -79,6 +79,8 @@ describe('A shared SI project', () => {
       expect(await a.live.saveTo(other, isPlain)).toBe(true);
       expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort()).toEqual(['instrument/.meta', `${one}/.raw`]);
     }
+    // (a folder of the person's own with a name like a compound's or section's, and what is left of one in the Trash, are not such a compound's)
+    for (const at of ['data/c-13', 's-trans', `${one}/nmr/c-13`, 'trash/20260101-t-1/c-0badc0de_Gone', 'sections/notes/c-13']) expect(besideContent([`${one}/compound.json`], new Set())(`${at}/.raw`).isOrphan, at).toBe(false);
   });
   it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
     const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };
@@ -100,6 +102,16 @@ describe('A shared SI project', () => {
     a.pc.project = async () => { const got = await read(); if (n > 1) isOver = true; return got; };
     await a.live.save(() => isOver);
     expect([isOver, looks]).toEqual([true, 0]);
+  });
+  it('takes nothing of the others’ into the project once Don’t Save is chosen while the project file is read', async () => {
+    const { a, b, cloud } = await two();
+    await b.set(C2, '83'); await b.live.save(); settle(cloud);
+    let isOver = false, applied = 0;
+    const read = a.pc.project.bind(a.pc), copy = (a.live.session as unknown as { copy: { apply(...x: unknown[]): Promise<unknown> } }).copy, apply = copy.apply.bind(copy);
+    copy.apply = async (...x: unknown[]) => { applied++; return apply(...x); };
+    a.pc.project = async () => { const got = await read(); isOver = true; return got; };
+    await a.live.save(() => isOver);
+    expect([isOver, applied]).toEqual([true, 0]);
   });
   it('is saved whole at the next AutoSave after Don’t Save stopped one and the project stayed open', async () => {
     const { a, b, cloud } = await two();
@@ -144,17 +156,17 @@ describe('File ▸ Save As of an SI project', () => {
   const main = readFileSync('src/main.ts', 'utf8');
   const cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
   /** The commands as they are in main.ts, with the disk and the questions made here. `stamp`: of what is at the new place now. */
-  const command = (o: { file?: string | null; live?: object; stamp: () => string | null; onAsk?: () => void; whileWaiting?: (p: { file: string | null }, tabs: unknown[]) => void }) => {
+  const command = (o: { file?: string | null; live?: object; stamp: () => string | null; onAsk?: () => void; onTarget?: () => void; whileWaiting?: (p: { file: string | null }, tabs: unknown[]) => void }) => {
     const said: string[] = [], saved: unknown[][] = [], packed: unknown[][] = [], p = { file: o.file ?? null, key: 'k', dropOpenWarning: () => {}, folder: { entries: async () => [{ name: 'x' }] } }, tab = { si: p, name: 'Example.chemsi' }, tabs: unknown[] = [tab];
     const st: Record<string, unknown> = { live: o.live, counter: { entries: async () => [], dirty: false }, working: { root: '/w' }, saving: null };
     const wait = async (): Promise<void> => { o.whileWaiting?.(p, tabs); };
     const deps: Record<string, unknown> = {
       siTabOf: () => tab, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siNoSaveWhy: () => '',
-      siMode: null, rememberFile: () => {}, baseName: (x: string) => x.split('/').pop(), dirOfPath: () => '/d', samePath: (x: string, y: string) => x === y, siTarget: async (x: string) => x, siSavesDone: async () => {}, siSettled: wait,
+      siMode: null, rememberFile: () => {}, baseName: (x: string) => x.split('/').pop(), dirOfPath: () => '/d', samePath: (x: string, y: string) => x === y, siTarget: async (x: string) => { o.onTarget?.(); return x; }, siSavesDone: async () => {}, siSettled: wait,
       siCall: async (c: string) => (c === 'si_share_stamp' ? o.stamp() : null), sharesSi: () => false, keeper: { unlockFor: async () => {}, lockFor: () => {} }, siLinked: new Map(), siChanged: () => {}, noteSiSource: async () => {}, renderTabs: () => {}, updateTitle: () => {}, ws: { noteChange: () => {}, tabs, get active() { return tab; } },
       saveFileDialog: async () => ({ ref: { kind: 'path', path: '/d/Copy.chemsi' } }), siFiles: async () => ({ pack: async (...a: unknown[]) => { packed.push([a[0], a[1], a[4]]); throw new Error('taken'); } }), askChoice: async (title: string) => { if (title.endsWith('Elsewhere')) { o.onAsk?.(); return 'go'; } return 'save'; }, trimEndSep: (x: string) => x,
       saveSiFile: async (...a: unknown[]) => { saved.push(['alone', a[3], a[4]]); return false; }, saveSiSharedAs: async (...a: unknown[]) => { saved.push(['shared', a[4], a[5]]); return null; },
-      load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', isPackTaken: (e: Error) => e.message === 'taken', packSkips: () => [], DiskFolder: class { entries = async (): Promise<unknown[]> => []; }, SiProject: { open: async () => ({ currentLock: async () => ({ user: 'jdoe', computer: 'LAPTOP' }) }) }, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
+      load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', asSiFile: (x: string) => x, isPackTaken: (e: Error) => e.message === 'taken', packSkips: () => [], DiskFolder: class { entries = async (): Promise<unknown[]> => []; }, SiProject: { open: async () => ({ currentLock: async () => ({ user: 'jdoe', computer: 'LAPTOP' }) }) }, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
     };
     const run = <T>(name: string): T => {
       const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm) ?? []).join('\n') + '\n' + (cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -186,6 +198,11 @@ describe('File ▸ Save As of an SI project', () => {
     await it.convert();
     expect(it.packed).toEqual([['/d/Old', '/d/Copy.chemsi', 'chosen']]);
     expect(it.said).toEqual(['Copy.chemsi was changed by another program just now, so nothing was saved over it. Try again, or choose another name.']);
+  });
+  it('knows what was there before it asks whether to replace it', async () => {
+    let now = 'chosen'; const it = command({ stamp: () => now, onTarget: () => { now = 'later'; } });
+    await it.saveAs(); await it.convert();
+    expect([it.saved, it.packed]).toEqual([[['alone', '/d/Copy.chemsi', 'chosen']], [['/d/Old', '/d/Copy.chemsi', 'later']]]);
   });
   it('without its history does not write over the file that a Save As meanwhile made the project’s own', async () => {
     const it = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (p) => { p.file = '/d/Copy.chemsi'; } });

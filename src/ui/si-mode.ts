@@ -6864,7 +6864,9 @@ export class SiMode {
       const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && !labeled.has(bare(x, true)) && bare(x) === bare(then) ? [k] : []));
       // (another line with the same text and nothing to tell it by, a label or an ID: a report labeled since is this one's only in its place)
       const hasTwin = !partText(then.label) && lines.some((x) => { const o = JSON.parse(x.now) as Json; return x !== was && !x.isGone && !partText(o.id) && !partText(o.label) && bare(o) === bare(then); });
-      const only = named.includes(at) ? at : named.length === 1 && !(hasTwin && partText(list[named[0]].label)) ? named[0] : -1;
+      // (nor in its place once reports were taken out or put in: that can be the other one's)
+      const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
+      const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
       const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
@@ -6884,7 +6886,7 @@ export class SiMode {
         const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
         // (its label too, unless a report has it: a label names one)
-        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label) === partText(label)) ? { label } : {}) }, part);
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && partText(x.nucleus) === nucleus(shown.now)) ? { label } : {}) }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
       }).then(() => { shown.now = shown.next; }));
