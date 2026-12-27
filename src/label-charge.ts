@@ -1,6 +1,6 @@
 // The charge an atom's typed label carries when the atom itself has none: CO2- is an anion, NH3+ a cation.
-import { tokenize } from './chem/labels';
-import { numberFirst, oneAtomsCharge, severalAtoms } from './chem/typed-charge';
+import { NICKNAMES, tokenize } from './chem/labels';
+import { chargeAsUsual, numberFirst, oneAtomsCharge, severalAtoms } from './chem/typed-charge';
 
 /** The largest charge a molfile's atom can have (BIOVIA CTfile Formats, M  CHG: −15 to +15); a larger number typed is no charge. */
 export const MAX_CHARGE = 15;
@@ -10,12 +10,13 @@ export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
   // (a charge typed with an en dash for its sign, (CO)4Fe2–, as the label is read: otherwise the label would
   // seem to write none and the atom's own charge would be added to it)
-  label = numberFirst(label.trim()).replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
+  label = numberFirst(NICKNAMES[label.trim()] ? label.trim() : chargeAsUsual(label.trim())).replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
   // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
   // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
   label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) => [...digits].map((c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('') + sign);
   // (a metal alone whose symbol is a group's name too, Pr3⁺ and Ac3⁺: its ion, as the label is read)
-  const lone = oneAtomsCharge(label);
+  // (and with all of it on the line, Ac3+)
+  const lone = oneAtomsCharge(/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|Bk)[2-4]\+$/.test(label) ? `${label.slice(0, -1)}⁺` : label);
   if (lone) return lone.charge;
   // (set apart by a space, Fe(CN)6 3-: the digit is the charge's)
   const apart = /\S\s{1,3}([1-8])([+\-−])\s*$/.exec(label);
