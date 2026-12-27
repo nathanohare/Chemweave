@@ -235,21 +235,35 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     const unitBox = form.querySelector<HTMLSelectElement>('select[name=unit]');
     unitBox?.closest('.dlg-periph-bar')?.after(unitNote);
     let unitWas = start.unit;
+    // (the sizes before the last change of unit, while no other change was made since: the next unit is worked out
+    // from them, so going over kb on the way to kDa changes nothing, and Keep the Numbers puts them back)
+    let before: { unit: PlateData['unit']; tl: Lane[] } | null = null;
+    const copy = (list: Lane[]): Lane[] => list.map((l) => ({ ...l, spots: l.spots.map((x) => ({ ...x })) }));
+    const settle = (): void => { before = null; unitNote.hidden = true; };
+    if (unitBox) {
+      body.addEventListener('input', settle);
+      form.addEventListener('click', (e) => { const b = (e.target as Element).closest('button'); if (b && !unitNote.contains(b)) settle(); }, true);
+    }
     unitBox?.addEventListener('change', () => {
-      const from = unitWas, to = unitBox.value as PlateData['unit'];
+      const to = unitBox.value as PlateData['unit'];
+      if (unitWas === to) return;
+      // (each box as it is read: "1,500" is 1500, "2,5" is 2.5)
+      const from = before ?? { unit: unitWas, tl: copy(tl).map((l) => ({ ...l, spots: l.spots.flatMap((x) => (x.rf.trim() ? spotRows(spotText([x], kind), kind) : [x])) })) };
       unitWas = to;
       unitNote.hidden = true;
-      if (from === to || !tl.some((l) => l.spots.some((s) => s.rf.trim()))) return;
-      const scale = gelSizeScale(from, to);
+      if (!from.tl.some((l) => l.spots.some((x) => x.rf.trim()))) return;
+      const put = (list: Lane[]): void => { closeMenu(); tl = copy(list); read(); draw(); };
+      const scale = gelSizeScale(from.unit, to);
+      before = from;
+      put(scale === null ? from.tl : from.tl.map((l) => ({ ...l, spots: scaleBandSizes(l.spots, scale) })));
+      if (from.unit === to) return;
       unitNote.hidden = false;
       // (base pairs and kDa: no factor between them)
-      if (scale === null) { unitNote.textContent = `Sizes in ${from} can’t be converted to ${to}: the numbers are unchanged.`; return; }
-      const by = (factor: number): void => { closeMenu(); tl = tl.map((l) => ({ ...l, spots: scaleBandSizes(l.spots, factor) })); read(); draw(); };
-      by(scale);
+      if (scale === null) { unitNote.textContent = `Sizes in ${from.unit} can’t be converted to ${to}: the numbers are unchanged.`; return; }
       // (numbers typed before the unit was chosen are in the new one already)
       const keep = el('button', { type: 'button', textContent: 'Keep the Numbers' });
-      keep.addEventListener('click', () => { by(1 / scale); unitNote.hidden = true; });
-      unitNote.replaceChildren(`The band sizes were converted from ${from} to ${to}. `, keep);
+      keep.addEventListener('click', () => { put(from.tl); settle(); });
+      unitNote.replaceChildren(`The band sizes were converted from ${from.unit} to ${to}. `, keep);
     });
     const ladderSel = form.querySelector<HTMLSelectElement>('select[name=ladder]');
     const ladderNote = el('p', { className: 'muted small plate-ladder-note' });
@@ -258,6 +272,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     ladderSel?.closest('p')?.after(ladderNote);
     ladderSel?.addEventListener('change', () => {
       const lad = LADDERS.find((x) => x.id === ladderSel.value);
+      settle();
       ladderSel.value = '';
       if (!lad) return;
       read();

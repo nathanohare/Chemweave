@@ -594,8 +594,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // only when nothing else fits
   const solventPeak = peaks.map((p) => known.some((q) => (q.name === 'Water' || q.name.startsWith('Residual')) && dist(p, q.shift) <= (nuc === '1H' ? 0.02 : 0.2)));
   const cost = (r: PredictedRow, p: MeasuredPeak, pi: number) => {
-    // (one that exchanged with the solvent's deuterium is not seen, so no peak is its)
-    if (r.gone) return BARRED;
+    // (one that exchanged with the solvent's deuterium is not seen, so no peak is its; an amide's, slow to exchange, may still be, near where it usually comes)
+    if (r.gone && !(r.range && p.hi >= r.range[0] && p.lo <= r.range[1] + 1)) return BARRED;
     // OH/NH move with concentration and water: almost any peak will do, the integral decides
     let c = r.exchangeable ? 0.5 + 0.1 * (r.range ? Math.max(0, r.range[0] - p.hi, p.lo - r.range[1]) : dist(p, r.shift)) : dist(p, r.shift) / sig(r);
     const a = pattern(r.mult), b = pattern(p.mult);

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkData, parsePeakLists, type PredictedRow } from '../src/chem/nmr/check';
 import { predictCouplings, protonGroups, type JGraph } from '../src/chem/nmr/coupling';
+import { exchangeRange } from '../src/chem/nmr/exchange';
 import { envCodes } from '../src/chem/nmr/env';
 import { peakCount } from '../src/chem/nmr/peak-details';
 import { namerGraph, type NamerGraph } from '../src/chem/namer-graph';
@@ -89,12 +90,22 @@ describe('a pasted peak report', () => {
   it('is of one isomer as drawn, and of one drawing', () => {
     expect(checkKey(Z)).not.toBe(checkKey(E));
     expect(checkKey(mol(1.4))).toBe(checkKey(Z));
+    // (2-methyl-2-butene has no E or Z: its two methyls at one end may change places)
+    const swap = (y: number) => ['', '', '', '  5  4  0  0  0  0  0  0  0  0999 V2000', ...[[0, 1], [1, 0], [2, 0], [3, y], [3, -y]].map(([x, h]) => `${x.toFixed(4).padStart(10)}${h.toFixed(4).padStart(10)}    0.0000 C   0  0`), '  1  2  1  0', '  2  3  2  0', '  3  4  1  0', '  3  5  1  0', 'M  END'].join('\n');
+    expect(checkKey(swap(1))).toBe(checkKey(swap(-1)));
     const panel = Object.create(NmrPanel.prototype) as { items: object[]; checks: Map<string, unknown>; checkState(i: number, make: boolean): { text: string } | null };
     const one = {}, two = {};
     panel.checks = new Map();
     panel.items = [{ molblock: Z, map: [1, 2, 3, 4], drawing: one }, { molblock: Z, map: [1, 2, 3, 4], drawing: two }, { molblock: E, map: [1, 2, 3, 4], drawing: one }];
     panel.checkState(0, true)!.text = 'of the first';
     expect([1, 2].map((i) => panel.checkState(i, false))).toEqual([null, null]);
+    // (drawn in a box over a document: each time it is opened its drawing is a new one)
+    const box = { molblock: Z, map: [1, 2, 3, 4], owner: {} };
+    panel.items = [{ ...box, drawing: {} }];
+    panel.checkState(0, true)!.text = 'in a box';
+    panel.items = [{ ...box, drawing: {} }];
+    expect(panel.checkState(0, false)!.text).toBe('in a box');
+    panel.items = [{ molblock: Z, map: [1, 2, 3, 4], drawing: one }];
     panel.items = [panel.items[0]];
     expect(panel.checkState(0, false)!.text).toBe('of the first');
   });
@@ -119,10 +130,23 @@ describe('a pasted peak report', () => {
   });
 });
 
+describe('exchange with the solvent', () => {
+  // (N-methylacetamide and ethanol)
+  const rows = (smiles: string, el: string, solvent: string) => { const g = graphOf(smiles) as unknown as JGraph, i = g.atoms.findIndex((a) => a.el === el); return { g, r: exchangeRange(g, i, solvent)! }; };
+  it('leaves an N-H seen in water with a little D2O, and an amide’s in CD3OD where it usually is', () => {
+    expect(['H2O/D2O 9:1', 'D2O', 'CD3OD', '10% D2O in H2O', 'CDCl3'].map((s) => rows('CC(=O)NC', 'N', s).r.gone)).toEqual([false, true, true, false, false]);
+    const g = rows('CC(=O)NC', 'N', 'CD3OD').g, i = g.atoms.findIndex((a) => a.el === 'N');
+    const row = { atoms: [i], numbers: [null], label: 'NH', hCount: 1, h1: { value: 6, spread: 0.3 }, mult: 's', j: [], c13: null, exch: {} };
+    const at = (ppm: string) => checkData(parsePeakLists(`1H NMR (400 MHz, CD3OD) δ ${ppm} (br s, 1H).`)[0], checkRows({ rows: [row] as never, graph: g }, '1H', 'CD3OD').rows).extras.length;
+    expect([at('7.90'), at('2.50')]).toEqual([0, 1]);
+  });
+});
+
 describe('the Gel window', () => {
   const q = <T extends Element>(s: string) => document.querySelector<T>(`dialog.plate-dialog ${s}`)!;
   const sizes = () => [...document.querySelectorAll<HTMLInputElement>('dialog.plate-dialog input[data-k=rf]')].map((i) => i.value);
   const choose = (unit: string) => { const s = q<HTMLSelectElement>('select[name=unit]'); s.value = unit; s.dispatchEvent(new Event('change', { bubbles: true })); };
+  const second = (): HTMLInputElement => document.querySelectorAll<HTMLInputElement>('dialog.plate-dialog input[data-k=rf]')[1];
   const gel = { kind: 'gel', lanes: [{ label: 'M', marks: '1500, 500 faint', ladder: true }], look: 'etbr', w: 120, h: 100, rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: true } as PlateData;
   it('converts the band sizes to the unit chosen, or keeps the numbers', async () => {
     const got = askPlate('gel', gel, 14.4);
@@ -131,12 +155,33 @@ describe('the Gel window', () => {
     expect(q('.plate-unit-note').textContent).toBe('The band sizes were converted from bp to kb. Keep the Numbers');
     q<HTMLButtonElement>('.plate-unit-note button').click();
     expect(sizes()).toEqual(['1500', '500']);
+    // (a size typed after the change goes with the new unit: the note and its button are over)
+    choose('bp');
+    const first = q<HTMLInputElement>('input[data-k=rf]');
+    first.value = '3';
+    first.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(q<HTMLElement>('.plate-unit-note').hidden).toBe(true);
+    first.value = '1500';
+    first.dispatchEvent(new Event('input', { bubbles: true }));
+    second().value = '500';
+    second().dispatchEvent(new Event('input', { bubbles: true }));
+    choose('kb');
+    q<HTMLButtonElement>('.plate-unit-note button').click();
     // (kDa and base pairs: no factor)
     choose('kDa');
     expect([sizes(), q('.plate-unit-note').textContent]).toEqual([['1500', '500'], 'Sizes in kb can’t be converted to kDa: the numbers are unchanged.']);
+    // (and back to a unit there is a factor for: from the numbers before)
+    choose('kb');
+    expect(sizes()).toEqual(['1500', '500']);
+    // ("1,500" is one size, 1500)
+    second().value = '1,500';
+    second().dispatchEvent(new Event('input', { bubbles: true }));
     choose('bp');
+    expect(sizes()).toEqual(['1500000', '1500000']);
+    choose('kDa');
+    expect(sizes()).toEqual(['1500', '1500']);
     choose('kb');
     q<HTMLFormElement>('form').dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(await got).toMatchObject({ unit: 'kb', lanes: [{ label: 'M', marks: '1.5, 0.5 faint', ladder: true }] });
+    expect(await got).toMatchObject({ unit: 'kb', lanes: [{ label: 'M', marks: '1500, 1500 faint', ladder: true }] });
   });
 });

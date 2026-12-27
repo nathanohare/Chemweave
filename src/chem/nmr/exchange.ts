@@ -68,7 +68,8 @@ export function exchangeRange(g: JGraph, i: number, solvent: string): ExchangeRa
   const kind = exchangeKind(g, i);
   if (!kind) return null;
   const s = solvent.toLowerCase();
-  const gone = /d2o|cd3od|methanol|deuterium/.test(s);
+  // (not in water with a little D2O for the lock, "H2O/D2O 9:1", where they are seen)
+  const gone = /d2o|cd3od|methanol|deuterium/.test(s) && !/(?:^|[^a-z\d])h2o|water/.test(s.replace(/deuterium oxide|heavy water/g, 'd2o'));
   const dmsoLike = /dmso|acetone|cd3cn|acetonitrile|dmf/.test(s);
   const [lo, hi] = RANGE[kind][dmsoLike ? 'dmso' : 'cdcl3'];
   return { kind, name: NAME[kind], lo, hi, gone };
