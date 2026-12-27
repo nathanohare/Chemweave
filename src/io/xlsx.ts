@@ -3575,7 +3575,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const list = s.advancedList, was = list && ms.advanced && hidden.length ? moveFilter({ range: ms.advanced, conditions: {} }, { ...mover, row: mover.rowKept ?? mover.row })?.range : null;
         if (list && was && sameRange(list, was) && list.r2 === was.r2) {
           const byHand = new Set((ms.handHidden ?? []).flatMap((run) => runNow(run, hidden, mover, true)));
-          const asSaved = (ms.leftOut ?? []).every(([a, b]) => [a, b].every((r) => { const to = mover.row(r); return to === null || s.hiddenRows.has(to); }));
+          // (one of its rows shown in Excel is no other filter; with none of them hidden, those that are can be another's)
+          const asSaved = !ms.leftOut?.length || left.size > 0;
           // (shown first: a row hidden by a filter stays so when it is hidden again)
           if (asSaved && hidden.every((r) => r <= list.r1 || r > list.r2 || left.has(r) || byHand.has(r))) for (const r of byHand) { s.setRowHidden(r, false); s.setRowHidden(r, true); }
         }
