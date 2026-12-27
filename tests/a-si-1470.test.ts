@@ -525,7 +525,7 @@ describe('AutoSave of an SI project', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   it('switched off stays off after Reload Project', async () => {
     const deps = (reopened: { autoSave: boolean | null }) => ({
-      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, showError: async () => {}, flash: () => {}, renderTabs: () => {},
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: async () => {}, siSettled: async () => {}, showError: async () => {}, flash: () => {}, renderTabs: () => {},
       ws: { noteChange: () => {}, close: async () => true },
       siTabOf: (p: { again?: boolean }) => (p.again ? reopened : { autoSave: false }),
     });
@@ -541,6 +541,14 @@ describe('AutoSave of an SI project', () => {
       ...deps(web), siWebStates: new Map([[p, { counter, autoPaused: false, name: 'Example.chemsi', ref: { kind: 'handle' }, saving: null }]]), siWebReloading: new WeakSet(), readRef: async () => new Uint8Array(1), openSiWeb: async () => ({ again: true }),
     })(p);
     expect(web.autoSave).toBe(false);
+  });
+  it('is reloaded from the file it is in once a Save As that was under way is done', async () => {
+    const p = { file: '/w/Example.chemsi', readOnly: false }, read: string[] = [], saved = async (): Promise<void> => { p.file = '/w/Example 2.chemsi'; };
+    await runnable<(p: unknown) => Promise<void>>(body('async function reloadSiFile('), 'reloadSiFile', {
+      stampOf: async () => null, siMode: null, baseName: (f: string) => f, siSavesDone: saved, siSettled: saved, showError: async () => {}, keepAutoSave: () => {}, ws: { noteChange: () => {}, close: async () => true }, siTabOf: () => ({ autoSave: null }),
+      siWebStates: new Map(), siFileStates: new Map([[p, { counter: { dirty: false, saved: 0, changes: 0 }, autoPaused: false }]]), siFiles: async () => ({ unpack: async (f: string) => { read.push(f); return {}; }, discard: async () => {} }), openSiWorking: async (_: unknown, f: string) => { read.push(f); return {}; },
+    })(p);
+    expect(read).toEqual(['/w/Example 2.chemsi', '/w/Example 2.chemsi']);
   });
 });
 
