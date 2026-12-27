@@ -350,6 +350,19 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
   return out;
 }
 
+/**
+ * Why a group can't become one label for a repeat unit in brackets that is a part of it, or null: the label takes the unit's atoms away,
+ * and with them how many times they count. One wholly within the brackets keeps its place in them.
+ */
+export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
+  const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
+  for (const g of repeatGroups(doc)) {
+    const inner = new Set(g.inner);
+    if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';
+  }
+  return null;
+}
+
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
 export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
   if (s.kind !== 'bracket' || !s.repeat) return null;

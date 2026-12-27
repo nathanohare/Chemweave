@@ -551,6 +551,12 @@ const SAME_READING = new Map<string, boolean>();
 /** Counts each change to the nicknames, so what is worked out from them and kept can be told stale. */
 export let nicknameVersion = 0;
 
+/** Whether a name is an element's symbol, alone or with its hydrogens, O or NH2: typed as a label it is always that element, so it can name no group. */
+export function isElementName(name: string): boolean {
+  const m = /^(?:H\d?)?([A-Z][a-z]?)(?:H\d?)?$/.exec(name);
+  return elementNumber(name) !== undefined || (!!m && elementNumber(m[1]) !== undefined);
+}
+
 /**
  * Add nicknames of the person's own (or ones a drawing brings with it): name → SMILES, the
  * first atom being where it joins. Built-in names are left as they are. Returns the names added.
@@ -627,7 +633,7 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); nicknameVersion++; }
+  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
   return { added, kept };
 }
 
@@ -639,6 +645,7 @@ export function removeNickname(name: string): void {
   nickCache.delete(name);
   NICK_NAMES = nickNames();
   graphCache.clear();
+  linkReads.clear();
   SAME_READING.clear();
   nicknameVersion++;
 }
@@ -686,10 +693,10 @@ function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: s
 
 /**
  * The ions of several atoms of one element that people write with the count before the sign: a
- * diazonium's N2+, azide, dioxygenyl, triiodide and tribromide. Any other lone element's digit is its charge
+ * diazonium's N2+, azide, dioxygenyl, ozonide, triiodide and tribromide. Any other lone element's digit is its charge
  * (Fe3+, O2−, and the oxidation states P5+ and S6+; #1503).
  */
-const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
+const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'O3-', 'I3-', 'Br3-']);
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
@@ -1023,7 +1030,8 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
   const out = restyle(false);
   // a whole label that is an abbreviation (tBuDavePhos, read only as a whole) keeps its spelling
   // unless the restyled one reads as the same group
-  return NICKNAMES[label] && out.label !== label && !sameReading(label, out.label) ? restyle(true) : out;
+  // (nor does the look turn a label into the name of another group, one of the person's own)
+  return (NICKNAMES[label] || NICKNAMES[out.label]) && out.label !== label && !sameReading(label, out.label) ? restyle(true) : out;
 }
 
 /**
@@ -1127,6 +1135,23 @@ export function fileLabelZ(a: { label?: string | null; group?: string; isotope?:
   return head && !head.dummy && head.z > 1 && m >= head.z && m <= 3 * head.z ? head.z : 6;
 }
 
+/** A label's tokens as it is drawn: one that can't be read at all, ZnTPPS4, as its letters with the numbers after them. */
+function shownTokens(label: string): Token[] {
+  const read = tokenize(label);
+  if (read.length || !label.trim()) return read;
+  // (a charge at its end is raised, with the digit after a bracket, [ZnTPPS4]4−)
+  const [, body, charge] = /^(.*\])(\d?[+\-−⁺⁻]{1,4})$/.exec(label) ?? /^(.*[^+\-−⁺⁻])([+\-−⁺⁻]{1,4})$/.exec(label) ?? ['', label, ''];
+  const out: Token[] = [];
+  for (const m of body.matchAll(/\D+|\d+/g)) {
+    const last = out[out.length - 1];
+    if (last && /^\d{1,6}$/.test(m[0])) { last.count = Number(m[0]); last.explicit = true; last.countAt = m.index; }
+    else out.push({ kind: 'other', text: m[0], count: 1, charge: '', at: m.index });
+  }
+  const last = out[out.length - 1];
+  if (last && charge) { last.charge = charge; last.chargeAt = body.length; }
+  return out;
+}
+
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
@@ -1136,7 +1161,7 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
     const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
-    const tokens = tokenize(label);
+    const tokens = shownTokens(label);
     // (or on an atom inside the label, the O of CH2OH, before its own symbol there)
     const inner = !own && head && !head.dummy && z > 1 && z !== 6 ? labelGraph(label)?.atoms : undefined;
     const at = inner ? labelIsotopeAtom(label, z, inner.map((x) => x.z), isotope) : -1;
@@ -2272,7 +2297,7 @@ const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
 
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
-function sameNicknameSmiles(a: string, b: string): boolean {
+export function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
   const [first, second] = a < b ? [a, b] : [b, a];
   const key = `${first.length}:${first}${second}`;
@@ -6481,10 +6506,10 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
   // (its sign alone raised after the brackets' digit, [C2]2⁻, is [C2]²⁻)
   if (/^\[[A-Z][a-z]?[2-9₂-₉]\][2-8][⁺⁻]$/.test(label.trim())) label = plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String(d.charCodeAt(0) - 0x2080));
-  // (N2+ and O2+ with the + typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
+  // (N2+, O2+ and O3- with their sign typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
-  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
+  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || typed.body === 'O3' && typed.charge === -1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
