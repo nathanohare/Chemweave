@@ -5,7 +5,7 @@
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, emptyNote, unreadNote, type OutFormat, type Written } from './ops';
-import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
+import { writeNew, FileExists, extensionNote, convertFile, inputsOf, writtenFiles } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
@@ -122,7 +122,7 @@ async function convert(files: string[], o: Opts): Promise<number> {
   const used = new Map<string, Set<string>>();
   // (the files written so far, by which file on disk each is: two names for one file, a hard link,
   // are not written one over the other with both reported as written)
-  const wrote = new Map<string, string>();
+  const wrote = writtenFiles();
   // (every file this run reads, looked up once: none is written over before it is read)
   const inputs = await inputsOf(files);
   for (const file of files) {

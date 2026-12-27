@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdtemp, mkdir, writeFile, readFile, link, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { convertFile } from '../src/cli/files';
+import { convertFile, writtenFiles } from '../src/cli/files';
 import { splitSmilesList } from '../src/io/batch-convert';
 import { snapshotFiles } from '../src/si/snapshot';
 import { isAppFile, type FolderEntry, type SiFolder } from '../src/si/folder';
@@ -92,7 +92,7 @@ describe('a batch conversion that would write two files over one', () => {
       await mkdir(join(dir, 'out'));
       await writeFile(join(dir, 'out', 'one.mol'), 'old');
       await link(join(dir, 'out', 'one.mol'), join(dir, 'out', 'two.mol'));
-      const used = new Map<string, Set<string>>(), wrote = new Map<string, string>();
+      const used = new Map<string, Set<string>>(), wrote = writtenFiles();
       const first = await convertFile(join(dir, 'in', 'one.sdf'), { format: 'mol', outDir: join(dir, 'out'), overwrite: true, used, wrote });
       expect(first.wrote).toEqual([join(dir, 'out', 'one.mol')]);
       const second = await convertFile(join(dir, 'in', 'two.sdf'), { format: 'mol', outDir: join(dir, 'out'), overwrite: true, used, wrote });

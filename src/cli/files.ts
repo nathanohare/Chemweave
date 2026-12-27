@@ -43,10 +43,31 @@ export async function inputsOf(files: readonly string[], more?: Inputs): Promise
   return { ids, paths };
 }
 
-/** Whether a path names one of the inputs: the same file on disk, or the same real path. */
-async function isInput(path: string, inputs: Inputs): Promise<boolean> {
-  const id = await fileId(path);
+/** Whether a path names one of the inputs: the same file on disk (`id`, looked up by the caller), or the same real path. */
+async function isInput(path: string, inputs: Inputs, id: string | null): Promise<boolean> {
   return (!!id && inputs.ids.has(id)) || inputs.paths.has(await real(path));
+}
+
+/**
+ * The files a run has written: each as the file on disk, so a second name for one of them (a hard
+ * link, or a link) is known to be that file and is not written over. `unlooked` holds those whose
+ * place on disk is not known yet, looked up only where a later write could share it.
+ */
+export interface WrittenFiles { byId: Map<string, string>; unlooked: string[] }
+
+/** A new, empty record of the files a run has written (see WrittenFiles). */
+export function writtenFiles(): WrittenFiles { return { byId: new Map(), unlooked: [] }; }
+
+/** The name a file was written under already, where `path` (`id`: its place on disk) is that same file under another name. */
+async function writtenAs(w: WrittenFiles, path: string, id: string | null): Promise<string | null> {
+  // (nothing is there under this name yet, so it is no file written already)
+  if (!id) return null;
+  if (w.unlooked.length) {
+    const look = w.unlooked.splice(0);
+    await Promise.all(look.map(async (p) => { const i = await fileId(p); if (i) w.byId.set(i, p); }));
+  }
+  const was = w.byId.get(id);
+  return was && was !== path ? was : null;
 }
 
 /** Why a temporary file can't be made beside a file that can be written: its folder can't be written, or a name that long can't be made. */
@@ -132,12 +153,20 @@ export async function replaceFile(path: string, data: Uint8Array | string, move:
 
 /**
  * Write a file, making its folder. Refuses to write over any of `inputs` (the files being read in this run, by any name),
- * and over any other file already there unless `overwrite`: the check and the write are one step
+ * over a file this run has written already under another name (`wrote`), and over any other file
+ * already there unless `overwrite`: the check and the write are one step
  * (the "wx" flag), so a file made in between is not replaced either.
  */
-export async function writeNew(path: string, data: Uint8Array | string, o: { overwrite: boolean; inputs: Inputs | readonly string[] }): Promise<void> {
+export async function writeNew(path: string, data: Uint8Array | string, o: { overwrite: boolean; inputs: Inputs | readonly string[]; wrote?: WrittenFiles }): Promise<void> {
   const inputs = 'ids' in o.inputs ? o.inputs : await inputsOf(o.inputs);
-  if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs))) throw new Error(`${path} is the file being read; write to another file.`);
+  const asked = inputs.ids.size > 0 || inputs.paths.size > 0 || !!o.wrote;
+  // (looked up once for both questions: a run of many files looked every file up twice over)
+  const id = asked ? await fileId(path) : null;
+  if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs, id))) throw new Error(`${path} is the file being read; write to another file.`);
+  if (o.wrote) {
+    const was = await writtenAs(o.wrote, path, id);
+    if (was) throw new Error(`${path} is the same file as ${was}, which this run wrote already (two names for one file, a hard link or a link): it was left as it is.`);
+  }
   await mkdir(dirname(resolve(path)), { recursive: true });
   try {
     if (o.overwrite) await replaceFile(path, data);
@@ -146,19 +175,8 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new FileExists(`${path} already exists.`);
     throw e;
   }
-}
-
-/**
- * How a file on disk is told apart from the files written beside it: its disk and the number of its
- * place on that disk (the inode), so two names for one file (a hard link) are known to be that one
- * file. Null when it isn't there, or can't be looked at.
- */
-export async function fileKey(path: string): Promise<string | null> {
-  // (an ordinary file only: a folder or a pipe of that name is nothing a write would share)
-  // (null where the disk gives a file no number of its own, as some Windows and network disks do:
-  // two names for one file are then not told apart, as they were not before)
-  const got = await stat(path, { bigint: true }).catch(() => null);
-  return got?.isFile() && got.ino !== 0n ? `${got.dev}:${got.ino}` : null;
+  // (written now: its place on disk is looked up only where a later write could be that same file)
+  if (o.wrote) { if (id) o.wrote.byId.set(id, path); else o.wrote.unlooked.push(path); }
 }
 
 /** A note when a file's extension says another format than the one written into it. */
@@ -191,9 +209,10 @@ async function realFolder(folder: string): Promise<string> {
  * an sdf or smi file). Otherwise one file is written in `outDir` (or beside the input) named
  * after it, or, for several structures in a format that holds one drawing, one file per structure.
  * `used` holds the names written so far in this run in each folder, so two inputs named alike don't share one.
+ * `wrote`: the files this run has written (see WrittenFiles), so none is written over under a second name.
  * `inputs`: every file this run reads (inputsOf, once per run), so none is written over before it is read (`input` is always kept).
  */
-export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; wrote?: Map<string, string>; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
+export async function convertFile(input: string, o: { format: OutFormat; output?: string; outDir?: string; overwrite: boolean; used: Map<string, Set<string>>; wrote?: WrittenFiles; png?: PngOptions; inputs?: Inputs }): Promise<Converted> {
   const inputs = await inputsOf([input], o.inputs);
   const { drawings, unread, notes, empty } = await readDrawings(input, new Uint8Array(await readFile(input)));
   const out: Converted = { wrote: [], notes: [...(notes ?? [])], problems: [] };
@@ -204,15 +223,9 @@ export async function convertFile(input: string, o: { format: OutFormat; output?
   if (!drawings.length) { if (!left) out.problems.push(`${input}: nothing to convert in it.`); return out; }
   const save = async (path: string, ds: Drawing[], one?: Drawing) => {
     try {
-      // (a file this run has written already, under another name: two names for one file, a hard
-      // link, which writing over would leave holding the last structure written under either name)
-      const was = o.wrote ? await fileKey(path) : null;
-      const written = was && o.wrote?.get(was);
-      if (written && written !== path) throw new Error(`${path} is the same file as ${written}, which this run wrote already (two names for one file, a hard link or a link): it was left as it is.`);
       const w = one ? await writeDrawing(one, o.format, o.png) : await writeAll(ds, o.format, o.png);
-      await writeNew(path, w.data, { overwrite: o.overwrite, inputs });
-      const now = o.wrote ? await fileKey(path) : null;
-      if (now && o.wrote) o.wrote.set(now, path);
+      // (`wrote`: a file this run has written already, under another name, is never written over)
+      await writeNew(path, w.data, { overwrite: o.overwrite, inputs, ...(o.wrote ? { wrote: o.wrote } : {}) });
       out.wrote.push(path);
       out.notes.push(...w.notes.map((n) => `${path}: ${n}`), ...extensionNote(path, o.format));
     } catch (e) {
