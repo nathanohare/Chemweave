@@ -33,10 +33,10 @@ export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   return q === -1 ? { ...a, label: body, charge: -1 } : q === -2 ? { ...a, label: `${body}2−`, charge: 0 } : null;
 }
 
-/** Whether an atom's only bond is a single line, or a dative one, to a metal. */
+/** Whether an atom's only bond is a single line, or a dative one, to a metal (a hydrogen bond or an ionic contact beside it is no bond of its own, as in carboxylateOnMetal). */
 function onOneMetal(doc: Doc, a: Atom): boolean {
-  const near = doc.adj.get(a.id) ?? [], b = near.length === 1 ? doc.bonds.get(near[0]) : undefined;
-  return !!b && b.order === 1 && (!outsideValence(b) || b.display === 'dative') && otherIsMetal(doc, b, a.id);
+  const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative'), b = own[0];
+  return own.length === 1 && b.order === 1 && otherIsMetal(doc, b, a.id);
 }
 
 /** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal), and a charge its label says too said once (oneCharge). */

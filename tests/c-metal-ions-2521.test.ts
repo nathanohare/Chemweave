@@ -5,10 +5,10 @@
 // O2 2−, disulfide S2 2−, diselenide Se2 2−).
 
 import { createRequire } from 'node:module';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
-import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { expandSmiles, expandWithMolblock, inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import * as tips from '../src/chem/label-tip';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { labelPieces } from '../src/chem/labels';
@@ -16,6 +16,7 @@ import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc } from '../src/model';
+import { LabelTooltip } from '../src/ui/label-tooltip';
 
 const IRON = 26, ALUMINUM = 13;
 /** Each ion as people type it, and with its charge beside its atoms. */
@@ -64,6 +65,18 @@ describe('ions of two or more atoms of one element on a metal', () => {
       }
     }
   });
+  it('are read so with a hydrogen bond or an ionic contact beside them', async () => {
+    for (const display of ['hydrogen', 'ionic'] as const) for (const forms of [SUPEROXIDE, PEROXIDE, DISULFIDE]) {
+      const results = await Promise.all(forms.map(async ([label, charge]) => {
+        const { doc, id } = onMetal(label, charge);
+        doc.edit('Draw', () => { const k = display === 'ionic' ? doc.addAtom(14, 0, 19, { charge: 1 }) : doc.addAtom(14, 0, 8); doc.updateBond(doc.addBond(id, k.id)!.id, { display }); });
+        return { ...await read(doc), expands: oneBondSmiles(doc, doc.atoms.get(id)!), inPlace: inPlaceSmiles(doc, doc.atoms.get(id)!) };
+      }));
+      // no source needed: each as the ion's first spelling, with nothing added
+      expect(results[0].smiles, display).toMatch(/\[[OS]-\]\[?[OS]/);
+      for (const r of results) expect(r, display).toEqual({ ...results[0], inPlace: null });
+    }
+  });
   it('leave the oxide, the sulfide and the azide as they were', async () => {
     // no source needed: O2− and S2− on the line are the ions of one atom, here as everywhere
     expect((await read(onMetal('O2−').doc)).formula).toBe('FeO 2−');
@@ -103,6 +116,15 @@ describe('the tooltip of such an ion', () => {
       const { doc, id } = onMetal(label, charge), a = doc.atoms.get(id)!, t = text?.(doc, a) ?? { label, charge };
       expect(tips.labelTip(t.label, tips.labelTipBonds(doc, a), undefined, tips.labelTipJoins(doc, a), t.charge)?.formula, `${label} ${charge}`).toBe(formula);
     }
+  });
+  it('has the label as typed in its heading', async () => {
+    vi.useFakeTimers();
+    try {
+      const tip = new LabelTooltip(async () => null);
+      tip.over({ label: 'O2', typed: 'O2⁻', ext: [1], charge: -1, x: 10, y: 10 } as Parameters<LabelTooltip['over']>[0]);
+      await vi.advanceTimersByTimeAsync(600);
+      expect([...document.querySelectorAll('.label-tip-head b')].map((b) => b.textContent)).toEqual(['O2⁻']);
+    } finally { vi.useRealTimers(); }
   });
 });
 

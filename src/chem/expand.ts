@@ -923,7 +923,8 @@ const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? [])
 export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   const a = labelOnMetal(doc, drawn);
   const deg = doc.degree(a.id);
-  if (!a.label || deg < 2) return null;
+  // (nor an ion of two atoms on a metal with a hydrogen bond or an ionic contact beside it, S2 with a 2−: its atoms with no hydrogens are only written for one bond)
+  if (!a.label || deg < 2 || ionOnMetal(doc, drawn)) return null;
   // (nor one whose lines to metals meet two atoms of it, a bridging CN)
   if (metalEnds(doc, a.id).size) return null;
   // (nor N2 or O2, whose two atoms have a bond each or give a metal each a pair, nor a group with a bond at each

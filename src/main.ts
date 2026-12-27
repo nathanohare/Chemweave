@@ -21949,7 +21949,7 @@ function groupTipTarget(e: PointerEvent) {
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
   const joins = labelTipJoins(d, a), { label, charge } = labelTipText(d, a);
-  return { label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(charge ? { charge } : {}), x: e.clientX, y: e.clientY };
+  return { label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), ...(charge ? { charge } : {}), ...(label !== a.label ? { typed: a.label } : {}), x: e.clientX, y: e.clientY };
 }
 // resonance structures on hover (Settings ▸ Structure Drawing; off at first)
 const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom], true); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });

@@ -170,7 +170,7 @@ function tipEnds(doc: Doc, a: Atom): ReturnType<typeof metalEnds> {
 const tipBonds = (doc: Doc, a: Atom, ends: ReturnType<typeof metalEnds>): Bond[] =>
   (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && (!outsideValence(b) || ends.has(b.id)));
 
-/** A label's text and charge as its tooltip reads them: an ion of two or more atoms of one element on a metal, O2⁻ or [S2]2−, in one spelling (ionOnMetal). */
+/** A label's text and charge as its tooltip reads them: an ion of two atoms of one element on a metal, O2⁻ or [S2]2−, in one spelling (ionOnMetal). */
 export function labelTipText(doc: Doc, a: Atom): { label: string; charge: number } {
   const { label, charge } = ionOnMetal(doc, a) ?? a;
   return { label: label ?? '', charge };
