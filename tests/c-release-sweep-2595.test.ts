@@ -12,7 +12,8 @@ import { toMolfile } from '../src/chem/molfile';
 import { structureAltText } from '../src/io/ooxml';
 import { pasteSpecial, type PasteSpecialOptions } from '../src/sheet/data-tools';
 import { fPdf, tPdf } from '../src/sheet/stats';
-import { shownBorders, Workbook, type Range } from '../src/sheet/workbook';
+import type { Range } from '../src/sheet/refs';
+import { shownBorders, Workbook } from '../src/sheet/workbook';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 beforeEach(() => {
