@@ -57,10 +57,12 @@ describe('a table of masses', () => {
     }
     expect(table('Found m/z,Calculated m/z\n181.0497,181.0495\nCalculated m/z,Found m/z\n203.0315,not found')!.mz).toEqual([181.0497]);
     // (a title of one word over both columns)
+    // (no source needed: made-up peaks)
     const d = table('Calculated m/z,Found m/z\nFound,\n181.0495,181.0497')!;
     expect([d.mz, d.calculated]).toEqual([[181.0497], [181.0495]]);
   });
   it('takes the intensities from the column named so, not from a score', () => {
+    // (no source needed: made-up peaks)
     expect(table('m/z,Isotope fit (%),Intensity\n181.0495,0,50\n203.0315,90,0')!.mz).toEqual([181.0495]);
     expect(table('m/z,Score (%)\n181.0495,0\n203.0315,90')!.mz).toHaveLength(2);
     // (in a second table with none; and with no header, the larger of two)
@@ -122,6 +124,7 @@ describe('a file with scans of positive and of negative ions', () => {
     expect([found(d, 181.0495, 1), found(d, 181.0495, -1)]).toEqual([null, 181.0495]);
   });
   it('takes either sign where a file names both', () => {
+    // (no source needed: made-up peaks)
     for (const charge of ['1+ and 1-', '1-,1+']) expect(found(readMgf(`BEGIN IONS\nCHARGE=${charge}\nPEPMASS=181.0495\nEND IONS\n`), 181.0495, 1)).toBe(181.0495);
     const two = readMgf('BEGIN IONS\nPEPMASS=181.0495\nPEPMASS=203.0315\nCHARGE=1-\nEND IONS\n');
     expect([found(two, 181.0495, 1), found(two, 203.0315, 1), found(two, 181.0495, -1)]).toEqual([null, null, 181.0495]);
