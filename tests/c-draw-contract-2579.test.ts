@@ -32,6 +32,12 @@ function chain(n: number, from: number, unit?: [number, number]): { doc: Doc; ed
   return { doc, ed, ids };
 }
 
+// (first in the file: without the fixes, the tests below leave names behind that change how O3- is read)
+it('A label O3- is ozonide, with one charge', () => {
+  expect([labelCharge('O3-'), labelCharge('O3−'), labelCharge('O3⁻'), labelCharge('Fe3+')]).toEqual([-1, -1, -1, 3]);
+  expect(labelGraph('O3-', 0)!.atoms.reduce((q, a) => q + a.charge, 0)).toBe(-1);
+});
+
 describe('Contract Label', () => {
   it('refuses a group with a numbered repeat unit in it, and takes one within the brackets', () => {
     const a = chain(6, 1, [2, 3]);
@@ -87,10 +93,6 @@ describe('a label', () => {
     addNicknames({ Qa2579: 'CCO' });
     expect(JSON.stringify(linkRead('CH(Qa2579)CH2'))).not.toBe(was);
     removeNickname('Qa2579');
-  });
-  it('O3- is ozonide, with one charge', () => {
-    expect([labelCharge('O3-'), labelCharge('O3−'), labelCharge('O3⁻'), labelCharge('Fe3+')]).toEqual([-1, -1, -1, 3]);
-    expect(labelGraph('O3-', 0)!.atoms.reduce((q, a) => q + a.charge, 0)).toBe(-1);
   });
   it('is not restyled into the name of another group', () => {
     const was = alkylPrefs.look;
