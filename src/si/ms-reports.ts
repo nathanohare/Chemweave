@@ -17,7 +17,7 @@
 // isotope peak, one from the sample's own sheets beats one from a sheet of calibration or
 // calculated values, then one marked measured beats an unmarked one, then the monoisotopic peak
 // beats the others, then the nearest wins. The Found box is filled from the reports while it is
-// empty or still holds the value filled before (hrms.found_from = {file, mz, and unmarked or aside}); a value typed
+// empty or still holds the value filled before (hrms.found_from = {file, mz, and measured or aside}); a value typed
 // by hand is never changed, and a warning says when it differs from the reports'.
 
 import { trimEndChars } from '../text/space-runs';
@@ -1675,13 +1675,13 @@ export function foundIsFromReport(value: Record<string, unknown>): boolean {
 /**
  * The reports as chooseMatch takes them, when the one that filled the Found box can't be read now (an
  * online-only file while offline, one open in another program, one not synced yet): the m/z read from it
- * before stands for it, with what the report said of it (`unmarked`, `aside`: see updateFound), so the value
+ * before stands for it, with what the report said of it (`measured`, `aside`: see updateFound), so the value
  * goes only when it no longer fits the compound or a report that can be read has a better one.
  */
 export function withFilledFrom(reports: readonly ReportData[], value: Record<string, unknown>): ReportData[] {
   if (!foundIsFromReport(value)) return [...reports];
-  const { file, mz: kept, unmarked, aside } = value[FOUND_FROM_KEY] as Record<string, unknown>, mz = Number(kept), one = new Set([r6(mz)]);
-  return reports.map((d) => (d.readable || d.name !== file ? d : { ...d, readable: true, mz: [mz], intensity: [NaN], measured: unmarked === true ? new Set<number>() : one, calculated: [], aside: aside === true ? one : undefined }));
+  const { file, mz: kept, measured, aside } = value[FOUND_FROM_KEY] as Record<string, unknown>, mz = Number(kept), one = new Set([r6(mz)]);
+  return reports.map((d) => (d.readable || d.name !== file ? d : { ...d, readable: true, mz: [mz], intensity: [NaN], measured: measured === true ? one : new Set<number>(), calculated: [], aside: aside === true ? one : undefined }));
 }
 
 /**
@@ -1702,7 +1702,7 @@ export function updateFound(value: Record<string, unknown>, match: Match | null)
   }
   const next = formatMz(match.mz);
   // (what chooseMatch goes by goes with it, for when the report can't be read: withFilledFrom)
-  const source = { file: match.file, mz: r6(match.mz), ...(match.measured ? {} : { unmarked: true }), ...(match.aside ? { aside: true } : {}) };
+  const source = { file: match.file, mz: r6(match.mz), ...(match.measured ? { measured: true } : {}), ...(match.aside ? { aside: true } : {}) };
   const old = value[FOUND_FROM_KEY] as Record<string, unknown> | undefined;
   // (the same m/z may be shown rounded the other way: foundIsFromReport)
   if (fromReport && old && old.file === source.file && Number(old.mz) === source.mz) return '';
