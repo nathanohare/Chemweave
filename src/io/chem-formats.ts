@@ -2465,6 +2465,13 @@ function boxWithBrackets(m: FMol): ReturnType<typeof molBox> {
  */
 function layOutReaction(scene: FScene, unit: number): void {
   const gap = unit * 1.2;
+  // (a molecule at a larger scale than the rest has its brackets as far out as its own bonds are long: drawn in to where the
+  // arrow and the + signs, set out by the scene's bond length, still reach the molecule itself)
+  for (const m of scene.mols) {
+    const b = molBox(m), out = 1.5 * unit;
+    const x = (n: number) => Math.max(b.x1 - out, Math.min(b.x2 + out, n)), y = (n: number) => Math.max(b.y1 - out, Math.min(b.y2 + out, n));
+    for (const r of m.repeats ?? []) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x(x1), y(y1), x(x2), y(y2)]);
+  }
   const moveTo = (m: FMol, left: number, midY: number) => {
     const b = boxWithBrackets(m);
     const dx = left - b.x1, dy = midY - (b.y1 + b.y2) / 2;
@@ -2492,6 +2499,18 @@ function layOutReaction(scene: FScene, unit: number): void {
   scene.arrows.push({ x1: tail, y1: 0, x2: head, y2: 0, kind: 'synthesis' });
   x = head + gap;
   row('product');
+  // (the molecules beside the reaction, below it as they stand to one another, where one of them would be in it)
+  const boxes = (role: boolean) => scene.mols.filter((m) => !!m.role === role && m.atoms.length).map(boxWithBrackets);
+  const beside = boxes(false), own = boxes(true);
+  if (!beside.length || !own.length) return;
+  const x1 = minOf(own.map((b) => b.x1)), x2 = Math.max(x, maxOf(own.map((b) => b.x2))), y1 = Math.min(0, minOf(own.map((b) => b.y1))), y2 = Math.max(0, maxOf(own.map((b) => b.y2)));
+  if (!beside.some((b) => b.x1 < x2 + gap && b.x2 > x1 - gap && b.y1 < y2 + gap && b.y2 > y1 - gap)) return;
+  const dx = x1 - minOf(beside.map((b) => b.x1)), dy = y1 - gap - maxOf(beside.map((b) => b.y2));
+  for (const m of scene.mols) {
+    if (m.role) continue;
+    for (const a of m.atoms) { a.x += dx; a.y += dy; }
+    for (const r of [...m.repeats ?? [], ...m.groups ?? []]) r.brackets = r.brackets.map(([p, q, s, t]) => [p + dx, q + dy, s + dx, t + dy]);
+  }
 }
 
 /**

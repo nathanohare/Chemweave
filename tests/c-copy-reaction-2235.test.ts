@@ -12,6 +12,7 @@ import type { Selection } from '../src/editor/editor';
 import * as extract from '../src/io/extract-drawing';
 import { readMrv, sceneToDoc } from '../src/io/chem-formats';
 import { ACS_1996 } from '../src/style';
+import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
 import { repeatGroups } from '../src/chem/polymer';
 import { speciesMolfiles, savedMolfile, toMolfile } from '../src/chem/molfile';
 import { plainText } from '../src/richtext';
@@ -55,6 +56,26 @@ describe('Copy Reaction with a molecule that a bond taken out of the selection c
     // (an ion pair, two structures, stays one species)
     expect((await species(doc, ids, { atoms: ids.slice(0, 3), bonds: [cc], leftOut: [cl] }, ids))[0]).toEqual(['Starting material', [...ids.slice(0, 2), ...ids.slice(3)], 2]);
   });
+  it('but the two sides of a cut inside a repeat group stay one, with the group', async () => {
+    // (hexane with (CH2)3 of it in brackets, and a bond inside them taken out)
+    for (const count of ['n', '4']) {
+      const doc = new Doc(), ids: number[] = [];
+      doc.edit('new', () => {
+        for (let i = 0; i < 6; i++) ids.push(doc.addAtom(i * 12, i % 2 ? 7 : 0, 6).id);
+        ids.slice(1).forEach((id, i) => doc.addBond(ids[i], id, 1));
+        ids.push(doc.addAtom(200, 0, 6).id);
+        doc.addShape({ kind: 'bracket', x1: 18, y1: -10, x2: 54, y2: 17, pair: true, bracket: 'square', repeat: count } as never);
+      });
+      const inner = repeatGroups(doc).map((g) => g.inner.length);
+      expect(inner, count).toEqual([3]);
+      const cut = doc.bondBetween(ids[2], ids[3])!.id, sel = { atoms: new Set(ids), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>(), leftOut: new Set([cut]) };
+      const from = extract.withoutLeftOut(doc, sel), left = extract.speciesLeft(doc, from, ids.slice(0, 6), sel.atoms);
+      expect(left.map((x) => [...x.atoms].sort((a, b) => a - b)), count).toEqual([ids.slice(0, 6)]);
+      // (a bond outside the brackets still makes two)
+      const end = { ...sel, leftOut: new Set([doc.bondBetween(ids[0], ids[1])!.id]) };
+      expect(extract.speciesLeft(doc, extract.withoutLeftOut(doc, end), ids.slice(0, 6), sel.atoms).map((x) => x.atoms.length).sort(), count).toEqual([1, 5]);
+    }
+  });
 });
 
 describe('Copy Reaction with a molecule selected by the frame round it', () => {
@@ -84,5 +105,15 @@ describe('a Marvin reaction with no arrow', () => {
       const { doc } = sceneToDoc(scene, ACS_1996);
       expect(repeatGroups(doc).map((g) => g.inner.length).sort(), String(size)).toEqual([2, 4]);
     }
+    // (the group's own molecule much larger than the rest: still a starting material of the step)
+    for (const size of [4, 8]) {
+      const { doc } = sceneToDoc(readMrv(`<cml><MDocument><MChemicalStruct><reaction><reactantList>${chain('m1', 6, false, size, groups)}</reactantList><productList>${chain('m6', 12, false, 1)}${chain('m7', 12, false, 1)}</productList></reaction></MChemicalStruct></MDocument></cml>`)!, ACS_1996);
+      expect(reactionSteps(doc, schemeItems(doc, plainMeasure(doc))).map((x) => [x.roles.reactants.length, x.roles.products.length]), String(size)).toEqual([[1, 2]]);
+    }
+    // (and a molecule of the file that is in no reaction is put below it, not in the brackets)
+    const { doc } = sceneToDoc(readMrv(`<cml><MDocument><MChemicalStruct><reaction><reactantList>${chain('m1', 6, false, 1, groups)}</reactantList><productList>${chain('m7', 12, false, 1)}</productList></reaction>${chloride.replace('x2="0" y2="0"', 'x2="3.4" y2="1.2"')}</MChemicalStruct></MDocument></cml>`)!, ACS_1996);
+    const cl = [...doc.atoms.values()].find((x) => x.z === 17)!, others = [...doc.atoms.values()].filter((x) => x !== cl);
+    expect(repeatGroups(doc).map((g) => g.inner.length).sort()).toEqual([2, 4]);
+    expect(cl.y).toBeGreaterThan(Math.max(...others.map((x) => x.y)));
   });
 });
