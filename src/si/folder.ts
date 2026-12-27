@@ -323,7 +323,7 @@ export class DiskFolder implements SiFolder {
   async move(from: string, to: string): Promise<void> {
     const f = norm(from), t = norm(to);
     if (!(unguarded(f) && unguarded(t))) await this.ask(unguarded(f) ? t : f);
-    await this.parentOf(to);
+    // (si_move makes the folder it goes to, once it has seen that it is in the project)
     await this.invoke('si_move', { from: this.abs(from), to: this.abs(to), root: this.where });
   }
   async remove(rel: string): Promise<void> {

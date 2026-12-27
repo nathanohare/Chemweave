@@ -750,9 +750,9 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
 /**
  * For each paragraph once the deleted text (each deleted character that `kept` doesn't say stays) is taken away, which one it was
  * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
- * found. Undefined when no paragraph goes.
+ * found. Undefined when no paragraph goes. `held` is given every old paragraph with a character of its text left, one joined to the paragraph before it too.
  */
-export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string, at: number) => boolean = () => false): number[] | undefined {
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string, at: number) => boolean = () => false, held?: Set<number>): number[] | undefined {
   const from: number[] = [];
   let p = 0, start = -1, cut = false, at = 0;
   for (const r of runs) {
@@ -760,7 +760,7 @@ export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: 
     for (const ch of r.text) {
       const goes = del && !kept(r, ch, at);
       at += ch.length;
-      if (!goes && start < 0) start = p;
+      if (!goes) { if (start < 0) start = p; if (ch !== '\n') held?.add(p); }
       if (ch !== '\n') continue;
       if (goes) cut = true;
       else { from.push(start); start = -1; }

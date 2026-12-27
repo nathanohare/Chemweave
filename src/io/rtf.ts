@@ -817,6 +817,9 @@ class RtfReader {
       const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
       return o.kind === 'toc' ? entries(docs.flatMap((d) => tocEntries(d, o.levels))) : o.kind === 'tof' ? entries(docs.flatMap((d) => tofEntries(d, o.name, shown))) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
     };
+    // (an index's entries without its letter headings, which have no page: "a12" is no heading's line)
+    let mains: ReadonlySet<string> | undefined;
+    const entries = () => (mains ??= listItems(indexItems(doc, none).flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text]))));
     for (const { at, o, from, to } of this.listFields) {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
       let items = known.get(key);
@@ -851,7 +854,30 @@ class RtfReader {
         // (an entry that ends in numbers of its own has few of them)
         return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([x.slice(0, i)], have)) || listsAll([line], have);
       };
-      if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
+      // (an index with a separator of its own between its page numbers, or none before them: all but the first page number are taken off, and with no
+      // separator that one too, "aspirin4; 6")
+      const ownPages = o.kind === 'index' && (o.between !== undefined || sep === ''), own = ownPages ? pageSep(o) : '';
+      const before = o.kind === 'index' && o.right ? '\t' : sep ?? ', ';
+      // (what stands before the first page number, there with a page after it: a line without it is one of the text's)
+      const hasFirst = (t: string): boolean => { const i = t.lastIndexOf(before); return i > 0 && isPageLabel(t.slice(i + before.length).trim()); };
+      const listedOwn = (line: string): boolean => {
+        // (what is left as each number goes, the last few kept: with a space between the pages the entry's own number can go too)
+        let x = line.trimEnd(), left = [x];
+        for (let i = own ? x.lastIndexOf(own) : 0; i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
+          const page = x.slice(i + own.length).trim();
+          // (a capital that is no page number likely, "vitamin; C", is the entry's own)
+          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
+          x = x.slice(0, i).trimEnd();
+          left = [x, ...left.slice(0, 2)];
+        }
+        return left.some((t, k) => {
+          if (sep !== '') return (before === own || !k) && hasFirst(t) && listed(t);
+          // (with nothing between them only a number, or a small Roman one, is told from the entry's own letters)
+          for (let n = 1; n < t.length && n <= 14; n++) if (/^(?:.*\d|[ivxl]+)$/.test(t.slice(-n)) && isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], entries())) return true;
+          return false;
+        });
+      };
+      if (paras.slice(from, to).every((rs) => { const line = rt.plainText(rs); return listed(line) || (ownPages && listedOwn(line)); })) out.add(at);
     }
     return out;
   }
@@ -3120,8 +3146,8 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   };
   const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
-  const from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed)), pages = pagesApart(deps.pages, from);
-  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount) };
+  const held = new Set<number>(), from = parasAfterCuts(t.runs, (r, ch, at) => marked(r, ch, at, listed), held), pages = pagesApart(deps.pages, from);
+  deps = { ...deps, pageCount: pagesLeft(deps.pages, from, deps.pageCount, held, t.paras) };
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
@@ -3888,7 +3914,7 @@ class RtfWriter {
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
-    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
+    const column = ps.colBreak && !ps.pageBreak && !(ps.section && ps.section.kind !== 'continuous') && !inTable && !this.nested ? '{\\column}' : '';
     return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 

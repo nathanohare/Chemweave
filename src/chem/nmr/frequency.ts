@@ -90,6 +90,7 @@ const MIXTURE_AFTER = /^\s{0,3}(?:v\/v\s{1,3})?(?:(?:in|of)\s{1,3})?([A-Za-z([][
 /** The text with the decimal ratios of its solvents, "CDCl3/CD3OD 9.5/0.5", blanked, its length kept: their numbers are no shifts. Only
  *  a pair that makes a whole number of parts, up to 100, or three, beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
 export function withoutDecimalRatios(text: string): string {
+  if (!/[:/]/.test(text)) return text;
   return text.replace(DECIMAL_RATIO, (all: string, a: string, b: string, c: string | undefined, at: number) => {
     const pair = Number(a) + Number(b), sum = pair + Number(c ?? 0);
     const near = (x: number, y: number): boolean => Math.abs(x - y) <= 0.005;
@@ -827,8 +828,11 @@ const CITED_LIST = /(?:compounds|cmpds|products|entries|tables|figures|figs|sche
 /** Whether the number at `at` is a compound's, table's or figure's the text turns to (CITED), and no shift. A number after a comma is one only after a
  *  name of several, "compounds 1, 2 and 3"; one with decimals above 10, "Product 171.0, 59.8", is a shift. */
 export function isCited(text: string, at: number): boolean {
-  const before = text.slice(Math.max(0, at - 200), at), m = CITED.exec(before);
-  if (!m || /^\d{2,3}[.,]\d/.test(text.slice(at, at + 5)) || /^\d{4}/.test(text.slice(at, at + 4))) return false;
+  if (/^\d{2,3}[.,]\d/.test(text.slice(at, at + 5)) || /^\d{4}/.test(text.slice(at, at + 4))) return false;
+  const before = text.slice(Math.max(0, at - 200), at);
+  if (!/comp|cmpd|prod|entr|tabl|fig|schem|ref/i.test(before)) return false;
+  const m = CITED.exec(before);
+  if (!m) return false;
   // (a shift of the product's, "Product 171, 60, 21")
   if (!m[1] && /^\d{3}\s{0,3},\s{0,3}\d/.test(text.slice(at, at + 12)) && !CITED_LIST.test(before)) return false;
   // (nor the first of three falling ones after one compound's name, "Product 28, 21, 14", "Product 28, 28, 14.5"; not "See compound 28, 21, 14")
@@ -865,6 +869,7 @@ const secondOf = (before: string, from: string): boolean => (/\([^()]{0,80}(?:^|
  *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
 export function isAcidity(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 240), at);
+  if (!/p[HDK]/.test(before)) return false;
   // (labels in the same sentence only: "δ oH 7.45, mH 7.20. The buffer had pH 7.4"; "br. s" and "ca. 7" end none)
   const ends = [...before.matchAll(/\.\s/g)].filter((m) => !/\b(?:br|ca|approx|app|c)$/i.test(before.slice(Math.max(0, m.index - 7), m.index))), here = before.slice(ends.length ? ends[ends.length - 1].index + 1 : 0);
   const next = text.slice(at, at + 60).split(/\.\s/)[0];
@@ -912,8 +917,11 @@ const mayBeCount = (n: string): boolean => /^\s{0,3}\d{1,2}\s{0,3}$/.test(n) && 
  *  with its label, never a temperature (the maintainer, 2026-12-24), but where a word (NAMES_TEMPERATURE), a bracket, a range or a
  *  heading's colon says so. `started`: whether the list has started, by a δ or an earlier shift; before it, a heading with no
  *  brackets may still give its temperature, "13C NMR, 101 MHz, CDCl3, 25 C, 171.4". */
-export const isCarbonCondition = (text: string, start: number, end: number, started: boolean): boolean =>
-  isTemperature(text, start, end) || ((!started || !labeledCarbon(text, start, end)) && isCondition(text, start, end));
+export function isCarbonCondition(text: string, start: number, end: number, started: boolean): boolean {
+  // Both special cases require a literal C in the text after the number.
+  if (!text.slice(end, end + 32).includes('C')) return isCondition(text, start, end);
+  return isTemperature(text, start, end) || ((!started || !labeledCarbon(text, start, end)) && isCondition(text, start, end));
+}
 /** Whether a list's first number stands right after its heading, whose bracket or colon ended it: "13C NMR (101 MHz, CDCl3) 25.0 C", "13C NMR: 25.0 C".
  *  Not after a comma, "13C NMR (101 MHz, CDCl3), 25 C, 171.4", where the conditions may go on. */
 export function listAfterHeading(text: string): boolean {
@@ -1007,12 +1015,13 @@ function besideOwn(text: string, own: readonly [number, number][], at: number, e
 /** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)",
  *  nor a header that starts with a note in brackets of its own, "((cf. Fig. 2), 400 MHz, CDCl3)". */
 const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
+const LITERATURE_BRACKET_WORD = /cf|lit|compare|reported|ref\./i;
 /** The text with each bracket (round or square) that is a literature comparison blanked, its length kept: one with a
  *  literature word before it, "cf. lit. (300 MHz, acetone)", or at its start, "(cf. lit. 300 MHz, acetone)". For the
  *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
  *  that is never closed is no bracket. In one pass. */
 export function withoutLiteratureBrackets(text: string): string {
-  if (!/cf|lit|compare|reported|ref\./i.test(text)) return text;
+  if (!LITERATURE_BRACKET_WORD.test(text)) return text;
   let own: [number, number][] | null = null, any: [number, number][] | null = null;
   const unclosed = unclosedOpens(text, true);
   const open: number[] = [];
@@ -1039,6 +1048,7 @@ export function withoutLiteratureBrackets(text: string): string {
  *  report's own numbers follow: "13C NMR; cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5" has two measured shifts, not four. A
  *  text whose only numbers are in the bracket is left as it is. */
 export function withoutLiteratureList(text: string): string {
+  if (!LITERATURE_BRACKET_WORD.test(text)) return text;
   const end = preambleEnd(text);
   if (end >= text.length || !/\d/.test(text.slice(end))) return text;
   return withoutLiteratureBrackets(text.slice(0, end)) + text.slice(end);
@@ -1089,11 +1099,14 @@ function scanOnce(text: string): Scanned {
     const ch = text[i];
     if (ch === '(') {
       if (unclosed.has(i)) continue;
-      BRACKETED_DECIMAL.lastIndex = i;
-      const one = BRACKETED_DECIMAL.exec(text);
-      if (one && (!one[1] || LABEL_JUST_BEFORE.test(text.slice(Math.max(0, i - 14), i)))) {
-        if (out.shift < 0) out.shift = i;
-        if (out.end < 0 && depth === 0) out.end = i;
+      // A bracketed shift can only set the first shift or end the preamble.
+      if (out.shift < 0 || (out.end < 0 && depth === 0)) {
+        BRACKETED_DECIMAL.lastIndex = i;
+        const one = BRACKETED_DECIMAL.exec(text);
+        if (one && (!one[1] || LABEL_JUST_BEFORE.test(text.slice(Math.max(0, i - 14), i)))) {
+          if (out.shift < 0) out.shift = i;
+          if (out.end < 0 && depth === 0) out.end = i;
+        }
       }
       depth++;
       continue;
@@ -1144,7 +1157,8 @@ function scanOnce(text: string): Scanned {
         // (not a solvent ratio's last number before the list, "CDCl3/CD3OD 9:1, 171, 60": the run starts after it)
         if (out.end < 0 && BARE_RUN.test(text) && !endsRatio(text, i)) out.end = i;
       }
-      if (shiftAt(text, i)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
+      // The scan still records the last number and the first number after δ.
+      if ((out.shift < 0 || out.end < 0) && shiftAt(text, i)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
     }
   }
   const n = text.length;
