@@ -8447,7 +8447,7 @@ export class Editor {
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
         // (an H-Dot or H-Dash turned over with a flipped layout)
         const h = o.hDot?.get(id);
-        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && a.hDot && h !== a.hDot ? { hDot: h } : {};
         if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {

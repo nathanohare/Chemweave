@@ -304,6 +304,8 @@ export interface CleanUpOption {
   depth?: Map<number, number | undefined>;
   /** Ring-fusion H-Dots and H-Dashes, turned over (dot for dash) in a mirror image so each keeps its configuration. */
   hDot?: Map<number, 'dot' | 'dash'>;
+  /** Atoms whose H-Dot or H-Dash says nothing as drawn (a ring turned in 3-D, a group moved since): taken off, or the flat drawing would give a configuration the drawing had none of. */
+  unmark?: number[];
 }
 
 const CLEAN_UP_TURNS = [
@@ -340,12 +342,13 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     for (const [id, n] of stand.bonds) { const b = doc.bonds.get(id); if (b && b.a1 !== n.a1) ends.set(id, [n.a1, n.a2]); }
     const depth = new Map<number, number | undefined>();
     for (const id of f) if (doc.atoms.get(id)!.depth !== undefined) depth.set(id, undefined);
+    const unmark = [...f].filter((id) => stand.unread?.has(id) && doc.atoms.get(id)!.hDot);
     // (the stand-in has no depths: a double bond whose E or Z the depths give, seen edge-on or
     // beside the chair or boat, is read here, from the drawing, and kept so; review of #795)
     const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
     const given = new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
       .filter((r) => r.deep).map((r) => [r.bid, r.was]));
-    return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+    return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(unmark.length ? { unmark } : {}), ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
   const ways = cleanUpWays(doc, f, seeds, given);
   if (!ways.length) return [];
@@ -436,7 +439,7 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
   const depth = o.depth && mirror ? new Map([...o.depth].map(([id, z]) => [id, z === undefined ? undefined : -z])) : o.depth;
   const hDot = o.hDot && mirror ? new Map([...o.hDot].map(([id, h]) => [id, turnedHDot(h)])) : o.hDot;
-  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
+  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}), ...(o.unmark ? { unmark: o.unmark } : {}) };
 }
 
 function stereoLook(text: string | null, label: StereoLabel | undefined): string | [string, number, number, number, boolean] {
@@ -640,8 +643,8 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     const inRing = ni.some((x) => side.includes(x));
     if (!was) {
       // drawn straight on: neither cis nor trans, so the end with one neighbour (not in a ring) is
-      // turned back into line with the double bond
-      if (inRing) continue;
+      // turned back into line with the double bond; in a ring of eight or more, where it can be either, the layout is not used
+      if (inRing) { if (ringSize(cov, i, j) >= 8) return null; continue; }
       const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
       if (end < 0) continue;
       const hang = carried(sideOf(end, r), sideOf(r, end));
