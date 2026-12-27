@@ -24,7 +24,7 @@ import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, di
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
-import { isOniumSalt, leadingOnium } from './onium';
+import { isOniumSalt, leadingOnium, unboxed } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -222,7 +222,7 @@ function readSalt(body: string): Species | null {
   // (any other ammonium or phosphonium with four groups or hydrogens written out: MePPh3Br, HPCy3BF4)
   const onium = isOniumSalt(body) ? leadingOnium(body) : null;
   if (!onium) return null;
-  const rest = /^[[(](.*)[\])]$/.exec(onium.rest)?.[1] ?? onium.rest;
+  const rest = unboxed(onium.rest);
   const anion = HALIDES.has(rest) ? parseSmiles(`[${rest}-]`) : [lookUp(rest, 0), lookUp(rest, -1)].filter((e) => e?.kind === 'anion').map((e) => entryGraph(e!))[0];
   return anion && netCharge(anion) === -1 ? { body, written: 0, charge: 0, graph: joined([parseSmiles(onium.smiles), anion]), kind: 'reagent' } : null;
 }
@@ -273,9 +273,9 @@ function counterAnion(text: string): { graph: MiniGraph; count: number; charge: 
  * brackets, [NBu4][PF6]. Null for any other formula.
  */
 function readComplexSalt(body: string): Species | null {
-  // (a phosphonium with brackets of its own first, [P(tBu)3H][BF4] or [HP(Cy)3]Cl, as [PtBu3H][BF4]; not a phosphine on a metal, [Pd(P(tBu)3H)2])
-  const own3 = /^([[(])(?:(H)P\(([A-Za-z]{1,6})\)3|P\(([A-Za-z]{1,6})\)3H)(?=[\])][2-4]?[A-Z[(])/.exec(body);
-  const flat = own3 && `${own3[1]}${own3[2] ?? ''}P${own3[3] ?? own3[4]}3${own3[2] ? '' : 'H'}${body.slice(own3[0].length)}`, salt3 = flat && (readComplexSalt(flat) ?? readSalt(flat));
+  // (a phosphonium with brackets of its own first, [P(tBu)3H][BF4], [PH(tBu)3][BF4] or [HP(i-Pr)3]Cl, as [PtBu3H][BF4]; not a phosphine on a metal, [Pd(P(tBu)3H)2])
+  const own3 = /^([[(])(?:(HP|PH)\(([A-Za-z-]{1,6})\)3|P\(([A-Za-z-]{1,6})\)3H)(?=[\])][2-4]?[A-Z[(])/.exec(body);
+  const flat = own3 && `${own3[1]}${own3[2] ? 'H' : ''}P${own3[3] ?? own3[4]}3${own3[2] ? '' : 'H'}${body.slice(own3[0].length)}`, salt3 = flat && (readComplexSalt(flat) ?? readSalt(flat));
   if (salt3) return { ...salt3, body };
   // (a cation in square brackets of its own, [NBu4][PF6] or [NBu4]2[PtCl4], as in round ones)
   const own = /^\[([^[\]]+)\]([2-4]?)(?=\[)/.exec(body), as = body;

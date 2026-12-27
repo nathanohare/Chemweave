@@ -364,7 +364,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
           ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (say.several) out.push(`The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
+        else if (say.several) out.push(drawnFrom(doc, a.id) > 1 ? `The dative bonds from “${a.label}” could be from several of its atoms. Draw each from the letter of the one you mean, or draw the label out.` : `The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
         else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
@@ -387,6 +387,9 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   return out;
 }
 
+/** How many dative bonds start at an atom. */
+const drawnFrom = (doc: Doc, id: number): number => (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return b.display === 'dative' && b.a1 === id; }).length;
+
 /** How many metals an uncharged N that already has its three bonds, a pyridine's or an amine's, gives its one lone pair to, where they are two or more; else 0. */
 function pairToMetals(doc: Doc, a: Atom): number {
   if (a.charge || a.multi || a.attach || a.radical) return 0;
@@ -401,7 +404,13 @@ function pairToMetals(doc: Doc, a: Atom): number {
   if ((doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!, n = b.a1 === a.id ? b.a2 : b.a1; return !metals.has(n) && (doc.adj.get(n) ?? []).some((x) => { const y = doc.bonds.get(x)!; return metals.has(y.a1 === n ? y.a2 : y.a1); }); })) return 0;
   if (!a.label) return a.z === 7 && own === 3 ? metals.size : 0;
   // (its N may be a later atom, PhCH2NH2, or one of two that three metals share, H2NCH2CH2NH2: metalEnds)
-  const ends = [...metalEnds(doc, a.id).values()], twice = ends.find((e, i) => e.gives && ends.some((o, j) => j < i && o.k === e.k)), at = twice?.k ?? 0, on = twice ? ends.filter((e) => e.k === at).length : metals.size;
+  // (by the metals each atom gives its pair to: not a boron's, nor a second bond to the same metal)
+  const by = new Map<number, Set<number>>();
+  for (const [bid, e] of metalEnds(doc, a.id)) {
+    const b = doc.bonds.get(bid)!, other = b.a1 === a.id ? b.a2 : b.a1;
+    if (e.gives && metals.has(other)) by.set(e.k, (by.get(e.k) ?? new Set()).add(other));
+  }
+  const twice = [...by].find(([, on]) => on.size > 1), at = twice?.[0] ?? 0, on = twice?.[1].size ?? metals.size;
   const g = own ? null : atomLabelGraph(a, 0), n = g?.atoms[at];
   // (one with another atom that can hold a metal may bridge by both: pyrazine, ethylenediamine)
   // (nor C5H10NH, which between two metals is a chain, joined by its carbon, nor HCN, a linker there)

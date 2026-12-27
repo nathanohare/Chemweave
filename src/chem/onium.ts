@@ -41,8 +41,14 @@ export function leadingOnium(text: string): Onium | null {
 /** An anion of 1− as salts of these are written with it, in brackets or not. */
 const ANION = /^(?:F|Cl|Br|I|OH|BH4|BF4|PF6|SbF6|ClO4|NO3|N3|CN|HSO4|OAc|OTf|OTs|OMs|NTf2|TfO|TsO|BPh4)$/;
 
+/** An anion without the brackets round it, [BF4] or (BF4). */
+export function unboxed(text: string): string {
+  const m = /^(?:\[(.*)\]|\((.*)\))$/.exec(text);
+  return m?.[1] ?? m?.[2] ?? text;
+}
+
 /** Whether a label is such a salt written as one formula, MePPh3Br or [HPCy3]BF4. */
 export function isOniumSalt(text: string): boolean {
   const rest = leadingOnium(text)?.rest;
-  return !!rest && ANION.test(/^[[(](.*)[\])]$/.exec(rest)?.[1] ?? rest);
+  return !!rest && ANION.test(unboxed(rest));
 }
