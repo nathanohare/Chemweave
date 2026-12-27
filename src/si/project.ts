@@ -1750,11 +1750,13 @@ export class SiProject {
         for (const c of figures) (next[c.id] as Json)[CAPTION_KEY] = c.caption;
         await this.saveSectionFigures(s, next);
         // (each caption taken off again, not the figures as they were: a save takes in what another program changed in them)
-        restore.push(async () => {
+        const captionsOff = (): Promise<boolean> => {
           const back = cloneJson(isObj(s.data.figures) ? s.data.figures : {});
           for (const c of figures) if (isObj(back[c.id]) && (back[c.id] as Json)[CAPTION_KEY] === c.caption) putBackKey(back[c.id] as Json, CAPTION_KEY, isObj(figs[c.id]) && Object.hasOwn(figs[c.id] as Json, CAPTION_KEY) ? [(figs[c.id] as Json)[CAPTION_KEY]] : [], Object.keys(isObj(figs[c.id]) ? figs[c.id] as Json : {}));
-          await this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, back));
-        });
+          return this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSectionFigures(s, back));
+        };
+        // (refused over another program's caption of one of them: that one stays, and the others go once more)
+        restore.push(async () => { if (!(await captionsOff())) await captionsOff(); });
       }
       for (const c of got.captions) {
         if (c.kind !== 'table') continue;
@@ -1917,9 +1919,11 @@ export class SiProject {
   }
   /** Store a table made for a text whose save can fail: its file is one of `made`. */
   async writeMadeTable(s: SiSection, table: Json, made: Made): Promise<void> {
-    await this.writeTable(s, table);
-    const path = await tableFile(this.folder, s.folder, str(table.id)), bytes = await this.folder.readBytes(path);
-    if (bytes) made.push([path, bytes]);
+    this.checkWritable();
+    const path = await tableFile(this.folder, s.folder, str(table.id)), marked = markIds(table);
+    await this.writeJson(path, marked);
+    // (as written, not as read back: another program can have written it by then)
+    made.push([path, new TextEncoder().encode(dumpPyJson(marked))]);
   }
 
   private async addPictureIn(folder: string, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: Made = []): Promise<string> {
@@ -2946,19 +2950,39 @@ export class SiProject {
   /** Such a structure is saved: another version of it is asked about again. */
   structureSaved(path: string): void { this.agreed.delete(path); }
 
+  private pictureCame(c: SiCompound): never {
+    const path = join(c.folder, COMPOUND_FILE);
+    throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Make the change again to replace that picture.`);
+  }
+  /** Refuse a structure, before anything of it is saved, for a compound that another program gave a ChemDraw picture since it was read here: the picture is taken in. */
+  private async checkPicture(c: SiCompound): Promise<void> {
+    const pictured = (values: unknown): boolean => isObj(values) && isObj(values.structure) && hasChemDraw(values.structure);
+    if (pictured(valuesOf(c))) return;
+    let file: unknown = null;
+    try { file = parsePyJson((await this.folder.readText(join(c.folder, COMPOUND_FILE))) ?? 'null'); } catch { /* (half written: the save says so) */ }
+    if (!isObj(file) || !pictured(file.values)) return;
+    await this.saveCompound(c);
+    if (pictured(valuesOf(c))) this.pictureCame(c);
+  }
+
   /** Store a structure drawn here (a molfile, V2000 or, for what V2000 can't hold, V3000: the one written for files, molfileToKeep). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. With `was`, only over that structure (checkStructure). */
   async setStructure(c: SiCompound, molblock: string, was?: string): Promise<void> {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const values = valuesOf(c);
     const path = join(c.folder, STRUCTURE_FILE), now = molblock.endsWith('\n') ? molblock : `${molblock}\n`;
-    if (was !== undefined) this.checkStructure(path, await this.folder.readText(path), molblock, was);
+    const here = await this.folder.readText(path);
+    if (was !== undefined) this.checkStructure(path, here, molblock, was);
+    // (agreed to for the version that is there, not for an earlier one)
+    const agreed = here !== null && this.agreed.get(path) === here;
+    if (!agreed) this.agreed.delete(path);
+    const asked = was !== undefined && !agreed;
+    if (asked) await this.checkPicture(c);
     const drawn = await this.folder.readBytes(path);
     await this.folder.writeText(path, now);
     this.present.add(path);
     // (another program's picture that came in with the save, put back when it can't be taken off: a later save must not take it off unasked)
     let theirs: Json | null = null;
-    const agreed = this.agreed.has(path);
     try {
       await this.savedOr([[values, ['structure']]], () => {
         // (the same object, so the numbers in it are written as they were read)
@@ -2972,10 +2996,7 @@ export class SiProject {
         const now = valuesOf(c).structure;
         if (!isObj(now) || !hasChemDraw(now)) return;
         // (nobody was asked about that program's version: its structure file is as it was, or it has none)
-        if (was !== undefined && !agreed) {
-          const path = join(c.folder, COMPOUND_FILE);
-          throw new ChangedOutsideError(path, `Another program gave this compound a picture as its structure since it was read here (${path}), so yours was not saved over it. Draw it again to replace that picture.`);
-        }
+        if (asked) this.pictureCame(c);
         const came = cloneJson(now);
         offChemDraw(now);
         try { await this.saveCompound(c); } catch (e) { if (!(e instanceof ChangedOutsideError)) theirs = came; throw e; }
