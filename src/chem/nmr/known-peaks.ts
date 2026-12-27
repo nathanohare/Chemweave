@@ -635,6 +635,8 @@ const withoutTmsZero = (text: string): string => text.replace(/(\b(?:[Rr]ef(?![A
  */
 export function withoutEarlyReference(report: string): string {
   const text = withoutTmsZero(report);
+  // The remaining rule needs a δ and its closing parenthesis before the header.
+  if (!/δ[^()δ]{0,300}\)/.test(text)) return text;
   const head = reportHeader(text);
   if (!head || head.late) return text;
   const early = text.slice(0, head.index), m = /\(([^()δ]{0,60})(δ[^()]{1,300})\)\s{0,3}$/.exec(early.slice(-380));
