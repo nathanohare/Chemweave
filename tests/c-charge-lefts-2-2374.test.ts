@@ -37,6 +37,23 @@ describe('the charge of a complex with CO2−, CS2−, SO2− or SO3− typed on
       expect(typedOne, plain).toEqual(onIron(plain, -1));
     }
   });
+  it('is on the metal it is bonded to, not on a counter-ion beside it', () => {
+    for (const [label, charge] of [['CO2−', 0], ['CO2', -1]] as const) {
+      const doc = new Doc();
+      const [sodium, iron] = doc.edit('Draw', () => {
+        const na = doc.addAtom(0, 14, 11, { charge: 1 }), c = doc.addAtom(0, 0, 6, { label, charge }), fe = doc.addAtom(14, 0, 26);
+        doc.addBond(c.id, fe.id);
+        doc.updateBond(doc.addBond(c.id, na.id)!.id, { display: 'ionic' });
+        return [na.id, fe.id];
+      });
+      // no source needed: Na+ and the carboxylate's −
+      expect(countElectrons(doc, iron).map((c) => [c.metal, c.charge]), label).toEqual([[sodium, 1], [iron, -1]]);
+    }
+  });
+  it('takes a very long run of minus signs', () => {
+    expect(() => onIron(`CO2${'⁻'.repeat(100000)}`)).not.toThrow();
+    expect(() => labelCharge('⁻'.repeat(200000))).not.toThrow();
+  });
 });
 
 describe('the + of an ammonium with another nitrogen in its label', () => {
@@ -45,6 +62,15 @@ describe('the + of an ammonium with another nitrogen in its label', () => {
     const want = await smiles(typed('NHC6H4NH3+', 0, 6).doc);
     expect(want).toContain('[NH3+]');
     expect(await smiles(readCdxml(writeCdxml(typed('NHC6H4NH3+', 1, 6).doc)).doc)).toBe(want);
+  });
+  it('is read from the atom a ChemDraw file has it on, where the label could mean either', async () => {
+    const file = (first: string, second: string) => `<?xml version="1.0"?><CDXML BondLength="14.4"><page><fragment><n id="1" p="100 100"/><n id="2" p="114 100" NodeType="Fragment"><fragment><n id="3" p="114 100" Element="7"${first}/><n id="4" p="128 100" Element="7"${second}/><n id="5" p="100 100" NodeType="ExternalConnectionPoint"/><b id="6" B="3" E="4"/><b id="7" B="5" E="3"/></fragment><t p="110 104"><s font="3" size="10">NN+</s></t></n><b id="8" B="1" E="2"/></fragment></page></CDXML>`;
+    // no source needed: the + as the file has it
+    for (const [first, second, want] of [[' Charge="1"', '', 'C[NH2+]N'], ['', ' Charge="1"', 'CN[NH3+]']]) {
+      const doc = readCdxml(file(first, second)).doc;
+      expect(await smiles(doc)).toBe(want);
+      expect(await smiles(readCdxml(writeCdxml(doc)).doc)).toBe(want);
+    }
   });
 });
 

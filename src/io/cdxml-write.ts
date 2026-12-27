@@ -1537,7 +1537,7 @@ class CdxmlWriter {
     const bare = a.label.trim().replace(/(?:\^?[+\-−–]|\([+\-−–]\)|[⁺⁻])$/, ''), ext = this.doc.valenceSum(a.id), g = labelGraph(a.label, ext);
     // (nor a listed ion alone, NO2−, written with every atom; nor one with no structure, whose node keeps its charge: MnO4− on a bond)
     if (Math.abs(a.charge) > 1 || (onContactsOnly(this.doc, a.id) && aloneGraph({ ...a, charge: 0 }, 0))) return false;
-    return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m) => [m.z, m.charge] as const));
+    return !!g && !unreadIon(a.label, ext, 0) && signIsTheTexts(a.label, bare, a.charge, ext, g.atoms.map((m, k) => [m.z, m.charge, !k] as const));
   }
 
   /**

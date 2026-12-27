@@ -726,7 +726,7 @@ function around(label: string, at: number, spans: BracketSpans): string {
 
 export function tokenize(label: string): Token[] {
   // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
-  const raised = raisedCharge(label), last = raised && !/[+\-−]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
+  const raised = raisedCharge(label), last = raised && !/[+\-−⁺⁻]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
   if (raised && last.length) {
     Object.assign(last[last.length - 1], { charge: raised.charge, chargeAt: raised.at });
     return last;
@@ -5813,18 +5813,16 @@ function ringsAromatic(g: MiniGraph): MiniGraph {
   can.forEach((ok, i) => { if (ok) walk(i, [i], []); });
   // (a ring counts once each of its atoms has its double bond in it, or is in a ring that counts)
   const within = new Set<number>(), double = new Set(g.bonds.flatMap((b, i) => (b.order === 2 ? [i] : [])));
-  let left = sixes;
-  // bounded: every turn takes at least one ring off the list
-  while (left.length) {
-    const next = left.filter((x) => {
-      const own = new Set(x.bonds.flatMap((i) => (double.has(i) ? [g.bonds[i].a, g.bonds[i].b] : [])));
-      if (!x.atoms.every((i) => own.has(i) || within.has(i))) return true;
-      for (const i of x.atoms) within.add(i);
-      for (const i of x.bonds) ring.add(i);
-      return false;
-    });
-    if (next.length === left.length) break;
-    left = next;
+  // (each ring looked at again only when one beside it is found to count)
+  const at = new Map<number, number[]>(), counts = new Set<number>(), todo = sixes.map((_, r) => r);
+  sixes.forEach((x, r) => x.atoms.forEach((i) => { const on = at.get(i); if (on) on.push(r); else at.set(i, [r]); }));
+  // bounded: a ring is added again only for one of its six atoms that is newly in a ring that counts
+  while (todo.length) {
+    const r = todo.pop()!, x = sixes[r], own = new Set(x.bonds.flatMap((i) => (double.has(i) ? [g.bonds[i].a, g.bonds[i].b] : [])));
+    if (counts.has(r) || !x.atoms.every((i) => own.has(i) || within.has(i))) continue;
+    counts.add(r);
+    for (const i of x.bonds) ring.add(i);
+    for (const i of x.atoms) if (!within.has(i)) { within.add(i); for (const o of at.get(i)!) if (!counts.has(o)) todo.push(o); }
   }
   return ring.size ? { ...g, bonds: g.bonds.map((b, i) => (ring.has(i) ? { ...b, order: 1.5 } : b)) } : g;
 }
@@ -5849,6 +5847,13 @@ function phenylenes(g: MiniGraph, joined: boolean): number[][] {
   return out;
 }
 
+/** Whether an abbreviation's SMILES has a phenylene in it. One past what any label can have, from a damaged or made-up file, is not read and may have. */
+function hasPhenylene(smiles: string): boolean {
+  if (smiles.length > MAX_LABEL_ATOMS * 20) return true;
+  const g = parseSmiles(smiles);
+  return g.atoms.length > MAX_LABEL_ATOMS || phenylenes(ringsAromatic(g), true).length > 0;
+}
+
 /**
  * A label with phenylenes whose hydrogens are deuterium, C6D4Me, OC6D4NO2 or P(C6D4Me)3: read as the C6H4 one is, with deuterium
  * on the carbons of those rings that have a hydrogen. Not read with another phenylene in it, C6D4C6H4Me or C6D4OTs, as which
@@ -5857,7 +5862,7 @@ function phenylenes(g: MiniGraph, joined: boolean): number[][] {
 function deuterated(label: string, ext: number, charge: number, mass: number, link: boolean): LabelRead {
   const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
   if (!g) return own;
-  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(ringsAromatic(parseSmiles(NICKNAMES[t.text])), true).length > 0)));
+  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && hasPhenylene(NICKNAMES[t.text]))));
   const rings = other ? [] : phenylenes(ringsAromatic(g), ext > 0);
   if (!rings.length || g.atoms.length + rings.length * 4 > MAX_LABEL_ATOMS) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];

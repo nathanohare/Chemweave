@@ -18,7 +18,7 @@ export function labelCharge(label: string | null | undefined): number {
   // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
   // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
   // (as raised ones; but the ² of R²− says which group it is, and so it may after a count, unless that is of one element: S₂²−)
-  const level = /[RX][⁰¹²³⁴-⁹]|Ar[⁰¹²³⁴-⁹]|^[A-Z][a-z]?[\d₀-₉][⁰¹²³⁴-⁹]/.test(label) && !(/^[A-Z][a-z]?[\d₀-₉][²³⁴-⁸][+\-−]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined);
+  const level = /[RX][⁰¹²³⁴-⁹]|Ar[⁰¹²³⁴-⁹]|^[A-Z][a-z]?[\d₀-₉][⁰¹²³⁴-⁹]/.test(label) && !(/^[A-Z][a-z]?[\d₀-₉][²³⁴-⁸][+\-−]\s*$/.test(label) && !/^(?:Ar|Ac|Pr|Ts)/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined);
   label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) =>
     level ? [...digits].map((c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('') + sign : digits + (sign === '+' ? '⁺' : '⁻'));
   // (after square brackets and a caret, [Mo2]^4+)
