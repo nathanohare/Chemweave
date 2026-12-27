@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { innerObjects, objectsInText, type PageOf } from './inner-objects';
+import { innerObjects, MOST_WORDS, objectsInText, type PageOf } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldDoc, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
@@ -1717,9 +1717,9 @@ export function hfFieldsLeftOut(t: Parameters<typeof hfObjects>[0], gone?: (r: T
 /**
  * What a text's fields show (`t.shown`) with what those in its headers and footers do: the words of a bookmark there, which a reference in
  * the text or in another header shows. A page number there is the one its section starts on. `forHf`: asked for by a reference in a header or
- * footer, which needs nothing worked out where it is the only field there.
+ * footer, which needs nothing worked out where it is the only field there. `also`: the text's own references, worked out with those.
  */
-export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false): Map<number, string> {
+export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, forHf = false, also: readonly [number, FieldObj, number][] = []): Map<number, string> {
   const all = new Map(t.shown), objects = t.objects ?? {}, theirs = hfObjects({ objects, hf: t.hf, paras: t.paras }, t.gone).filter(([id]) => !all.has(id));
   if (forHf && theirs.length < 2) return all;
   for (const [id] of theirs) {
@@ -1735,25 +1735,37 @@ export function withHfFields(t: FieldDoc, pages?: PageOf, pageCount?: number, fo
     if (o.code === 'ref') refs.push([id, o, para]);
     else all.set(id, fieldText(o, doc, para, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
   }
-  refWords(refs, doc, pages, pageCount);
+  refWords([...refs, ...also], doc, pages, pageCount);
   return all;
 }
 
-/** Stands for the words of a reference that are not known yet (a code no text can have). */
-const NOT_YET = '\uFDD0';
+/** A reference among a bookmark's words, before those are known: its ID between two codes that no text can have. */
+const REF_AT = /\uFDD0(\d+)\uFDD1/g;
 /**
  * What references to bookmarks show (each with the paragraph it is in), put into `t.shown`: a bookmark's words can hold another
- * reference, whose words are part of them, so they are worked out again until every one is known. (One within itself is left out.)
+ * reference, whose words are part of them. One that comes back to itself shows its words without the references in them.
  */
 function refWords(refs: readonly [number, FieldObj, number][], t: FieldDoc & { shown: Map<number, string> }, pages?: PageOf, pageCount?: number): void {
-  for (const [id] of refs) t.shown.set(id, NOT_YET);
-  // bounded: one within another is seldom more than two or three deep
-  for (let round = 0; round < 8; round++) {
-    const cache = {}, now = refs.map(([, o, para]) => fieldText(o, t, para, pages, pageCount, cache));
-    refs.forEach(([id], i) => t.shown.set(id, now[i]));
-    if (!now.some((x) => x.includes(NOT_YET))) return;
-  }
-  for (const [id] of refs) t.shown.set(id, t.shown.get(id)!.split(NOT_YET).join('').trim());
+  for (const [id] of refs) t.shown.set(id, `\uFDD0${id}\uFDD1`);
+  const cache = {}, plain = new Map(refs.map(([id, o, para]) => [id, fieldText(o, t, para, pages, pageCount, cache)]));
+  const done = new Map<number, string>(), open: number[] = [], round = new Set<number>();
+  const words = (id: number): string => {
+    const got = done.get(id), at = got === undefined ? open.indexOf(id) : -1;
+    if (got !== undefined) return got;
+    // (it holds itself: so does each on the way back to it)
+    if (at >= 0) { for (const x of open.slice(at)) round.add(x); return ''; }
+    // bounded: one within another is seldom more than two or three deep
+    if (open.length >= 200) return '';
+    open.push(id);
+    let room = MOST_WORDS;
+    const text = plain.get(id) ?? '', whole = text.replace(REF_AT, (_, n: string) => { const w = words(Number(n)).slice(0, room); room -= w.length; return w; });
+    open.pop();
+    const now = (round.has(id) ? text.replace(REF_AT, '') : whole).slice(0, MOST_WORDS).trim();
+    done.set(id, now);
+    return now;
+  };
+  for (const [id] of refs) words(id);
+  for (const [id] of refs) t.shown.set(id, done.get(id)!);
 }
 
 /**
@@ -1844,8 +1856,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     }
     // (a reference to a bookmark's words last, with its own idea of the words: the other fields in them are part of those, also those in the headers and footers)
     if (refs.length) {
-      const all = withHfFields(doc, pages, pageCount);
-      refWords(refs, { ...doc, shown: all }, pages, pageCount);
+      const all = withHfFields(doc, pages, pageCount, false, refs);
       for (const [id] of refs) shown.set(id, all.get(id)!);
     }
   }

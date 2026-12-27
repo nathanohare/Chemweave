@@ -22,10 +22,34 @@ describe('a Reference to words that hold another Reference', () => {
     const got = fieldTexts(t);
     expect([1, 2, 3].map((n) => got.get(n))).toEqual(['Two Three', 'Three', 'One Two Three']);
   });
-  it('leaves out one within itself', () => {
-    const t = doc({ runs: [{ text: 'One ' }, objectRun(1, {})], paras: [{ marks: ['A'] }], objects: { 1: ref('A') } }), got = fieldTexts(t).get(1)!;
-    expect(got.startsWith('One')).toBe(true);
-    expect(/^[\w ]+$/.test(got)).toBe(true);
+  it('shows one within itself once', () => {
+    const around = (n: number) => doc({ runs: [{ text: 'See ' }, ...Array.from({ length: n }, (_, i) => objectRun(i + 1, {})), { text: ' for more' }], paras: [{ marks: ['A'] }], objects: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ref('A')])) });
+    expect(fieldTexts(around(1)).get(1)).toBe('See  for more');
+    expect([...fieldTexts(around(5)).values()]).toEqual(Array(5).fill('See  for more'));
+    // (two that hold each other, and one that points at them)
+    const t = doc({ runs: [{ text: 'One ' }, objectRun(1, {}), { text: '\nTwo ' }, objectRun(2, {}), { text: '\nThree ' }, objectRun(3, {})], paras: [{ marks: ['A'] }, { marks: ['B'] }, {}], objects: { 1: ref('B'), 2: ref('A'), 3: ref('A') } });
+    expect([1, 2, 3].map((n) => fieldTexts(t).get(n))).toEqual(['Two', 'One', 'One Two']);
+  });
+  it('shows them however deep they are, also through a header', () => {
+    const n = 12, chain = doc({
+      runs: Array.from({ length: n }, (_, i) => [{ text: `${i ? '\n' : ''}w${i} ` }, ...(i < n - 1 ? [objectRun(i + 1, {})] : [])]).flat(),
+      paras: Array.from({ length: n }, (_, i) => ({ marks: [`m${i}`] })), objects: Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [i + 1, ref(`m${i + 1}`)])),
+    });
+    expect(fieldTexts(chain).get(1)).toBe(Array.from({ length: n - 1 }, (_, i) => `w${i + 1}`).join(' '));
+    const t = doc({
+      runs: [{ text: 'See ' }, objectRun(1, {}), { text: '\nBee ' }, objectRun(3, {}), { text: '\nCee' }], paras: [{}, { marks: ['B'] }, { marks: ['C'] }], objects: { 1: ref('H'), 2: ref('B'), 3: ref('C') },
+      hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'Head ' }, objectRun(2, {})], paras: [{ marks: ['H'] }] } } } as never,
+    });
+    expect(fieldTexts(t).get(1)).toBe('Head Bee Cee');
+  });
+  it('stays of a size that can be shown when each holds the next one many times', () => {
+    const wide = 60, deep = 6, id = (d: number, k: number) => d * wide + k + 1;
+    const t = doc({
+      runs: Array.from({ length: deep }, (_, d) => [{ text: `${d ? '\n' : ''}w${d} ` }, ...Array.from({ length: wide }, (_x, k) => objectRun(id(d, k), {}))]).flat(),
+      paras: Array.from({ length: deep }, (_, d) => ({ marks: [`m${d}`] })),
+      objects: Object.fromEntries(Array.from({ length: deep * wide }, (_, i) => [i + 1, ref(`m${Math.min(deep - 1, Math.floor(i / wide) + 1)}`)])),
+    });
+    expect(Math.max(...[...fieldTexts(t).values()].map((x) => x.length))).toBeLessThanOrEqual(100_000);
   });
 });
 
