@@ -81,6 +81,8 @@ describe('Rows an Advanced Filter in place hid', () => {
 
   it('with a damaged note of them in the file open as hidden rows', async () => {
     const files = unzipSync(await writeXlsx(filtered().wb, {})), part = 'customXml/item1.xml', text = strFromU8(files[part]);
+    // (without the name of their list, which says that they are filtered too)
+    files['xl/workbook.xml'] = strToU8(strFromU8(files['xl/workbook.xml']).replace(/<definedName name="_xlnm\._FilterDatabase"[^>]*>[^<]*<\/definedName>/, ''));
     expect(text).toContain('leftOut&quot;:[[1,2]]');
     for (const bad of ['[[1,2],[1,2]]', '[[2,1]]', '[[1,99999999]]', '{"a":1}', '[[1,"2"]]']) {
       files[part] = strToU8(text.replace('leftOut&quot;:[[1,2]]', () => `leftOut&quot;:${bad.replaceAll('"', '&quot;')}`));
