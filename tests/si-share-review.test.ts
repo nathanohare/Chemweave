@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { markSeen, Reviewer, undoSteps } from '../src/si/share/review';
 import { C, C2, S } from './si-merge-helpers';
 import { settle } from './si-share-cloud';
-import { type Program, two } from './si-share-program';
+import { Computer } from './si-share-cloud';
+import { Program, two } from './si-share-program';
 
 /** Both typed a yield apart; B's went into the project first when `first` is 'b'. */
 async function clash(first: 'a' | 'b' = 'a') {
@@ -35,6 +36,42 @@ describe('review of others’ changes', () => {
     expect([me.get(C), open(me).length]).toEqual([by === 'a' ? '94' : '91', 1]);
     await round(t);
     expect([...yields(t.a, t.b), open(t.a).length, open(t.b).length]).toEqual(['94', '91', 1, 1]);
+  });
+
+  it('shows what was on this person’s page as the old version of someone else’s decision', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page and B's decision put 91 there: the card says 94 was there, not what both were made from)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
+  it('shows what was on this person’s page as the old version when two decisions of someone else’s chain', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    // (B settles it, takes that back and settles it again: two decisions, neither of them seen here)
+    const got = await b.live.review([{ decide: c.id, choice: 'reject' }]);
+    expect((await b.live.review(undoSteps(got.made), true)).isIn).toBe(true);
+    await b.live.review([{ decide: open(b)[0].id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page before any of it: the card says 94 was there, not the version the first decision left)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
+  it('shows what was on this person\u2019s page as the old version when every decision is of other people\u2019s versions', async () => {
+    const { cloud, a, b } = await clash();
+    // (a third person, who has neither of the two versions on their page)
+    const pc = new Computer(cloud, 'DESKTOP-3'); settle(cloud);
+    const d = await new Program(pc, 'D').open();
+    const [c] = open(b);
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await d.live.sync();
+    const s = d.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (D had the yield of the project itself on their page, which is what the card says was there)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((x) => [x.old?.text, x.now?.text]))).toEqual([['96%, 67.3 mg', '91%']]);
   });
 
   it('puts back what someone changed, and Undo has it again', async () => {
