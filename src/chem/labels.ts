@@ -283,10 +283,12 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
 export function joinsByLaterAtom(label: string): boolean {
   const { g, written } = buildLabel(label, 0), head = g?.atoms[0];
   if (!g || !written || !head || head.z !== 6 || head.aromatic || head.dummy) return false;
+  const orders: number[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) { orders[b.a].push(b.order); orders[b.b].push(b.order); }
   const left = g.atoms.reduce((t, a, k) => {
     const low = lowestValence(a.z, a.charge);
     if (!k || !written.has(k) || a.dummy || a.aromatic || low === undefined) return t;
-    return t + Math.max(0, low - valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), a.z) - (a.hCount ?? 0));
+    return t + Math.max(0, low - valenceOfBonds(orders[k], a.z) - (a.hCount ?? 0));
   }, 0);
   return left % 2 === 1;
 }
@@ -2462,8 +2464,8 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
   for (let i = 1; i < items.length; i++) {
     const it = items[i];
     if (!isBond(it) && 'group' in it && !it.rev && !it.hang) {
-      // (a nitride, Mn(N)(TPP) or Os(N)Cl3: M≡N, not an N that what follows is on)
-      if (it.group.length === 1 && plainItem(it.group[0], 'N', 1) && it.count <= 1 && !it.charge && !it.order && NITRIDO_METALS.has(metal.text)) { out.push({ ...it, order: 3 }); continue; }
+      // (a nitride, Mn(N)(TPP) or Os(N)Cl3: M≡N, not an N that what follows is on; the N of Fe(TPP)(N)Fe(TPP) is between two metals)
+      if (it.group.length === 1 && plainItem(it.group[0], 'N', 1) && it.count <= 1 && !it.charge && !it.order && NITRIDO_METALS.has(metal.text) && !items.slice(i + 1).some(withMetal)) { out.push({ ...it, order: 3 }); continue; }
       const own = acidAnion(it.group) ?? sulfonateAnion(it.group);
       out.push(own ? { ...it, group: own } : it);
       continue;
@@ -2654,6 +2656,8 @@ const organyl = (items: Item[], i: number): number => {
 
 /** A metal of a label's formula, not one in a group in brackets. */
 const metalItem = (it: Item): boolean => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0);
+/** Whether an item is a metal, or a group in brackets with one in it. */
+const withMetal = (it: Item): boolean => !isBond(it) && ('group' in it ? it.group.some(withMetal) : metalItem(it));
 /** An element of a label with no charge or mass number of its own. */
 const plainItem = (it: Item | undefined, symbol?: string, count?: number): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && !it.tok.mass
   && (symbol === undefined || it.tok.text === symbol) && (count === undefined || Math.max(1, it.tok.count) === count);

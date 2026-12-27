@@ -1893,15 +1893,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (an O2 typed in a metal's label is a peroxide or a superoxide by all the metal's ligands, the drawn ones too)
   const dioxygen = new Map<number, 0 | 1 | 2>();
   for (const [m, { peroxo, z, rows: own }] of oxygens) {
-    const others = rows.get(m)!.filter((r) => !own.includes(r)), q = counted.get(m)!;
+    // (with the charge and the ligands' types set by hand, where they are)
+    const set = sanitizeEcount(doc.atoms.get(m)!.ecount) ?? {};
+    const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
+    const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
     if (!kind) continue;
     dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
       if (r.x === kind && !r.l) continue;
       const e = electronsOf(0, kind), type = typeCode(0, kind, 0);
-      // (a type set by hand for it while it was counted as L still holds)
-      if (r.auto === 'L') r.setBy = 'L';
+      // (a type set by hand for it while it was counted as L or X₂ still holds)
+      if (r.auto !== type) r.setBy = r.auto;
       Object.assign(r, { l: 0, x: kind, neutral: e.neutral, ionic: e.ionic, type, auto: type });
     }
   }
@@ -1919,7 +1922,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // (one kept by L only where no ligand of its name gives L: a bridging acetate's own type is not a terminal one's)
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
     // (nor one whose type was set as an X's, while an acetate that gave L was there)
-    for (const r of rows.get(m)!) if (r.setBy === 'L' && (gives.has(r.name) || (settings.types && settings.types[typeKey(r.name, 'L')] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
+    for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
     for (const r of rows.get(m)!) {
       const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;

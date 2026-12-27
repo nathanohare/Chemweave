@@ -1020,7 +1020,7 @@ function headerNames(line: string): [number, number, string][] {
 
 /** The mass columns of a table header, in order ("calc" or "meas"); null when `line` is not a header. */
 export function headerColumns(line: string): string[] | null {
-  if (!/[A-Za-z]/.test(line) || mzIn(line).length) return null;
+  if (!/[A-Za-z]/.test(line) || (/\d\d\.\d{3}/.test(line) && !line.matchAll(MZ_TEXT).next().done)) return null;
   const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');

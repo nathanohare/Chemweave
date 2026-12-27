@@ -30,7 +30,8 @@ describe('A dative bond drawn at no letter of a label', () => {
   it('is not from the N of a nitro group or the carbon or sulfur of a sulfone', () => {
     // (the N of a nitro group is N+ with no lone pair, and a sulfone's S has none left: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 11 and 15)
     is('O2NC6H4SO2Me', 'B<-O=S(C)(=O)c1ccc([N+](=O)[O-])cc1');
-    is('O2NC6H4N=NPh', 'B<-N(=Nc1ccccc1)c1ccc([N+](=O)[O-])cc1');
+    // (its two N differ: the first is taken, and Check Structure says so)
+    expect(draw('O2NC6H4N=NPh', 5)).toEqual({ tip: canon('B<-N(=Nc1ccccc1)c1ccc([N+](=O)[O-])cc1'), mol: canon('B<-N(=Nc1ccccc1)c1ccc([N+](=O)[O-])cc1'), warnings: [expect.stringContaining('could be from several of its atoms')] });
     is('CH3SO2CH3', 'B<-O=S(C)(C)=O');
     is('MeSO2Me', 'B<-O=S(C)(C)=O');
     is('CH3OCH2CH2OCH3', 'B<-O(C)CCOC');

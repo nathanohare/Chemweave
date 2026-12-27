@@ -778,8 +778,8 @@ function spellMetal(label: string): string {
     if (dimer) return `${lead[2]}${dimer[1]}${ligands}${dimer[3].repeat(Number(dimer[2]))}`;
     if (ion) return `${lead[2]}${ligands}${ion.signs}`;
     // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
-    // (and its oxygens stay on it before a halide or brackets, (OPPh3)2MoO2Cl2 as MoO2(OPPh3)2Cl2: Cl after an O of its own would be a hypochlorite's)
-    const own = (OXO_METALS.has(lead[2]) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^\d*/ : /^\d*/).exec(lead[3])![0];
+    // (and its oxygens stay on it before a halide or brackets, (OPPh3)2MoO2Cl2 as MoO2(OPPh3)2Cl2: Cl after an O of its own would be a hypochlorite's; but the O of a glycolate, TiO(C2H4)OMe, is not the metal's)
+    const own = (OXO_METALS.has(lead[2]) && !(/^(?:Ti|Zr)$/.test(lead[2]) && /^O\(C2H4\)/.test(lead[3])) ? /^O[2-4]?(?=(?:F|Cl|Br|I)(?![a-z])|\()|^\d*/ : /^\d*/).exec(lead[3])![0];
     return `${lead[2]}${own}${ligands}${lead[3].slice(own.length)}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;

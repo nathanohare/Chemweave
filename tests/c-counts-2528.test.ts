@@ -73,6 +73,17 @@ describe('O2 on a complex with a charge', () => {
       expect([c.oxidation, c.electrons, c.notes.filter((n) => /superoxide, /.test(n)).length], text).toEqual([3, 18, 1]);
     }
   });
+  it('of a glycolate after a phosphine is not the metal\'s own', () => {
+    alike('(PPh3)TiO(C2H4)OMe', 'Ti(OCH2CH2OMe)(PPh3)');
+  });
+  it('is so with the charge and the ligand types set by hand', () => {
+    const set = (ecount: object) => { const d = label('Co(O2)(NH3)4', 0, false); d.doc.edit('set', () => { d.doc.updateAtom(d.id, { ecount }); }); const [c] = countElectrons(d.doc, d.id); return [c.oxidation, c.electrons, c.ligands.find((l) => l.name === 'O2')!.type]; };
+    // (typed with its charge, [Co(O2)(NH3)4]+, it is a peroxide of cobalt(III) too)
+    expect(set({ charge: 1 })).toEqual([...count('[Co(O2)(NH3)4]+')!.slice(0, 2), 'X2']);
+    expect(set({ charge: 1 })).toEqual([3, 18, 'X2']);
+    // (a type saved for it while it was counted as X2 holds)
+    expect(set({ types: { 'O2|X2': 'L' } })[2]).toBe('L');
+  });
   it('is what its type set by hand says, with no note against it', () => {
     // (kept as a neutral ligand's, as files saved before have it)
     const d = label('[(O2)Fe(TPP)]-', 0, false);
@@ -119,6 +130,8 @@ describe('A porphyrin in brackets after a group and its metal', () => {
 describe('A nitride on a metal', () => {
   it('has a triple bond, and what follows is on the metal', () => {
     same('Os(N)Cl3', 'N#[Os](Cl)(Cl)Cl');
+    // (an N between two metals, [(TPP)Fe]2N, is no terminal nitride: no triple bond, and no bond between the metals)
+    for (const t of ['Fe(TPP)(N)Fe(TPP)', 'OsCl4(N)OsCl4']) { const s = read(t, 0, false).smiles; expect(s ?? '', t).not.toMatch(/#|\[(?:Fe|Os)[^\]]*\]\[(?:Fe|Os)/); }
     same('Mo(N)(OtBu)3', 'N#[Mo](OC(C)(C)C)(OC(C)(C)C)OC(C)(C)C');
     same('[Cr(N)Cl4]2-', 'N#[Cr-2](Cl)(Cl)(Cl)Cl');
     expect(read('Mn(N)(salen)', 0, false).smiles).toMatch(/\[N\]#\[Mn\]/);

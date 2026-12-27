@@ -73,6 +73,27 @@ const isBoron = (doc: Doc, id: number): boolean => { const a = doc.atoms.get(id)
 const skeleton = (g: MiniGraph): string =>
   g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();
 
+/** Whether atoms of a label that look alike close by differ somewhere farther out, as the two N of O2NC6H4N=NPh do. */
+function differFarther(g: MiniGraph, atoms: number[]): boolean {
+  const near: [number, number][][] = g.atoms.map(() => []);
+  for (const b of g.bonds) { near[b.a].push([b.b, b.order]); near[b.b].push([b.a, b.order]); }
+  // (each atom's kind, told apart by its neighbors' kinds one bond farther each time, until no more kinds appear)
+  let kinds: number[] = g.atoms.map(() => 0), count = 0;
+  // bounded: by the atoms of a label, and by 200 bonds' distance
+  for (let n = 0; n <= Math.min(g.atoms.length, 200); n++) {
+    const seen = new Map<string, number>();
+    const next: number[] = g.atoms.map((a, i) => {
+      const key = `${kinds[i]}|${n ? near[i].map(([to, order]) => `${order}:${kinds[to]}`).sort().join() : `${a.z}/${a.charge}/${a.hCount ?? Math.max(0, (lowestValence(a.z) ?? 0) - filled(g, i))}/${a.aromatic ? 1 : 0}`}`;
+      if (!seen.has(key)) seen.set(key, seen.size);
+      return seen.get(key)!;
+    });
+    kinds = next;
+    if (n && seen.size === count) break;
+    count = seen.size;
+  }
+  return atoms.some((i) => kinds[i] !== kinds[atoms[0]]);
+}
+
 /**
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
@@ -88,7 +109,7 @@ const skeleton = (g: MiniGraph): string =>
  *   is drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give. A group with a
  *   bond of its own to make (CH3CO2, PhCO, HOCH2C#C) keeps it.
  */
-export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair, and none is chosen. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
+export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
   if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
@@ -146,7 +167,7 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
     // (nor is it from the single-bonded O, N or S that an ester, amide or thioester is written from, MeOC(=O)Me, where its C=O is one with nothing better; an acid drawn by its OH is as drawn)
     const x = g.atoms[drawn], isEster = !at && !free.includes(drawn) && x.z !== 15 && (x.z === 7 || !x.hCount) && !marked && (best.length === 1 || isOneKind) && best.some((b) => g.atoms[b].z === 8 && bondsOf(b).some((y) => y.order === 2 && g.atoms[y.to].z === 6 && bondsOf(drawn).some((d) => d.to === y.to)));
     const k = donors.includes(drawn) && !isEster && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : isOneKind || first === 2 ? best[0] : undefined;
-    if (say && given && k === undefined && best.length > 1) say.several = true;
+    if (say && given && best.length > 1 && (k === undefined || (!at && k === best[0] && isOneKind && differFarther(g, best)))) say.several = true;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
