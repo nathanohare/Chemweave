@@ -417,9 +417,9 @@ const moleculeKey = (p: QmResult): string => (p.atoms.length ? formulaKey(p.atom
 function gaussianMade(text: string): Pick<QmResult, 'made' | 'atomCount'> {
   const formula = /Stoichiometry\s+([A-Z][A-Za-z\d]{0,120})/.exec(text)?.[1];
   if (formula) return { made: formulaKey([...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].flatMap(([, el, n]) => Array<{ el: string }>(Number(n || 1)).fill({ el }))) };
-  const at = /Charge\s*=\s*-?\d+\s+Multiplicity\s*=\s*\d+[^\n]*\n/.exec(text);
+  const said = text.search(/Charge\s*=\s*-?\d+\s+Multiplicity\s*=\s*\d/), from = said < 0 ? -1 : text.indexOf('\n', said);
   const listed: { el: string }[] = [];
-  if (at) for (const l of text.slice(at.index + at[0].length, at.index + 200000).split('\n')) {
+  if (from >= 0) for (const l of text.slice(from + 1, from + 200000).split('\n')) {
     const el = /^\s*([A-Z][a-z]?)(?=[\s(,-]|$)/.exec(l)?.[1];
     if (!el || !SYMBOLS.includes(el)) break;
     listed.push({ el });
