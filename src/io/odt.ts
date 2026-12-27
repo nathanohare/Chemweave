@@ -3015,9 +3015,11 @@ class OdtWriter {
     if (!known) this.evenEdges.set(res, (known = new Map()));
     const once = (key: string, look: () => boolean): boolean => { let is = known.get(key); if (is === undefined) known.set(key, (is = look())); return is; };
     const evenTop = (y: number, x0: number, x1: number) => x1 - x0 < 2 || once(`h${y} ${x0} ${x1}`, () => { for (let x = x0 + 1; x < x1; x++) if (as(res.h[y]?.[x]) !== as(res.h[y]?.[x0])) return false; return true; });
+    // duplicate-ok: the same along a column, where the lines are kept the other way round
     const evenLeft = (x: number, y0: number, y1: number) => y1 - y0 < 2 || once(`v${x} ${y0} ${y1}`, () => { for (let y = y0 + 1; y < y1; y++) if (as(res.v[y]?.[x]) !== as(res.v[y0]?.[x])) return false; return true; });
     // (any of the cells along the edge can be the one whose own edge isn't the same all along it, where this one's is)
     const unevenUnder = () => { for (let x = c, to; x < across; x = to) { const o = owner?.get(down * tb.cols.length + x); to = Math.max(x + 1, o?.c1 ?? 0); if (o && !evenTop(down, o.c, o.c1)) return x === c || evenTop(down, c, across); } return false; }; // bounded: x grows to across
+    // duplicate-ok: the same along a column, where the lines are kept the other way round
     const unevenBeside = () => { for (let y = r, to; y < down; y = to) { const o = owner?.get(y * tb.cols.length + across); to = Math.max(y + 1, o?.r1 ?? 0); if (o && !evenLeft(across, o.r, o.r1)) return y === r || evenLeft(across, r, down); } return false; }; // bounded: y grows to down
     const top = r === 0 || evenTop(r, c, across) ? res.h[r]?.[c] : null, left = c === 0 || evenLeft(c, r, down) ? res.v[r]?.[c] : null;
     const bottom = down === tb.rows.length || unevenUnder() ? res.h[down]?.[c] : null, right = across === tb.cols.length || unevenBeside() ? res.v[r]?.[across] : null;
