@@ -817,6 +817,9 @@ class RtfReader {
       const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
       return o.kind === 'toc' ? entries(docs.flatMap((d) => tocEntries(d, o.levels))) : o.kind === 'tof' ? entries(docs.flatMap((d) => tofEntries(d, o.name, shown))) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
     };
+    // (an index's entries without its letter headings, which have no page: "a12" is no heading's line)
+    let mains: ReadonlySet<string> | undefined;
+    const entries = () => (mains ??= listItems(indexItems(doc, none).flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text]))));
     for (const { at, o, from, to } of this.listFields) {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
       let items = known.get(key);
@@ -853,23 +856,28 @@ class RtfReader {
       };
       // (an index with a separator of its own between its page numbers, or none before them: all but the first page number are taken off, and with no
       // separator that one too, "aspirin4; 6")
-      const own = o.kind === 'index' && (o.between !== undefined || sep === '') ? pageSep(o) : '';
+      const ownPages = o.kind === 'index' && (o.between !== undefined || sep === ''), own = ownPages ? pageSep(o) : '';
+      const before = o.kind === 'index' && o.right ? '\t' : sep ?? ', ';
+      // (what stands before the first page number, there with a page after it: a line without it is one of the text's)
+      const hasFirst = (t: string): boolean => { const i = t.lastIndexOf(before); return i > 0 && isPageLabel(t.slice(i + before.length).trim()); };
       const listedOwn = (line: string): boolean => {
         // (what is left as each number goes, the last few kept: with a space between the pages the entry's own number can go too)
-        const before = o.kind === 'index' && o.right ? '\t' : sep ?? ', ';
         let x = line.trimEnd(), left = [x];
-        for (let i = x.lastIndexOf(own); i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
-          if (!isPageLabel(x.slice(i + own.length).trim()) || (before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
+        for (let i = own ? x.lastIndexOf(own) : 0; i > 0; i = x.lastIndexOf(own)) { // bounded: the line gets shorter each time
+          const page = x.slice(i + own.length).trim();
+          // (a capital that is no page number likely, "vitamin; C", is the entry's own)
+          if (!isPageLabel(page) || /^[CDLM]$/.test(page) || (before !== own && before.includes(own) && x.slice(0, i + own.length).endsWith(before))) break;
           x = x.slice(0, i).trimEnd();
           left = [x, ...left.slice(0, 2)];
         }
         return left.some((t, k) => {
-          if (sep !== '') return !k && listed(t);
-          for (let n = 1; n < t.length && n <= 14; n++) if (isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], have)) return true;
+          if (sep !== '') return (before === own || !k) && hasFirst(t) && listed(t);
+          // (with nothing between them only a number, or a small Roman one, is told from the entry's own letters)
+          for (let n = 1; n < t.length && n <= 14; n++) if (/^(?:.*\d|[ivxl]+)$/.test(t.slice(-n)) && isPageLabel(t.slice(-n)) && listsAll([t.slice(0, -n)], entries())) return true;
           return false;
         });
       };
-      if (paras.slice(from, to).every((rs) => { const line = rt.plainText(rs); return listed(line) || (!!own && listedOwn(line)); })) out.add(at);
+      if (paras.slice(from, to).every((rs) => { const line = rt.plainText(rs); return listed(line) || (ownPages && listedOwn(line)); })) out.add(at);
     }
     return out;
   }
@@ -3906,7 +3914,7 @@ class RtfWriter {
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
     // (a column break before it, as Word has it in the text: in the body only)
-    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
+    const column = ps.colBreak && !ps.pageBreak && !(ps.section && ps.section.kind !== 'continuous') && !inTable && !this.nested ? '{\\column}' : '';
     return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, markedWith(rs, end, before)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 

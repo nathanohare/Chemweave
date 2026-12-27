@@ -420,7 +420,8 @@ export class TextEditing {
     const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
-    if (down) {
+    // (with Track Changes on they have gone down already: withMarksBelow)
+    if (down && (this.t.paras[p]?.marks || this.t.paras[p]?.xe || this.t.paras[p]?.ta)) {
       const paras = this.t.paras.slice(), { marks, xe, ta, ...rest } = paras[p] ?? {};
       paras[p] = rest;
       paras[p + 1] = cleanPara({ ...paras[p + 1], marks, xe, ta });

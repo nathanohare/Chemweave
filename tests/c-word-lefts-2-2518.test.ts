@@ -47,10 +47,17 @@ describe('a Rich Text index with separators of its own', () => {
     expect(live('\\\\e ""', 'aspirin4')).toBe(1);
     expect(live('\\\\e ""', 'aspirin12, 14')).toBe(1);
     expect(live('\\\\e "" \\\\l " "', 'vitamin B1212 14', 'vitamin B12')).toBe(1);
+    expect(live('\\\\e "" \\\\l ""', 'aspirin4')).toBe(1);
+    expect(live('\\\\e " " \\\\l " "', 'aspirin 1 3')).toBe(1);
   });
   it('stays text where a line is no entry of the text', () => {
     expect(live('\\\\l "; "', 'aspirin; ibuprofen, 1; 3')).toBe(0);
     expect(live('\\\\e "" \\\\l "; "', 'ibuprofen4; 5')).toBe(0);
+    // (a letter's heading has no page, a capital is likelier the entry's own, and a line without what stands before the pages is none)
+    expect(live('\\\\e ""', 'a12')).toBe(0);
+    expect(live('\\\\e ""', 'vitaminC', 'vitamin')).toBe(0);
+    expect(live('\\\\l "; "', 'vitamin; C', 'vitamin')).toBe(0);
+    expect(live('\\\\l "; "', 'aspirin; 4')).toBe(0);
     // (an entry of its own that ends like a page number)
     expect(live('\\\\l " "', 'vitamin C, 4 5', 'vitamin')).toBe(0);
   });
@@ -71,6 +78,21 @@ describe('the count of pages where only the end of a paragraph is deleted', () =
     expect(await count()).toBe('3');
     // (a page break of the joined paragraph's own goes with the join: "two" is then on page 1)
     expect(await count({ pageBreak: true })).toBe('2');
+    // (as does a column break that started the page, but not a section that goes on on the same page)
+    expect(await count({ colBreak: true })).toBe('2');
+    expect(await count({ section: { kind: 'continuous' } })).toBe('3');
+  });
+  it('counts no page for a paragraph with only its end left, or after a break gone with another', async () => {
+    const cut = revText({ kind: 'del', author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+    const of = async (runs: TextRun[], paras: DocText['paras'], pages: string[]) => {
+      const t = { ...newDocument(), runs, paras };
+      t.objects = { 9: { kind: 'field', code: 'numpages' } as never };
+      t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
+      const odt = unzipSync(await writeOdt(t, { pages, pageCount: 3 } as never));
+      return /<text:page-count[^>]*>(\d+)</.exec(strFromU8(odt['styles.xml']))?.[1];
+    };
+    expect(await of([{ text: 'one' }, { text: '\ntwo', rev: cut }, { text: '\nthree' }], [{}, {}, {}], ['1', '2', '3'])).toBe('2');
+    expect(await of([{ text: 'one' }, { text: '\nB\n', rev: cut }, { text: 'C\nD' }], [{}, { pageBreak: true }, {}, {}], ['1', '2', '2', '3'])).toBe('2');
   });
 });
 
@@ -144,6 +166,12 @@ describe('index entries of a paragraph with new lines put in before its text, Tr
     expect(entries(paste)).toEqual(['', '', '', 'gold']);
     const over = editor(); over.type('newer'); over.select(7, 9); over.enter(false, true);
     expect(entries(over)).toEqual(['', '', 'gold']);
+  });
+  it('go down with it after Enter before its text', () => {
+    const e = editor(); e.enter(false);
+    expect(entries(e)).toEqual(['', '', 'gold']);
+    const first = editor(); first.t = { ...first.t, paras: [{ marks: ['Start'] }, {}] }; first.select(0, 0); first.enter(false);
+    expect(first.t.paras.map((x) => x?.marks?.[0] ?? '')).toEqual(['', 'Start', '']);
   });
   it('stay where some of its own text is before the new line, or none after it', () => {
     const mid = editor(); mid.select(5, 5); mid.enter(false, true);
