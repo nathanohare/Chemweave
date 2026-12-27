@@ -45,8 +45,9 @@ describe('a nitride in a metal’s label', () => {
   it('has one beside a ligand with a metal in it, and an oxide', () => {
     same('Os(N)(SnMe3)Cl', 'N#[Os](Cl)[Sn](C)(C)C');
     same('Os(N)(O)Cl2', 'N#[Os](=O)(Cl)Cl');
+    same('[OsO3(N)]-', 'N#[Os-](=O)(=O)=O');
     // (between two metals it has a single bond to each)
-    for (const x of ['(TPP)Fe(N)Fe(TPP)', 'Fe(TPP)(N)(Fe(TPP))']) expect(read(x).smiles, x).not.toMatch(/\[N\]#|#\[N\]/);
+    for (const x of ['(TPP)Fe(N)Fe(TPP)', 'Fe(TPP)(N)(Co(TPP))', 'Os(N)(Cl5Os)']) expect(read(x).smiles, x).not.toMatch(/\[N\]#|#\[N\]/);
   });
 });
 
@@ -68,6 +69,10 @@ describe('Electron Count', () => {
   it('reads HfOhfac2 and HfOacac2 as an oxide and two ligands', () => {
     expect(count('HfOhfac2')).toEqual([4, 12, '1 O X2, 2 hfac LX']);
     expect(count('HfOacac2')).toEqual([4, 12, '1 O X2, 2 acac LX']);
+  });
+  it('counts O2 on a metal of the main groups as a peroxide, whatever the charge', () => {
+    expect(count('[Al(O2)Cl2]-')).toEqual([3, 8, '1 O2 X2, 2 Cl X']);
+    expect(count('Al(O2)Cl2', -1)).toEqual(count('[Al(O2)Cl2]-'));
   });
   it('counts O2 with a charge set by hand as with that charge typed', () => {
     for (const [plain, typed, q] of [['Zn(O2)(NH3)4', '[Zn(O2)(NH3)4]2+', 2], ['Co(O2)(CN)5', '[Co(O2)(CN)5]3-', -3]] as const) expect(count(plain, q)?.slice(0, 3), plain).toEqual(count(typed));
