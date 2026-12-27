@@ -36,6 +36,7 @@ import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 import { trimEndChars } from '../text/space-runs';
 
 export type LigandKind = 'L' | 'X' | 'Z' | 'M–M';
@@ -1126,6 +1127,60 @@ const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three
 const NOT_GENERIC_M: ReadonlySet<string> = new Set(['MS']);
 
 /**
+ * What a count splits into other ligands than the structure has, in a label with no brackets round its ligands: after a
+ * carboxylate, an acyl, a phosphite, a silyl, a stannyl, a chlorophosphine or an oxygen with its group in brackets
+ * (PdO2CMeCOCl, PdO2CEtP(OBu)3), a methyl or silyl in brackets after an oxygen (Cp2NbO(Me), VO3(SiMe2Ph)), an alkoxysilyloxide
+ * (PdOSiMe2OEt) and a diphosphine written out (PPh2(C2H4)PPh2Cl2).
+ */
+const SPLIT_OTHERWISE = /O2C[^()[\]]{1,40}(?:P\(O|CO(?:Cl|\()|S[in][A-Z]|PPh2Cl|O\()|(?:^|[^NC(])O\d?\((?:CH3|Me|Si)|OSi(?:Me|Et|Ph)2O(?:Me|Et|Ph)|PPh2\(C\d?H\d?\)PPh2/;
+
+/** The elements a metal's ligands are bonded to it by, one entry for each ligand (Cl, N+N, O), in order of name. */
+function donorsOf(g: MiniGraph, m: number): string[] {
+  const seen = new Set<number>([m]), out: string[] = [];
+  const at = new Map<number, { to: number }[]>();
+  for (const b of g.bonds) for (const [x, y] of [[b.a, b.b], [b.b, b.a]]) at.set(x, [...(at.get(x) ?? []), { to: y }]);
+  for (const { to } of at.get(m) ?? []) {
+    if (seen.has(to)) continue;
+    const donors = new Set<string>(), queue = [to];
+    seen.add(to);
+    // bounded: each atom of the label is taken once
+    while (queue.length) {
+      const k = queue.pop()!;
+      for (const n of at.get(k) ?? []) {
+        if (n.to === m) donors.add(g.atoms[k].dummy ? '*' : SYMBOLS[g.atoms[k].z]);
+        else if (!seen.has(n.to)) { seen.add(n.to); queue.push(n.to); }
+      }
+    }
+    out.push([...donors].sort().join('+'));
+  }
+  return out.sort();
+}
+
+/** Whether the ligands counted from a metal's label can be those of its structure: false where they are bonded by other atoms, in the spellings the count is known to split otherwise. */
+function countedAsDrawn(a: Atom, parts: LabelParts): boolean {
+  if (!a.label) return true;
+  const text = plainLabel(a.label).text;
+  // (a silyl ether taken for an O with a tritium, PdO2CMeOTMS; and two phosphine oxides with a group left of a porphyrin's
+  // carboxylate or hydroperoxide, (PPh3)2ClFeTPPO2CMe)
+  if (parts.ligands.includes('OT') && /OT[A-Z]/.test(text)) return false;
+  if (parts.ligands.includes('TPPO') && /TPPO2(?:H(?!\d)|C(?:Me|Et|Ph|[HCF\d]))/.test(text)) return false;
+  // (a counterion with no brackets is on the metal in the structure, and beside it in the count)
+  if (parts.counter.length || !SPLIT_OTHERWISE.test(text)) return true;
+  const label = a.label.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)); // (lowered counts as plain digits)
+  const drawn = atomLabelGraph({ ...a, label }, 0), m = drawn?.atoms.findIndex((x) => x.z === parts.z) ?? -1;
+  // (a label with no structure, or a salt's metal with no bonds)
+  if (!drawn || m < 0 || !drawn.bonds.some((b) => b.a === m || b.b === m)) return true;
+  const counted: string[] = [];
+  for (const name of parts.ligands) {
+    if (name === 'H') continue; // (hydrogens on a metal are no atoms of the structure)
+    const one = labelGraph(`${SYMBOLS[parts.z]}(${name})`, 0), at = one?.atoms.findIndex((x) => x.z === parts.z) ?? -1;
+    if (!one || at < 0) return true;
+    pushAll(counted, donorsOf(one, at));
+  }
+  return counted.sort().join(' ') === donorsOf(drawn, m).join(' ');
+}
+
+/**
  * Whether one ligand name read off a generic metal's label (metalLabelParts) is a ligand: a known
  * abbreviation, ligand or anion, a stand-in (X, L, Ln, R), or atoms none of them a metal, each with
  * its count (CO, PPh3, OCH3), any of them an R group (PR3, OR).
@@ -1362,7 +1417,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
       const read = metalLabelParts(a.label, !!a.charge || sanitizeEcount(a.ecount)?.charge !== undefined,
         (doc.adj.get(m) ?? []).reduce((t, id) => { const b = doc.bonds.get(id); return b && !outsideValence(b) ? t + joinValence(b) : t; }, 0), a.charge);
-      const parts = read && isMetal(read.z) ? read : metalLastParts(a.label);
+      const own = read && isMetal(read.z) ? read : metalLastParts(a.label);
+      // (one counted otherwise than it is drawn is left as unread: no count that says something else than the structure)
+      const parts = own && countedAsDrawn(a, own) ? own : null;
       if (parts) z = parts.z;
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
@@ -1377,6 +1434,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands${unclearCharge(a) ? ' or its charge' : ''}.${chargeAt(m) ? ' The oxidation state and the count are those of the metal with the complex\'s charge and no ligands from the label.' : ''}`);
+        if (own) notes.get(m)!.push('The ligands of this label can be read in more than one way. Put each ligand in brackets.');
       }
       metalZ.set(m, z);
       // (the complex has the charge opposite to its counterions', unless one is given beside the label)
