@@ -497,10 +497,13 @@ const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet
 
 /**
  * What a group whose name is an element's symbol too is written as (Ac is actinium to any reader of
- * CML, Pr praseodymium): its formula. Another such name (Am, Cm) is R, the schema's type for a group.
+ * CML, Pr praseodymium): its formula, or R, the schema's type for a group, for Ar, which is any aryl.
+ * Another symbol typed on an atom (Cl on a carbon) is read as that element here, and goes out as it.
  */
-const SYMBOL_GROUPS: Readonly<Record<string, string>> = { Ac: 'COCH3', Pr: 'CH2CH2CH3', Ts: 'SO2C6H4CH3', Np: 'C10H7' };
-const groupType = (label: string): string => (elementNumber(label) === undefined ? label : SYMBOL_GROUPS[label] ?? 'R');
+const SYMBOL_GROUPS: ReadonlyMap<string, string> = new Map([['Ac', 'COCH3'], ['Pr', 'CH2CH2CH3'], ['Ts', 'SO2C6H4CH3'], ['Np', 'C10H7'], ['Ar', 'R']]);
+const groupType = (label: string): string => SYMBOL_GROUPS.get(label) ?? label;
+/** A group's type in a kept-name signature: Ar and R are both written as R. */
+const sigType = (type: string, label: string | undefined): string => (type === 'R' && label === 'Ar' ? 'Ar' : type);
 /** The label an atom element says it has beside its elementType (c4w:label), where the two are the same group (groupType); or undefined. */
 export function saidLabel(a: Element, type: string): string | undefined {
   const own = (a.getAttributeNS(C4W_NS, 'label') ?? a.getAttribute('c4w:label'))?.trim();
@@ -731,11 +734,13 @@ const hCounted = (type: string, aromatic: boolean): boolean => { const z = eleme
  */
 const hStated = (type: string): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && !hasImplicitH(z) && statedH(z) && maxValence(z) !== undefined; };
 /**
- * An aromatic nitrogen's or other heteroatom's hydrogenCount as a signature compares it: the
- * hydrogens it has, as the N of a pyrrole or an imidazole does; none (0, or not given) is ''. Of two
- * tautomers of an aromatic ring only this differs. An aromatic carbon's is left to the ring.
+ * Whether an aromatic atom's hydrogenCount is compared: a neutral nitrogen's with no hydrogen drawn
+ * on it, as in a pyrrole or an imidazole. Of two tautomers of an aromatic ring only this differs. The
+ * writer has no count for the others (a pyridinium's), and an aromatic carbon's is left to the ring.
  */
-const ringH = (type: string, h: string): string => { const z = elementNumber(type); return z !== undefined && z !== 1 && z !== 6 && hasImplicitH(z) && Number(sigH(h)) > 0 ? sigH(h) : ''; };
+const ringNH = (type: string, charge: number, drawnH: boolean): boolean => type === 'N' && !charge && !drawnH;
+/** Such a nitrogen's count as compared: none (0, or not given) is ''. */
+const ringH = (h: string): string => (Number(sigH(h)) > 0 ? sigH(h) : '');
 /** A hydrogenCount as a number's text ("04" is 4), or '' when there is none. */
 const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) : '');
 
@@ -808,7 +813,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       const type = a.getAttribute('elementType') ?? 'C';
       const z = elementNumber(type);
       return {
-        el: a, key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
+        el: a, key: a.getAttribute('id') ?? '', type: sigType(cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom), saidLabel(a, type)),
         charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
         iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
         spin: SIG_SPIN[a.getAttribute('spinMultiplicity')?.trim() ?? ''] ?? '', enh: enhOut(enhIn(a.getAttribute('mrvStereoGroup'))), h: a.getAttribute('hydrogenCount')?.trim() ?? '',
@@ -846,7 +851,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     // changed structure; a file that leaves some out is matched without them, the counts it gave checked)
     // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
-    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) || hStated(a.type) ? sigH(a.h) : arom.has(a.key) ? ringH(a.type, a.h) : '';
+    const hs = new Set(atoms.filter((a) => a.type === 'H').map((a) => a.key)), onH = new Set(bonds.flatMap((b) => [...(hs.has(b.a) ? [b.b] : []), ...(hs.has(b.b) ? [b.a] : [])]));
+    const rings = new Set(atoms.filter((a) => arom.has(a.key) && ringNH(a.type, a.charge, onH.has(a.key))).map((a) => a.key));
+    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) || hStated(a.type) ? sigH(a.h) : rings.has(a.key) ? ringH(a.h) : '';
     // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
     // atom's bonds are plain single, double or triple ones to non-metals and it has no spin or
     // radical marked, so a change to the hydrogens of such an atom is a changed structure. Others,
@@ -869,7 +876,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       }
       if (plain) a.h = String(implicitHydrogens(elementNumber(a.type)!, sum, a.charge) + drawnH);
     }
-    const everyH = atoms.every((a) => a.h || !hCounted(a.type, arom.has(a.key)));
+    const everyH = atoms.every((a) => a.h || (rings.has(a.key) ? !a.noH : !hCounted(a.type, arom.has(a.key))));
     // (an entry for every molecule, named or not, with where it is: of two of the same chemistry, each keeps its own, found by place, so a later copy's names never land on an earlier one)
     const sigOf = (as: SigAtom[], bs: SigBond[]) => (everyH ? chemSig(as, bs) : NO_H + chemSig(as.map((a) => ({ ...a, h: '' })), bs));
     const sigs = [sigOf(atoms, bonds)];
@@ -982,10 +989,10 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
     const sigAtoms = (withH: boolean) => atoms.map((a) => ({
-      key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
+      key: atomId.get(a.id)!, type: sigType(cmlElementType(a), a.label?.trim()), charge: a.charge || 0, iso: a.isotope || 0,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', enh: enhOut(a.enhStereo), rad: !!a.radical,
       h: !withH ? '' : hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) || hStated(cmlElementType(a)) ? sigH(String(hydrogenCount(a, stats) ?? ''))
-        : stats.get(a.id)?.aromatic ? ringH(cmlElementType(a), String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
+        : stats.get(a.id)?.aromatic && ringNH(cmlElementType(a), a.charge || 0, !!stats.get(a.id)?.drawn) ? ringH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
       // (a configuration a chair's shape shows, so one changed there is a changed structure)
       ...(hands.has(a.id) ? { hand: { nbrs: hands.get(a.id)!.nbrs.map((id) => atomId.get(id) ?? ''), sign: hands.get(a.id)!.sign } } : {}),
     }));

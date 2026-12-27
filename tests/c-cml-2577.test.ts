@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { respond } from '../src/worker/chem-respond';
-import { molfileToSave, queryNotes, readScene, sceneToDoc } from '../src/io/chem-formats';
+import { flattenScene, molfileToSave, queryNotes, readScene, sceneToDoc } from '../src/io/chem-formats';
 import { readBatchFile } from '../src/io/batch-convert';
 import { readCml, writeCml } from '../src/io/cml';
 import { flatten3D } from '../src/io/molfile-3d';
@@ -76,6 +76,30 @@ describe('3-D structures of RXN, CML and Marvin files', () => {
     await open('l.mrv', MRV, async () => null);
     expect(said.filter((t) => /laid out flat/.test(t))).toHaveLength(1);
   });
+  const flat = async (text: string) => {
+    const f = await flattenScene(readScene('cml', text)!, (m) => flatten3D(m, { flatten3D: flatten }));
+    return { failed: f.failed, doc: sceneToDoc(f.scene, new Doc().style).doc };
+  };
+  it('are not turned into their mirror image where the file names Chem4Word', async () => {
+    const c4w = 'xmlns:c4w="http://www.chem4word.com/cml"', far = inner.replace(/x3="([^"]+)"/g, (_, x: string) => `x3="${Number(x) + 12}"`).replace(/([" ])a(?=\d)/g, '$1b');
+    expect(smilesOf((await flat(CML.replace('<cml ', `<cml ${c4w} `))).doc)).toBe(canon(L));
+    expect(smilesOf((await flat(CML.replace('<molecule id="m1">', `<molecule id="m0" ${c4w}>${inner}</molecule><molecule id="m1">`).replace(`<molecule id="m1">${inner}`, `<molecule id="m1">${far}`))).doc)).toBe(canon(`${L}.${L}`));
+  });
+  it('get room beside one another, at the size of the flat ones', async () => {
+    // (hexane along the line of sight, a point on the page, 2 units left of flat methanol)
+    const chain = `<atomArray>${[0, 1, 2, 3, 4, 5].map((k) => `<atom id="c${k}" elementType="C" x3="${k % 2 ? 0.8 : 0}" y3="0" z3="${k * 1.25}"/>`).join('')}</atomArray><bondArray>${[0, 1, 2, 3, 4].map((k) => `<bond atomRefs2="c${k} c${k + 1}" order="1"/>`).join('')}</bondArray>`;
+    const methanol = '<molecule id="m2"><atomArray><atom id="o1" elementType="C" x2="2.5" y2="0"/><atom id="o2" elementType="O" x2="4.5" y2="0"/></atomArray><bondArray><bond atomRefs2="o1 o2" order="1"/></bondArray></molecule>';
+    const { doc } = await flat(`<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1">${chain}</molecule>${methanol}</cml>`);
+    const length = (b: { a1: number; a2: number }) => { const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); };
+    for (const b of doc.bonds.values()) expect(length(b)).toBeCloseTo(doc.style.bondLength, 1);
+    const all = [...doc.atoms.values()], o = all.find((a) => a.z === 8)!, x = all.filter((a) => a.id < o.id - 1).map((a) => a.x);
+    expect(x).toHaveLength(6);
+    expect(Math.min(...all.filter((a) => a.id >= o.id - 1).map((a) => a.x)) - Math.max(...x)).toBeGreaterThan(doc.style.bondLength / 2);
+  });
+  it('with a partial bond stay as they are and are said, not given a full bond', async () => {
+    const { failed, doc } = await flat(CML.replace('atomRefs2="a1 a7" order="1"', 'atomRefs2="a1 a7" order="partial01"'));
+    expect([failed, [...doc.bonds.values()].filter((b) => b.order === 0.5).length]).toEqual([1, 1]);
+  });
   it('leave a flat molecule as it is drawn', async () => {
     const flat = RXN.replace(/^( +-?\d+\.\d{4} +-?\d+\.\d{4}) +-?\d+\.\d{4}/gm, '$1    0.0000');
     const deps = { style: new Doc().style, smilesToMol: async () => null, molToSmiles: async () => null, flatten3D: async () => { throw new Error('asked'); } };
@@ -113,6 +137,21 @@ describe('Chem4Word structures in Word files', () => {
     const n = (k: number) => ({ ...at(k), z: 7, ...(k === nh ? { label: 'NH' } : {}) });
     return contents([n(0), at(1), n(2), at(3), at(4), at(3, 28)], [0, 1, 2, 3, 4].map((k) => ({ a1: k + 1, a2: ((k + 1) % 5) + 1, order: 1.5 })).concat([{ a1: 4, a2: 6, order: 1 }]));
   };
+  it('a chlorine typed on a carbon is still chlorine', () => {
+    expect(writeCml(contents([{ x: 0, y: 0 }, { x: 14, y: 0, label: 'Cl' }], [{ a1: 1, a2: 2 }]), 'g')).toContain('elementType="Cl"');
+  });
+  it('an aromatic structure left as it was keeps its name', () => {
+    const name = '<cml:name id="m1.n1" dictRef="chem4word:Synonym">kept</cml:name><cml:atomArray>';
+    // (with no counts in the file, a pyridinium's, and a hydrogen drawn on the nitrogen)
+    const plain = imidazole(0), cation = imidazole(0), drawn = imidazole(9);
+    Object.assign(cation.atoms[0], { charge: 1 });
+    drawn.atoms.push({ ...drawn.atoms[0], id: 7, z: 1, x: 28, y: 0 }); drawn.bonds.push({ ...drawn.bonds[5], id: 7, a1: 1, a2: 7 });
+    for (const [c, edit] of [[plain, (t: string) => t.replace(/ hydrogenCount="\d+"/g, '')], [cation, (t: string) => t], [drawn, (t: string) => t.replace(/(elementType="N"[^>]*?)( hydrogenCount="\d+")?\/>/, '$1 hydrogenCount="1"/>')]] as const) {
+      expect(writeCml(c, 'g', edit(writeCml(c, 'g')).replace('<cml:atomArray>', name))).toContain('>kept<');
+    }
+    const aryl = (label: string) => contents([{ x: 0, y: 0 }, { x: 14, y: 0, label }], [{ a1: 1, a2: 2 }]);
+    expect(writeCml(aryl('R'), 'g', writeCml(aryl('Ar'), 'g').replace('<cml:atomArray>', name))).not.toContain('>kept<');
+  });
   it('another tautomer of an aromatic ring does not keep the name', () => {
     const named = writeCml(imidazole(0), 'g').replace('<cml:atomArray>', '<cml:name id="m1.n1" dictRef="chem4word:Synonym">4-methyl-1H-imidazole</cml:name><cml:atomArray>');
     expect(writeCml(imidazole(0), 'g', named)).toContain('4-methyl-1H-imidazole');

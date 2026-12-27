@@ -2200,8 +2200,9 @@ export function readCmlFile(text: string): FScene | null {
   const drawn = scene.mols.filter((m) => m.atoms.length);
   // every molecule Chem4Word's (or the file's root declares it): the whole scene is y downwards, its
   // arrows and text too; only some: those are turned over here, into the file's usual y upwards
-  if (declares(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) scene.yDown = true;
-  else for (const m of drawn) if (yDownOf.get(m)) for (const a of m.atoms) a.y = -a.y;
+  // (x3, y3 and z3 are places in space, not on a page: y upwards whoever wrote them, or the molecule is its mirror image)
+  if (declares(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) { scene.yDown = true; for (const m of drawn) if (m.depths) for (const a of m.atoms) a.y = -a.y; }
+  else for (const m of drawn) if (yDownOf.get(m) && !m.depths) for (const a of m.atoms) a.y = -a.y;
   return placeRepeatUnits(scene);
 }
 
@@ -2354,7 +2355,7 @@ const solidText = (lines: string[]): Pick<FMol, 'asMolfile'> => { const t = line
 
 /** What a 3-D molecule of a CML or Marvin file is as a molfile for the engine; null for one holding what the engine would not keep (flatten3D refuses the same in a molfile). */
 function solidMolfile(m: FMol, depths: number[]): string | null {
-  if (m.atoms.some((a) => a.label || a.list || a.query || elementNumber(a.sym) === undefined) || m.bonds.some((b) => b.query || b.endpts) || m.units?.length || m.otherGroups || m.linkersLeft) return null;
+  if (m.atoms.some((a) => a.label || a.list || a.query || elementNumber(a.sym) === undefined) || m.bonds.some((b) => b.query || b.endpts || b.hbond || b.look || ![1, 1.5, 2, 3].includes(b.order)) || m.units?.length || m.otherGroups || m.linkersLeft) return null;
   const [atoms, bonds, extra] = ctabOf([m]);
   return v3000Molfile(['', '', ''], atoms.map((a, i) => ({ ...a, z: depths[i] })), bonds, extra);
 }
@@ -2367,11 +2368,14 @@ function solidMolfile(m: FMol, depths: number[]): string | null {
  */
 export async function flattenScene(scene: FScene, flatten: (molblock: string) => Promise<Flattened>): Promise<{ scene: FScene; failed: number }> {
   let failed = 0;
-  const mols: FMol[] = [];
+  const mols: FMol[] = [], laid = new Set<number>();
+  const usual = median(scene.mols.filter((m) => !m.asMolfile && !m.depths).flatMap(bondLengths));
   for (const m of scene.mols) {
     const { asMolfile, depths, ...plain } = m;
     if (!asMolfile && !depths) { mols.push(m); continue; }
-    const block = asMolfile ?? solidMolfile(m, depths!);
+    // (a page's y downwards turned upwards for the engine, whose layout is turned back below)
+    const up = scene.yDown ? -1 : 1;
+    const block = asMolfile ?? solidMolfile(up < 0 ? { ...m, atoms: m.atoms.map((a) => ({ ...a, y: -a.y })) } : m, depths!);
     if (block === null) {
       if (maxOf(depths!) - minOf(depths!) >= 0.3) failed++;
       mols.push(plain);
@@ -2381,12 +2385,48 @@ export async function flattenScene(scene: FScene, flatten: (molblock: string) =>
     if (f.failed) failed++;
     const flat = f.flattened ? molAt(f.molblock.split(/\r\n?|\n/), 0)?.mol : undefined;
     if (!flat?.atoms.length) { mols.push(plain); continue; }
-    // (where the molecule stood: the engine's layout is round 0, 0)
+    // (at the size of the file's flat structures, and where the molecule stood: the engine's layout is round 0, 0)
+    const own = median(bondLengths(flat)), k = usual && own ? usual / own : 1;
+    for (const a of flat.atoms) { a.x *= k; a.y *= k * up; }
     const was = molBox(m), now = molBox(flat);
+    laid.add(mols.length);
     const dx = (was.x1 + was.x2 - now.x1 - now.x2) / 2, dy = (was.y1 + was.y2 - now.y1 - now.y2) / 2;
     mols.push({ ...flat, atoms: flat.atoms.map((a) => ({ ...a, x: a.x + dx, y: a.y + dy })), ...(m.name ? { name: m.name } : {}), ...(m.role ? { role: m.role } : {}), ...(m.leftOut ? { leftOut: m.leftOut } : {}) });
   }
-  return { scene: { ...scene, mols }, failed };
+  const out = { ...scene, mols };
+  return { scene: laid.size ? spreadOut(out, laid, usual || 1.5) : out, failed };
+}
+
+/** The lengths of a molecule's bonds in its own units. */
+const bondLengths = (m: FMol): number[] => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y)).filter((l) => l > 1e-6);
+
+/**
+ * A scene with room for the molecules `laid` out flat, which are wider than the view along one axis
+ * they replace: from left to right, one that would lie on a molecule, an arrow or a plus moves
+ * right, and what stands right of it by as much. A scene where none does stays as it is.
+ */
+function spreadOut(scene: FScene, laid: ReadonlySet<number>, bond: number): FScene {
+  type Item = { box: ReturnType<typeof molBox>; flat: boolean; solid: boolean; move: (dx: number) => void };
+  const items: Item[] = [
+    ...scene.mols.map((m, i) => ({ box: molBox(m), flat: laid.has(i), solid: true, move: (dx: number) => { scene.mols[i] = { ...m, atoms: m.atoms.map((a) => ({ ...a, x: a.x + dx })) }; } })),
+    ...scene.arrows.map((a, i) => ({ box: { x1: Math.min(a.x1, a.x2), y1: Math.min(a.y1, a.y2), x2: Math.max(a.x1, a.x2), y2: Math.max(a.y1, a.y2) }, flat: false, solid: true, move: (dx: number) => { scene.arrows[i] = { ...a, x1: a.x1 + dx, x2: a.x2 + dx }; } })),
+    ...scene.pluses.map((p, i) => ({ box: { x1: p.x, y1: p.y, x2: p.x, y2: p.y }, flat: false, solid: true, move: (dx: number) => { scene.pluses[i] = { ...p, x: p.x + dx }; } })),
+    ...scene.texts.map((t, i) => ({ box: { x1: t.x, y1: t.y, x2: t.x, y2: t.y }, flat: false, solid: false, move: (dx: number) => { scene.texts[i] = { ...t, x: t.x + dx }; } })),
+  ];
+  // (a drawing of thousands of pieces is left as it is: each is measured against every one before it)
+  if (items.length > 2000) return scene;
+  scene = { ...scene, mols: [...scene.mols], arrows: [...scene.arrows], pluses: [...scene.pluses], texts: [...scene.texts] };
+  items.sort((p, q) => p.box.x1 + p.box.x2 - q.box.x1 - q.box.x2);
+  const least = bond / 2, placed: Item[] = [];
+  let by = 0;
+  for (const it of items) {
+    if (it.solid) for (const p of placed) {
+      if ((p.flat || it.flat) && p.box.y1 < it.box.y2 + least && it.box.y1 < p.box.y2 + least && p.box.x2 + least > it.box.x1 + by) by = Math.max(by, p.box.x2 + bond - it.box.x1);
+    }
+    if (by) { it.move(by); it.box = { ...it.box, x1: it.box.x1 + by, x2: it.box.x2 + by }; }
+    if (it.solid) placed.push(it);
+  }
+  return scene;
 }
 
 /** Any of the files above as a scene, or null when it can't be read. */
