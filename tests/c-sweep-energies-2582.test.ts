@@ -27,14 +27,25 @@ describe('a job of a Gaussian log that prints no coordinates', () => {
     expect([r.scf, r.atoms.length, r.note]).toEqual([-76.4089533, 3, 'Job 2 of the log is on another molecule: not used.']);
   });
   it('still gets those of the same molecule, and is named when it says nothing of its own', () => {
-    for (const says of [[' Stoichiometry    H2O'], [' NAtoms=      3']]) {
+    const z = ' Charge =  0 Multiplicity = 1';
+    for (const says of [[' Stoichiometry    H2O'], [z, ' O', ' H1  1 0.96', ' h2(Iso=2)  1 0.96 2 104.5', ' X  1 1.0 2 90. 3 0.', ' H-Bq  0. 0. 3.', '']]) {
       const r = single(says);
       expect(r.free).toBeCloseTo(-56.5479 + (-76.39 - -76.4089533), 9);
-      expect(r.note).not.toContain('coordinates');
+      expect(r.note).not.toContain('neither');
     }
-    const r = single([]);
-    expect(r.free).not.toBeNull();
-    expect(r.note).toContain('Job 2 of the log gives no coordinates: check that it is on the same molecule.');
+    // (an input whose list can't be read whole names no formula)
+    for (const says of [[], [' NAtoms=      3'], [z, ' O  0. 0. 0.', ' 99 what', '']]) {
+      const r = single(says);
+      expect(r.free).not.toBeNull();
+      expect(r.note).toContain('Job 2 of the log gives neither coordinates nor a formula: check that it is on the same molecule.');
+    }
+  });
+  it('that stopped before any energy leaves the job before it as it is', () => {
+    const r = readQmOutput(`${frequencies}\n${job('#p b3lyp/6-31g(d)', [' Charge =  0 Multiplicity = 1', ' N  0. 0. 0.', ' H  0. 0. 1.', ''], false)}`, 'a.log')!;
+    expect([r.scf, r.free, r.atoms.length]).toEqual([-76.4089533, -76.39, 3]);
+  });
+  it('is read whatever number its formula has', () => {
+    expect(single([' Stoichiometry    C999999999999']).free).toBeNull();
   });
 });
 

@@ -400,14 +400,35 @@ function gaussianFinished(text: string): boolean {
 }
 
 /** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */
-const formulaKey = (atoms: { el: string }[]): string => {
+const formulaKey = (atoms: QmAtom[]): string => {
   const n = new Map<string, number>();
   for (const a of atoms) n.set(a.el, (n.get(a.el) ?? 0) + 1);
-  return [...n].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([el, c]) => `${el}${c}`).join(' ');
+  return countsKey(n);
 };
 
-/** The molecule of a job as a key: its geometry's formula, else what it says of it without one (`made`); '' when it says nothing. */
-const moleculeKey = (p: QmResult): string => (p.atoms.length ? formulaKey(p.atoms) : p.made ?? '');
+/** Element counts as a key, in symbol order (formulaKey's form). */
+const countsKey = (n: Map<string, number>): string => [...n].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([el, c]) => `${el}${c}`).join(' ');
+/** The molecule of a job as a key: its geometry's formula (ghost atoms aside), else what it says of it without one (`made`); '' when it says nothing. */
+const moleculeKey = (p: QmResult): string => (p.atoms.length ? formulaKey(p.atoms.filter((a) => a.el !== 'X')) : p.made ?? '');
+
+/**
+ * The atoms an input lists as a formula key: lines up to `ends`, each starting with a symbol in any case, perhaps with a label ("H1",
+ * "C(Iso=13)", "C-CA-0.1"). Dummy and ghost atoms (X, Bq, DA, "H-Bq", ORCA's "H:") are none. '' when any line is something else, as
+ * part of a list would be another molecule's formula.
+ */
+function listedKey(lines: Iterable<string>, ends: RegExp): string {
+  const n = new Map<string, number>();
+  for (const l of lines) {
+    if (ends.test(l)) return countsKey(n);
+    const m = /^\s*([A-Za-z]{1,2})(?![A-Za-z])(\s?:|-Bq)?/i.exec(l);
+    if (!m) return '';
+    const el = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+    if (m[2] || /^(?:X|Xx|Bq|Da)$/.test(el)) continue;
+    if (!SYMBOLS.includes(el)) return '';
+    n.set(el, (n.get(el) ?? 0) + 1);
+  }
+  return '';
+}
 
 /**
  * What a Gaussian job that printed no orientation says of its molecule: its "Stoichiometry" line, "C2H6O" or "CH3(1+,2)" with the
@@ -416,15 +437,10 @@ const moleculeKey = (p: QmResult): string => (p.atoms.length ? formulaKey(p.atom
  */
 function gaussianMade(text: string): Pick<QmResult, 'made' | 'atomCount'> {
   const formula = /Stoichiometry\s+([A-Z][A-Za-z\d]{0,120})/.exec(text)?.[1];
-  if (formula) return { made: formulaKey([...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].flatMap(([, el, n]) => Array<{ el: string }>(Number(n || 1)).fill({ el }))) };
+  if (formula) return { made: countsKey(new Map([...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].map(([, el, n]) => [el, Number(n || 1)]))) };
   const said = text.search(/Charge\s*=\s*-?\d+\s+Multiplicity\s*=\s*\d/), from = said < 0 ? -1 : text.indexOf('\n', said);
-  const listed: { el: string }[] = [];
-  if (from >= 0) for (const l of text.slice(from + 1, from + 200000).split('\n')) {
-    const el = /^\s*([A-Z][a-z]?)(?=[\s(,-]|$)/.exec(l)?.[1];
-    if (!el || !SYMBOLS.includes(el)) break;
-    listed.push({ el });
-  }
-  if (listed.length) return { made: formulaKey(listed) };
+  const made = from < 0 ? '' : listedKey(text.slice(from + 1, from + 200000).split('\n'), /^\s*(?:$|Variables:|Constants:)/);
+  if (made) return { made };
   const count = /NAtoms=\s*(\d+)/.exec(text)?.[1];
   return count ? { atomCount: Number(count) } : {};
 }
@@ -432,13 +448,8 @@ function gaussianMade(text: string): Pick<QmResult, 'made' | 'atomCount'> {
 /** What an ORCA job that printed no coordinates says of its molecule: the atoms of its input's "* xyz 0 1 … *", else "Number of atoms ... 4". */
 function orcaMade(input: string[], text: string): Pick<QmResult, 'made' | 'atomCount'> {
   const from = input.findIndex((l) => /^\s*\*\s*(?:xyz|int|internal|gzmt)\s+-?\d+\s+\d+/i.test(l));
-  const listed: { el: string }[] = [];
-  if (from >= 0) for (const l of input.slice(from + 1)) {
-    const el = /^\s*([A-Z][a-z]?)(?=[\s(:]|$)/.exec(l)?.[1];
-    if (!el || !SYMBOLS.includes(el)) break;
-    listed.push({ el });
-  }
-  if (listed.length) return { made: formulaKey(listed) };
+  const made = from < 0 ? '' : listedKey(input.slice(from + 1).filter((l) => orcaComments(l).trim()), /^\s*\*/);
+  if (made) return { made };
   const count = /Number of atoms\s+\.\.\.\s+(\d+)/.exec(text)?.[1];
   return count ? { atomCount: Number(count) } : {};
 }
@@ -587,9 +598,10 @@ function reorderedChange(a: QmAtom[], b: QmAtom[]): number {
  * that printed no coordinates too, by what else they say of theirs (moleculeKey).
  */
 function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinished): QmResult {
-  const ref = [...all].reverse().map(moleculeKey).find(Boolean) ?? '';
-  const size = (p: QmResult): number | undefined => p.atoms.length || (p.made ? p.made.split(' ').reduce((n, x) => n + Number(x.replace(/^\D+/, '')), 0) : p.atomCount);
-  const refSize = size([...all].reverse().find((p) => moleculeKey(p) === ref && (ref || p.atomCount)) ?? all[all.length - 1]);
+  // (the last job's that gives an energy: one that stopped before it says nothing worth having)
+  const latest = [...all].reverse(), sized = (key: string): number => key.split(' ').reduce((n, x) => n + Number(x.replace(/^\D+/, '')), 0);
+  const ref = latest.filter((p) => p.scf !== null).map(moleculeKey).find(Boolean) ?? latest.map(moleculeKey).find(Boolean) ?? '';
+  const refSize = ref ? sized(ref) : latest.find((p) => p.atomCount !== undefined)?.atomCount;
   /** Whether a job with no coordinates is on the molecule, as far as it says. */
   const maybe = (p: QmResult): boolean => (p.made ? p.made === ref : p.atomCount === undefined || refSize === undefined || p.atomCount === refSize);
   // The molecule: the last job's formula, and among the jobs of that formula, the bonds most of them
@@ -597,7 +609,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // of a log that stopped early may hold a broken geometry, so it doesn't choose the bonds, and is
   // kept when its formula is the molecule's, as before bonds were compared.
   const loose = lastStopped && all.length > 1 && all[all.length - 1].atoms.length ? all.length - 1 : -1;
-  const ofFormula = all.map((p, i) => ({ p, i })).filter(({ p }) => p.atoms.length && formulaKey(p.atoms) === ref);
+  const ofFormula = all.map((p, i) => ({ p, i })).filter(({ p }) => p.atoms.length && moleculeKey(p) === ref);
   const voters = ofFormula.length > 1 ? ofFormula.filter(({ i }) => i !== loose) : ofFormula;
   const groups: { atoms: QmAtom[]; pairs: [number, number, number][]; members: number[] }[] = [];
   for (const { p, i } of voters) {
@@ -722,9 +734,9 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const nearLeast = nearBound.least;
   const nearNote = out.free === null && out.enthalpy === null ? []
     : near > SAME_GEOMETRY ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by ${nearLeast ? 'at least' : 'up to'} ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
-  // (nothing said of its molecule by a job whose numbers go with another's)
-  const silent = tAt >= 0 && tAt !== eAt && (out.free !== null || out.enthalpy !== null) ? [tAt, eIdx].filter((k) => !moleculeKey(parts[k]) && parts[k].atomCount === undefined) : [];
-  const silentNote = silent.length ? [`Job ${silent.map(no).join(' and job ')} of the log gives no coordinates: check that it is on the same molecule.`] : [];
+  // (nothing said of its molecule by a job whose numbers go with those of a job that does say)
+  const silent = tAt >= 0 && tAt !== eAt && (out.free !== null || out.enthalpy !== null) ? [tAt, eIdx].filter((k) => !moleculeKey(parts[k])) : [];
+  const silentNote = silent.length === 1 ? [`Job ${no(silent[0])} of the log gives neither coordinates nor a formula: check that it is on the same molecule.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...movedNote, ...nearNote, ...silentNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
