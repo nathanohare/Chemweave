@@ -106,7 +106,7 @@ import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
-import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
+import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
@@ -5891,14 +5891,15 @@ export class SiMode {
     if (!this.factsReady(c, p)) return undefined;
     const v = valuesOf(c).hrms;
     const value = v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
-    let peaks: Peak[] | null = null;
+    let peaks: Peak[] | null = null, charge = 0;
     try {
+      charge = parseAdduct(hrmsAdduct(value) || '[M+H]+').charge;
       const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings));
+    return chooseMatch(reports, peaks, hrmsTolerance(p.settings), charge);
   }
 
   /**

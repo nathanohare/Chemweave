@@ -635,8 +635,8 @@ interface PieceKeys {
   formula: string;
   /** Its copies' SMILES, to tell whether two sides' counter-ions are the same. */
   copies: string[];
-  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine. */
-  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean;
+  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine, a cation. */
+  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean; cation: boolean;
 }
 
 /** What the comparison needs of a structure (keysOf). */
@@ -721,7 +721,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
     if (f?.info && f.inchikey) {
       if (f.pieces.length < 2) {
         const p = f.pieces[0];
-        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false };
+        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false, cation: f.info.charge > 0 };
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces: [one] };
       } else {
         const solvents = await solventSmiles(facts);
@@ -730,7 +730,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
           const neutral = p.info.charge === 0;
           return {
             smiles: p.smiles, key: each[j]?.inchikey ?? '', formula: formulaOf(p.info), copies: Array<string>(p.copies ?? 1).fill(p.smiles),
-            listed: p.counterIon, charged: !neutral, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles),
+            listed: p.counterIon, charged: !neutral, cation: p.info.charge > 0, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles),
           };
         });
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces };
@@ -794,6 +794,12 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   for (const x of ca) { const y = cb.find((p) => p.key === x.key); if (y) { pair = [x, y]; break; } }
   if (!pair && ca.length && cb.length) pair = [ca[0], cb[0]];
   if (!pair) return ['different', f, a.formula, b.formula];
+  // (two salts of one acid with different amines, or of one anion with different organic cations, each no usual counter-ion: these are the compounds)
+  const bases = (k: Keys): PieceKeys[] => k.pieces.filter((p) => p.key && !p.listed && (p.amine || p.cation) && !p.solvent);
+  if (!pair[0].amine && !pair[0].cation) {
+    const ba = bases(a), bb = bases(b), same = (p: PieceKeys, q: PieceKeys): boolean => p.key.slice(0, 25) === q.key.slice(0, 25);
+    if (ba.length && bb.length && !ba.some((p) => bb.some((q) => same(p, q)))) pair = [ba[0], bb[0]];
+  }
   const [ma, mb] = pair, ra = besides(a, ma), rb = besides(b, mb);
   const formulas = (whole: boolean): [string, string] => (whole ? [a.formula, b.formula] : [ma.formula, mb.formula]);
   const mixture = ra.mixture || rb.mixture;

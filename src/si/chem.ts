@@ -342,6 +342,8 @@ export interface Adduct {
   multimer: number;
   /** Atoms added (negative: taken away). */
   delta: Counts;
+  /** Of those, all that its parts take away, also where another part adds the same element: the O of [M−H2O+MeOH+H]+. */
+  lost: Counts;
   /** Signed charge of the ion. */
   charge: number;
   radical: boolean;
@@ -385,7 +387,7 @@ export function parseAdduct(label: string): Adduct {
   if (pos !== mods.length) throw new ChemError(`Could not parse “${mods.slice(pos)}” in adduct “${label}”. Use plain formulas such as “+Na”, “+NH4”, or “-H2O”.`);
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
-  const delta: Counts = new Map();
+  const delta: Counts = new Map(), away: Counts = new Map();
   let lost = 0, others = 0;
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
@@ -405,11 +407,11 @@ export function parseAdduct(label: string): Adduct {
       }
       return `[${superToPlain(mass)}${sym}]`;
     });
-    for (const [k, c] of labeledFormula(formula)) delta.set(k, (delta.get(k) ?? 0) + n * c);
+    for (const [k, c] of labeledFormula(formula)) { delta.set(k, (delta.get(k) ?? 0) + n * c); if (n < 0) away.set(k, (away.get(k) ?? 0) - n * c); }
   }
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label: raisedMassNumbers(label), multimer, delta, charge: z, radical: !!(m[3] || m[5] || m[7]) };
+  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
@@ -426,6 +428,9 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   for (const [k, n] of info.counts) out.set(dtKey(k), (out.get(dtKey(k)) ?? 0) + n * a.multimer);
   const delta: Counts = new Map();
   for (const [k, n] of a.delta) delta.set(dtKey(k), (delta.get(dtKey(k)) ?? 0) + n);
+  // (what is lost of an element that is also added: an 18O goes with the water of [M−H2O+MeOH+H]+, whose methanol brings
+  // another O. Hydrogens only by what is lost in all: the water of [M+H−H2O]+ takes the added one with it)
+  const bothWays = new Map([...a.lost].filter(([k, n]) => k !== 'H' && !splitKey(k)[1] && n > 0 && (delta.get(k) ?? 0) > -n));
   // (losses first, from the structure's own atoms, then what the adduct adds: the result doesn't
   // depend on the order the adduct's parts were written in, and a loss never takes an atom the
   // adduct itself brings; among the losses, those of a labeled atom (D, T, 13C) before the plain
@@ -433,10 +438,15 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   const rank = ([k, n]: [string, number]): number => (n < 0 ? (splitKey(k)[1] || k === 'D' || k === 'T' ? 0 : 1) : 2);
   const steps = [...delta].sort((p, q) => rank(p) - rank(q));
   for (const [k, n] of steps) {
-    let d = n;
+    let d = n, back = 0;
     // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
     // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)
-    const [sym, iso] = splitKey(k);
+    const [sym, iso] = splitKey(k), both = bothWays.get(k);
+    if (both) {
+      const own = [...out].reduce((t, [x, c]) => t + (x === k || splitKey(x)[0] === sym ? Math.max(0, c) : 0), 0);
+      d = -Math.min(both, own);
+      back = n - d;
+    }
     if (d < 0 && !iso) {
       const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; })];
       for (const x of from) {
@@ -450,7 +460,7 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
         d += take;
       }
     }
-    out.set(k, (out.get(k) ?? 0) + d);
+    out.set(k, (out.get(k) ?? 0) + d + back);
   }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);

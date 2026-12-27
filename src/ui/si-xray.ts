@@ -205,13 +205,15 @@ export class SiXrayPage {
     const cif = await p.folder.readText(`${this.s.folder}/${file}`);
     if (cif === null) { pic.replaceWith(el('p', 'muted si-note', `${file} is no longer in the project.`)); return; }
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
-    if (blocks.length > 1) {
+    const { block, error } = xrayBlock(cif, str(this.data.block));
+    // (also for the only one, where the section names another, which is no longer there)
+    if (blocks.length > 1 || (blocks.length && !block)) {
       blocks.forEach((b, i) => blockSel.add(new Option(b.name || `(structure ${i + 1})`, b.name)));
-      blockSel.value = str(this.data.block) || blocks[0].name;
-      blockSel.addEventListener('change', () => void this.save({ block: blockSel.value, view: {} }, true));
+      blockSel.selectedIndex = block ? blocks.findIndex((b) => b.name === block.name) : -1;
+      // (the table's typed values are the other structure's, as with another CIF)
+      blockSel.addEventListener('change', () => void this.save({ block: blockSel.value, view: {}, table_values: {} }, true));
       blockBit.hidden = false;
     }
-    const { block, error } = xrayBlock(cif, str(this.data.block));
     this.block = block;
     const got = block ? xrayDrawing(block, dict(this.data.view), PAGE_W) : { error };
     if ('error' in got) { pic.replaceWith(el('p', 'muted si-note', `It can’t be drawn: ${got.error}.`)); return; }
