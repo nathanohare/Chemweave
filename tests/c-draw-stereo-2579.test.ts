@@ -86,6 +86,17 @@ describe('A ring drawn as a chair keeps a configuration given by its H-Dots', ()
   }
 });
 
+it('a ring drawn as a chair keeps what a wedge along the ring says where an H-Dot beside it says another', () => {
+  for (const display of ['wedge', 'hashWedge'] as const) for (const hDot of ['dot', 'dash'] as const) {
+    const doc = drawn('CC1CCCCC1[C@H](C)F');
+    const at = [...doc.atoms.values()].find((a) => doc.degree(a.id) === 3 && doc.neighbors(a.id).some((n) => doc.degree(n.id) === 1) && !doc.neighbors(a.id).some((n) => n.z === 9))!;
+    const ring = [...doc.adj.get(at.id)!].map((b) => doc.bonds.get(b)!).find((b) => doc.degree(b.a1 === at.id ? b.a2 : b.a1) === 2)!;
+    doc.bulk(() => { doc.updateBond(ring.id, { a1: at.id, a2: ring.a1 === at.id ? ring.a2 : ring.a1, display }); doc.updateAtom(at.id, { hDot }); });
+    const was = smilesOf(doc);
+    for (const step of ['chair', 'flat', 'boat', 'flat'] as const) { shape(doc, step); expect(smilesOf(doc), `${display} ${hDot} ${step}`).toBe(was); }
+  }
+});
+
 describe('A ring drawn as a chair gives no configuration to a carbon that had none', () => {
   for (const smi of ['CC1CCCCC1[C@H](C)F', 'CC1CCCC([C@H](C)F)C1']) {
     it(`${smi}, the wedge at the group's own carbon`, () => {
@@ -169,7 +180,7 @@ describe('Clean Up gives no E or Z to a ring double bond drawn straight on', () 
 });
 
 describe('R and S next to an R group with tin or germanium in the structure', () => {
-  for (const [name, metal] of [['tin', 'Sn'], ['germanium', 'Ge']]) {
+  for (const [name, metal] of [['tin', 'Sn'], ['germanium', 'Ge'], ['lead', 'Pb']]) {
     it(`CHCl2, CH2${metal}Me3 and CH2R: not decided`, () => {
       // R = Br ranks CH2R between the other two or below both, by the metal: with tin (50) below, with germanium (32) above
       const m = RDKit.get_mol(`[H][C@](C(Cl)Cl)(C[${metal}](C)(C)C)C[Og]`);

@@ -408,13 +408,13 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     // none on its groups: a stereo bond read for the ring atom on one of its ring bonds (a plain
     // bold or hashed ring bond, or a wedge drawn along the ring) shows its configuration, and so
     // the face its group is on (where the engine reads a configuration for the atom)
-    // (or its hydrogen's mark: an H-Dot is a hydrogen toward the reader, so its one group is away)
-    const mark = doc.atoms.get(at)!.hDot;
-    if (mark && here.length === 1 && seen[0] === 0 && doc.degree(at) === 3 && !unknownFrom(doc, doc.bonds.get(here[0].bond)!, at)) seen[0] = ((mark === 'dot' ? -1 : 1) * nz) as Face;
     if (here.length && !seen.some((f) => f !== 0)) {
       const s = ringBondSense(doc, at, here[0].bond);
       if (s) { centres ??= possibleStereocentres(doc, doc.fragmentOf(at)); if (centres.has(at)) seen[0] = (s * nz) as Face; }
     }
+    // (or its hydrogen's mark: an H-Dot is a hydrogen toward the reader, so its one group is away)
+    const mark = doc.atoms.get(at)!.hDot;
+    if (mark && here.length === 1 && seen[0] === 0 && doc.degree(at) === 3 && !unknownFrom(doc, doc.bonds.get(here[0].bond)!, at)) seen[0] = ((mark === 'dot' ? -1 : 1) * nz) as Face;
     here.forEach((x, k) => {
       let f = seen[k];
       if (f === 0 && here.length === 2 && seen[1 - k] !== 0) f = (-seen[1 - k]) as Face;

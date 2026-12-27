@@ -735,9 +735,9 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
 }
 
 /** Bonds an element makes, for the stand-ins below. */
-const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Ge: 4, As: 3, Se: 2, Sn: 4, Te: 2, F: 1, Cl: 1, Br: 1, I: 1 };
+const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Ge: 4, As: 3, Se: 2, Sn: 4, Sb: 3, Te: 2, Pb: 4, F: 1, Cl: 1, Br: 1, I: 1 };
 /** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
-const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Ge', 'As', 'Se', 'Br', 'Sn', 'Te', 'I']; // duplicate-ok: must be in the CIP order; the NMR list is the order of a model's features
+const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Ge', 'As', 'Se', 'Br', 'Sn', 'Sb', 'Te', 'I', 'Pb']; // duplicate-ok: must be in the CIP order; the NMR list is the order of a model's features
 
 /** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
 export interface Ctab {
