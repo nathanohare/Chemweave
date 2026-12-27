@@ -350,10 +350,12 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
   const area = (r1: number, r2: number, c1: number, c2: number, rel: boolean) => {
     const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
     const bare = (t: string) => t.replace('$', '');
+    // (a name's block with one end that moves with the cell using it is not whole rows or columns: $A1:IV1 is not, from another column)
+    const alike = (x: string, y: string) => row !== null || x.startsWith('$') === y.startsWith('$');
     // (only from row 1: 65536:65536 is that one row)
-    const last = (t: string) => (p && bare(p[2]) === '1' ? t.replace('65536', String(MAX_ROWS)) : t);
-    if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
-    if (p && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
+    const last = (t: string) => (p && alike(p[2], p[4]) && bare(p[2]) === '1' ? t.replace('65536', String(MAX_ROWS)) : t);
+    if (p && alike(p[1], p[3]) && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
+    if (p && alike(p[2], p[4]) && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
     return `${a}:${b}`;
   };
   const sheetPrefix = (ixti: number) => {

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { besideContent, foldersWith, type Files } from '../src/si/merge/items';
+import { WHOLE_EVERY } from '../src/si/share/live';
 import { Session } from '../src/si/share/session';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
@@ -65,8 +66,27 @@ describe('A shared SI project', () => {
   it('has the hidden files of a section’s last compound, wherever that is now', () => {
     const old = 'sections/s-1_Data/compounds/c-1_One', to = ['trash/20260101-t-1/c-1_One', 'sections/s-2_More/compounds/c-1_One'];
     const beside = (from: string, now: string): unknown => besideContent([`${now}/compound.json`, 'sections/s-1_Data/section.json'], foldersWith([`${from}/compound.json`, `${from}/nmr/a.txt`, 'sections/s-1_Data/section.json']))(`${from}/.raw`);
-    for (const [from, now] of [[old, to[0]], [old, to[1]], [to[0], old]]) expect(beside(from, now)).toEqual({ to: `${now}/.raw`, isGone: false });
+    for (const [from, now] of [[old, to[0]], [old, to[1]], [to[0], old]]) expect(beside(from, now)).toEqual({ to: `${now}/.raw`, isGone: false, isOrphan: false });
     expect(besideContent(['sections/s-1_Data/section.json'], foldersWith([`${old}/compound.json`]))(`${old}/.raw`).isGone).toBe(true);
+  });
+  it('is copied without the hidden files of a compound deleted for good before the project was opened again', async () => {
+    const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP'), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile?(p: string): Promise<boolean> } };
+    const one = [...a.disk.files.keys()].find((p) => p.includes(`/${C}_`))!.split('/').slice(0, 4).join('/'), gone = one.replace(/[^/]+$/, 'c-0badc0de_Gone');
+    // (each is in the project file and was unpacked with it)
+    for (const p of [`${one}/.raw`, `${gone}/.raw`, `${gone}/nmr/.raw`, 'instrument/.meta']) { s.rest.set(p, enc('x')); s.opened.add(p); }
+    s.copy.hasFile = async () => true;
+    for (const isPlain of [true, false]) {
+      expect(await a.live.saveTo(other, isPlain)).toBe(true);
+      expect([...(await other.project())!.files.keys()].filter((p) => /\.(?:raw|meta)$/.test(p)).sort()).toEqual(['instrument/.meta', `${one}/.raw`]);
+    }
+    // (a folder of the person's own with a name like a compound's or section's, and what is left of one in the Trash, are not such a compound's)
+    for (const at of ['data/c-13', 's-trans', `${one}/nmr/c-13`, 'trash/20260101-t-1/c-0badc0de_Gone', 'sections/notes/c-13']) expect(besideContent([`${one}/compound.json`], new Set())(`${at}/.raw`), at).toEqual({ to: `${at}/.raw`, isGone: false, isOrphan: false });
+    // (nor does a folder within one that is gone bring it back)
+    expect(besideContent([`${one}/compound.json`], new Set())(`${gone}/nmr/c-13/.raw`)).toMatchObject({ isGone: true, isOrphan: true });
+    // (one another person saved, never unpacked here)
+    s.rest.set('data/c-13/.raw', enc('x'));
+    expect(await a.live.saveTo(other, true)).toBe(true);
+    expect((await other.project())!.files.has('data/c-13/.raw')).toBe(true);
   });
   it('asks for the hidden files it was opened with a few at a time, and not one after the other', async () => {
     const { a } = await two(), s = a.live.session as unknown as { rest: Files; opened: Set<string>; copy: { hasFile(p: string): Promise<boolean> } };
@@ -75,6 +95,44 @@ describe('A shared SI project', () => {
     s.copy.hasFile = async () => { most = Math.max(most, ++now); await new Promise((r) => { setTimeout(r, 1); }); now--; return true; };
     expect(await a.live.saveTo(new Computer(new Cloud(), 'LAPTOP'), true)).toBe(true);
     expect([most > 8, most <= 64]).toEqual([true, true]);
+  });
+  it('reads no other version of its file once Don’t Save is chosen while the project file is read', async () => {
+    const { a, b, cloud } = await two();
+    await b.set(C2, '83'); await b.live.save(); settle(cloud);
+    await a.live.sync(); await a.set(C, '71');
+    let isOver = false, looks = 0;
+    const read = a.pc.project.bind(a.pc), copies = a.pc.copies.bind(a.pc), stamp = a.pc.stamp.bind(a.pc);
+    a.pc.copies = async () => { looks++; return copies(); };
+    // (the project file is written by someone else once the changes are in, so it is read again)
+    let n = 0; a.pc.stamp = async () => { const s = await stamp(); return ++n > 1 ? `${String(s)}+` : s; };
+    a.pc.project = async () => { const got = await read(); if (n > 1) isOver = true; return got; };
+    await a.live.save(() => isOver);
+    expect([isOver, looks]).toEqual([true, 0]);
+  });
+  it('takes nothing of the others’ into the project once Don’t Save is chosen while the project file is read', async () => {
+    const { a, b, cloud } = await two();
+    await b.set(C2, '83'); await b.live.save(); settle(cloud);
+    let isOver = false, applied = 0;
+    const read = a.pc.project.bind(a.pc), copy = (a.live.session as unknown as { copy: { apply(...x: unknown[]): Promise<unknown> } }).copy, apply = copy.apply.bind(copy);
+    copy.apply = async (...x: unknown[]) => { applied++; return apply(...x); };
+    a.pc.project = async () => { const got = await read(); isOver = true; return got; };
+    await a.live.save(() => isOver);
+    expect([isOver, applied]).toEqual([true, 0]);
+    // (and the next look reads that file again)
+    a.pc.project = read;
+    await a.live.sync();
+    expect(applied).toBe(1);
+  });
+  it('is saved whole at the next AutoSave after Don’t Save stopped one and the project stayed open', async () => {
+    const { a, b, cloud } = await two();
+    await a.set(C, '71'); await a.live.sync(); a.ms += WHOLE_EVERY;
+    await b.set(C2, '83'); await b.live.sync(); settle(cloud);
+    // (stopped as what someone else changed came in, which is still given)
+    let isOver = false; const list = a.pc.changeFiles.bind(a.pc);
+    a.pc.changeFiles = async () => { isOver = true; return list(); };
+    expect((await a.live.sync(() => isOver))?.isOff).toBe(true);
+    a.pc.changeFiles = list; isOver = false;
+    expect(a.live.isDue).toBe(true);
   });
   it('is not copied over a file that came to its place after it was chosen', async () => {
     const { a } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
@@ -101,5 +159,65 @@ describe('A shared SI project', () => {
     await settled(st); order.push('closed');
     expect(order).toEqual(['shared', 'closed']);
     for (const name of ['closeSiProject', 'saveSiWithoutHistory', 'reloadSiFile', 'saveSiFileAs']) { const from = main.indexOf(`async function ${name}(`); expect(main.slice(from, main.indexOf('\n}\n', from)), name).toContain('await siSettled(st)'); }
+  });
+});
+
+describe('File ▸ Save As of an SI project', () => {
+  const main = readFileSync('src/main.ts', 'utf8');
+  const cut = (name: string): string => { const at = main.indexOf(`async function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
+  /** The commands as they are in main.ts, with the disk and the questions made here. `stamp`: of what is at the new place now. */
+  const command = (o: { file?: string | null; live?: object; stamp: () => string | null; onAsk?: () => void; onTarget?: () => void; whileWaiting?: (p: { file: string | null }, tabs: unknown[]) => void }) => {
+    const said: string[] = [], saved: unknown[][] = [], packed: unknown[][] = [], p = { file: o.file ?? null, key: 'k', dropOpenWarning: () => {}, folder: { entries: async () => [{ name: 'x' }] } }, tab = { si: p, name: 'Example.chemsi' }, tabs: unknown[] = [tab];
+    const st: Record<string, unknown> = { live: o.live, counter: { entries: async () => [], dirty: false }, working: { root: '/w' }, saving: null };
+    const wait = async (): Promise<void> => { o.whileWaiting?.(p, tabs); };
+    const deps: Record<string, unknown> = {
+      siTabOf: () => tab, siFileStates: new Map([[p, st]]), siWebStates: new Map(), CHEMSI: {}, flash: (t: string) => said.push(t), showError: async (t: string) => { said.push(t); }, siNoSaveWhy: () => '',
+      siMode: null, rememberFile: () => {}, baseName: (x: string) => x.split('/').pop(), dirOfPath: () => '/d', samePath: (x: string, y: string) => x === y, siTarget: async (x: string) => { o.onTarget?.(); return x; }, siSavesDone: async () => {}, siSettled: wait,
+      siCall: async (c: string) => (c === 'si_share_stamp' ? o.stamp() : null), sharesSi: () => false, keeper: { unlockFor: async () => {}, lockFor: () => {} }, siLinked: new Map(), siChanged: () => {}, noteSiSource: async () => {}, renderTabs: () => {}, updateTitle: () => {}, ws: { noteChange: () => {}, tabs, get active() { return tab; } },
+      saveFileDialog: async () => ({ ref: { kind: 'path', path: '/d/Copy.chemsi' } }), siFiles: async () => ({ pack: async (...a: unknown[]) => { packed.push([a[0], a[1], a[4]]); throw new Error('taken'); } }), askChoice: async (title: string) => { if (title.endsWith('Elsewhere')) { o.onAsk?.(); return 'go'; } return 'save'; }, trimEndSep: (x: string) => x,
+      saveSiFile: async (...a: unknown[]) => { saved.push(['alone', a[3], a[4]]); return false; }, saveSiSharedAs: async (...a: unknown[]) => { saved.push(['shared', a[4], a[5]]); return null; },
+      load: async (m: string) => (m.endsWith('merge/history') ? { isHistory: () => true } : { SI_FILE_EXT: 'chemsi', asSiFile: (x: string) => x, isPackTaken: (e: Error) => e.message === 'taken', packSkips: () => [], DiskFolder: class { entries = async (): Promise<unknown[]> => []; }, SiProject: { open: async () => ({ currentLock: async () => ({ user: 'jdoe', computer: 'LAPTOP' }) }) }, setSnapshotFolder: () => {}, hasChangesBeside: async () => false, savePlainTo: async (...a: unknown[]) => { saved.push(['plain', a[2]]); return true; } }),
+    };
+    const run = <T>(name: string): T => {
+      const js = ts.transpileModule((main.match(/^const si(?:StampOf|Gone) = .*$/gm) ?? []).join('\n') + '\n' + (cut('isLinkTo') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+    };
+    return { said, saved, packed, convert: () => run<(dir: string) => Promise<unknown>>('convertSiFolder')('/d/Old'), saveAs: () => run<(t: unknown) => Promise<boolean>>('saveSiFileAs')(tab), plain: () => run<(x: unknown) => Promise<void>>('saveSiWithoutHistory')(p) };
+  };
+  it('knows what was in its place when it was chosen, not after the last save was waited for', async () => {
+    for (const live of [undefined, {}]) {
+      let now = 'chosen'; const it = command({ live, stamp: () => now, whileWaiting: () => { now = 'later'; } });
+      expect(await it.saveAs()).toBe(false);
+      expect(it.saved).toEqual([[live ? 'shared' : 'alone', '/d/Copy.chemsi', 'chosen']]);
+    }
+    // (one that can't be asked for is looked at as it is written)
+    const broken = command({ stamp: () => { throw new Error('no answer'); } });
+    await broken.saveAs();
+    expect(broken.saved).toEqual([['alone', '/d/Copy.chemsi', undefined]]);
+    // (its own file, which that save writes, is saved as ever)
+    const own = command({ file: '/d/Copy.chemsi', stamp: () => 'own' });
+    await own.saveAs();
+    expect(own.saved).toEqual([['alone', '/d/Copy.chemsi', undefined]]);
+  });
+  it('writes nothing once the tab was closed while it waited', async () => {
+    const it = command({ stamp: () => null, whileWaiting: (_, tabs) => { tabs.length = 0; } });
+    expect([await it.saveAs(), it.saved]).toEqual([false, []]);
+  });
+  it('of a folder, does not write over a file that came to its place while a question stood open', async () => {
+    let now: string | null = 'chosen'; const it = command({ stamp: () => now, onAsk: () => { now = 'later'; } });
+    await it.convert();
+    expect(it.packed).toEqual([['/d/Old', '/d/Copy.chemsi', 'chosen']]);
+    expect(it.said).toEqual(['Copy.chemsi was changed by another program just now, so nothing was saved over it. Try again, or choose another name.']);
+  });
+  it('knows what was there before it asks whether to replace it', async () => {
+    let now = 'chosen'; const it = command({ stamp: () => now, onTarget: () => { now = 'later'; } });
+    await it.saveAs(); await it.convert();
+    expect([it.saved, it.packed]).toEqual([[['alone', '/d/Copy.chemsi', 'chosen']], [['/d/Old', '/d/Copy.chemsi', 'later']]]);
+  });
+  it('without its history does not write over the file that a Save As meanwhile made the project’s own', async () => {
+    const it = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (p) => { p.file = '/d/Copy.chemsi'; } });
+    // (the first wait is before the name is asked for)
+    let n = 0; const later = command({ file: '/d/Example.chemsi', stamp: () => null, whileWaiting: (p) => { if (++n > 1) p.file = '/d/Copy.chemsi'; } });
+    for (const c of [it, later]) { await c.plain(); expect([c.saved, c.said.at(-1)]).toEqual([[], expect.stringContaining('is the project itself')]); }
   });
 });
