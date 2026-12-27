@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
-import { NICKNAMES } from '../src/chem/labels';
+import { NICKNAMES, addNicknames, removeNickname } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -215,13 +215,15 @@ describe('a fluorophenyl phosphine with deuterium', () => {
   });
   it('is no slower for an abbreviation with very many bonds between its atoms, from a damaged file', async () => {
     const name = 'Zzq', rings = Array.from({ length: 7 }, () => [] as string[]);
-    for (let i = 0; i < 7; i++) for (let k = 0; k < 30; k++) for (const at of [i, (i + 1) % 7]) rings[at].push(`${k % 2 ? '=' : '-'}%${10 + (i === 6 ? 60 : (i % 2) * 30) + k}`);
-    NICKNAMES[name] = rings.map((r) => `C${r.join('')}`).join('.');
+    // (seven carbons in a row, each joined to the next by many bonds of one kind, double and single by turns: no ring)
+    for (let i = 0; i < 6; i++) for (let k = 0; k < 28; k++) for (const at of [i, i + 1]) rings[at].push(`${i % 2 ? '-' : '='}%${10 + (i % 2) * 30 + k}`);
+    addNicknames({ [name]: rings.map((r) => `C${r.join('')}`).join('.') });
+    expect(NICKNAMES[name]).toBeTruthy();
     try {
       const start = performance.now();
       await read(`C6D4${name}`, 0, 6);
       expect(performance.now() - start).toBeLessThan(3000);
-    } finally { delete NICKNAMES[name]; }
+    } finally { removeNickname(name); }
   });
 });
 
