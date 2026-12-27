@@ -268,7 +268,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // "77 °F (25 °C)", "98 °F, 37 °C", "588 K (315 °C)": the source's own °C is taken rather than worked out
   if (h.unit === 'F' || h.unit === 'K') {
     const next = hits[hits.indexOf(h) + 1];
-    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at))) h = next;
+    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && (!p.slice(h.end, next.at).includes(';') || Math.abs(toCelsius(next.a, 'C') - toCelsius(h.a, h.unit)) <= 3)) h = next;
+    // (after a ";" only the same temperature again: another one is another boiling point)
   }
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone

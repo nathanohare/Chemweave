@@ -12,13 +12,15 @@ const cell = (t: string): unknown => tempCell(t, 'bp')?.value;
 
 describe('a vapor pressure beside a boiling point (coordinators issue 2534)', () => {
   it('is told in any unit, as a range and with a power of ten', () => {
-    for (const p of ['10 mTorr', '1 cm Hg', '0.4 in. Hg', '100 microns', '10-12 mm Hg', '1.5 x 10-3 mm Hg', '1.5 × 10⁻³ mm Hg', '10⁻³ Torr', '1,000 Pa', '.5 mm Hg']) {
+    for (const p of ['10 mTorr', '1 cm Hg', '0.4 in. Hg', '100 microns', '10-12 mm Hg', '1.5 x 10-3 mm Hg', '1.5 × 10⁻³ mm Hg', '10⁻³ Torr', '1,000 Pa', '.5 mm Hg', '10 mm']) {
       expect(read(`100 °C, ${p} at 25 °C`), p).toBe(100);
       expect(read(`100 °C, ${p} (approx. 25 °C)`), p).toBe(100);
+      expect(read(`100 °C (${p} at 25 °C)`), p).toBe(100);
     }
     expect(read('100 °C, 10 mm Hg at 20-25 °C')).toBe(100);
     expect(read('100 °C, 10 mm Hg (25 °C)')).toBe(100);
     expect(read('100 °C, 1 cm Hg vapor pressure')).toBe(100);
+    expect(read('100 °C, 10 mm vapor pressure')).toBe(100);
     // (with no temperature it is the pressure it boiled at)
     expect(read('100 °C, 1 cm Hg')).toBe('100 at 1 cm Hg');
   });
@@ -27,6 +29,11 @@ describe('a vapor pressure beside a boiling point (coordinators issue 2534)', ()
     expect(read('100 °C, 10 mm Hg at 25 °C, 100 mm Hg at 60 °C')).toBe(100);
     expect(read('100 °C, 10 mm Hg at 25 °C (1999)')).toBe(100);
     expect(read('100 °C, 10 mm Hg at 25 °C / 77 °F')).toBe(100);
+    expect(read('80 °C, 100 mm Hg (25 °C), 5 mm Hg: 40 °C')).toBe(80);
+    // (another property of the vapor does not make the pressure the vapor's)
+    expect(read('100 °C, 10 cm Hg, vapor density 3.2')).toBe('100 at 10 cm Hg');
+    expect(read('100 °C, 10 cm Hg, vapor pressure 1 mm Hg at 25 °C')).toBe('100 at 10 cm Hg');
+    expect(read('45 °C, 10 mm Hg (25 °C / 1 mm Hg)')).toBe('45 at 10 mm Hg');
     // (one with a pressure of its own is another boiling point)
     expect(read('80 °C, 100 mm Hg (approx. 25 °C) at 5 mm Hg')).not.toBe(80);
   });
@@ -34,6 +41,8 @@ describe('a vapor pressure beside a boiling point (coordinators issue 2534)', ()
     expect(cell('100 °C, 10 mm Hg at 25 °C')).toBe(100);
     expect(cell('100 °C, 10 mTorr (approx. 25 °C)')).toBe(100);
     expect(cell('100 °C, 10 mm Hg at 25 °C; 50 °C at 20 mm Hg')).toBe(100);
+    // (the °C of another value is not taken for the °F's own)
+    expect(cell('212 °F, 10 mm Hg at 25 °C, 150 °C at 50 mm Hg')).toBe(100);
     // (what was left out is still in the note)
     expect(tempCell('100 °C, 10 mm Hg at 25 °C', 'bp')?.note).toBe('100 °C, 10 mm Hg at 25 °C');
     // (a colon gives the pressure to the next temperature)
