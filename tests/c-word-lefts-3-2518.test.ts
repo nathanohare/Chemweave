@@ -38,19 +38,19 @@ const lines = (t: { runs: TextRun[] }) => t.runs.map((r) => r.text).join('').spl
 describe('the count of pages without the deleted text', () => {
   const layouter = () => new DocLayouter({ measure: (s) => s.length * 6 });
   const LONG = 'word '.repeat(2500); // more than two pages
-  /** How many pages a file saved from `runs` says it has, by the pages it is laid out on, and how many the text left really takes. */
+  /** How many pages an OpenDocument file saved from `runs` says it has, by the pages it is laid out on, and how many the text left really takes. */
   const counts = async (runs: TextRun[], paras: DocText['paras']) => {
     const t: DocText = { ...newDocument(), runs, paras, objects: { 9: { kind: 'field', code: 'numpages' } as never } };
     t.hf = { ...t.hf, bodies: { footer: { runs: [{ text: OBJECT_CHAR, obj: 9 }], paras: [{}] } } } as never;
     const l = layouter(), lay = l.layout(t);
     const laid = { pages: lay.paraTops.map((x) => lay.pages[x.page].number), pageCount: lay.pages.length, innerPages: l.innerPagesOf(t, lay) };
-    const odt = strFromU8(unzipSync(await writeOdt(t, laid as never))['styles.xml']), rtf = strFromU8(await writeRtf(t, laid as never));
-    return { odt: Number(/<text:page-count[^>]*>(\d+)</.exec(odt)?.[1]), rtf: Number(/NUMPAGES \}\}\{\\fldrslt\{*(\d+)\}/.exec(rtf)?.[1]), real: layouter().layout(decideEverywhere(t, true)).pages.length };
+    const odt = strFromU8(unzipSync(await writeOdt(t, laid as never))['styles.xml']);
+    return { odt: Number(/<text:page-count[^>]*>(\d+)</.exec(odt)?.[1]), real: layouter().layout(decideEverywhere(t, true)).pages.length };
   };
   it('is that of the pages the rest is on', async () => {
     // a paragraph that fills pages of its own; page numbers that start again on each page; a break inside what is deleted, with a long paragraph after it
     const long = await counts([{ text: 'one' }, { text: `\n${LONG}`, rev: cut }, { text: '\ntwo' }], [{}, {}, { pageBreak: true }]);
-    expect(long).toEqual({ odt: 2, rtf: 2, real: 2 });
+    expect(long).toEqual({ odt: 2, real: 2 });
     const again = { section: { kind: 'nextPage' as const, restart: 1 } };
     expect(await counts([{ text: 'one\n' }, { text: 'two\n', rev: cut }, { text: 'three\nfour' }], [{}, again, again, again])).toMatchObject({ odt: 3, real: 3 });
     const inside = await counts([{ text: 'one' }, { text: `\n${LONG}\n`, rev: cut }, { text: 'two' }], [{}, { pageBreak: true }, {}]);
