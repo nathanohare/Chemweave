@@ -438,7 +438,8 @@ describe('F336: a descriptor text box whose structure can\'t be weighed is not s
     expect(b).toMatch(/if \(!r\) \{\n.*\n\s*if \(!refused\) continue;\n\s*const tried = descriptorFailed\.get\(drawing\)/);
     const w = body('weighed', 'async function weighed(');
     expect(w).toContain("if (!chem.ready || !atoms.size) return { r: null, refused: false };");
-    expect(w).toContain('{ r: null, refused: !!r, ex }');
+    // (and an engine that stopped is no answer at all: asked again, see tests/c-main-mediums-2589.test.ts)
+    expect(w).toContain('refused: !!r && !r.engineFailed');
   });
 });
 
