@@ -178,7 +178,7 @@ import { SlideList } from './ui/slide-list';
 import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
 import { mix } from './render/fills';
-import { splitCanvas, type SplitSlide } from './deck/canvas-export';
+import { splitCanvas, type SplitSlide, type CanvasPart } from './deck/canvas-export';
 import { deckPictures, shapePictures } from './deck/deck-pictures';
 import { canvasPngUrl } from './render/canvas-url';
 import { DesignLibrary, GEO_DRAG_TYPE, pickDesignSize, sizeLabel, setShapeInk } from './ui/design-panel';
@@ -9933,27 +9933,39 @@ const compoundHost = {
     // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
     const query: QueryCounts = {};
     const forms: (PolymerForm | null)[] = [];
-    // (records whose numbered repeat group can't be drawn out: one unit of each is drawn, so its formula,
-    // weight and SMILES are another compound's; said once, with the import's other notes)
-    let numbered = 0;
-    const one = mbs.map((mb, i): StructureIn | null => {
-      const r = w[i];
-      if (!r) return null;
+    // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
+    const docs = drawn.map((mb, i) => {
+      if (!w[i]) return null;
       const d = new Doc();
-      // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
-      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
+      try { d.bulk(() => { addMolfile(d, mb, 0, 0, { fromFile: true, query }); }); } catch { return null; }
+      return d;
+    });
+    // (a record whose numbered repeat group can't be drawn out is one unit of a larger molecule: its
+    // formula, weight and SMILES are another compound's, so it is left out as such a structure in a
+    // drawing is (library/structures.ts), and said once with the import's other notes)
+    const left = docs.map((d) => !!d && numberedLeft(d, [...d.atoms.keys()]));
+    // (one that can be drawn out is weighed drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3
+    // is hexane, not the propane its drawn atoms alone are)
+    const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }) : null));
+    const again = weighAs.flatMap((mb, i) => (mb ? [{ i, mb }] : []));
+    if (again.length) {
+      const rw = await weighMolfiles(again.map((x) => x.mb), said);
+      again.forEach((x, k) => { const r = rw[k]; if (r) w[x.i] = r; });
+    }
+    const one = mbs.map((mb, i): StructureIn | null => {
+      const r = w[i], d = docs[i];
+      if (!r || !d || left[i]) return null;
       forms[i] = polymerForm(d, [...d.atoms.keys()]);
       // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
       const generic = r.smiles.includes('*');
-      const left = numberedLeft(d, [...d.atoms.keys()]);
-      if (left) numbered++;
-      return { molfile: mb, smiles: r.smiles, formula: generic || left ? '' : r.formula, mw: generic || left ? 0 : r.mw, drawing: d.contents() };
+      return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
     });
     // (a polymer in the file, a repeat unit labeled n, is kept as one, as Add Selected keeps it)
     const polymers = await Promise.all(forms.map(polymerFrom));
     const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const numberedNote = numbered ? `${numbered === 1 ? 'A record has' : `${numbered} records have`} a numbered repeat group that can't be drawn out, so no formula or mass is given for ${numbered === 1 ? 'it' : 'them'} (one unit's would be wrong).` : '';
+    const numbered = left.filter(Boolean).length;
+    const numberedNote = numbered ? `${numbered === 1 ? 'A record was' : `${numbered} records were`} left out: ${numbered === 1 ? 'it has' : 'they have'} a numbered repeat group that can't be drawn out, so only one unit of ${numbered === 1 ? 'it' : 'each'} is drawn (another compound).` : '';
     const note = [flattenNoteFor(flat, (i) => !!made[i]), numberedNote, ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
@@ -11703,13 +11715,13 @@ async function exportMolfile(): Promise<void> {
  * A slide as pages: a canvas slide's keyframes each as a slide of its own, as PowerPoint gets them
  * (canvas-export.ts), any other slide as it is.
  */
-function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
+function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc; part?: CanvasPart }[] {
   const s = deck.slides[i];
   if (!s?.canvas) return [{ page: deck.page(i), doc: deck.docOf(i) }];
   // (its reference lines, and whether its layout items are its own, as on the canvas slide's own page)
   const { refs, ownItems, firstNumber } = deck.page(i);
   const split = splitCanvas<SplitSlide>({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas }, deck.master, deck.size, i);
-  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, ...(firstNumber !== undefined ? { firstNumber } : {}), own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
+  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, ...(firstNumber !== undefined ? { firstNumber } : {}), own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc, part: x.part }));
 }
 
 /**
@@ -15436,24 +15448,22 @@ function whoId(o: object): number {
 }
 
 /**
- * The window of the canvas keyframe the figure check takes its figure from: what it scales the
- * drawing by, where its corner is, and whether the slide's parts move or change between keyframes.
- * Null where the figure is the drawing or a plain slide, which are drawn as they are. A canvas
- * slide's figure is that window scaled to the slide (canvas-export.ts), so a place in the figure
- * is not the place on the canvas, and a fix made from one would be made to whatever is there.
+ * The window of the canvas keyframe the figure check last took its figure from: what it scales the
+ * drawing by, where its corner is, and whether that keyframe's animations had moved, dropped or held
+ * any part by then. Null where the figure is the drawing or a plain slide, which are drawn as they
+ * are. A canvas slide's figure is that window scaled to the slide (canvas-export.ts), so a place in
+ * the figure is not the place on the canvas, and a fix made from one would be made to whatever is there.
  */
-function canvasFigureView(): { k: number; x: number; y: number; moved: boolean } | null {
-  const deck = deckNow();
-  const c = deck?.current?.canvas;
-  if (!deck || !c?.keys.length) return null;
-  const key = c.keys[Math.min(canvasKeys.picked(deck), c.keys.length - 1)];
-  const view = keyRect(key, deck.size);
-  return { k: deck.size.w / Math.max(1e-6, view.x2 - view.x1), x: view.x1, y: view.y1, moved: !!deck.current?.anims?.length };
+let figureView: { k: number; x: number; y: number; moved: boolean } | null = null;
+function viewOfPart(part: CanvasPart | undefined, size: { w: number; h: number }): { k: number; x: number; y: number; moved: boolean } | null {
+  const v = part?.view;
+  if (!v) return null;
+  return { k: size.w / Math.max(1e-6, v.x2 - v.x1), x: v.x1, y: v.y1, moved: !!part?.moved };
 }
 /** A place in the figure (canvasFigureView) as a place on the canvas. */
 const onCanvasAt = (r: Rect, v: { k: number; x: number; y: number }): Rect => ({ x1: r.x1 / v.k + v.x, y1: r.y1 / v.k + v.y, x2: r.x2 / v.k + v.x, y2: r.y2 / v.k + v.y });
 /** Said where a canvas slide's figure is not the canvas as it is drawn, so a finding is not in the same place on it. */
-const CANVAS_MOVED_WHY = 'This slide is drawn through a keyframe\'s window, so this is not in the same place on the canvas. Change it on the canvas itself.';
+const CANVAS_MOVED_WHY = 'This keyframe shows parts where its animations have left them, so this is not in the same place on the canvas. Change it on the canvas itself.';
 /** Whether a canvas keyframe's figure is the canvas as it is drawn (its own place, nothing moved between keyframes). */
 const canvasAsDrawn = (v: { k: number; x: number; y: number; moved: boolean } | null): boolean => !v || (!v.moved && Math.abs(v.k - 1) < 1e-9 && v.x === 0 && v.y === 0);
 
@@ -15469,30 +15479,34 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         const pages = slidePages(deck, i);
         const at = pages[Math.min(deck.current?.canvas ? canvasKeys.picked(deck) : 0, pages.length - 1)];
         if (!at) return null;
+        // (the window this page was drawn through, kept for Select and the fixes below)
+        figureView = viewOfPart(at.part, deck.size);
         return { items: recordSlide(at.page, at.doc), box: { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, page: true };
       }
+      figureView = null;
       const pic = recordPicture(doc, 0);
       return pic ? { items: pic.items, box: pic.box } : null;
     },
     select: (where) => {
       // (a canvas slide's figure is a window of it, scaled to the slide: the places found are of that window)
-      const v = canvasFigureView();
+      const v = figureView;
       if (v?.moved) { flash(CANVAS_MOVED_WHY, 8000); return; }
-      const sel = editor.touching(v ? where.map((r) => onCanvasAt(r, v)) : where);
+      const at = v ? where.map((r) => onCanvasAt(r, v)) : where;
+      const sel = editor.touching(at);
       editor.selectThese(sel);
       const first = [...sel.atoms][0];
       if (first !== undefined) editor.reveal('atom', first);
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
       else if (!sel.shapes.size && !sel.arrows.size) {
         // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
-        flash(editor.touchesHeld(where) ? 'That is locked or hidden: unlock it or show it to change it.' : 'That is part of a picture, chart or table: change it there.');
+        flash(editor.touchesHeld(at) ? 'That is locked or hidden: unlock it or show it to change it.' : 'That is part of a picture, chart or table: change it there.');
       }
     },
     fix: (issue, r) => {
       finishTyping();
       // (the places a finding holds are of the keyframe's window, scaled to the slide: a fix made from
       // them would be made to whatever lies there on the canvas, so it is left to be made on the canvas)
-      if (!canvasAsDrawn(canvasFigureView())) { flash(CANVAS_MOVED_WHY, 8000); return false; }
+      if (!canvasAsDrawn(figureView)) { flash(CANVAS_MOVED_WHY, 8000); return false; }
       // measured afresh for each step (text made bigger has a bigger box)
       const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;
@@ -20457,8 +20471,10 @@ async function refreshDescriptors(): Promise<void> {
           descriptorFailed.set(drawing, tried);
           // (and the box says why, in the engine's own words, rather than keeping a formula and masses
           // that are no longer the structure's: they would go to the file and be read as its own)
-          if (why && now?.attach && !now.attach.problem) {
-            doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs: textRuns(why), attach: { ...now.attach!, sig, problem: true, formulaFallback: undefined } }), undefined, true);
+          // (the signature is left as it was, so the numbers are worked out again as soon as the structure
+          // is one the engine can weigh: a reason is never the last word on a structure)
+          if (why && now?.attach && now.runs.map((x) => x.text).join('') !== why) {
+            doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs: textRuns(why), attach: { ...now.attach!, problem: true, formulaFallback: undefined } }), undefined, true);
             editor.changed();
           }
           continue;

@@ -58,7 +58,13 @@ export interface SplitSlide {
  * `index` counts its slides from 0 (of `count`), `via` marks the slide a fly-over passes through.
  * The first carries `keep`, the canvas slide itself, so it comes back whole.
  */
-export interface CanvasPart { uid: string; index: number; count: number; via?: boolean; keep?: CanvasKeep }
+export interface CanvasPart {
+  uid: string; index: number; count: number; via?: boolean; keep?: CanvasKeep;
+  /** The keyframe's window on the canvas, which this slide is that window scaled to the slide. */
+  view?: Rect;
+  /** Whether anything on it was dropped, moved or held by the animations played up to this keyframe, so a place on the slide is not that part's place on the canvas. */
+  moved?: boolean;
+}
 
 /** A canvas slide as kept in its first slide's tag: everything that isn't saved as the slide itself. */
 export interface CanvasKeep {
@@ -369,7 +375,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
       anims: [...first.anims, ...stop.anims].map((a) => (a.effect === 'path' && a.path && k.zoom !== 1 ? { ...a, path: scalePath(a.path, 1 / k.zoom) } : a)),
       transition: trans,
       canvas: undefined,
-      part: { uid, index: 0, count: 0 },
+      part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(drop.length || shifts.length || first.held.length || moving.length) },
     });
   });
   // the canvas slide's own timing moves on from its last keyframe

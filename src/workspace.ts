@@ -299,17 +299,26 @@ export function copyExtension(mode: Mode, name: string, macros: boolean, sheets 
  * Whether a chemistry exchange file (`ext`) of a drawing would leave something of it out: those files
  * hold structures, and some of them straight arrows and text (exchangeKeeps), so anything else drawn
  * is lost. A Chemweave or ChemDraw file keeps everything, and a drawing of structures alone loses
- * nothing. Repeat brackets are kept (as SRU), so they do not count.
+ * nothing. A labelled repeat group is kept, as an SRU, by the files that write repeat units. With
+ * `ketJson` a .json file is a Ketcher file, which is what the tab is written as.
+ * (Not counted, as for a workbook copied from a CSV file: the colors, highlights and style the
+ * drawing is shown with, which no exchange file keeps and the maintainer has not asked to keep.)
  */
-export function drawingFileLoses(doc: Doc, ext: string): boolean {
-  const type = CHEM_EXCHANGE.find((t) => t.extension === ext);
+export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolean {
+  const type = ketJson && ext === CDJSON.extension ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
   if (!type) return false;
-  if ([...doc.shapes.values()].some((x) => !(x.kind === 'bracket'))) return true;
-  // (text and straight arrows: a Marvin, Ketcher or ChemDoodle file keeps them, the others don't)
-  const keepsText = type === MRV || type === KET || type === CDJSON;
-  if (!keepsText && (doc.captions.size > 0 || doc.arrows.size > 0)) return true;
-  // (a curved mechanism arrow is kept by none of them)
-  return [...doc.arrows.values()].some((a) => a.kind === 'mechanism');
+  // (exchangeKeeps: Marvin and Ketcher files write text and + signs; the others write none)
+  const keepsText = type === MRV || type === KET;
+  // (an MOL or SD file holds structures alone; an RXN or CML file the first reaction step, so only its arrow)
+  const keepsArrows = type !== MOL && type !== SDF;
+  const oneStep = type === RXN || type === CML;
+  // (a CML or ChemDoodle file keeps no repeat brackets; the others keep a labelled repeat group as an SRU)
+  const keepsRepeats = type !== CML && type !== CDJSON;
+  if (!keepsText && doc.captions.size > 0) return true;
+  if ((!keepsArrows && doc.arrows.size > 0) || (oneStep && doc.arrows.size > 1)) return true;
+  // (an arrow none of them write: curved, bent, or glued to a structure, as every writer passes it over)
+  if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.from || a.to)) return true;
+  return [...doc.shapes.values()].some((x) => !(keepsRepeats && x.kind === 'bracket' && !!x.repeat));
 }
 
 /**
@@ -2354,7 +2363,7 @@ export class Workspace {
         // into the workspace folder, under a name no other file there has
         // (a drawing whose own file type can't keep everything in it is copied as a Chemweave file, as a
         // workbook read from a CSV file is copied as a workbook: the copy is the tab's file from then on)
-        const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name));
+        const drawingLoses = (t.mode === 'drawing' || t.mode === 'design') && !t.book && !t.document && drawingFileLoses(this.docOf(t), extensionOf(t.name), !!t.ketJson);
         const ext = t.wordInside ? DOCX.extension : drawingLoses ? SAVE_TYPES[t.mode][0].extension
           : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         const first = safeFileName(withExtension(t.name, ext));
