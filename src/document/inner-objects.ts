@@ -3,6 +3,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
+import type { PageText } from './pages-left';
 
 /** Ids of the objects in the text, in order. */
 export function objectsInText(runs: TextRun[]): number[] {
@@ -43,8 +44,8 @@ export interface PageOf {
 }
 /** The page of each row of the tables and of each text box as laid out, by innerPageKey. */
 export interface InnerPages extends ReadonlyMap<string, string> {
-  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text. */
-  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[] };
+  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text; and the text on each page. */
+  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[]; text?: PageText };
 }
 /** The same pages for a text with other paragraph numbers, `f` giving a list by the old ones as one by the new. */
 export const withParas = (inner: InnerPages, f: (paras: readonly number[]) => number[]): InnerPages =>
