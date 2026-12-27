@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
+import { NICKNAMES, addNicknames, removeNickname } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -38,6 +39,13 @@ describe('a label whose last atom has its charge, with the same charge beside it
       expect(await again(label, charge, 6), label).toBe(want);
     }
   });
+  it('has its charge on the node where the atoms its file came with have none', () => {
+    // (a ChemDraw node with its charge, and in it an ammonium drawn without one)
+    const file = (inner: string) => `<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" ><CDXML><page id="1"><fragment id="2"><n id="3" p="0 0"/><n id="4" p="14 0" NodeType="Fragment" Charge="1"><fragment id="5"><n id="6" p="14 0"/><n id="7" p="28 0" Element="7" NumHydrogens="3"${inner}/><n id="8" p="0 0" NodeType="ExternalConnectionPoint"/><b id="9" B="6" E="7"/><b id="10" B="8" E="6"/></fragment><t p="11 4"><s font="3" size="10" color="0" face="96">CH2NH3+</s></t></n><b id="11" B="3" E="4"/></fragment></page></CDXML>`;
+    const doc = readCdxml(file('')).doc, a = [...doc.atoms.values()].find((x) => x.label)!;
+    if (a.charge) doc.edit('Label', () => doc.updateAtom(a.id, { label: 'CH2NH3+', cdxInner: a.cdxInner && { ...a.cdxInner, label: 'CH2NH3+' } }));
+    expect(writeCdxml(doc)).toMatch(/ Charge="1"/);
+  });
   it('is still written with the charge where that is on its first atom', async () => {
     // (on the label's own node, not only on the atoms in it)
     for (const label of ['NH3+', 'NMe3+', 'PPh3+', 'SMe2+']) expect(writeCdxml(typed(label, 1, 6).doc), label).toMatch(/<n [^>]*Charge="1"[^>]*>\s*(?:<fragment|<t)/);
@@ -65,6 +73,17 @@ describe('CO2, CS2, SO2 or SO3 on a metal with its − beside it', () => {
   it('is counted the same with the − typed and beside it', () => {
     for (const label of ['CO2−', 'SO3−']) expect(count(label, -1, 26), label).toEqual(count(label, 0, 26));
   });
+  it('is the same beside a counter-ion, and with its − typed another way as well', async () => {
+    for (const label of ['CO2', 'SO3']) {
+      const { doc, id } = typed(label, -1, 26);
+      doc.edit('Draw', () => doc.updateBond(doc.addBond(id, doc.addAtom(14, 0, 11, { charge: 1 }).id)!.id, { display: 'ionic' }));
+      expect(await smiles(doc), label).toContain(await read(label, -1, 26));
+      for (const same of [`${label}(-)`, `${label}–`, `${label}^-`]) {
+        expect(await read(same, -1, 26), same).toBe(await read(label, -1, 26));
+        expect(count(same, -1, 26), same).toEqual(count(label, -1, 26));
+      }
+    }
+  });
   it('has no false warning between a carbon and a metal', () => {
     for (const label of ['CO2', 'CS2', 'SO3']) {
       const { doc, id } = typed(label, -1, 26);
@@ -91,7 +110,7 @@ describe('a cluster or metal hydride that has no structure here', () => {
 
 describe('a borane cage, however its charge is given', () => {
   it('is said to have no structure, not read as a chain', async () => {
-    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['B12H12²⁻', -1], ['B12H12²⁻', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0]] as const) {
+    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['[B12H12]', -2], ['B12H12²⁻', -1], ['B12H12²⁻', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0]] as const) {
       expect(await read(label, charge), label).toBeNull();
       expect(flagged(label, charge), label).not.toEqual([]);
     }
@@ -125,6 +144,15 @@ describe('superoxide typed O2(-) with the same − beside it', () => {
       expect(flagged(label, -1), label).toEqual([]);
     }
   });
+  it('has one charge in a ChemDraw file on a carbon too', async () => {
+    for (const label of ['O2-', 'O2−', 'O3-', 'S2-', 'O2(-)', 'O2^-']) {
+      const want = await read(label, -1, 6);
+      expect(want, label).toBeTruthy();
+      expect(await again(label, -1, 6), label).toBe(want);
+      expect(writeCdxml(typed(label, -1, 6).doc).match(/ Charge="-1"/g)?.length, label).toBe(2);
+      expect(writeCdxml(typed(label, -1, 6).doc), label).not.toContain('Charge="-2"');
+    }
+  });
 });
 
 describe('Electron Count and a charge after ^ or with a dash after its raised number', () => {
@@ -135,7 +163,7 @@ describe('Electron Count and a charge after ^ or with a dash after its raised nu
     }
     expect([count('[Mo2]^4+'), labelCharge('[Mo2]^4+'), labelCharge('[Hg2]^2+')]).toEqual([count('[Mo2]⁴⁺'), 4, 2]);
     // (the ² of R²– or Ar²– says which group it is, and the dash is no charge)
-    for (const label of ['R²–', 'Ar²–', 'OR²–']) expect(labelCharge(label), label).not.toBe(-2);
+    for (const label of ['R²–', 'Ar²–', 'OR²–']) expect(labelCharge(label), label).toBe(0);
     // (after a cluster's count the digit is still unclear)
     expect(countElectrons(typed('Sn9^2-').doc, typed('Sn9^2-').id)[0].notes.join()).toContain('or its charge');
     // no source needed: platinum(II) in tetrachloroplatinate(2−), and the charges typed
@@ -168,7 +196,12 @@ describe('the tooltip of a phosphine, arsine or stibine on its own', () => {
       expect(tip(label)!.smiles, label).not.toContain('*');
       expect(tip(label)!.formula, label).toBe(formula);
     }
-    for (const label of ['PPh2', 'P(O)Ph2', 'PO(OMe)2']) expect(tip(label)!.smiles, label).toContain('*');
+    // no source needed: triphenylarsane and tris(nitrophenyl)phosphane
+    for (const [label, formula] of [['AsPh3', 'C18H15As'], ['P(C6H4NO2)3', 'C18H12N3O6P']]) {
+      expect(tip(label)!.smiles, label).not.toContain('*');
+      expect(tip(label)!.formula, label).toBe(formula);
+    }
+    for (const label of ['PPh2', 'P(O)Ph2', 'PO(OMe)2', 'PPh2CH2', 'PPh2NH']) expect(tip(label)!.smiles, label).toContain('*');
   });
 });
 
@@ -177,6 +210,20 @@ describe('a fluorophenyl phosphine with deuterium', () => {
     // no source needed: P(C6H4F)3 with its twelve H replaced by D
     const got = await structures(typed('P(4-FC6D4)3').doc) as unknown as { formula: string }[];
     expect(got[0].formula).toBe('C18D12F3P');
+    // (a ring of a ligand beside it could be the one meant: not read, as with C6D4C6H4Me)
+    expect(await read('C6D4Amphos', 0, 6)).toBeNull();
+  });
+  it('is no slower for an abbreviation with very many bonds between its atoms, from a damaged file', async () => {
+    const name = 'Zzq', rings = Array.from({ length: 7 }, () => [] as string[]);
+    // (seven carbons in a row, each joined to the next by many bonds of one kind, double and single by turns: no ring)
+    for (let i = 0; i < 6; i++) for (let k = 0; k < 28; k++) for (const at of [i, i + 1]) rings[at].push(`${i % 2 ? '-' : '='}%${10 + (i % 2) * 30 + k}`);
+    addNicknames({ [name]: rings.map((r) => `C${r.join('')}`).join('.') });
+    expect(NICKNAMES[name]).toBeTruthy();
+    try {
+      const start = performance.now();
+      await read(`C6D4${name}`, 0, 6);
+      expect(performance.now() - start).toBeLessThan(3000);
+    } finally { removeNickname(name); }
   });
 });
 
