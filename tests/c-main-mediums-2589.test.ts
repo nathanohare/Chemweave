@@ -81,7 +81,8 @@ describe('the journal check on a canvas slide', () => {
     expect(main).toContain('const at = v ? where.map((r) => onCanvasAt(r, v)) : where;');
     expect(main).toContain('const sel = editor.touching(at);');
     expect(main).toContain('editor.touchesHeld(at)');
-    expect(main).toContain('if (!canvasAsDrawn(figureView)) { flash(CANVAS_MOVED_WHY, 8000); return false; }');
+    // (and a fix that would land elsewhere is left to be made on the canvas, with the reason it would)
+    expect(main).toContain('if (!canvasAsDrawn(figureView)) { flash(figureView?.moved ? CANVAS_MOVED_WHY : CANVAS_WINDOW_WHY, 8000); return false; }');
   });
 
   it('is told which window a keyframe page was drawn through, and whether its parts had moved', () => {

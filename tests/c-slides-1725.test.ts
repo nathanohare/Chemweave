@@ -272,6 +272,8 @@ describe('beside the slides', () => {
     const told = fromMain<(k: Deck) => void>('function deckChanged(deck: Deck): void {', '\n}\n', 'deckChanged', {
       deckWatchers: [], slideListKey: key, listKey: key(d), masterSeen: d.master, indexSeen: 0, slideList: list, sorterList: list, sorterOn: false,
       outlineView: none, notesView: none, showSlideState() {}, showDesignState() {}, showMasterView() {}, ws: { active: { mode: 'slides' }, noteChange() {} },
+      // (the notes box, which follows the slide while nothing is being typed in it: tests/c-main-mediums-2589.test.ts)
+      notesFor: null, notesBox: { value: '' }, showNotes() {},
     });
     list.show(d);
     d.onChange = () => told(d);
