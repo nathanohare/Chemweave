@@ -51,9 +51,13 @@ interface FrontSaves {
   /** Boxes (by label) typed in since then, and those whose text could not be saved, with the setting it is for as it was then. */
   typed: Map<string, { text: string; key: string; was: string }>;
   failed: Map<string, { text: string; key: string; was: string }>;
+  /** Boxes whose text was just refused over another program's change → that text, while the page is drawn again. */
+  refused: Map<string, string>;
 }
 const SAVES = new WeakMap<SiProject, FrontSaves>();
 
+/** The same but for spaces and commas: a box shows a value set in order. */
+const reads = (a: string, b: string): boolean => a.replace(/[\s,;]+/g, ' ').trim() === b.replace(/[\s,;]+/g, ' ').trim();
 const movedUp = (l: readonly Json[], i: number): Json[] => (i < 1 ? [...l] : l.map((x, k) => (k === i - 1 ? l[i] : k === i ? l[i - 1] : x)));
 type ListKey = 'authors' | 'affiliations';
 const LISTS: readonly ListKey[] = ['authors', 'affiliations'];
@@ -86,7 +90,7 @@ export class SiFrontPage {
 
   private get saves(): FrontSaves {
     let q = SAVES.get(this.p);
-    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map() });
+    if (!q) SAVES.set(this.p, q = { pending: Promise.resolve(), waiting: 0, stored: new Map(), made: new Map(), typed: new Map(), failed: new Map(), refused: new Map() });
     return q;
   }
   private flushers: (() => void)[] = [];
@@ -121,6 +125,7 @@ export class SiFrontPage {
       const was = rows(this.s[key]), now = change(was, at);
       this.s[key] = now;
       // (the page shows the rows as they were until it is drawn again: what is typed in one meanwhile is for that row)
+      if (!this.movedBefore.has(key)) this.movedBefore.set(key, this.moved.get(key) ?? null);
       this.follow(key, was.map((x) => (now.includes(x) ? now.indexOf(x) : -2)), was.length);
     }, null, true).then(() => { this.listBusy = false; });
   }
@@ -132,6 +137,15 @@ export class SiFrontPage {
   }
   /** Where the rows of this page are in the lists now, once a save took in another program's order (until the page is drawn again); -1: that program took the row off, -2: it was taken off here. */
   private readonly moved = new Map<ListKey, number[]>();
+  /** The same before the first move here that is not saved yet (null: they were as drawn): so again when it could not be saved. */
+  private readonly movedBefore = new Map<ListKey, number[] | null>();
+  /** The row as it is now (nothing: it is gone). */
+  private rowOf(key: ListKey, i: number): Json | null { return rows(this.s[key])[this.moved.get(key)?.[i] ?? i] ?? null; }
+  /** A value of row `i` as its box shows it (null: the row is gone). */
+  private cell(key: ListKey, i: number, name: string): string | null {
+    const row = this.rowOf(key, i), v = row?.[name];
+    return row && (Array.isArray(v) ? v.map(String).join(', ') : str(v));
+  }
   private rowNow(key: ListKey, i: number): number {
     const to = this.moved.get(key), at = to ? (to[i] ?? -1) : i;
     if (at === -1) { this.host.flash(`Another program changed the list of ${key === 'authors' ? 'authors' : 'author notes'}, so this was not saved. The page shows the list as it is now.`, 8000); this.host.redraw(); }
@@ -159,6 +173,10 @@ export class SiFrontPage {
     });
   }
   private listBusy = false;
+  /** The page's text boxes: what each says when another program changed the value that something not saved yet is being typed over ('': it didn't). */
+  private readonly overtyped: (() => string)[] = [];
+  /** Whether the text of this box was just refused over another program's change: the page drawn again shows that program's. */
+  wasRefused(x: Element, text: string): boolean { return this.el.contains(x) && this.saves.refused.get(x.getAttribute('aria-label') ?? '') === text; }
 
   private notSaved(box: SiRichBox, e: unknown): void {
     box.unsaved();
@@ -184,17 +202,20 @@ export class SiFrontPage {
     for (const [k, was] of before) follow(k, was);
     if (typed) { q.typed.set(typed.label, { text: typed.text, key: keys[0], was: '' }); q.failed.delete(typed.label); }
     q.waiting++;
-    const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); };
+    const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); this.movedBefore.clear(); };
     return this.track(async () => {
       q.waiting--;
-      let going: [string, Json[string][]][] = [];
+      let going: [string, Json[string][]][] = [], sent = new Map(q.typed), over: string[] = [];
+      // (what is typed since is for the next save)
+      const typedOn = (): void => { for (const [label, x] of sent) if (q.typed.get(label) === x) q.typed.delete(label); };
       try {
         // (as they are taken to be written: a change made while the save was getting ready goes in with it)
-        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); }, () => {
+        await this.p.saveSettings(() => { going = [...q.stored.keys()].map((k) => [k, Object.hasOwn(s, k) ? [s[k]] : []]); sent = new Map(q.typed); }, () => {
           const followed = this.followRows();
-          return (theirs) => { followed(); going = going.map(([k]) => [k, Object.hasOwn(theirs, k) ? [theirs[k]] : []]); };
+          return (theirs) => { followed(); over = this.overtyped.map((f) => f()).filter(Boolean); going = going.map(([k]) => [k, Object.hasOwn(theirs, k) ? [theirs[k]] : []]); };
         });
-        if (!q.waiting) clear(); else for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) });
+        if (!q.waiting) clear(); else { typedOn(); for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) }); }
+        for (const x of over) this.p.leftUndone.push(x);
       } catch (e) {
         const outside = e instanceof ChangedOutsideError;
         this.p.leftUndone.length = 0;
@@ -205,17 +226,25 @@ export class SiFrontPage {
             const made = now(k);
             if (made !== q.made.get(k)) continue;
             putBackKey(s, k, was, order);
+            // (and its rows are where they were: what was typed in one meanwhile is for that row)
+            const at = this.movedBefore.get(k as ListKey);
+            if (at) this.moved.set(k as ListKey, at); else if (at === null) this.moved.delete(k as ListKey);
             follow(k, made);
           }
           for (const [label, x] of q.typed) q.failed.set(label, { ...x, was: now(x.key) });
         }
         // (a change made while this one was being refused is still there, and goes in with the next save)
-        if (outside && q.waiting) for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) }); else clear();
-        this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        if (outside && q.waiting) {
+          typedOn();
+          for (const [k, was] of going) q.stored.set(k, { was, order: Object.keys(s) });
+          // (that one was made before anyone was told of the other program's change: it doesn't go over it either)
+          this.p.asking(e);
+        } else clear();
+        this.host.flash([`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, ...over].join(' '), 8000);
         // (the page shows what is saved)
-        if (outside) redraw = true;
+        if (outside) { redraw = true; for (const [label, x] of sent) q.refused.set(label, x.text); }
       }
-      if (redraw) this.host.redraw();
+      if (redraw) try { this.host.redraw(); } finally { q.refused.clear(); }
     });
   }
 
@@ -232,9 +261,9 @@ export class SiFrontPage {
    * A text box saved as it is typed in (0.7 s after the last key, so the live preview follows it) and as you leave it.
    * What could not be saved stays in the box, also when the page is drawn again, and is saved with its next change or as the page is left.
    */
-  private input(value: string, placeholder: string, label: string, save: (v: string, typed: { label: string; text: string }) => void, cls = ''): HTMLInputElement {
+  private input(value: () => string | null, placeholder: string, label: string, save: (v: string, typed: { label: string; text: string }) => void, cls = ''): HTMLInputElement {
     const i = el('input', cls);
-    i.value = value;
+    i.value = value() ?? '';
     const kept = this.unsaved(label);
     i.placeholder = placeholder;
     i.setAttribute('aria-label', label);
@@ -254,6 +283,11 @@ export class SiFrontPage {
     i.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     i.addEventListener('change', flush);
     this.flushers.push(flush);
+    this.overtyped.push(() => {
+      if (i.value === last || !this.el.isConnected) return '';
+      const now = value();
+      return now === null || reads(now, last) || reads(now, i.value) ? '' : `Another program changed ${label} to “${now}” while you were typing in it, so yours is kept.`;
+    });
     return i;
   }
 
@@ -313,14 +347,13 @@ export class SiFrontPage {
     const cover = el('div', 'si-card si-front-cover');
     cover.append(el('h3', 'si-sub', 'Cover page'));
     const grid = el('div', 'si-front-grid');
-    const coverSet = dict(this.s.cover);
     const auto = COVER_HEADINGS[str(this.s.journal_style)] ?? 'Supporting Information';
-    grid.append(el('span', 'si-front-lab', 'Heading'), this.input(str(coverSet.heading), auto, 'Cover heading', (v, typed) => void this.save(['cover'], () => {
+    grid.append(el('span', 'si-front-lab', 'Heading'), this.input(() => str(dict(this.s.cover).heading), auto, 'Cover heading', (v, typed) => void this.save(['cover'], () => {
       const c = { ...dict(this.s.cover) };
       if (v && v !== auto) c.heading = v; else delete c.heading;
       if (Object.keys(c).length) this.s.cover = c; else delete this.s.cover;
     }, typed)));
-    grid.append(el('span', 'si-front-lab', 'Title'), this.input(str(this.s.title), 'The title of the paper', 'Title', (v, typed) => void this.save(['title'], () => { this.s.title = v; }, typed).then(() => this.host.titleChanged()), 'si-front-title'));
+    grid.append(el('span', 'si-front-lab', 'Title'), this.input(() => str(this.s.title), 'The title of the paper', 'Title', (v, typed) => void this.save(['title'], () => { this.s.title = v; }, typed).then(() => this.host.titleChanged()), 'si-front-title'));
     cover.append(grid);
     // the space above the heading and after each part, in points (SI Assistant gets the nearest single spacing)
     const now = coverGaps(this.s);
@@ -342,8 +375,8 @@ export class SiFrontPage {
     const aList = el('div', 'si-front-list');
     authors.forEach((a, i) => {
       const r = el('div', 'si-front-author');
-      const name = this.input(str(a.name), 'Name', `Author ${i + 1}`, (v, typed) => void this.rowEdit('authors', i, { name: v }, typed), 'si-front-name');
-      const affs = this.input((Array.isArray(a.affiliations) ? a.affiliations : []).map(String).join(', '), 'a, b', `Author ${i + 1}'s note marks`, (v, typed) => void this.rowEdit('authors', i, { affiliations: v.split(/[\s,;]+/).filter(Boolean) }, typed), 'si-front-marks');
+      const name = this.input(() => this.cell('authors', i, 'name'), 'Name', `Author ${i + 1}`, (v, typed) => void this.rowEdit('authors', i, { name: v }, typed), 'si-front-name');
+      const affs = this.input(() => this.cell('authors', i, 'affiliations'), 'a, b', `Author ${i + 1}'s note marks`, (v, typed) => void this.rowEdit('authors', i, { affiliations: v.split(/[\s,;]+/).filter(Boolean) }, typed), 'si-front-marks');
       affs.title = 'The marks of the author’s notes (as in Author Notes below), printed after the name';
       const corr = el('input');
       corr.type = 'checkbox';
@@ -351,7 +384,7 @@ export class SiFrontPage {
       const corrLab = el('label', 'si-part');
       corrLab.title = 'Corresponding author: * after the name, the email printed on the cover';
       corrLab.append(corr, 'Corresponding');
-      const email = this.input(str(a.email), 'Email', `Author ${i + 1}'s email`, (v, typed) => void this.rowEdit('authors', i, { email: v }, typed), 'si-front-email');
+      const email = this.input(() => this.cell('authors', i, 'email'), 'Email', `Author ${i + 1}'s email`, (v, typed) => void this.rowEdit('authors', i, { email: v }, typed), 'si-front-email');
       email.hidden = !corr.checked;
       corr.addEventListener('change', () => {
         email.hidden = !corr.checked;
@@ -368,10 +401,10 @@ export class SiFrontPage {
     const affs = rows(this.s.affiliations);
     cover.append(el('div', 'si-front-head', 'Author Notes'));
     const fList = el('div', 'si-front-list');
-    affs.forEach((f, i) => {
+    affs.forEach((_, i) => {
       const r = el('div', 'si-front-aff');
-      const mark = this.input(str(f.marker), 'a', `Author note ${i + 1}'s mark`, (v, typed) => void this.rowEdit('affiliations', i, { marker: v }, typed), 'si-front-mark');
-      const text = this.input(str(f.text), 'An affiliation, or a note such as “These authors contributed equally.”', `Author note ${i + 1}`, (v, typed) => void this.rowEdit('affiliations', i, { text: v }, typed), 'si-front-afftext');
+      const mark = this.input(() => this.cell('affiliations', i, 'marker'), 'a', `Author note ${i + 1}'s mark`, (v, typed) => void this.rowEdit('affiliations', i, { marker: v }, typed), 'si-front-mark');
+      const text = this.input(() => this.cell('affiliations', i, 'text'), 'An affiliation, or a note such as “These authors contributed equally.”', `Author note ${i + 1}`, (v, typed) => void this.rowEdit('affiliations', i, { text: v }, typed), 'si-front-afftext');
       const up = this.mini('▲', 'Move up', () => this.listEdit('affiliations', i, movedUp), i === 0);
       const rm = this.mini('✕', 'Remove this note', () => this.listEdit('affiliations', i, (l, at) => l.filter((_, k) => k !== at)));
       r.append(mark, text, up, rm);
@@ -398,12 +431,11 @@ export class SiFrontPage {
     const tg = el('div', 'si-front-grid');
     const tocSet = dict(this.s.toc);
     const setToc = (k: string, v: unknown, typed: { label: string; text: string }): void => void this.save(['toc'], () => { this.s.toc = { ...dict(this.s.toc), [k]: v }; }, typed);
-    tg.append(el('span', 'si-front-lab', 'Title'), this.input(typeof tocSet.title === 'string' ? tocSet.title : 'Table of Contents', 'No title', 'Contents title', (v, typed) => setToc('title', v, typed)));
+    tg.append(el('span', 'si-front-lab', 'Title'), this.input(() => { const t = dict(this.s.toc).title; return typeof t === 'string' ? t : 'Table of Contents'; }, 'No title', 'Contents title', (v, typed) => setToc('title', v, typed)));
     // a switch for each kind of heading, as a tree: a child kind is listed only when its parent is (SI Assistant gets the nearest of its depths)
     const lists = el('div', 'si-front-lists');
     const on = tocLists(this.s);
     const ticks = new Map<keyof TocLists, HTMLInputElement>();
-    const info = dict(this.s.general_information);
     const blockName = textBlockName(this.s);
     const tick = (k: keyof TocLists, cls: string): HTMLLabelElement => {
       const c = el('input');
@@ -464,16 +496,17 @@ export class SiFrontPage {
     addInfo(gh, 'Printed after the table of contents, before the first section: materials, instruments and general methods, or anything else. Its heading names it; leave the heading empty to print the text without one. Mention compounds with @ and cite references as in other texts.');
     gi.append(gh);
     const gg = el('div', 'si-front-grid');
-    gg.append(el('span', 'si-front-lab', 'Heading'), this.input(info.heading === undefined ? 'General Information' : str(info.heading), 'No heading', 'Text block heading', (v, typed) => {
+    const heading = (): string => { const h = dict(this.s.general_information).heading; return h === undefined ? 'General Information' : str(h); };
+    gg.append(el('span', 'si-front-lab', 'Heading'), this.input(heading, 'No heading', 'Text block heading', (v, typed) => {
       // (the contents' switch for it is named by its heading)
       const lab = lists.querySelector<HTMLElement>('[data-si-toc-block]');
-      if (lab?.lastChild) lab.lastChild.textContent = v || 'Text block';
-      paint();
+      const named = (x: string): void => { if (lab?.lastChild) lab.lastChild.textContent = x || 'Text block'; paint(); };
+      named(v);
       void this.save(['general_information'], () => {
         const g = { ...dict(this.s.general_information) };
         if (v === 'General Information') delete g.heading; else g.heading = v;
         if (Object.keys(g).length) this.s.general_information = g; else delete this.s.general_information;
-      }, typed);
+      }, typed).then(() => named(heading()));
     }));
     gi.append(gg);
     const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('general', v, was).catch((e: unknown) => this.notSaved(text, e))) }, true, 'Materials, instruments and general methods…');

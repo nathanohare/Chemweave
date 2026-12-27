@@ -3479,7 +3479,7 @@ export class SiMode {
           try {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
-            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value;
+            const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value || (!!was && !!wasText && !!frontWas?.wasRefused(was, wasText.value));
             // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
             const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
             if (wasText && isTyped && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }

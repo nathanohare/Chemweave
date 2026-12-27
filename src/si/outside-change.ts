@@ -52,7 +52,31 @@ export function orderOf(base: readonly string[], mine: readonly string[], theirs
   return out;
 }
 
+/**
+ * A list of rows without IDs (a paper's authors) that both sides changed, when one of them only typed in its rows
+ * or changed places (it has as many as before): the other's list, with each of those rows where it is there. Null when a row was
+ * changed on both sides, or can't be told from another.
+ */
+export function rowsOf(base: unknown, mine: unknown, theirs: unknown): unknown[] | null {
+  if (!Array.isArray(base) || !Array.isArray(mine) || !Array.isArray(theirs)) return null;
+  const put = (edited: readonly unknown[], other: readonly unknown[]): unknown[] | null => {
+    if (edited.length !== base.length) return null;
+    const out = [...other];
+    for (const [i, row] of base.entries()) {
+      if (same(row, edited[i])) continue;
+      const at = other.flatMap((x, k) => (same(x, row) ? [k] : []));
+      const k = other.length === base.length && at.includes(i) ? i : at.length === 1 && base.filter((x) => same(x, row)).length === 1 ? at[0] : -1;
+      if (k < 0) return null;
+      out[k] = edited[i];
+    }
+    return out;
+  };
+  return put(mine, theirs) ?? put(theirs, mine);
+}
+
 export interface OutsideRules {
+  /** Names at the top that are lists of rows without IDs: joined row by row (rowsOf). */
+  rows?: ReadonlySet<string>;
   /** Names at the top that are lists of page IDs in their order. */
   orders?: ReadonlySet<string>;
   /** Names at the top that stay this side's. */
@@ -108,6 +132,8 @@ export function takeOutside(base: unknown, mine: unknown, theirs: unknown, rules
       return m;
     }
     // (a whole list or value that can't be changed where it is)
+    const joined = rules.rows?.has(at) ? rowsOf(b, m, t) : null;
+    if (joined) { if (!same(joined, m)) took = true; return cloneJson(joined); }
     if (top && same(b, m) && Array.isArray(m) && Array.isArray(t)) { took = true; replaceContents(m, t); return m; }
     return clash(at, m, t);
   };

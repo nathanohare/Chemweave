@@ -134,6 +134,8 @@ const isWatched = (rel: string): boolean => {
 };
 /** What of them says which pages there are, in their order. */
 const ORDERS: ReadonlySet<string> = new Set(['compound_order', 'children']);
+/** Lists of rows without IDs, joined row by row. */
+const ROWS: ReadonlySet<string> = new Set(['authors', 'affiliations']);
 /** What of them is always written as it is here: what the file is, and what the save itself writes (the tree is put together by treeToSave). */
 const MINE: ReadonlySet<string> = new Set(['id', 'type', 'format_version', 'saved_by_version', 'section_tree']);
 const ONE_LINE_END = /\r\n?/g;
@@ -911,7 +913,7 @@ export class SiProject {
     }
     if (JSON.stringify(now) === known) return;
     for (const x of [was, now]) this.clean(rel, x);
-    const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
+    const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, rows: ROWS, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
     if (got.took || got.clashes.length) this.outside = true;
     if (!got.clashes.length) { if (got.took) took?.(was, now); return; }
     replaceContents(data, now);
@@ -1092,7 +1094,7 @@ export class SiProject {
       const taken = taking?.();
       if (same(sent, this.settings)) replaceContents(this.settings, now);
       else {
-        for (const c of takeOutside(sent, this.settings, now).clashes) this.leftUndone.push(`Another program changed the same thing in ${PROJECT_FILE} (${c.name}) while you were changing it, so yours was kept.`);
+        for (const c of takeOutside(sent, this.settings, now, { rows: ROWS }).clashes) this.leftUndone.push(`Another program changed the same thing in ${PROJECT_FILE} (${c.name}) while you were changing it, so yours was kept.`);
       }
       taken?.(now);
     });
@@ -1182,11 +1184,32 @@ export class SiProject {
     });
     try { await write; } catch (e) {
       // (refused for another program's change: it is then where that program has it, so its page and its place agree)
-      if (e instanceof ChangedOutsideError && s.type === 'xray') this.followCompound(s, data.anchored ? str(data.compound) : '');
+      if (e instanceof ChangedOutsideError && s.type === 'xray') await this.followSaved(s, data, under);
       throw e;
     }
     // (another program may have given it a place of its own: that came in with this save)
-    if (s.type === 'xray' && (data.anchored || under)) this.followCompound(s, data.anchored ? str(data.compound) : '');
+    if (s.type === 'xray' && (data.anchored || under)) await this.followSaved(s, data, under);
+  }
+
+  /** An X-ray structure's page goes where its file has it (`under`: it was under a compound). Another program that took it out from under one may have put it in a section too: it goes there. */
+  private async followSaved(s: SiSection, data: Json, under: boolean): Promise<void> {
+    this.followCompound(s, data.anchored ? str(data.compound) : '');
+    if (data.anchored || !under || !this.top.includes(s)) return;
+    let now: unknown;
+    try { const text = await this.folder.readText(PROJECT_FILE); now = text === null ? null : parsePyJson(text); } catch { return; /* (at the top, until it can be read) */ }
+    const find = (l: unknown, parent: string): { parent: string; before: string[] } | null => {
+      const nodes = (Array.isArray(l) ? l : []).filter(isObj), at = nodes.findIndex((n) => n.id === s.id);
+      if (at >= 0) return { parent, before: nodes.slice(0, at).map((n) => str(n.id)) };
+      for (const n of nodes) { const hit = find(n.children, str(n.id)); if (hit) return hit; }
+      return null;
+    };
+    const there = isObj(now) ? find(now.section_tree, '') : null, at = this.top.indexOf(s);
+    const parent = there?.parent ? this.sections.find((x) => x.id === there.parent && x.type === 'text') : null;
+    if (!there || at < 0 || parent === undefined) return;
+    this.top.splice(at, 1);
+    const list = parent ? parent.children : this.top;
+    list.splice(Math.max(-1, ...list.flatMap((x, i) => (there.before.includes(x.id) ? [i] : []))) + 1, 0, s);
+    s.parentId = parent?.id ?? null;
   }
 
   /**
