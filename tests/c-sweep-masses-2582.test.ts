@@ -128,6 +128,7 @@ describe('a file with scans of positive and of negative ions', () => {
     for (const charge of ['1+ and 1-', '1-,1+']) expect(found(readMgf(`BEGIN IONS\nCHARGE=${charge}\nPEPMASS=181.0495\nEND IONS\n`), 181.0495, 1)).toBe(181.0495);
     const two = readMgf('BEGIN IONS\nPEPMASS=181.0495\nPEPMASS=203.0315\nCHARGE=1-\nEND IONS\n');
     expect([found(two, 181.0495, 1), found(two, 203.0315, 1), found(two, 181.0495, -1)]).toEqual([null, null, 181.0495]);
+    // (no source needed: made-up peaks)
     expect(found(both[1][2](both[1][1]('+', 181.0495).replace('polarity="+"', 'polarity="+/-"')), 181.0495, -1)).toBe(181.0495);
     expect(found(both[1][2](both[1][1]('+', 181.0495).replace('polarity="+"', 'polarity="positive-mode"')), 181.0495, -1)).toBeNull();
   });
