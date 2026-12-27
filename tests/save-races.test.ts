@@ -225,18 +225,20 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(body('siSavesDone')).toMatch(/while \(st\.saving\) await st\.saving/);
     // (once at the start, and again after the question, when an AutoSave may have started)
     const ask = reload.indexOf("askChoice('Reload Project'");
-    expect(reload.indexOf('await siSavesDone(st)')).toBeGreaterThan(-1);
-    expect(reload.indexOf('await siSavesDone(st)')).toBeLessThan(ask);
-    expect(reload.lastIndexOf('await siSavesDone(st)')).toBeGreaterThan(ask);
-    expect(reload.lastIndexOf('await siSavesDone(st)')).toBeLessThan(reload.indexOf('files.unpack(file)'));
+    expect(reload.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
+    expect(reload.indexOf('await siSettled(st)')).toBeLessThan(ask);
+    expect(reload.lastIndexOf('await siSettled(st)')).toBeGreaterThan(ask);
+    expect(reload.lastIndexOf('await siSettled(st)')).toBeLessThan(reload.indexOf('files.unpack(file)'));
     const close = body('closeSiProject');
-    expect(close.indexOf('await siSavesDone(st)')).toBeGreaterThan(-1);
-    expect(close.indexOf('await siSavesDone(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
+    // (siSettled waits for the saves, and for sharing again)
+    expect(body('siSettled')).toContain('while (st.saving ||');
+    expect(close.indexOf('await siSettled(st)')).toBeGreaterThan(-1);
+    expect(close.indexOf('await siSettled(st)')).toBeLessThan(close.indexOf('.discard(st.working)'));
   });
   it('closing waits for the saves before the project is let go, and Reload pauses AutoSave before it asks', () => {
     // a save still being written uses the lock and the journal: neither goes until it is done
     const close = body('closeSiProject');
-    const waited = close.indexOf('await siSavesDone(st)');
+    const waited = close.indexOf('await siSettled(st)');
     expect(waited).toBeGreaterThan(-1);
     expect(waited).toBeLessThan(close.indexOf('si.release()'));
     expect(waited).toBeLessThan(close.indexOf('.clear()'));
@@ -248,7 +250,7 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     expect(paused).toBeGreaterThan(-1);
     expect(paused).toBeLessThan(reload.indexOf("askChoice('Reload Project'"));
     // (after the save being written is done: a save that ends well takes the pause off)
-    expect(paused).toBeGreaterThan(reload.indexOf('await siSavesDone(st)'));
+    expect(paused).toBeGreaterThan(reload.indexOf('await siSettled(st)'));
     expect(paused).toBeLessThan(reload.indexOf('siMode?.saved(p)'));
     // and it is put back when the person cancels
     expect(reload).toMatch(/if \(pick !== 'reload'\) \{ st\.autoPaused = paused; return; \}/);

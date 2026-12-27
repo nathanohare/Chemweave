@@ -3,7 +3,7 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { oneCharge } from '../label-charge';
+import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
@@ -13,6 +13,13 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
 const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
+
+/** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
+export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
+  // (a counter-ion or a hydrogen bond beside it is no bond of its own)
+  const own = carboxylateBeside(a) ? (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !outsideValence(x) || x.display === 'dative') : [], b = own.length === 1 ? own[0] : undefined;
+  return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
+}
 
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
@@ -35,7 +42,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
-  if (!a.group && noPairWithBond(a.label, b.order)) return false;
+  if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);

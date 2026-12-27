@@ -88,7 +88,7 @@ describe('what the page says about sharing', () => {
     expect(mainTs).toContain('if (news.length || gone.length) siMode?.warningsNow(p);');
     // (only a save reads the copies beside the project file: the session itself says whether this one did)
     expect(mainTs).toContain('const lasting = await tellSiShared(p, st, got, got.sawCopies);');
-    expect(readSrc('src/si/share/live.ts')).toContain('return { ...got, saved: this.isWhole, sawCopies: false };');
+    expect(readSrc('src/si/share/live.ts')).toContain('return { ...got, saved: !got.isOff && this.isWhole, sawCopies: false };');
     // (Save As: what was said about the file it was shared as goes off the page with it)
     expect(mainTs).toContain('for (const x of st.told ?? []) p.dropOpenWarning(x.text);');
   });
