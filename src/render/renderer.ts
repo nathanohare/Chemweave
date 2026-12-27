@@ -3496,8 +3496,16 @@ export class Renderer {
     return c.ph ? this.textStyles?.[c.ph] : this.capBase;
   }
 
+  /** The drawing the labels and bonds kept are of. */
+  private laidOut: Doc | null = null;
+
   /** Take the caption size and placeholder formatting from the document being drawn. */
   useStyle(doc: Doc): void {
+    // (labels are kept by their atoms' numbers, which another drawing, or a copy made after an edit, has too)
+    if (doc !== this.laidOut) {
+      if (this.laidOut) { this.atomCache.clear(); this.bondCache.clear(); }
+      this.laidOut = doc;
+    }
     if (doc.style.labelFont !== this.labelFont) {
       this.labelFont = doc.style.labelFont;
       this.labelStack = /^arial$/i.test(this.labelFont.trim()) || !this.labelFont.trim() ? FONT_STACK : withStack(this.labelFont);
