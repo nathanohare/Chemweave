@@ -1,5 +1,6 @@
 // The charge an atom's typed label carries when the atom itself has none: CO2- is an anion, NH3+ a cation.
 import { NICKNAMES, tokenize } from './chem/labels';
+import { elementNumber } from './chem/elements';
 import { chargeAsUsual, numberFirst, oneAtomsCharge, severalAtoms } from './chem/typed-charge';
 
 /** The largest charge a molfile's atom can have (BIOVIA CTfile Formats, M  CHG: −15 to +15); a larger number typed is no charge. */
@@ -16,8 +17,8 @@ export function labelCharge(label: string | null | undefined): number {
   label = label.replace(/([\d⁰¹²³⁴-⁹])(–{1,2})$/, (_all: string, before: string, dashes: string) => before + '−'.repeat(dashes.length));
   // (a raised digit before a sign written on the line, (CO)4Fe²- or SO4²–: the charge those digits write, as
   // the label is read (chargeOnTheLine). Raised digits of their own, the ³ of Fe³, count no charge)
-  // (as raised ones; but the ² of R²− says which group it is, and after one element with a count, S₂²−, it stays on the line too)
-  const level = /[RX][⁰¹²³⁴-⁹]|Ar[⁰¹²³⁴-⁹]|^[A-Z][a-z]?[\d₀-₉][⁰¹²³⁴-⁹]/.test(label);
+  // (as raised ones; but the ² of R²− says which group it is, and so it may after a count, unless that is of one element: S₂²−)
+  const level = /[RX][⁰¹²³⁴-⁹]|Ar[⁰¹²³⁴-⁹]|^[A-Z][a-z]?[\d₀-₉][⁰¹²³⁴-⁹]/.test(label) && !(/^[A-Z][a-z]?[\d₀-₉][²³⁴-⁸][+\-−]\s*$/.test(label) && !/^(?:Ar|Ac|Pr|Ts)/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined);
   label = label.replace(/([⁰¹²³⁴-⁹]{1,3})([+\-−])\s*$/, (_all: string, digits: string, sign: string) =>
     level ? [...digits].map((c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('') + sign : digits + (sign === '+' ? '⁺' : '⁻'));
   // (after square brackets and a caret, [Mo2]^4+)

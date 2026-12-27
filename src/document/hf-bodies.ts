@@ -166,27 +166,6 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
-/**
- * The total (pageTotalOf) of a document less the paragraphs taken out of it on saving: `pages`, each paragraph's page
- * label with them there, and `from` and `held`, which of the paragraphs are left and which have text left (parasAfterCuts: one
- * whose text is joined to the paragraph before it is still on its page, but where a break in `paras` that is gone with the join, its own or another joined paragraph's, started that page). A page that none of them starts on is not counted. A label comes up again in a
- * section that starts its numbers over, so the pages are told apart by where the label changes.
- */
-export function pagesLeft(pages: string[] | undefined, from: number[] | undefined, pageCount: number | undefined, held?: ReadonlySet<number>, paras?: readonly ParaStyle[]): number | undefined {
-  const all = pageTotalOf(pages, pageCount);
-  if (all === undefined || !pages || !from) return all;
-  const left = new Set(from), kept = new Set<number>();
-  // (`first`: the paragraph the page starts at; `run`: the last one left, which those after it that are not are joined to)
-  let page = 0, first = 0, run = -1;
-  const breaks = (p: ParaStyle | undefined) => !!p && (!!p.pageBreak || !!p.colBreak || (!!p.section && p.section.kind !== 'continuous'));
-  pages.forEach((x, p) => {
-    if (p && x !== pages[p - 1]) { page++; first = p; }
-    if (left.has(p)) run = p;
-    if (left.has(p) || (held?.has(p) && !(first > run && breaks(paras?.[first])))) kept.add(page);
-  });
-  return Math.max(1, all - (page + 1 - kept.size));
-}
-
 export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects' | 'hf'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string>; shown?: Map<number, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
   if (o.code === 'page') return pageNumberAs(o, num);
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
