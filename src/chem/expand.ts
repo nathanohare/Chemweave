@@ -303,7 +303,7 @@ export function oneBondGives(doc: Doc, labelId: number): boolean {
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   // (a line to its first atom: whether the label gives the metal its pair there, a carboxylate's O⁻ or
   // a phosphine's P, as the electron count and the files read it, so no * is put on a full atom)
-  if (!at) return givesAlongLine(doc, a, b);
+  if (!at || ionOnMetal(doc, a)?.charge === 0) return givesAlongLine(doc, a, b);
   return labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
 }
 

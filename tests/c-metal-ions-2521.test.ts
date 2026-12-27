@@ -11,7 +11,8 @@ import { countElectrons } from '../src/chem/electrons';
 import { expandSmiles, expandWithMolblock, inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import * as tips from '../src/chem/label-tip';
 import { selectedGroup } from '../src/chem/group-smiles';
-import { labelPieces } from '../src/chem/labels';
+import { NICKNAMES, labelPieces } from '../src/chem/labels';
+import { savedMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -20,8 +21,8 @@ import { LabelTooltip } from '../src/ui/label-tooltip';
 
 const IRON = 26, ALUMINUM = 13;
 /** Each ion as people type it, and with its charge beside its atoms. */
-const SUPEROXIDE = [['O2⁻', 0], ['[O2]−', 0], ['[O2]⁻', 0], ['O2', -1], ['[O2]', -1]] as const;
-const PEROXIDE = [['O2²⁻', 0], ['O22−', 0], ['[O2]2−', 0], ['[O2]²⁻', 0], ['O2⁻⁻', 0], ['O2', -2]] as const;
+const SUPEROXIDE = [['O2⁻', 0], ['[O2]−', 0], ['[O2]⁻', 0], ['O2', -1], ['[O2]', -1], ['O₂−', 0], ['O₂-', 0], ['O₂⁻', 0], ['O2^−', 0], ['O2 −', 0]] as const;
+const PEROXIDE = [['O2²⁻', 0], ['O22−', 0], ['[O2]2−', 0], ['[O2]²⁻', 0], ['O2⁻⁻', 0], ['O2', -2], ['O₂²⁻', 0], ['O₂²−', -2], ['O2⁻²', 0], ['O2^2−', 0], ['O2 2−', 0]] as const;
 const DISULFIDE = [['S2²⁻', 0], ['S22−', 0], ['[S2]2−', 0], ['S2', -2]] as const;
 
 /** A label on a metal, by a plain line or an arrow from it. */
@@ -43,7 +44,7 @@ beforeAll(async () => { RDKit = await (createRequire(import.meta.url)('@rdkit/rd
 
 describe('ions of two or more atoms of one element on a metal', () => {
   it('have all their atoms, their charge and no hydrogens, also after a ChemDraw file', async () => {
-    for (const [forms, formula] of [[SUPEROXIDE, 'FeO2−'], [PEROXIDE, 'FeO2 2−'], [DISULFIDE, 'FeS2 2−'], [[['S2⁻', 0], ['S2', -1]], 'FeS2−'], [[['Se2²⁻', 0], ['Se2', -2]], 'FeSe2 2−']] as [readonly (readonly [string, number])[], string][]) {
+    for (const [forms, formula] of [[SUPEROXIDE, 'FeO2−'], [PEROXIDE, 'FeO2 2−'], [DISULFIDE, 'FeS2 2−'], [[['S2⁻', 0], ['S2', -1], ['S₂−', 0]], 'FeS2−'], [[['Se2²⁻', 0], ['Se2', -2]], 'FeSe2 2−'], [[['Se₂−', 0], ['Se2', -1]], 'FeSe2−']] as [readonly (readonly [string, number])[], string][]) {
       const same = (await read(onMetal(forms[0][0], forms[0][1]).doc)).smiles;
       expect(same, forms[0][0]).toBeTruthy();
       for (const [label, charge] of forms) {
@@ -77,6 +78,28 @@ describe('ions of two or more atoms of one element on a metal', () => {
       for (const r of results) expect(r, display).toEqual({ ...results[0], inPlace: null });
     }
   });
+  it('keep their pair along a wedged, hashed or wavy line, and at a character the line is set to meet', async () => {
+    for (const forms of [SUPEROXIDE, PEROXIDE, DISULFIDE]) for (const [label, charge] of forms) {
+      const plain = await read(onMetal(label, charge).doc);
+      for (const how of [{ display: 'wedge' }, { display: 'hashWedge' }, { display: 'wavy' }, { beginAttach: 1 }] as const) {
+        const { doc } = onMetal(label, charge), name = `${label} ${charge} ${JSON.stringify(how)}`;
+        doc.edit('Draw', () => doc.updateBond([...doc.bonds.values()][0].id, how));
+        expect(await read(doc), name).toEqual(plain);
+        expect(await read(again(doc)), name).toEqual(plain);
+      }
+    }
+  });
+  it('stay what they are beside a name of the person\'s own, and S₂₂⁻ is not one', async () => {
+    const names = NICKNAMES as Record<string, string>;
+    names['O22−'] = 'c1ccccc1';
+    // no source needed: the peroxide is no phenyl
+    try { expect((await read(onMetal('O2²⁻').doc)).formula).toBe('FeO2 2−'); } finally { delete names['O22−']; }
+    // no source needed: two lowered numbers, no charge of 2
+    expect((await read(onMetal('S₂₂⁻').doc)).formula).not.toBe('FeS2 2−');
+  });
+  it('are named as typed in a molfile\'s group', () => {
+    for (const label of ['O2⁻', '[O2]−', 'S2⁻']) { const { doc } = onMetal(label); expect(savedMolfile(doc, [...doc.atoms.keys()], '').molblock, label).toContain(label); }
+  });
   it('leave the oxide, the sulfide and the azide as they were', async () => {
     // no source needed: O2− and S2− on the line are the ions of one atom, here as everywhere
     expect((await read(onMetal('O2−').doc)).formula).toBe('FeO 2−');
@@ -98,6 +121,15 @@ describe('Expand Label for such an ion', () => {
       expect((await read(doc)).formula, `${label} ${charge}`).toBe(before.formula);
     }
   });
+  it('draws the pair a peroxide or disulfide gives as an arrow, whatever character the line meets', () => {
+    for (const [label, charge] of [...PEROXIDE, ...DISULFIDE]) for (const beginAttach of [undefined, 1]) {
+      const { doc, id, metal } = onMetal(label, charge);
+      doc.edit('Draw', () => doc.updateBond([...doc.bonds.values()][0].id, { beginAttach }));
+      const block = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
+      doc.edit('Expand Label', () => expandWithMolblock(doc, id, block));
+      expect(doc.adj.get(metal)!.map((b) => doc.bonds.get(b)!.display), `${label} ${charge} ${beginAttach}`).toEqual(['dative']);
+    }
+  });
 });
 
 describe('Electron Count with such an ion', () => {
@@ -106,6 +138,16 @@ describe('Electron Count with such an ion', () => {
     // a peroxide or disulfide gives a pair, L; superoxide shares an electron, X (Green, J. Organomet. Chem. 1995, 500, 127)
     for (const [label, charge] of [...PEROXIDE, ...DISULFIDE]) expect(count(label, charge), `${label} ${charge}`).toEqual([{ l: 1, x: 0, charge: -2, state: 0 }]);
     for (const [label, charge] of [...SUPEROXIDE]) expect(count(label, charge), `${label} ${charge}`).toEqual([{ l: 0, x: 1, charge: -1, state: 0 }]);
+  });
+  it('is the same once Expand Label has drawn it out', () => {
+    const state = (doc: Doc, metal: number) => countElectrons(doc, metal).map((c) => ({ charge: c.charge, state: c.oxidation, electrons: c.electrons }));
+    // no source needed: the same ion before and after
+    for (const [label, charge] of [...SUPEROXIDE, ...PEROXIDE, ...DISULFIDE, ['S2⁻', 0], ['Se₂⁻', 0]] as const) {
+      const { doc, id, metal } = onMetal(label, charge), before = state(doc, metal);
+      const block = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
+      doc.edit('Expand Label', () => expandWithMolblock(doc, id, block));
+      expect(state(doc, metal), `${label} ${charge}`).toEqual(before);
+    }
   });
 });
 

@@ -1567,7 +1567,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
         laid = alongLink(g, link.at, bendSide(from, at, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
-      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
+      if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: (ionOnMetal(doc, drawn) ? drawn : a).label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:
