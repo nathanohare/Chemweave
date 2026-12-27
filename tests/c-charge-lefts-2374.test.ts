@@ -46,6 +46,19 @@ describe('a label whose last atom has its charge, with the same charge beside it
     if (a.charge) doc.edit('Label', () => doc.updateAtom(a.id, { label: 'CH2NH3+', cdxInner: a.cdxInner && { ...a.cdxInner, label: 'CH2NH3+' } }));
     expect(writeCdxml(doc)).toMatch(/ Charge="1"/);
   });
+  it('has its charge on the node where ChemDraw could not read the label, or the atoms kept do not add up to it', async () => {
+    const node = (attrs: string, inner = '') => `<?xml version="1.0"?><CDXML BondLength="14.4"><page id="1"><fragment id="2"><n id="3" p="100 100"/><n id="4" p="114.4 100" NodeType="${attrs}" Charge="1">${inner}<t p="110 103"><s font="3" size="10" face="96">CH2NH3(+)</s></t></n><b id="5" B="3" E="4"/></fragment></page></CDXML>`;
+    const zero = '<fragment id="10"><n id="11" p="114.4 100"/><n id="12" p="120 100" Element="7" NumHydrogens="3" Charge="1"/><n id="14" p="125 100" Element="17" Charge="-1"/><n id="13" p="104 100" NodeType="ExternalConnectionPoint"/><b id="15" B="11" E="12"/><b id="16" B="13" E="11"/></fragment>';
+    // no source needed: the charge is the one the file gives the node
+    for (const xml of [node('Unspecified'), node('Fragment', zero)]) {
+      const doc = readCdxml(xml).doc, a = [...doc.atoms.values()].find((x) => x.label)!;
+      expect(a.charge).toBe(1);
+      doc.edit('Move', () => doc.updateAtom(a.id, { x: a.x + 3 }));
+      const saved = writeCdxml(doc), out = new DOMParser().parseFromString(saved, 'application/xml');
+      const n = [...out.getElementsByTagName('n')].find((e) => [...e.children].some((c) => c.nodeName === 't' && /NH3|H3N/.test(c.textContent ?? '')))!;
+      expect(n.getAttribute('Charge')).toBe('1');
+    }
+  });
   it('is still written with the charge where that is on its first atom', async () => {
     // (on the label's own node, not only on the atoms in it)
     for (const label of ['NH3+', 'NMe3+', 'PPh3+', 'SMe2+']) expect(writeCdxml(typed(label, 1, 6).doc), label).toMatch(/<n [^>]*Charge="1"[^>]*>\s*(?:<fragment|<t)/);
@@ -110,7 +123,7 @@ describe('a cluster or metal hydride that has no structure here', () => {
 
 describe('a borane cage, however its charge is given', () => {
   it('is said to have no structure, not read as a chain', async () => {
-    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['[B12H12]', -2], ['B12H12²⁻', -1], ['B12H12²⁻', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0]] as const) {
+    for (const [label, charge] of [['B12H12⁻²', 0], ['B12H12--', 0], ['B12H12', -2], ['[B12H12]', -2], ['B12H12²⁻', -1], ['B12H12²⁻', -2], ['B12H11I(2-)', 0], ['B12H11I²⁻', 0], ['B12Cl12²⁻', 0], ['B12H10FCl²⁻', 0]] as const) {
       expect(await read(label, charge), label).toBeNull();
       expect(flagged(label, charge), label).not.toEqual([]);
     }
@@ -196,6 +209,8 @@ describe('the tooltip of a phosphine, arsine or stibine on its own', () => {
       expect(tip(label)!.smiles, label).not.toContain('*');
       expect(tip(label)!.formula, label).toBe(formula);
     }
+    // (the O of a phosphinomethoxy group has its bond to give)
+    for (const label of ['PPh2CH2', 'PPh2CH2O']) expect(tip(label)!.smiles, label).toContain('*');
     // no source needed: triphenylarsane and tris(nitrophenyl)phosphane
     for (const [label, formula] of [['AsPh3', 'C18H15As'], ['P(C6H4NO2)3', 'C18H12N3O6P']]) {
       expect(tip(label)!.smiles, label).not.toContain('*');

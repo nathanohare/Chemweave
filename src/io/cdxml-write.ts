@@ -1157,6 +1157,7 @@ class CdxmlWriter {
     const n = this.el('n', { id: a.id, p: pt(a) });
     this.nodeCore(n, a, holder);
     this.nodeLabel(n, a, true);
+    this.keepCharge(n, a);
     this.atomStereo(n, a, true);
     this.atomNumber(n, a);
     this.atomGroup(n, a);
@@ -1252,6 +1253,7 @@ class CdxmlWriter {
     }
     if (o.attach) for (const k of ['NodeType', 'ExternalConnectionType', 'ExternalConnectionNum']) n.removeAttribute(k);
     this.patchNodeBody(n, a, o, dx, dy);
+    this.keepCharge(n, a);
     this.atomNumber(n, a);
     this.atomGroup(n, a);
     this.atomEnhanced(n, a);
@@ -1517,6 +1519,13 @@ class CdxmlWriter {
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
     this.set(n, 'HDash', a.hDot === 'dash' ? 'yes' : null);
     this.set(n, 'xyz', a.xyz ? a.xyz.map(f2).join(' ') : null);
+  }
+
+  /** A label's charge left to the atoms inside its node (isTexts) goes on the node after all where those written don't add up to it: a label ChemDraw couldn't read has none, and a kept fragment can have its own. */
+  private keepCharge(n: Element, a: Atom): void {
+    if (!a.charge || !a.label || a.hybrid || n.hasAttribute('Charge')) return;
+    const inner = this.child(n, 'fragment'), atoms = inner ? descendants(inner).filter((e) => e.nodeName === 'n') : [];
+    if (atoms.reduce((t, e) => t + (Number(e.getAttribute('Charge')) || 0), 0) !== a.charge) this.set(n, 'Charge', a.charge);
   }
 
   /** Whether an atom's charge is the one its label's text has on a later atom, the N of CH2NH3+: on the node it would be read as the CH2's. */

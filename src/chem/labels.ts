@@ -6560,10 +6560,10 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   const many = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
   // (O2C−, O3S−, O2S− and S2C− with nothing at their carbon or sulfur: a group with a bond missing, not a chain of oxygens or sulfurs)
   // (its − typed, or beside it)
-  if (ext === 0 && (charge ? charge === -1 && /^(?:O2C|O3S|O2S|S2C)$/.test(raw.trim()) : /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim()))) return true;
+  if (ext === 0 && !NICKNAMES[raw.trim()] && (charge ? charge === -1 && /^(?:O2C|O3S|O2S|S2C)$/.test(raw.trim()) : /^(?:O2C|O3S|O2S|S2C)[-−⁻]$/.test(raw.trim()))) return true;
   // (a closo-borane's or a nido one's with its charge raised, B12H12²⁻ or B10H10(2−), is a cage as B12H122− is, not a chain of BH)
   // (with a halogen on it, B12H11I²⁻ or B12Cl12²⁻, and with its charge as −− or beside it, too)
-  if (/^B(?:[5-9]|[1-9]\d)(?:(?:H|F|Cl|Br|I)\d{0,2}){1,2}(?:[²³⁴]?[⁻−-]|[⁻−-]{2,4})$/.test(numberFirst(charge < 0 && !/[+⁺\-−⁻]$/.test(raw.trim()) ? `${raw.trim()}−` : raw.trim()))) return true;
+  if (!NICKNAMES[raw.trim()] && /^B(?:[5-9]|[1-9]\d)(?:(?:H|F|Cl|Br|I)\d{0,2}){1,5}(?:[²³⁴]?[⁻−-]|[⁻−-]{2,4})$/.test(numberFirst(charge < 0 && !/[+⁺\-−⁻]$/.test(raw.trim()) ? `${raw.trim()}−` : raw.trim()))) return true;
   if (many && (!many[1] || isMetal(elementNumber(many[1]) ?? 0))) return true;
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
