@@ -18,7 +18,8 @@ import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-elect
 import { fillHoldersDrawn, makeSmart, slotToHolder } from '../src/chem/smart-scheme';
 import { radicalDotSpots } from '../src/render/radical-dots';
 import { recordPicture } from '../src/render/picture';
-import { drawChart, type SeriesData } from '../src/render/chart-draw';
+import { drawChart } from '../src/render/chart-draw';
+import type { SeriesData } from '../src/sheet/chart';
 import type { Chart } from '../src/sheet/chart';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
