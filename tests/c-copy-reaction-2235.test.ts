@@ -14,7 +14,7 @@ import { readMrv, sceneToDoc } from '../src/io/chem-formats';
 import { ACS_1996 } from '../src/style';
 import { repeatGroups } from '../src/chem/polymer';
 import { speciesMolfiles, savedMolfile, toMolfile } from '../src/chem/molfile';
-import { plainText } from '../src/text/chemtext';
+import { plainText } from '../src/richtext';
 import { polymerForm } from '../src/chem/polymer-smiles';
 
 const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
