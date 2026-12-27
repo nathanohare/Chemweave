@@ -1672,6 +1672,17 @@ export function foundIsFromReport(value: Record<string, unknown>): boolean {
 }
 
 /**
+ * The reports as chooseMatch takes them, when the one that filled the Found box can't be read now (an
+ * online-only file while offline, one open in another program, one not synced yet): the m/z read from it
+ * before stands for it, so the value goes only when it no longer fits the compound.
+ */
+export function withFilledFrom(reports: readonly ReportData[], value: Record<string, unknown>): ReportData[] {
+  if (!foundIsFromReport(value)) return [...reports];
+  const { file, mz: kept } = value[FOUND_FROM_KEY] as Record<string, unknown>, mz = Number(kept);
+  return reports.map((d) => (d.readable || d.name !== file ? d : { ...d, readable: true, mz: [mz], intensity: [NaN], measured: new Set([r6(mz)]), calculated: [], aside: undefined }));
+}
+
+/**
  * Fill the Found box from the reports' match (in `value`; nothing saved) when it is empty or
  * still holds the value filled from a report before. A typed value is never changed (its
  * found_from goes). "filled", "cleared" (the report value no longer fits) or "".

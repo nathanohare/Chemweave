@@ -104,7 +104,7 @@ import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
-import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, withFilledFrom, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
@@ -2547,6 +2547,15 @@ export class SiMode {
     // (no project shows: no project's words are spelled right, and the next project shown reads its own)
     if (!this.tab) { setSiDictionary(null); this.dictFor = null; return; }
     this.use(this.tab.si!);
+    // (the Live Preview still holds the other project until this one is compiled, which may fail: not shown, nor typed into)
+    if (this.preview && !this.preview.holds(this.tab.si)) {
+      this.preview.lock('The Live Preview is not up to date yet: wait a moment, then type.');
+      const L = this.live;
+      L.shown = '';
+      L.host.hidden = true;
+      L.empty.hidden = false;
+      L.empty.textContent = 'Updating…';
+    }
     this.shownKey = '';
     this.refresh();
     void this.loadDictionary();
@@ -2922,12 +2931,19 @@ export class SiMode {
     };
   }
 
-  /** The Data sections of an SI tab's project, with the compound each ID would land on (for "as 2b"). */
-  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, string> }[] {
+  /** The Data sections of an SI tab's project, with the compounds that show each ID (for "as 2b"): more than one when the ID table gives it twice. */
+  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, { id: string; name: string }[]> }[] {
     const p = tab.si;
     if (!p) return [];
     const report = p.idReport();
-    return p.dataSections.map((s) => ({ id: s.id, name: s.name, ids: new Map(compoundsOf(s).map((c) => [displayId(report, c.id), c.id])) }));
+    return p.dataSections.map((s) => {
+      const ids = new Map<string, { id: string; name: string }[]>();
+      for (const c of compoundsOf(s)) {
+        const shown = displayId(report, c.id), same = ids.get(shown);
+        if (same) same.push({ id: c.id, name: printedName(c) }); else ids.set(shown, [{ id: c.id, name: printedName(c) }]);
+      }
+      return { id: s.id, name: s.name, ids };
+    });
   }
 
   /** A structure drawn on a Canvas, as a new compound page at the end of a Data section (null: it couldn't be saved). */
@@ -5491,6 +5507,7 @@ export class SiMode {
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
       if (!blank) {
         const pv = await this.livePreview();
+        if (this.project !== p) return;
         const ro = p.readOnly;
         pv.show({
           compiled: { ...got, doc }, flags, key, owner: p, editable: !spectra && !ro, gen, keepSpace: spectra,
@@ -5512,6 +5529,8 @@ export class SiMode {
       L.state.textContent = '⚠ Not updated';
       L.notice.hidden = true;
       L.state.title = e instanceof Error ? e.message : String(e);
+      // (nothing of this project was shown yet: the other project's pages stay hidden)
+      if (this.project === p && this.preview && !this.preview.holds(p)) { L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'The preview could not be made.'; }
       // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
       this.liveDirty = true;
       L.shown = '';
@@ -5898,7 +5917,7 @@ export class SiMode {
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings));
+    return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings));
   }
 
   /**

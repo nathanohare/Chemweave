@@ -13208,8 +13208,13 @@ function siMenu(): MenuItem | null {
     const name = t.si!.title;
     items.push({ label: name.length > 44 ? name.slice(0, 42).trimEnd() + '…' : name, run: () => {}, disabled: true, title: name });
     for (const sec of sections) {
-      const hit = number ? sec.ids.get(number) : undefined;
-      items.push({ label: sec.name, key: hit ? `as ${number}` : 'new compound', title: hit ? `Put this structure on ${number}’s page (its structure is replaced)` : 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id, hit, number) });
+      const hits = (number ? sec.ids.get(number) : undefined) ?? [];
+      if (!hits.length) items.push({ label: sec.name, key: 'new compound', title: 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id) });
+      // (an ID on several pages: each page to choose from, by its place and name)
+      hits.forEach((hit, i) => {
+        const page = hits.length > 1 ? `${number} (${i + 1} of ${hits.length}${hit.name ? `: ${hit.name.length > 40 ? hit.name.slice(0, 38).trimEnd() + '…' : hit.name}` : ''})` : number!;
+        items.push({ label: sec.name, key: `as ${page}`, title: `Put this structure on ${hits.length > 1 ? `the page of ${page}` : `${number}’s page`} (its structure is replaced)`, run: () => void addStructureToSi(t, sec.id, hit.id, page) });
+      });
     }
   }
   if (items.length) items.push(null);

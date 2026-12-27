@@ -79,6 +79,9 @@ export class SiAttachmentPage {
   /** The heading and caption whose saves are on their way (the same text isn't asked for twice). */
   private asked = new Map<string, string>();
 
+  /** What the heading and caption boxes held when drawn or last saved (null: a save failed): a box still holding it was not typed in, and another program's text may be in the section by now. */
+  private held = new Map<string, string | null>();
+
   constructor(private host: SiAttachmentHost) {
     void this.draw();
   }
@@ -166,6 +169,8 @@ export class SiAttachmentPage {
     if (this.host.project.readOnly || this.disposed) return this.saving;
     if ((this.asked.get(key) ?? str(this.s.data[key])) === value) return this.saving;
     this.asked.set(key, value);
+    this.held.set(key, value);
+    const unsaved = (): void => { if (this.held.get(key) === value) this.held.set(key, null); };
     const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
     return this.queued('Edit', async () => {
       done();
@@ -175,11 +180,13 @@ export class SiAttachmentPage {
       try {
         await this.host.project.saveSection(this.s);
       } catch (e) {
-        if (had) this.s.data[key] = before; else delete this.s.data[key];
+        // (refused over another program's change: what is in memory may be that program's now)
+        if (this.s.data[key] === value) { if (had) this.s.data[key] = before; else delete this.s.data[key]; }
+        unsaved();
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
       // (never run, the project read again meanwhile: the same text can be asked for again)
-    }, done);
+    }, () => { done(); unsaved(); });
   }
 
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
@@ -274,7 +281,8 @@ export class SiAttachmentPage {
       input.placeholder = placeholder;
       input.readOnly = p.readOnly;
       input.addEventListener('change', () => void this.save(key, input.value));
-      this.flushers.push(() => void this.save(key, input.value));
+      this.held.set(key, input.value);
+      this.flushers.push(() => { if (this.held.get(key) !== input.value) void this.save(key, input.value); });
       lab.append(el('span', 'si-attach-name', label), input);
       rows.append(lab);
     };

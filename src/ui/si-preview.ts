@@ -351,12 +351,26 @@ export class SiPreview {
     }
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     if (this.shownGen >= this.editGen || !this.file) return true;
+    const owner = this.owner;
     const ok = await new Promise<boolean>((done) => {
       const t = window.setTimeout(() => { this.shownWaiters = this.shownWaiters.filter((x) => x !== go); done(false); }, 20000);
       const go = (): void => { clearTimeout(t); done(true); };
       this.shownWaiters.push(go);
     });
+    // (another project's text by now: the command was for the one left)
+    if (this.owner !== owner) return false;
     return ok ? !!this.file : late();
+  }
+
+  /** Whether what it holds is `owner`'s (true with nothing in it yet). */
+  holds(owner: unknown): boolean { return !this.file || this.owner === owner; }
+
+  /** Not typed into, nor changed in any other way, until the next compile shows (`why`: said when it is tried); what was typed before is still written where it belongs. */
+  lock(why: string): void {
+    this.editable = false;
+    this.why = why;
+    // (a compile of the text it holds, kept until its typing is written, would open it again)
+    this.waiting = null;
   }
 
   /**
@@ -370,7 +384,7 @@ export class SiPreview {
     this.failed = false;
     this.shownGen = force || s.gen === undefined ? this.editGen : Math.max(this.shownGen, s.gen);
     for (const [src, gen] of this.replaced) if (gen <= this.shownGen) this.replaced.delete(src);
-    const same = s.key === this.key && !!this.file;
+    const same = s.key === this.key && s.owner === this.owner && !!this.file;
     if (!same || s.owner !== this.owner) { clearTimeout(this.settleTimer); this.fromFor = undefined; }
     const v = this.view;
     const top = v.scroller.scrollTop, left = v.scroller.scrollLeft;
