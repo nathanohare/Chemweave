@@ -694,9 +694,6 @@ export function setMarkTint(hex: string | null): void {
 /** A highlight setting the Chemistry menu and Highlight toolbox turn on and off. */
 export type HighlightToggle = 'smooth' | 'centre' | 'soft' | 'shadow' | 'glow' | 'outline';
 
-/** Names that Contract Label gave a group. */
-const CONTRACTED = new Set<string>();
-
 export class Editor {
   tool: Tool = TOOLS['bond-single'];
   toolName = 'bond-single';
@@ -9086,12 +9083,12 @@ export class Editor {
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
     if (!same && isElementName(label)) return `“${label}” is read as an element. Choose another name.`;
-    // (a name of the person's own or a file's, for another group: other labels with it would change. One that an earlier Contract Label made and no label has now is free again)
+    // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
     const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
-    if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles) && !(CONTRACTED.has(label) && ![...doc.atoms.values()].some((a) => !!a.label?.includes(label)))) {
+    if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
       return `“${label}” is already an abbreviation for a different group. Choose another name, or change it with Define Abbreviation first.`;
     }
-    if (!same && (taken === undefined || !sameNicknameSmiles(taken, g.smiles))) { addNicknames({ [label]: g.smiles }); CONTRACTED.add(label); }
+    if (!same && taken === undefined) addNicknames({ [label]: g.smiles });
     // (an attachment point selected with it stays, the group's own as well as another structure's)
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
     doc.edit('Contract Label', () => {

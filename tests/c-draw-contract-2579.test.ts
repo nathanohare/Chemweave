@@ -54,14 +54,10 @@ describe('Contract Label', () => {
     expect(chain(5, 2).ed.contractLabel('Qz2579')).toMatch(/already an abbreviation/);
     expect(NICKNAMES.Qz2579).toBe('C(F)(F)F');
     removeNickname('Qz2579');
-    // (the name of a contraction that was undone is free again, and the same group can have its name twice)
-    const one = chain(5, 2);
-    expect(one.ed.contractLabel('Qy2579')).toBeNull();
-    one.doc.undo();
-    one.ed.sel.atoms = new Set(one.ids.slice(3));
-    expect(one.ed.contractLabel('Qy2579')).toBeNull();
-    const two = chain(4, 2);
-    expect(two.ed.contractLabel('Qy2579')).toBeNull();
+    // (the same group can have its name twice; another one can't, even where no label here has it: another drawing's may)
+    expect(chain(5, 2).ed.contractLabel('Qy2579')).toBeNull();
+    expect(chain(6, 3).ed.contractLabel('Qy2579')).toBeNull();
+    expect(chain(5, 3).ed.contractLabel('Qy2579')).toMatch(/already an abbreviation/);
   });
   it('leaves an attachment point selected with the group', () => {
     const { doc, ed, ids } = chain(4, 2);
