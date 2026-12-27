@@ -517,7 +517,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number][] } }
+/** The atoms of a label's own fragment: element, charge, and whether its connection point is on it. */
+function innerCharges(frag: Element): [number, number, boolean][] {
+  const all = kids(frag), points = new Set(all.filter((k) => k.getAttribute('NodeType') === 'ExternalConnectionPoint').map((k) => k.getAttribute('id')));
+  const joins = new Set(all.filter((k) => k.nodeName === 'b').flatMap((k) => { const b = k.getAttribute('B'), e = k.getAttribute('E'); return points.has(b) ? [e] : points.has(e) ? [b] : []; }));
+  return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
+}
+
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -823,7 +830,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
-          ? { text: shown, look: labelLookOf(runs, shown), inner: kids(innerEl).filter((k) => k.nodeName === 'n').map((k): [number, number] => [num(k, 'Element', 6), num(k, 'Charge', 0)]) } : undefined;
+          ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
         pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
