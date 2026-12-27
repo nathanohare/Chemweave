@@ -725,8 +725,10 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // (a metal's line to a later donor atom of the label, the N of CH3CH2NH2: that atom's lone pair)
   const gives = oneBondGives(doc, labelId);
   // (superoxide on a plain line, O2⁻: its unpaired electron is on the far atom and its − on the metal, M⁻–O–O•, as Electron Count reads
-  // the label; M–O–O⁻ is a peroxide, one oxidation state higher. Not beside a metal whose label says its own charge)
-  const shared = !!nb && !!old && !gives && !outsideValence(old) && !labelCharge(nb.label) && ionOnMetal(doc, doc.atoms.get(labelId)!)?.charge === -1;
+  // the label; M–O–O⁻ is a peroxide, one oxidation state higher)
+  const shared = !!nb && !!old && !gives && !outsideValence(old) && ionOnMetal(doc, doc.atoms.get(labelId)!)?.charge === -1;
+  // (on a metal whose label says its own charge, Fe2+, there is no place for that −: left as it is)
+  if (shared && labelCharge(nb.label)) return [];
   const crossed = givesEZ(a, old && !outsideValence(old) ? joinValence(old) : 0);
   const dummy = raw.atoms.findIndex((x) => isDummy(x.sym));
   const first = dummy >= 0 ? raw.bonds.find((b) => b[0] === dummy || b[1] === dummy) : undefined;

@@ -93,7 +93,7 @@ describe('ions of two or more atoms of one element on a metal', () => {
     const names = NICKNAMES as Record<string, string>;
     names['O22−'] = 'c1ccccc1';
     // no source needed: the peroxide is no phenyl
-    try { expect((await read(onMetal('O2²⁻').doc)).formula).toBe('FeO2 2−'); } finally { delete names['O22−']; }
+    try { expect((await read(onMetal('O2²⁻').doc)).formula).toBe('FeO2 2−'); expect((await read(onMetal('[O2]−').doc)).formula).toBe('FeO2−'); } finally { delete names['O22−']; }
     // no source needed: two lowered numbers, no charge of 2
     expect((await read(onMetal('S₂₂⁻').doc)).formula).not.toBe('FeS2 2−');
   });
@@ -149,6 +149,16 @@ describe('Electron Count with such an ion', () => {
       expect(state(doc, metal), `${label} ${charge}`).toEqual(before);
       // no source needed: superoxide has an unpaired electron, and a peroxide none
       expect([...doc.atoms.values()].map((a) => a.radical ?? '').join(''), `${label} ${charge}`).toBe(before[0].charge === -1 ? 'doublet' : '');
+    }
+  });
+  it('is left as typed on a metal whose label says its own charge', () => {
+    // no source needed: nothing is drawn, so nothing changes
+    for (const [label, charge] of SUPEROXIDE) {
+      const { doc, id, metal } = onMetal(label, charge);
+      doc.edit('Type', () => doc.updateAtom(metal, { label: 'Fe2+' }));
+      const block = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!))!.get_molblock();
+      doc.edit('Expand Label', () => expect(expandWithMolblock(doc, id, block)).toEqual([]));
+      expect([doc.atoms.size, doc.atoms.get(id)?.label], label).toEqual([2, label]);
     }
   });
   it('is one lower than with M–O–O⁻ drawn by hand, a peroxide', () => {

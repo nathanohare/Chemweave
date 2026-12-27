@@ -31,8 +31,9 @@ export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   if (!m || !m[1] !== !m[3] || !m[5] === !a.charge || (!m[5] && m[4]) || !onOneMetal(doc, a)) return null;
   const [, box, el, , apart, sign] = m, body = `${el}2`;
   // (nor where a name of the person's own is one of its spellings; and with the 2 lowered or the sign set apart, O₂− or O2 −, the 2 counts the atoms)
-  if (NICKNAMES[own] || NICKNAMES[text] || NICKNAMES[body] || NICKNAMES[`${body}2−`] || (sign === '−' && !box && !low && !apart) || (text === 'Se2⁻' && !low)) return null;
+  if (NICKNAMES[own] || NICKNAMES[text] || NICKNAMES[body] || (sign === '−' && !box && !low && !apart) || (text === 'Se2⁻' && !low)) return null;
   const q = a.charge || (sign.length === 2 ? -2 : -1);
+  if (q === -2 && NICKNAMES[`${body}2−`]) return null;
   return q === -1 ? { ...a, label: body, charge: -1 } : q === -2 ? { ...a, label: `${body}2−`, charge: 0 } : null;
 }
 
