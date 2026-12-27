@@ -257,7 +257,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
         // a bond's electrons reaching for another atom: the new bond is from the end nearer it, or from its hydrogen
         const t = doc.atoms.get(to.id)!;
         const [x, y] = src.map((id) => doc.atoms.get(id)!);
-        dest = { bond: [goes(r, k, src) ?? (dist(x, t) <= dist(y, t) ? x.id : y.id), to.id] };
+        // (a π bond's pair going to a metal beside an attack on one of its ends: from the other end, which has room for it)
+        const hit = isMetalAtom(t) ? [x, y].filter((a) => arrows.some((o) => { const e = arrowEnd(doc, m, o, 'head'); return o !== r && e.kind === 'atom' && e.id === a.id; })) : [];
+        const end = hit.length === 1 ? (hit[0] === x ? y : x) : dist(x, t) <= dist(y, t) ? x : y;
+        dest = { bond: [goes(r, k, src) ?? end.id, to.id] };
       }
     } else {
       const pq = pairOf(doc, to);
@@ -318,7 +321,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const about = { arrows: arrowsAt([id]), atoms: [id] };
     const who = atomWord(a), Who = who[0].toUpperCase() + who.slice(1);
     // (a carbon on a metal, whose electrons aren't counted: its drawn bonds still are)
-    const [five, itsH] = !e && share > 0 ? bondsOnMetalCarbon(doc, id, de) : [0, 0];
+    const [five, itsH] = !e && share > 0 && Number.isInteger(share) ? bondsOnMetalCarbon(doc, id, de) : [0, 0];
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e || !Number.isInteger(charge)) continue;
     const nb = e.nb + dnA, bonds = e.bonds + share;

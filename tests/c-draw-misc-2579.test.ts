@@ -63,6 +63,28 @@ describe('Draw Next Intermediate at a carbon on a metal', () => {
     expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
     expect(productDrawing(doc, r)).not.toBeNull();
   });
+  it('draws the attack on a π-allyl drawn by three lines, wherever the metal stands, and a fishhook has its one message', () => {
+    // (attack at an end of the allyl, its pair to palladium: Clayden, Greeves and Warren, 2nd ed., ch. 40)
+    const L = new Doc().style.bondLength;
+    for (const x of [-0.3, 0.5, 1.3]) {
+      const doc = new Doc();
+      const { c, cc, m, o } = doc.edit('d', () => {
+        const a = [[0, 0], [0.87, 0.5], [1.73, 0]].map(([u, v]) => doc.addAtom(100 + u * L, 100 + v * L).id), pd = doc.addAtom(100 + x * L, 100 - 1.4 * L, 46).id;
+        const dbl = doc.addBond(a[0], a[1], 2)!.id;
+        doc.addBond(a[1], a[2]);
+        for (const id of a) doc.addBond(pd, id);
+        return { c: a[0], cc: dbl, m: pd, o: doc.addAtom(100 - L, 100 + 2 * L, 8, { charge: -1 }).id };
+      });
+      draw(doc, { kind: 'atom', id: o }, { kind: 'atom', id: c });
+      draw(doc, { kind: 'bond', id: cc }, { kind: 'atom', id: m });
+      const r = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+      expect(r.issues.filter((i) => i.level === 'error').map((i) => i.text), `${x}`).toEqual([]);
+    }
+    const { doc, c, br } = site(3, 0);
+    draw(doc, { kind: 'atom', id: br }, { kind: 'atom', id: c });
+    doc.edit('Fishhook', () => { for (const r of doc.arrows.values()) doc.updateArrow(r.id, { headStyle: 'halfLeft' }); });
+    expect(readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())).issues.filter((i) => /octet/.test(i.text))).toEqual([]);
+  });
   it('draws the attack on an alkene drawn on a metal by a line to each carbon, its pair going to the metal', () => {
     // (the Wacker process' step: Clayden, Greeves and Warren, 2nd ed., ch. 40)
     const doc = new Doc(), L = doc.style.bondLength;
@@ -97,9 +119,8 @@ describe('The π system of a carbonyl with a hydrogen bond to its O', () => {
     expect(acrolein()).toEqual(want);
     expect(acrolein((doc, o) => { doc.addBond(doc.addAtom(60, 7, 8).id, o, 1, 'hydrogen'); })).toEqual(want);
   });
-  it('has no cation at a carbonyl whose O gives a metal its pair', () => {
-    const got = acrolein((doc, o) => { doc.addBond(o, doc.addAtom(60, 7, 30).id, 1, 'dative'); });
-    expect(got).toEqual([[[0, 1, 0], [1, 1, 0]]]);
+  it('is not calculated without the O where that gives a metal its pair', () => {
+    expect(acrolein((doc, o) => { doc.addBond(o, doc.addAtom(60, 7, 30).id, 1, 'dative'); })).toBe('metal');
   });
 });
 

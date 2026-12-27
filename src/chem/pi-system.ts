@@ -6,7 +6,7 @@
 // a carbanion), one when it has an unpaired electron, and none when its shell has six (a cation, boron).
 // The molecule is taken as flat across the whole system, as the method does.
 
-import type { Doc } from '../model';
+import { isMetalAtom, type Doc } from '../model';
 import { resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
 import { hOf, huckel, kOf, piType, MAX_PI_ATOMS, type HuckelResult, type ParameterSet, type PiType } from './huckel';
 import { SYMBOLS } from './elements';
@@ -87,6 +87,8 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   const got = resonanceFrame(doc, want);
   if (typeof got === 'string') return got;
   const f = got.frame, n = f.sites.length;
+  // (an atom bonded to a metal is left out, and with it the other end of its π bond: what is left beside it is no whole system)
+  const cut = f.sites.map((s) => s.limit < 8 && doc.neighbors(s.id).some((x) => !f.at.has(x.id) && doc.neighbors(x.id).some(isMetalAtom)));
   const e = f.sites.map((_, i) => electronsAt(f, i));
   const has = (i: number) => f.sites[i].nbrs.some((x) => f.drawn.pi[x.b] > 0);
   // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine)
@@ -94,7 +96,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   const inPi = e.map((v, i) => v !== null && (!gives[i] || f.sites[i].nbrs.some((x) => e[x.to] !== null && !gives[x.to])));
   const seen = new Set<number>(), out: PiSystem[] = [];
   const triplet = (id: number) => { const a = doc.atoms.get(id); return !!a && !a.label && a.radical === 'triplet'; };
-  let why: NoPi = [...want].some(triplet) ? 'triplet' : 'none';
+  let why: NoPi = [...want].some(triplet) ? 'triplet' : f.sites.some((s, i) => cut[i] && want.has(s.id)) ? 'metal' : 'none';
   for (let from = 0; from < n; from++) {
     if (!inPi[from] || seen.has(from)) continue;
     let comp = [from];
@@ -104,6 +106,7 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (!picked.length) continue;
     if (only && picked.length >= 2 && picked.length < comp.length) comp = picked;
     if (comp.length < 2) continue;
+    if (!only && comp.some((i) => f.sites[i].nbrs.some((x) => cut[x.to]))) { why = 'metal'; continue; }
     if (comp.length > MAX_PI_ATOMS) { why = 'large'; continue; }
     const on = new Set(comp);
     if (comp.some((i) => doc.neighbors(f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
