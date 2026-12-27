@@ -3503,7 +3503,7 @@ export class Renderer {
   useStyle(doc: Doc): void {
     // (labels are kept by their atoms' numbers, which another drawing, or a copy made after an edit, has too)
     if (doc !== this.laidOut) {
-      if (this.laidOut) { this.atomCache.clear(); this.bondCache.clear(); }
+      this.atomCache.clear(); this.bondCache.clear();
       this.laidOut = doc;
     }
     if (doc.style.labelFont !== this.labelFont) {
