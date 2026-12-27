@@ -2607,6 +2607,8 @@ export class SiMode {
 
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
+    this.review?.share(p, null);
     const k = this.keptOf.get(p);
     if (!k) return;
     for (const u of k.urls) URL.revokeObjectURL(u);
@@ -3410,6 +3412,7 @@ export class SiMode {
     this.attachShown(null);
     this.schemeShown(null);
     this.spectraShown(null);
+    const frontWas = this.front;
     this.front = null;
     this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
@@ -3463,7 +3466,8 @@ export class SiMode {
     this.lastPick = JSON.stringify(this.pick);
     for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
-      const back = focusKeys(this.page).get(wasKey);
+      // (an author's row can be another by now: what is typed in it, and the keys, go with the author)
+      const inRow = was && frontWas && this.front ? frontWas.boxNow(this.front, was) : undefined, back = inRow === undefined ? focusKeys(this.page).get(wasKey) : inRow;
       if (back && !(back as HTMLInputElement).disabled) {
         back.focus({ preventScroll: true });
         if ((back instanceof HTMLInputElement && (back.type === 'text' || back.type === 'search')) || back instanceof HTMLTextAreaElement) {

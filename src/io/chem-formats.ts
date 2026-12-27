@@ -3260,8 +3260,8 @@ const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => 
   const what = kinds.join(' and ');
   return [`${what} bonds left out (the file has no ${kinds.join(' or ')} bond)`];
 };
-/** The note for wedges from a label with different groups whose sides it doesn't say, written as plain bonds (MolExport.wedgesUnsaid). */
-const unsaidNote = (n: number | undefined): string[] => (n ? [`${n === 1 ? 'a wedge' : `${n} wedges`} from a label with different groups, such as CMe(OH), written as ${n === 1 ? 'a plain bond' : 'plain bonds'} (the label does not say which side each group is on)`] : []);
+/** The note for wedges from a label whose groups' sides nothing says, written as plain bonds (MolExport.wedgesUnsaid). */
+const unsaidNote = (n: number | undefined): string[] => (n ? [`${n === 1 ? 'a wedge' : `${n} wedges`} from a label such as CMe(OH), or CHMe with its bonds in a straight line, written as ${n === 1 ? 'a plain bond' : 'plain bonds'} (nothing says which side each group is on)`] : []);
 /** The note for a metal's partial bonds to atoms bonded to one another, which a molfile holds only as a hapto bond. */
 const partialHaptoNote = (n: number | undefined): string[] => (n ? ['partial bonds from a metal to bonded atoms written as one hapto bond (the file has no partial bond)'] : []);
 /**
@@ -3648,7 +3648,7 @@ export function molNoteSentences(exs: readonly MolNoteSource[], opts: { v3000?: 
     out.push(`${what[0].toUpperCase()}${what.slice(1)} bonds were left out${of(left)}, since molfiles have no ${kinds.join(' or ')} bond.`);
   }
   const unsaid = exs.reduce((t, e) => t + (e.wedgesUnsaid ?? 0), 0);
-  if (unsaid) out.push(`${unsaid === 1 ? 'A wedge' : `${unsaid} wedges`} from a label with different groups, such as CMe(OH), ${unsaid === 1 ? 'was written as a plain bond' : 'were written as plain bonds'}, since the label does not say which side each group is on.`);
+  if (unsaid) out.push(`${unsaid === 1 ? 'A wedge' : `${unsaid} wedges`} from a label such as CMe(OH), or CHMe with its bonds in a straight line, ${unsaid === 1 ? 'was written as a plain bond' : 'were written as plain bonds'}, since nothing says which side each group is on.`);
   const hapto = exs.filter((e) => e.partialAsHapto).length;
   if (hapto) out.push(`Partial bonds from a metal to bonded atoms were written as one hapto bond${of(hapto)}, since molfiles have no partial bond.`);
   const dropped = exs.reduce((t, e) => t + (e.repeatsDropped ?? 0), 0);

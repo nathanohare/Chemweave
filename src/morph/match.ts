@@ -17,11 +17,13 @@ const lab = (n: MNode): string => n.label?.canon ?? '';
 /** The element a label's bonds meet ("" for a plain carbon). */
 const attachOf = (n: MNode): string => (n.label ? n.label.attach : '');
 /** The element and mass an atom is, or a group label's bonds meet ("8^18"), for holding isotopes apart. */
-const massOf = (n: MNode): string => n.at ?? n.el;
+export const massOf = (n: MNode): string => n.at ?? n.el;
+/** The element alone, without its mass and deuterium ("6" of 13CD3, "6^13+2,2,2"). */
+const elementOf = (n: MNode): string => massOf(n).split(/[\^+]/)[0];
 /** Two atoms of one element with different masses (¹⁸O and O, D and H, an ¹⁸OMe label and a plain O). */
-const otherIsotope = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p === q && isotopeClash(massOf(x), massOf(y)); };
+const otherIsotope = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p === q && isotopeClash(massOf(x), massOf(y)); };
 /** A labeled isotope and an atom of another element: never paired (or a chain would turn end for end, C for O, to dodge an ¹⁸O). */
-const isotopeAway = (x: MNode, y: MNode): boolean => { const p = massOf(x).split('^')[0], q = massOf(y).split('^')[0]; return p !== q && isotopeClash(massOf(x), massOf(y)); };
+const isotopeAway = (x: MNode, y: MNode): boolean => { const p = elementOf(x), q = elementOf(y); return p !== q && isotopeClash(massOf(x), massOf(y)); };
 /**
  * What pairing an atom with one of another isotope costs in the assignment: more than with an
  * atom of another element (16), so an ¹⁸O is not traded for a carbon, but less than two such
@@ -160,6 +162,16 @@ function growEmbedding(A: MScene, B: MScene, a0: string, b0: string, flip: boole
     });
   }
   return m;
+}
+
+/** Two atoms or labels that are one another's: one element in one mass, and not two different groups (Boc and Bn). */
+export const sameAtom = (x: MNode, y: MNode): boolean => x.el === y.el || (elementOf(x) === elementOf(y) && !isotopeClash(massOf(x), massOf(y)) && !(x.el.startsWith('group:') && y.el.startsWith('group:')));
+
+/** Two groups paired outward from the atoms that join them (`at`, themselves paired) by their bonds, the way round that pairs more atoms, or moves them less. */
+export function matchBranch(A: MScene, B: MScene, at: [string, string], join: [string, string]): NodeMap {
+  const compat = (x: string, y: string) => x !== at[0] && y !== at[1] && sameAtom(A.nodes.get(x)!, B.nodes.get(y)!);
+  const [one, other] = [false, true].map((flip) => growEmbedding(A, B, join[0], join[1], flip, compat));
+  return other.size > one.size || (other.size === one.size && motion(A, B, other) < motion(A, B, one) - 1e-6) ? other : one;
 }
 
 /** Seed pairs matchConnectivity grows a pairing from, at most (each both ways round). */
