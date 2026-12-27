@@ -208,6 +208,9 @@ function pyStr(v: unknown): string {
  */
 export const parseValues = (text: string): Values => valuesWithPlaces(text).found;
 
+/** A bracket that gives an isolated yield and nothing else. */
+const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|isol\.)\s?$|^\s?(?:isolated(?:\syield)?|isol\.)[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%\s?$/i;
+
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
@@ -221,6 +224,13 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     const before = t.slice(0, m.index);
     if (new RegExp(String.raw`^\s*${NUM}\s*%\s*$`).test(inner) && !PCT().test(before)) continue; // "(77%)" alone is the value itself
     if (onlySelectivity(inner)) continue; // "92% (95% ee)": the ee of this same result
+    // ("95% NMR yield (85% isolated)": the isolated yield itself)
+    const isolated = ISOLATED_ONLY.exec(inner);
+    if (isolated && !('yield' in found) && COMPILED.some(([k, rx]) => k === 'yield_nmr' && all(rx, before).some((x) => methodYield(before, x, true) === 'yield'))) {
+      found.yield = isolated[1] ?? isolated[2];
+      spans.push([m.index, m.index + m[0].length]);
+      continue;
+    }
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
       spans.push([m.index, m.index + m[0].length]);

@@ -696,8 +696,19 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
 
 /** What right after a yield says that it is one of the reaction mixture: " NMR yield", " 1H NMR yield", " 13C NMR yield", " (NMR)" or " yield by GC". */
 const BY_NMR = /^\s?(?:\(|by\s|yield\s?\(|yield\sby\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?:\s?yield)?\)?/i;
-/** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%"; after a note in brackets too, " (CH2Br2 as standard) (85% isolated)"; not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "isolated 10% of the dimer". */
-const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%(?!\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))|\s?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|dimers?|starting\smaterial|isomers?)\b(?!-free)))/i;
+/** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%"; after a note in brackets too, " (CH2Br2 as standard) (85% isolated)". Whose it is: ownAfter. */
+const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%)/i;
+/** The same anywhere, with the number first. */
+const ISOLATED = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))/gi;
+/** Words after a yield that make it another product's: " byproduct", " yield of the dimer". */
+const OF_BYPRODUCT = /^\s?(?:yields?\s?)?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|dimers?|starting\smaterial|isomers?)\b(?!-free)/i;
+
+/** Whether an isolated yield is compound `id`'s, by the words `after` it: not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "10% isolated yield of the dimer". */
+function ownAfter(after: string, id: string): boolean {
+  if (OF_BYPRODUCT.test(after)) return false;
+  const of = /^\s?(?:yields?\s)?of\s(?!(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))/i.exec(after);
+  return !of || (after.startsWith(id, of[0].length) && !/^[\w-]/.test(after.slice(of[0].length + id.length)));
+}
 
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
@@ -724,13 +735,22 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     if (!near) return;
     // (the one that is said to be isolated right after it: "95% ¹H NMR yield and, after a column, 85% isolated yield")
     const rest = text.slice(a.end + near[0].length, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + near[0].length + 120));
-    const byNmr = BY_NMR.exec(rest), own = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    const byNmr = BY_NMR.exec(rest), next = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    const own = next && ownAfter(text.slice(a.end + near[0].length + byNmr![0].length + next[0].length), a.id) ? next : null;
     if (own) out.push({ m, value: own[1] ?? own[2] });
     else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
-    else { const later = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))/i.exec(after); if (later) out.push({ m, value: later[1] }); }
+    else {
+      const later = [...(after.slice(0, near[0].length) + rest).matchAll(ISOLATED)].find((x) => ownAfter(text.slice(a.end + x.index + x[0].length), a.id));
+      if (later) out.push({ m, value: later[1] });
+    }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
-    const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
+    // (one that says how it was measured, or whose byproduct's it is, is passed over: "2a, 95% yield (NMR), isolated 10% byproduct")
+    const y = [/(\d+(?:\.\d+)?|quant\.?)\s*%?(?=(\s*yield))/gi, /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/gi].map((rx) => [...text.matchAll(rx)].find((x) => {
+      const after = text.slice(x.index + x[0].length), how = BY_NMR.exec(after)?.[0];
+      // ("85% yield (HPLC purity 99%)" says nothing of how the yield was measured)
+      return (!how || (how.includes('(') && !how.endsWith(')'))) && !OF_BYPRODUCT.test(after);
+    })).find(Boolean);
     if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
   return out;
