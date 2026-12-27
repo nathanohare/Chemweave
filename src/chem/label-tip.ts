@@ -200,10 +200,12 @@ function isGroupCation(label: string): boolean {
 /** Whether a label is a phosphine, arsine or stibine with its three groups, P(C6H4Me)3, which is a molecule on its own. */
 function isPnictine(label: string): boolean {
   const g = /^(?:P|As|Sb)[A-Z(]/.test(label) && (!NICKNAMES[label] || !label.startsWith('P')) ? labelGraph(label, 0) : null, head = g?.atoms[0];
-  const own = g?.bonds.filter((b) => !b.a || !b.b) ?? [];
-  // (a later atom with a bond to give, the CH2 of PPh2CH2)
-  const open = (m: MiniAtom, k: number) => m.hCount !== undefined && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(g!.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), m.z), m.charge) > m.hCount;
-  return !!g && !!head && [15, 33, 51].includes(head.z) && !head.charge && netCharge(g) === 0 && !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
+  if (!g || !head || ![15, 33, 51].includes(head.z) || head.charge || netCharge(g) !== 0) return false;
+  const own = g.bonds.filter((b) => !b.a || !b.b), orders: number[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) { orders[b.a].push(b.order); orders[b.b].push(b.order); }
+  // (a later atom with a bond to give, the CH2 of PPh2CH2 or the O of PPh2CH2O, typed with no hydrogen)
+  const open = (m: MiniAtom, k: number) => (m.hCount !== undefined || [7, 8, 16].includes(m.z)) && !m.aromatic && implicitHydrogens(m.z, valenceOfBonds(orders[k], m.z), m.charge) > (m.hCount ?? 0);
+  return !g.atoms.some((m, k) => k > 0 && open(m, k)) && own.every((b) => b.order === 1) && own.length + (head.hCount ?? 0) === 3;
 }
 
 /** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
