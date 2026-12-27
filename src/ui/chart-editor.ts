@@ -305,11 +305,13 @@ class ChartPane {
     window.addEventListener('resize', () => {
       const before = el.style.getPropertyValue('--cpane-w');
       set();
+      // (the window holds the pane to another width now, so its edge says another one too)
+      edge?.refresh();
       if (el.style.getPropertyValue('--cpane-w') !== before) { this.view?.refresh(); moved(); }
     });
     // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
     const tell = movedPerFrame();
-    paneEdge({
+    const edge = paneEdge({
       grip, pane: el, name: 'Chart Data pane',
       width: () => this.wanted,
       shown: () => el.getBoundingClientRect().width || paneWidth(0),
