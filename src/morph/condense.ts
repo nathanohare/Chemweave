@@ -96,7 +96,11 @@ function otherOrders(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   return n;
 }
 
-/** The double bonds among A's atoms `as` that are drawn cis and are trans in B, or the other way round. */
+/**
+ * The double bonds among A's atoms `as` that are drawn cis and are trans in B, or the other way round. A vinyl halide's carbon with
+ * no other group is told by the group that took the halogen's place (a cross-coupling keeps the shape of the alkene; Clayden,
+ * Greeves and Warren, Organic Chemistry, 2nd ed., ch. 40).
+ */
 function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   const at = (g: Graph, k: string) => g.sc.nodes.get(k)!.p;
   /** Which side of the bond p=q the atom `x` is drawn on: 1, -1, or 0 for one in line with it. */
@@ -105,13 +109,29 @@ function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
     const off = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     return Math.abs(off) < 0.05 * len * len ? 0 : Math.sign(off);
   };
+  /** A group on p, on the double bond p=q, that stays there, and its partner on P. */
+  const group = (p: string, q: string, P: string, Q: string): [string, string] | null => {
+    const mine = A.nbr(p).filter((k) => k !== q), x = mine.find((k) => as.has(k) && B.order(P, m.get(k)!) > 0);
+    if (x !== undefined) return [x, m.get(x)!];
+    const theirs = B.nbr(P).filter((k) => k !== Q);
+    return mine.length === 1 && theirs.length === 1 ? [mine[0], theirs[0]] : null;
+  };
   let n = 0;
   for (const p of as) for (const q of A.nbr(p)) {
     if (p > q || !as.has(q) || A.order(p, q) !== 2 || B.order(m.get(p)!, m.get(q)!) !== 2) continue;
-    const x = A.nbr(p).find((k) => k !== q && as.has(k)), y = A.nbr(q).find((k) => k !== p && as.has(k));
-    if (x === undefined || y === undefined) continue;
-    const [P, Q] = [m.get(p)!, m.get(q)!];
-    if (side(A, p, q, x) * side(A, p, q, y) * side(B, P, Q, m.get(x)!) * side(B, P, Q, m.get(y)!) < 0) n++;
+    const P = m.get(p)!, Q = m.get(q)!, x = group(p, q, P, Q), y = group(q, p, Q, P);
+    if (x && y && side(A, p, q, x[0]) * side(A, p, q, y[0]) * side(B, P, Q, x[1]) * side(B, P, Q, y[1]) < 0) n++;
+  }
+  return n;
+}
+
+/** The atoms of `as` whose double bonds are elsewhere in B: none for a benzene ring drawn either way. */
+function shifted(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
+  let n = 0;
+  for (const k of as) {
+    let more = 0;
+    for (const q of A.nbr(k)) if (as.has(q)) more += A.order(k, q) - B.order(m.get(k)!, m.get(q)!);
+    if (Math.abs(more) > 1e-6) n++;
   }
   return n;
 }
@@ -121,13 +141,7 @@ function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
  * double bonds that are cis for trans. None for a benzene ring drawn either way, unlike otherOrders.
  */
 function otherIsomer(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
-  let n = turnedOver(A, B, m, as);
-  for (const k of as) {
-    let more = 0;
-    for (const q of A.nbr(k)) if (as.has(q)) more += A.order(k, q) - B.order(m.get(k)!, m.get(q)!);
-    if (Math.abs(more) > 1e-6) n++;
-  }
-  return n;
+  return turnedOver(A, B, m, as) + shifted(A, B, m, as);
 }
 
 /**
@@ -138,6 +152,7 @@ class Same {
   private spent = 0;
   private readonly known = new Map<Keys, Map<Keys, NodeMap[]>>();
   private readonly standing = new Map<Keys, [number, number]>();
+  private readonly before = new Map<Keys, boolean>();
   constructor(private readonly A: Graph, private readonly B: Graph) {}
   /** The ways of pairing molecule `f` of A with molecule `g` of B, none when they aren't the same. */
   ways(f: Keys, g: Keys): NodeMap[] {
@@ -166,6 +181,12 @@ class Same {
   }
   /** Is this molecule of B there from the start, no more often after the step than before it? */
   thereBefore(g: Keys): boolean { return [...this.A.frags.values()].some((f) => this.ways(f, g).length) && this.more(g) >= 0; }
+  /** The same, as the isomer it is: a cis alcohol there from the start is not the trans one that leaves. */
+  isomerBefore(g: Keys): boolean {
+    let is = this.before.get(g);
+    if (is === undefined) this.before.set(g, is = [...this.A.frags.values()].some((f) => this.alike(f, g, true)) && this.more(g, true) >= 0);
+    return is;
+  }
   /**
    * Does this molecule of A stand by (1, or 0): is it drawn after the step at least as many times as before? First with its isomers
    * counted as one, then as the isomer it is. One that does takes part only when no other can (an excess of a reagent, drawn on both sides).
@@ -239,7 +260,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   if (!leaving.length) return null;
   const isAcid = (frag: Keys) => [...frag].some((c) => A.z(c) === '6' && A.acyl(c) && A.nbr(c).some((o) => A.z(o) === '8' && A.order(c, o) === 1 && A.nbr(o).length === 1));
   const same = new Same(A, B);
-  // how far a group that leaves is from the isomers of it drawn after the step, none where there is none (each worked out once, within a budget of its own)
+  // how far a group that leaves is from the isomers of it that the step made, none where none is drawn (each worked out once, within a budget of its own)
   const offs = new Map<Keys, [Keys, number][]>();
   let looked = 0;
   const leftOff = (group: Keys, product: Keys): number => {
@@ -248,7 +269,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
     if (!of) {
       const mine = kinds(A, group), orders = A.orders(group);
       of = [...B.frags.values()].flatMap((f): [Keys, number][] => {
-        const got = f.size === group.size && B.orders(f) === orders && kinds(B, f) === mine ? leftAs(A, B, group, f, () => ++looked <= BUDGET) : null;
+        const got = f.size === group.size && B.orders(f) === orders && kinds(B, f) === mine && !same.isomerBefore(f) ? leftAs(A, B, group, f, () => ++looked <= BUDGET) : null;
         return got ? [[f, got.off]] : [];
       });
       offs.set(group, of);
@@ -435,6 +456,56 @@ export function eachToItsOwn(As: MScene, Bs: MScene, m: NodeMap, forced: NodeMap
       for (const way of ways[i].slice(1)) { const c = cost(way); if (c < least) { near = way; least = c; } }
       for (const [k, v] of near) out.set(k, v);
     });
+  }
+  return out;
+}
+
+/**
+ * The pairing with the cis and trans forms of one molecule told apart in any step: where both are drawn and one or both react, each
+ * goes where its double bonds are kept as they are drawn, not to the place nearest to it. Whole molecules change places, so the
+ * same bonds are made and broken. Only cis and trans: an enol and its ketone are two reactants, and which of them has a double bond
+ * where the product does says nothing about which became what. Those with an atom in `held`, or paired with one, stay.
+ */
+export function isomersApart(As: MScene, Bs: MScene, m: NodeMap, held: ReadonlySet<string>): NodeMap {
+  const back = (x: NodeMap): NodeMap => new Map([...x].map(([k, v]) => [v, k])), A = new Graph(As), B = new Graph(Bs);
+  // (the isomers before the arrow, then those after it: the product made and the other isomer of it that was there)
+  const first = tradeIsomers(A, B, m, held);
+  const inv = back(first), next = tradeIsomers(B, A, inv, new Set([...held].flatMap((k) => first.get(k) ?? [])));
+  return next === inv ? first : back(next);
+}
+
+/** isomersApart for the molecules of A. */
+function tradeIsomers(A: Graph, B: Graph, m: NodeMap, held: ReadonlySet<string>): NodeMap {
+  const same = new Same(A, A), done = new Set<Keys>(), all = [...A.frags.values()].filter((f) => f.size > 2 && ![...f].some((k) => held.has(k)));
+  /** The ways of pairing two molecules that differ in cis and trans at most. */
+  const ways = (f: Keys, f2: Keys) => same.ways(f, f2).filter((way) => !shifted(A, A, way, f));
+  let out = m, looked = 0;
+  for (const f0 of all) {
+    if (done.has(f0)) continue;
+    const fs = all.filter((f) => !done.has(f) && ways(f0, f).length);
+    for (const f of fs) done.add(f);
+    if (fs.length < 2 || fs.every((f) => !same.moved(f0, f))) continue;
+    /** What it costs to pair molecule `f` as it is now, or as another of them is, atom for atom by `way`; and that pairing. */
+    const as = (f: Keys, way?: NodeMap): [Cost, NodeMap] => {
+      const to: NodeMap = new Map();
+      for (const k of f) { const v = m.get(way ? way.get(k)! : k); if (v !== undefined) to.set(k, v); }
+      const ks = new Set(to.keys());
+      looked += f.size;
+      return [[otherIsomer(A, B, to, ks), otherOrders(A, B, to, ks), motion(A.sc, B.sc, to)], to];
+    };
+    const table = fs.map((f) => fs.map((f2) => {
+      if (f === f2) return as(f);
+      let best: [Cost, NodeMap] | null = null;
+      for (const way of looked > SAME_BUDGET ? [] : ways(f, f2)) { const got = as(f, way); if (!best || cheaper(got[0], best[0])) best = got; }
+      return best;
+    }));
+    // (a great many molecules use up the search: they stay as they were)
+    if (looked > SAME_BUDGET || table.some((row) => row.some((x) => !x))) continue;
+    const [rows, cols] = linearSumAssignment(table.map((row, i) => row.map((x, j) => x![0][0] * 1e6 + (i === j ? 0 : 1))));
+    if (rows.reduce((n, row, i) => n + table[row][cols[i]]![0][0] - table[row][row]![0][0], 0) > -1e-6) continue;
+    if (out === m) out = new Map(m);
+    for (const f of fs) for (const k of f) out.delete(k);
+    rows.forEach((row, i) => { for (const [k, v] of table[row][cols[i]]![1]) out.set(k, v); });
   }
   return out;
 }

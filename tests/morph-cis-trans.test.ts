@@ -20,7 +20,7 @@ beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
 });
 
-const Z: Record<string, number> = { C: 6, O: 8, Cl: 17 };
+const Z: Record<string, number> = { C: 6, N: 7, O: 8, Cl: 17, B: 5, Br: 35 };
 /** A molecule: its SMILES, and whether its benzene ring is drawn with the double bonds in the other places. */
 type Mol = string | { smiles: string; other: true };
 
@@ -135,5 +135,51 @@ describe('an ester made or taken apart where two isomers are drawn', () => {
   it('sends the group that leaves to its own isomer', () => {
     always([TE, 'CO'], [P, T, C], [[TE, [P, T]]]);
     always([CE, 'CO'], [P, T, C], [[CE, [P, C]]]);
+  });
+  it('does not take an alcohol that was there from the start for the one that leaves', () => {
+    const AMIDE = 'CC(=O)NC', N = 'CN';
+    // (each reactant first and last, not every order: four molecules in every order take minutes)
+    for (const f of [[TE, CE, N, C], [CE, TE, N, C], [C, N, CE, TE], [N, TE, C, CE]]) {
+      for (const t of orders([AMIDE, CE, C])) {
+        const got = goes(f, t);
+        for (const how of [got.animate, got.map]) expect([TE, CE, C].map((m) => how[f.indexOf(m)].filter((x) => x >= 0)), `${f} > ${t}`).toEqual([[t.indexOf(AMIDE)], [t.indexOf(CE)], [t.indexOf(C)]]);
+      }
+      // (with the one that leaves drawn too)
+      const t = [AMIDE, CE, C, T], got = goes(f, t);
+      for (const how of [got.animate, got.map]) expect([TE, CE, C].map((m) => how[f.indexOf(m)]), `${f} > ${t}`).toEqual([[0, 3], [1], [2]]);
+    }
+  });
+});
+
+// (no source needed: drawn input, in which the C=C takes no part)
+describe('any other reaction where two isomers are drawn', () => {
+  const E = 'C/C=C/C=O', CIS = 'C/C=C\\C=O';
+  it('takes the isomer that the imine is', () => {
+    const EI = 'C/C=C/C=NC', ZI = 'C/C=C\\C=NC';
+    always([E, CIS, 'CN'], [EI, CIS], [[E, [EI], -1], [CIS, [CIS]], ['CN', [EI]]]);
+    always([E, CIS, 'CN'], [ZI, E], [[CIS, [ZI], -1], [E, [E]], ['CN', [ZI]]]);
+    // (both react, or the other isomer of the product was there)
+    always([E, CIS], [EI, ZI], [[E, [EI], -1], [CIS, [ZI], -1]]);
+    always([E, ZI, 'CN'], [EI, ZI], [[E, [EI], -1], [ZI, [ZI]]]);
+  });
+  it('takes the isomer that the alcohol is', () => {
+    const T = 'C/C=C/CO', C = 'C/C=C\\CO';
+    always([E, CIS], [T, CIS], [[E, [T]], [CIS, [CIS]]]);
+    always([E, CIS], [C, E], [[CIS, [C]], [E, [E]]]);
+    always([E, CIS], [T, C], [[E, [T]], [CIS, [C]]]);
+    always([E, CIS], [T], [[E, [T]]]);
+  });
+  it('takes the one left out where the double bond itself reacts', () => {
+    always([E, CIS], ['CCCC=O', CIS], [[E, ['CCCC=O']], [CIS, [CIS]]]);
+  });
+  it('goes by the group that takes the place of a halogen', () => {
+    const EB = 'C/C=C/Br', ZB = 'C/C=C\\Br', EP = 'C/C=C/c1ccccc1', ZP = 'C/C=C\\c1ccccc1', B = 'OB(O)c1ccccc1';
+    always([EB, ZB, B], [EP, ZB], [[EB, [EP], -1], [ZB, [ZB]]]);
+    always([EB, ZB, B], [EP], [[EB, [EP], -1]]);
+    always([EB, ZB, B], [ZP], [[ZB, [ZP], -1]]);
+  });
+  it('still finds it among many', () => {
+    const many = Array.from({ length: 20 }, () => CIS), got = goes([...many, E], ['C/C=C/CO', ...many]);
+    for (const how of [got.animate, got.map]) expect(how[20]).toEqual([0]);
   });
 });

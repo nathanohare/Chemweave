@@ -4,7 +4,7 @@
 // A step's settings (the pairs the person chose, 1,2-shifts, lines that slide) turned into the
 // full pairing the animation runs on, with every request checked against the two structures.
 
-import { acetal, acylTransfer, eachToItsOwn } from './condense';
+import { acetal, acylTransfer, eachToItsOwn, isomersApart } from './condense';
 import { rootedKey } from './kind';
 import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
@@ -357,7 +357,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
     nmap = keepWhole(P, B, bestPairing(P, B, cands, forced), forced);
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
     const known = forced.size ? null : acylTransfer(P, B, nmap) ?? acetal(P, B, nmap);
-    const found = known ?? eachToItsOwn(P, B, nmap, forced);
+    // (an atom named by a pair, shift or slide set by hand keeps its molecule where it is)
+    const found = known ?? isomersApart(P, B, eachToItsOwn(P, B, nmap, forced), new Set(named));
     nmap = notCrossed(P, B, found, forced);
     // (a slide or shift set by hand on the pairing as it was found, which has no place in this one, keeps that one)
     // (nor has a slide off a bond that would still be double)

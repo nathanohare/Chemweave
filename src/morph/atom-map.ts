@@ -13,7 +13,7 @@ import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf, savedMorph, type Plan } from './clip';
 import { orderOf, sameOrder, sceneOf } from './scene';
 import { atomNumbers } from './numbers';
-import { acetal, acylTransfer } from './condense';
+import { acetal, acylTransfer, isomersApart } from './condense';
 import { resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import type { MScene } from './scene';
@@ -133,7 +133,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     out.steps++;
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, is paired by how it is made, as Animate Reaction
     // pairs it: the bonds kept are as many whichever C–O bond breaks)
-    const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
+    const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : isomersApart(A, B, chemMap(doc, A, B, hint, new Map(cfg.pairs ?? [])), new Set(cfg.pairs?.map(([a]) => a)));
     // (how the step was made is worked out only for structures of a size the search can take, as the
     // hint is: on a polymer the two rules walk every fragment again for every leaving group)
     const known = cfg.pairs?.length || A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
