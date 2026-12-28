@@ -4061,7 +4061,7 @@ class DocxReader {
    * What a reference of ours to each caption number shows (its label and number), to tell whether
    * that is what Word showed; and the whole text of each bookmarked paragraph with a caption number.
    */
-  private refLabels(): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
+  private refLabels(refText: ReadonlyMap<number, string>): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
     const paras = new Map<string, string>();
     const targets = new Set(this.refs.filter((f) => !f.above && !f.page).map((f) => this.markSeq.get(f.mark.toLowerCase())).filter((x): x is number => x !== undefined));
     if (!targets.size) return { is: () => true, paras };
@@ -4071,7 +4071,7 @@ class DocxReader {
     for (const target of targets) { objects[id] = { kind: 'ref', target }; runs.push({ text: OBJECT_CHAR, obj: id }); at.set(target, id++); }
     const shown = fieldTexts({ runs, objects });
     for (const p of this.out) if (p.ps.marks?.length && p.runs.some((r) => r.obj !== undefined && this.objects[r.obj]?.kind === 'seq')) {
-      const text = p.runs.map((r) => (r.obj === undefined ? r.text : shown.get(r.obj) ?? '')).join('').trim();
+      const text = p.runs.map((r) => (r.obj === undefined ? r.text : refText.get(r.obj) ?? shown.get(r.obj) ?? '')).join('').trim();
       for (const m of p.ps.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -4112,35 +4112,41 @@ class DocxReader {
       for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
     }
     // (read once for each paragraph, however many bookmarks are on it: a copy each took gigabytes)
-    const said = new Map<TextRun[], string>(), parts = new Map<TextRun[], string[]>();
+    const wordsOf = new Map<TextRun[], string>(), parts = new Map<TextRun[], { pieces: string[]; all: string }>();
     for (const p of held) {
       for (const m of p.marks) {
         if (markText.has(m.toLowerCase())) continue;
-        let words = said.get(p.runs);
-        if (words === undefined) said.set(p.runs, (words = p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim()));
+        let words = wordsOf.get(p.runs);
+        if (words === undefined) wordsOf.set(p.runs, (words = p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim()));
         markText.set(m.toLowerCase(), words);
       }
     }
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
-    const between = new Map<string, string[]>();
+    // (`said`: the whole of what one with only other references in it said, with what those did)
+    const between = new Map<string, string[]>(), said = new Map<string, string>(), refText = new Map(this.refs.map((f) => [f.id, f.text]));
     for (const p of held) {
       const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       let got = parts.get(p.runs);
       if (!got) {
         const pieces = [''];
-        let whole = true;
+        let whole = true, all: string | null = '';
         for (const r of p.runs) {
           const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+          if (all !== null) { const text = r.obj === undefined ? r.text : refText.get(r.obj); all = text === undefined ? null : all + text; }
           if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
-          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
-          else if (kind === 'seq' || kind === 'ref') whole = false;
+          // (another reference too, which is not known yet itself: what it showed is part of what this one did)
+          else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite' || kind === 'ref') pieces.push('');
+          else if (kind === 'seq') whole = false;
         }
-        parts.set(p.runs, (got = whole && pieces.length > 1 ? pieces : []));
+        parts.set(p.runs, (got = { pieces: whole && pieces.length > 1 ? pieces : [], all: all?.trim() ?? '' }));
       }
-      for (const m of marks) between.set(m.toLowerCase(), got);
+      for (const m of marks) {
+        between.set(m.toLowerCase(), got.pieces);
+        if (got.all) said.set(m.toLowerCase(), got.all);
+      }
     }
-    const labels = this.refLabels();
+    const labels = this.refLabels(refText);
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
       // (a reference to the whole caption, or to just its number or its words, isn't one of ours, which shows the label and number)
@@ -4150,7 +4156,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && ([markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras, said].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)

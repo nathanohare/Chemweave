@@ -26,7 +26,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedAt, calculatedIn, cellHoldsContent, contentOf, mergedAcross } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, contentOf, mergedAcross, calculatedAt } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
@@ -2541,8 +2541,12 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (this.refusesStructure(s, r, c)) return;
+    const was = contentOf(s.cell(r, c));
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
+    // (typed in meanwhile: what is there now stays)
+    const typing = v.editing?.sheet === s && v.editing.r === r && v.editing.c === c;
+    if (typing || contentOf(s.cell(r, c)) !== was) { this.host.flash(`The structure was not pasted: ${cellName(r, c)} was changed meanwhile.`, 9000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for, if it still can)
     if (this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
@@ -3529,14 +3533,23 @@ export class SheetMode {
       sh.takeColumns(again);
       if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
+    // (said where a cut says nothing of it below)
+    const noPictures = !cut && !cutClip && what !== 'formats' && b.from !== wb && b.cells.some((row) => row.some((x) => x?.rich && x.input === '#VALUE!'));
     // (all there is to say goes in one message: a second one would take the place of the first)
     const say = [whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean);
+    if (noPictures) say.push('Pictures placed in cells were not pasted: they stay in the workbook that holds them.');
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
+    let pictures = 0;
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
+      // (a picture placed in a cell is in its workbook's file, and stays: it can't go along)
+      const stay = sh.keysIn(cutClip.range).flatMap((k) => { const c = sh.cells.get(k); return c?.rich && !c.input?.startsWith('=') ? [[k, { ...c }, sh.notes.get(k)] as const] : []; });
+      pictures = stay.length;
       sh.clear(cutClip.range, 'all');
+      for (const [k, c, note] of stay) { sh.setCell(rowOf(k), colOf(k), c); if (note) sh.setNote(rowOf(k), colOf(k), note); }
       // (its merged cells and rules went along too, unless there were too many pieces to paste: then they stay here)
       if (b.extras && whole) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
     })) {
+      if (pictures) say.unshift(pictures === 1 ? 'The picture placed in a cell stays there: it can’t go to another workbook.' : 'The pictures placed in cells stay there: they can’t go to another workbook.');
       say.unshift('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.');
     }
     if (cutClip) { this.clip = null; v.copied = null; }

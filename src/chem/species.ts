@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
 import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
@@ -669,6 +670,13 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const text = now + (written ? chargeText(written) : '');
     return text === raw || text === body ? null : readSpecies(text, opts);
   };
+  // (a metal with one water, CrOH23+: Cr(OH2)³⁺, not two hydroxides)
+  // (CuNH32⁺ and CuOH2²⁺, by their charge as it is raised; and not one that could be two ions, CuNH32+)
+  const counted = NICKNAMES[body] ? raw : raisedCount(raw);
+  if (counted !== raw) return readSpecies(counted, opts);
+  if (written && !NICKNAMES[body] && twoCompounds(plainSigns(raw))) return null;
+  const aqua = NICKNAMES[body] ? null : aquaIon(plainSigns(raw));
+  if (aqua && aqua !== raw) return readSpecies(aqua, opts);
   // (a geometry written before a complex, cis-(PPh3)2Pt2+ or trans-PdCl2(PPh3)2: the complex it names)
   // (only before a complex, as readLabel reads it: cis-CH=CH names a double bond's sides)
   const geo = holdsMetal(body) ? /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body) : null;
