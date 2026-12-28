@@ -24,6 +24,7 @@ import { RepeatRoom } from './repeat-room';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
 import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { maxOf } from './min-max';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
 import type { KeptSettings } from './docx-settings';
@@ -164,9 +165,11 @@ export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps fo
 /** How much of the parts of add-ins may be kept again, for relationships that share them. */
 const MOST_KEPT_AGAIN = 100_000;
 
-/** Whether there is room to keep a tree too, its parts perhaps kept with others already. */
-export function treeFits(room: RepeatRoom, tree: Pick<KeptTree, 'parts'>): boolean {
+/** Whether there is room to keep a tree too, its parts and their relationships perhaps kept with others already. */
+export function treeFits(room: RepeatRoom, tree: Pick<KeptTree, 'parts' | 'rels'>): boolean {
   const sizes = new Map(tree.parts.map((p) => [partKey(p.path), (p.xml ?? p.data ?? '').length / 50]));
+  // (each a record of its own in every copy, however short)
+  for (const r of tree.rels) { const from = partKey(r.from); sizes.set(from, (sizes.get(from) ?? 0) + 10 + r.target.length / 50); }
   return room.mayAll([...sizes.keys()], (k) => sizes.get(k)!);
 }
 
@@ -350,6 +353,20 @@ function readableXml(pkg: PackageReader, path: string): boolean {
   try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
 }
 
+/** Whether a part's text has one of these ids in quotes, gone through once however many there are. */
+function quotesAny(text: string, ids: ReadonlySet<string>): boolean {
+  const longest = maxOf([...ids].map((x) => x.length));
+  for (const quote of ['"', "'"]) {
+    for (let at = text.indexOf(quote); at >= 0;) {
+      const next = text.indexOf(quote, at + 1);
+      if (next < 0) break;
+      if (next - at - 1 <= longest && ids.has(text.slice(at + 1, next))) return true;
+      at = next;
+    }
+  }
+  return false;
+}
+
 /** What parts of a package hold as the trees of parts keep it (their XML or their data), by the part, and whether their XML can be read. */
 const treeContents = new WeakMap<PackageReader, Map<string, { isXml: boolean; xml?: string; data?: string; sound?: boolean }>>();
 
@@ -391,12 +408,15 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     parts.push({ path, ...held, ...(type ? { type } : {}) });
     // (XML in another encoding is kept as its bytes, and still leads to its parts)
     if (!asXml && !raw) return true;
+    const lost = new Set<string>();
     for (const [id, r] of pkg.rels(path)) {
       rels.push({ from: path, type: r.type, target: r.target, ...(r.external ? { external: true } : {}), ...(id ? { id } : {}) });
       if (r.external || visit(r.target)) continue;
       rels.pop();
-      if (id && asXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
+      if (id) lost.add(id);
     }
+    // (read once for all of them)
+    if (lost.size && asXml && !named) named = quotesAny(content.xml ?? pkg.text(path) ?? '', lost);
     return true;
   };
   visit(start);

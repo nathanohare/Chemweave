@@ -2716,18 +2716,21 @@ class Reader {
   private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
     const alt = c.getAttribute('descr')?.trim() || undefined;
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
+    // (one another program put there: its drawing has none of its own)
+    const others = el.localName === 'graphicFrame' && !chemdraw && !!alt && isChemDraw(el.getElementsByTagNameNS('*', 'oleObj')[0]?.getAttribute('progId') ?? '');
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
       // (files of before the tags gave an element's number had an alt text in the tag alone for some shapes: not one taken off in PowerPoint)
       const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
       if (sh && sh.alt !== alt && (alt || !inTag())) doc.updateShape(sh.id, { alt });
-    } else if ((el.localName === 'pic' || chemdraw) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
+    } else if ((el.localName === 'pic' || chemdraw || others) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
       // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
       if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (!alt && (el.localName === 'pic' || chemdraw)) {
-      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint)
+    } else if (!alt && (chemdraw || (el.localName === 'pic' && !!this.tagsOf(this.curPath, kid(el, 'nvPicPr', 'nvPr'))[TAG.cdxml]))) {
+      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint;
+      // a picture pasted there never had one, only its structures inside it)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
       const own = contentsAlt({ atoms });

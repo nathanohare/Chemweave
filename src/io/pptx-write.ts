@@ -1871,7 +1871,8 @@ class Writer {
     let smiles: string | null = null;
     try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     // (a bracket, symbol or orbital by itself has its own)
-    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? structureAltText(smiles);
+    // (an arrow or a caption has none of its own: what its ChemDraw object had in the file)
+    const alt = contentsAlt(part.contents()) ?? loneShapeAlt(part) ?? (!part.atoms.size && part.shapes.size !== 1 && keptOle && !isMadeAlt(keptOle.descr) ? keptOle.descr : structureAltText(smiles));
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
