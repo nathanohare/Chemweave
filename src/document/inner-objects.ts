@@ -20,10 +20,13 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
-/** The objects hidden in Word's Selection Pane, and all those inside one (a figure in a hidden text box is not shown either). */
-export function hiddenObjects(objects: Record<number, DocObject>): Set<number> {
+/**
+ * The objects hidden in Word's Selection Pane, and all those inside one (a figure in a hidden text box is not shown either).
+ * `onScreen`: only those not shown here (an in-line object Word hides is shown here: its `wordPr`).
+ */
+export function hiddenObjects(objects: Record<number, DocObject>, onScreen = false): Set<number> {
   const out = new Set<number>();
-  const stack = Object.entries(objects).filter(([, o]) => (o as { float?: { hidden?: boolean } })?.float?.hidden || (o as { wordPr?: { hidden?: boolean } })?.wordPr?.hidden).map(([k]) => Number(k));
+  const stack = Object.entries(objects).filter(([, o]) => (o as { float?: { hidden?: boolean } })?.float?.hidden || (!onScreen && (o as { wordPr?: { hidden?: boolean } })?.wordPr?.hidden)).map(([k]) => Number(k));
   // (without calling itself, each object once: a damaged file's table can hold itself)
   while (stack.length) {
     const id = stack.pop()!;

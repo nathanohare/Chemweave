@@ -64,6 +64,13 @@ describe('a figure inside a hidden text box', () => {
     expect(hiddenObjects(many.objects)).toEqual(new Set([1, 2]));
   });
 
+  it('keeps checking an in-line figure Word hides, which is shown here', () => {
+    const t = boxed({ wrap: 'square', x: 0, y: 0 });
+    const objects = { ...t.objects, 2: { ...t.objects[2], wordPr: { hidden: true } } as DocObject };
+    expect([...hiddenObjects(objects, true)]).toEqual([]);
+    expect([...hiddenObjects(objects)]).toEqual([2]);
+  });
+
   it('is told as usual when the box is shown', async () => {
     const d = await read({ wrap: 'square', x: 10, y: 10 });
     expect((await account(d)).counts).toEqual({ captions: 1 });
