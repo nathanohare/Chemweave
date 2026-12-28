@@ -39,6 +39,16 @@ export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number
 }
 
 /**
+ * The blocks an Insert or Delete of rows (columns) goes by. A whole column selected with Ctrl beside a whole row has every
+ * row in it: going by it, Delete Sheet Rows would empty the sheet, so it is left out (and so for rows beside columns).
+ */
+export function lineAreas(areas: readonly Range[], kind: 'row' | 'col'): readonly Range[] {
+  const across = (r: Range) => (kind === 'row' ? reaches(r, 'row') && r.r1 === 0 && !reaches(r, 'col') : reaches(r, 'col') && r.c1 === 0 && !reaches(r, 'row'));
+  const kept = areas.filter((r) => !across(r));
+  return kept.length ? kept : areas;
+}
+
+/**
  * The rows (columns) of every block selected with Ctrl, for Insert, Delete and Group: where each run begins and how many it has
  * (as `count` takes of a block), last first, so that changing one doesn't move those still to do. Blocks over the same rows (columns) count once.
  */

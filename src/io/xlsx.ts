@@ -337,16 +337,15 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.t === 'ws') continue;
-      if (t.t === 'fn' && t.v.includes('!')) { pendingFn = ''; used.push(nameParts(t.v).name.toUpperCase()); loose = true; continue; }
+      if (t.t === 'fn' && t.v.includes('!')) { pendingFn = ''; used.push(t.v.toUpperCase()); continue; }
       if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, ''); used.push(String(t.v).toUpperCase()); continue; }
       if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0, own: new Map() }); pendingFn = ''; continue; }
       pendingFn = '';
       if (t.t === ')' || t.t === '}') { open.pop(); continue; }
       if (t.t === ',') { const top = open[open.length - 1]; if (top) top.arg++; continue; }
       if (t.t !== 'name') continue;
-      // (Data!Loc: any sheet's name of that spelling counts)
-      const own = nameParts(String(t.v));
-      if (own.sheet !== undefined) { used.push(own.name.toUpperCase()); loose = true; continue; }
+      // (Data!Loc: that sheet's name, or the workbook's)
+      if (nameParts(String(t.v)).sheet !== undefined) { used.push(String(t.v).toUpperCase()); continue; }
       const n = bare(t.v);
       const top = open[open.length - 1];
       // (the name alone in its argument: the next token, past spaces, ends the argument)
@@ -381,7 +380,12 @@ export function chemistryTest(book: Workbook): (formula: string, sheet?: Sheet) 
   // (a word from a formula that couldn't be read may be any sheet's name of that spelling: it counts
   // when any of them uses chemistry)
   const chemSpelling = new Set<string>();
-  const isChem = (u: string, sheet: Sheet | undefined, loose: boolean) => chem.has(which(u, sheet)) || (loose && chemSpelling.has(u));
+  const isChem = (u: string, sheet: Sheet | undefined, loose: boolean): boolean => {
+    const { sheet: on, name } = nameParts(u);
+    if (on === undefined) return chem.has(which(u, sheet)) || (loose && chemSpelling.has(u));
+    const named = on.replace(/^'|'$/g, '').replace(/''/g, "'"), s = book.sheets.find((x) => x.name.toUpperCase() === named);
+    return s ? chem.has(which(name, s)) : chemSpelling.has(name);
+  };
   const names = book.names.map((n) => ({ key: `${scope(n.sheet)}|${n.name.toUpperCase()}`, sheet: n.sheet, uses: namesUsed(n.formula), direct: usesChemistry(n.formula) }));
   const add = (n: (typeof names)[number]) => { chem.add(n.key); chemSpelling.add(n.key.slice(n.key.indexOf('|') + 1)); };
   for (const n of names) if (n.direct) add(n);
