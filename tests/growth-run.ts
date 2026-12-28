@@ -84,6 +84,7 @@ async function least(kind: string, parts: Parts, runs: number, weigh = false): P
   const ms = [Infinity, Infinity];
   let refused: string | undefined, held = 0;
   for (let r = 0; r < runs; r++) {
+    if (r) await new Promise((go) => { setImmediate(go); }); // (what the run before held weakly can be let go now)
     const steps = OPEN[kind.split(',')[0]](parts);
     kept = undefined;
     parsed.clear();

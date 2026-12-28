@@ -8,12 +8,14 @@
 // Add a reader to tests/growth-files.ts and a sample to tests/growth-samples.ts.
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import type { Took } from './growth-run';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const JSDOM_PATH = createRequire(import.meta.url).resolve('jsdom');
+const KEPT_BY_ID = join(dirname(JSDOM_PATH), 'jsdom/living/window-properties.js');
 
 /** What the fixed piece of work (`machine`, tests/growth-run.ts) took where the times below were set, ms. */
 const MACHINE = 4;
@@ -50,6 +52,7 @@ class Runner {
     const code = `const { parentPort } = require('node:worker_threads');
 const { JSDOM } = require(${JSON.stringify(JSDOM_PATH)}); const win = new JSDOM('').window;
 win.addEventListener = () => {}; // (jsdom listens for keys once more for each document parsed, and looks through all those before it)
+Object.assign(require(${JSON.stringify(KEPT_BY_ID)}), { elementAttached() {}, elementDetached() {}, elementAttributeModified() {} }); // (jsdom keeps every element with an id, and so its document, as a property of the window)
 for (const k of ['DOMParser', 'XMLSerializer', 'Node', 'Element', 'Document', 'document']) globalThis[k] = win[k];
 const module = { exports: {} }; (function (module, exports) { ${await bundle()} })(module, module.exports);
 parentPort.on('message', async ([f, ...a]) => { try { parentPort.postMessage({ got: await module.exports[f](...a) }); } catch (e) { parentPort.postMessage({ error: String(e && e.stack || e) }); } });`;
