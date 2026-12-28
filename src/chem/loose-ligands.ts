@@ -3,25 +3,21 @@
 
 import { GROUP_LIKE, elementNumber, groupNumber, isMetal } from './elements';
 
-const HALIDES = '(?:(?:Cl|Br|I|F)(?![a-z])\\d?)';
 /** Water, ammonia or acetonitrile straight on a metal, a digit or two and the sign of a cation. */
 const SOLVATED = /^([A-Z][a-z]?)(NH3|OH2|H2O|MeCN|NCMe|CH3CN|NCCH3)([2-9])([2-4]?)(\+)$/;
 /** An alkoxide, aryloxide or thiolate of an open R or Ar, with its count, after a metal, boron or silicon. */
-const OPEN = new RegExp(`^(${HALIDES}{0,2})([A-Z][a-z]?)(${HALIDES}{0,2}|(?:\\([A-Za-z\\d-]{1,20}\\)\\d?){1,3})([OS])(R|Ar)(\\d?)(?=$|[+\\-−(]|${HALIDES})`);
+const OPEN = /^((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2}|(?:\([A-Za-z\d-]{1,20}\)\d?){1,3})([OS])(R|Ar)(\d?)(?=$|[+\-−(]|(?:Cl|Br|I|F)(?![a-z]))/;
 /** Metals whose cation has one charge: the digit after one ligand and before a + counts the ligands. */
 const ONE_PLUS: ReadonlySet<string> = new Set(['Ag', 'Au']);
-const ALKALI = '(?:Li|Na|K|Rb|Cs)';
-const COUNTED_PHOSPHINE = new RegExp(`^(${HALIDES}{0,2})([A-Z][a-z]?)(${HALIDES}{0,2})(P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)([2-6])(?=$|\\+$|[A-Z(])`);
-const COUNTED_NITRILE = new RegExp(`^(${HALIDES}{0,2}[A-Z][a-z]?${HALIDES}{0,2})(MeCN|CH3CN)([2-6])(?=$|\\()`);
-const FREE_ANION = '(?:ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)';
+const COUNTED_PHOSPHINE = /^((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})(P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3)([2-6])(?=$|\+$|[A-Z(])/;
+const COUNTED_NITRILE = /^((?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2}[A-Z][a-z]?(?:(?:Cl|Br|I|F)(?![a-z])\d?){0,2})(MeCN|CH3CN)([2-6])(?=$|\()/;
 
-const NITRILES = '\\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh)\\)4';
 /** Cu(ClO4)(MeCN)4 and Cu(MeCN)4(ClO4); Pd(MeCN)4BF42; and PdCl2PF6−. */
-const ANION_THEN_NITRILES = new RegExp(`^(Cu|Ag)(?:\\((${FREE_ANION})\\)|(${FREE_ANION}))(${NITRILES})$`), NITRILES_THEN_ANION = new RegExp(`^((?:Cu|Ag)${NITRILES})\\((${FREE_ANION})\\)$`);
-const TWO_ANIONS = new RegExp(`^([A-Z][a-z]?(?:\\([A-Za-z\\d]{2,8}\\)\\d)?)(${FREE_ANION})2(?=$|\\()`), HALIDES_AND_ANION = new RegExp(`^([A-Z][a-z]?${HALIDES}{1,2})(${FREE_ANION})([-−])$`);
+const ANION_THEN_NITRILES = /^(Cu|Ag)(?:\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)|(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2))(\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh)\)4)$/, NITRILES_THEN_ANION = /^((?:Cu|Ag)\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh)\)4)\((ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)\)$/;
+const TWO_ANIONS = /^([A-Z][a-z]?(?:\([A-Za-z\d]{2,8}\)\d)?)(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)2(?=$|\()/, HALIDES_AND_ANION = /^([A-Z][a-z]?(?:(?:Cl|Br|I|F)(?![a-z])\d?){1,2})(ClO4|BF4|PF6|SbF6|AsF6|OTf|NTf2)([-−])$/;
 /** A metalate of carbonyls or alkenes with its alkali metal last, CpFe(CO)2Na, and Zeise's salt with no brackets. */
-const ALKALI_LAST = new RegExp(`^(Cp\\*?)?([A-Z][a-z]?)(${HALIDES}{0,1})((?:\\((?:CO|C2H4|CH2=?CH2|H2C=CH2|cod|COD|nbd|NBD)\\)\\d?|C2H4)+)(${ALKALI})(\\d?)$`);
-const ZEISE = new RegExp(`^(${ALKALI}(?:Pt|Pd)(?:Cl|Br)3)(?:C2H4|\\(CH2CH2\\))$`);
+const ALKALI_LAST = /^(Cp\*?)?([A-Z][a-z]?)((?:(?:Cl|Br|I|F)(?![a-z])\d?)?)((?:\((?:CO|C2H4|CH2=?CH2|H2C=CH2|cod|COD|nbd|NBD)\)\d?|C2H4)+)(Li|Na|K|Rb|Cs)(\d?)$/;
+const ZEISE = /^((?:Li|Na|K|Rb|Cs)(?:Pt|Pd)(?:Cl|Br)3)(?:C2H4|\(CH2CH2\))$/;
 
 const metalNamed = (symbol: string): boolean => !GROUP_LIKE.has(symbol) && isMetal(elementNumber(symbol) ?? 0);
 /** A metal of groups 3 to 12, or a lanthanide or actinide (which have no group number of their own). */
@@ -86,8 +82,7 @@ export function looseLigands(label: string): string {
   return s;
 }
 
-const ON_P = '(?:Ph|Me|Et|Cy|Bn|[int]-?(?:Pr|Bu)|Pr|Bu)';
-const THIO_AFTER = new RegExp(`(^|\\()(?:P(${ON_P}2)|(${ON_P}2)P)S(${ON_P})(?=$|\\))`, 'g');
+const THIO_AFTER = /(^|\()(?:P((?:Ph|Me|Et|Cy|Bn|[int]-?(?:Pr|Bu)|Pr|Bu)2)|((?:Ph|Me|Et|Cy|Bn|[int]-?(?:Pr|Bu)|Pr|Bu)2)P)S(Ph|Me|Et|Cy|Bn|[int]-?(?:Pr|Bu)|Pr|Bu)(?=$|\))/g;
 /** A phosphinothioite written with its S last, PPh2SMe, as P(SMe)Ph2, as an oxygen there is read; and a PtBu2 with an aryl in brackets, PtBu2(o-Tol), a phosphine and no platinum. */
 function phosphorusGroups(label: string): string {
   if (!/P[A-Zint]/.test(label)) return label;
@@ -98,9 +93,8 @@ function phosphorusGroups(label: string): string {
     });
 }
 
-const CARBOXYLATE = '(?:OAc|OPiv|OBz|TFA|esp|O2C[A-Za-z][A-Za-z\\d-]{0,12}|OCO[A-Z][A-Za-z\\d-]{0,12}|OC\\(O\\)[A-Z][A-Za-z\\d-]{0,12})';
 /** Two metals that four carboxylates bridge (or two of the double one, esp), with a ligand at each end or none, Rh2(OAc)4(H2O)2. */
-const PADDLEWHEEL = new RegExp(`^(Cr|Mo|W|Fe|Co|Ni|Cu|Zn|Ru|Os|Rh|Pd|Pt)2\\((${CARBOXYLATE})\\)([24])(?:(\\((?:H2O|OH2|MeOH|EtOH|MeCN|NCMe|CH3CN|NCCH3|py|THF|NEt3|PPh3|PMe3|PCy3|DMSO|DMF|CO)\\))2)?$`);
+const PADDLEWHEEL = /^(Cr|Mo|W|Fe|Co|Ni|Cu|Zn|Ru|Os|Rh|Pd|Pt)2\((OAc|OPiv|OBz|TFA|esp|O2C[A-Za-z][A-Za-z\d-]{0,12}|OCO[A-Z][A-Za-z\d-]{0,12}|OC\(O\)[A-Z][A-Za-z\d-]{0,12})\)([24])(?:(\((?:H2O|OH2|MeOH|EtOH|MeCN|NCMe|CH3CN|NCCH3|py|THF|NEt3|PPh3|PMe3|PCy3|DMSO|DMF|CO)\))2)?$/;
 /**
  * One of the two halves of a dimer whose metals share four carboxylates, Rh(OAc)2(H2O) of Rh2(OAc)4(H2O)2: each metal is held by an oxygen of all
  * four (F. A. Cotton, C. A. Murillo and R. A. Walton, Multiple Bonds between Metal Atoms, 3rd ed., Springer, 2005, ch. 1). Null for any other label.
@@ -116,7 +110,7 @@ const MOST_HALIDES: Record<string, number> = {
   Be: 2, Mg: 2, Ca: 2, Sr: 2, Ba: 2, Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 3, Sc: 3, Y: 3, La: 3, Ti: 4, Zr: 4, Hf: 4, V: 4, Nb: 5, Ta: 5,
   Cr: 4, Mo: 6, W: 6, Mn: 3, Re: 6, Fe: 3, Co: 3, Ni: 2, Cu: 2, Zn: 2, Rh: 3, Pd: 2, Ag: 1, Cd: 2, Os: 5, Ir: 4, Pt: 4, Au: 3, Hg: 2,
 };
-const HEAVY_HALIDE = '(?:Cl|Br|I)\\d{0,2}|\\((?:Cl|Br|I)\\)\\d{0,2}', ONLY_HALIDES = new RegExp(`^((?:${HEAVY_HALIDE}){0,4})([A-Z][a-z]?)((?:${HEAVY_HALIDE}){0,4})$`);
+const ONLY_HALIDES = /^((?:(?:Cl|Br|I)\d{0,2}|\((?:Cl|Br|I)\)\d{0,2}){0,4})([A-Z][a-z]?)((?:(?:Cl|Br|I)\d{0,2}|\((?:Cl|Br|I)\)\d{0,2}){0,4})$/;
 /** Whether a label is one metal with more chlorides, bromides or iodides than a neutral compound of it has, CuCl4 or AlCl4: an ion whose charge is missing. */
 export function lacksCharge(label: string): boolean {
   if (label.length > 40) return false;
@@ -137,7 +131,7 @@ export function twoCompounds(label: string): boolean {
   if (/^(?:Li|Na|K|Rb|Cs)(?:SCN|NCS|CN)[23]\+$/.test(label)) return true;
   return /^[A-Z][a-z]?/.test(label) && transition(/^[A-Z][a-z]?/.exec(label)![0]) && (/\((?:C2H[1-3]D[1-3]?|C2HD3)\)/.test(label) || oddAlkene(label));
 }
-const ON_ALKENE = '(?:H|D|F|Cl|Me|Et|Ph|CN|OMe)', ALKENE_END = `(?:C${ON_ALKENE}2|C${ON_ALKENE}${ON_ALKENE}|${ON_ALKENE}2C|${ON_ALKENE}${ON_ALKENE}C)`;
-const ALKENE = new RegExp(`\\(${ALKENE_END}=${ALKENE_END}\\)`);
+const ALKENE_END = /^(?:C(?:H|D|F|Cl|Me|Et|Ph|CN|OMe)(?:2|H|D|F|Cl|Me|Et|Ph|CN|OMe)|(?:H|D|F|Cl|Me|Et|Ph|CN|OMe)(?:2|H|D|F|Cl|Me|Et|Ph|CN|OMe)C)$/;
 /** An alkene in brackets, written with its double bond, on a metal, whose carbons are full: (CH2=CHMe), read as a group joined by a carbon it is short of a hydrogen. */
-const oddAlkene = (label: string): boolean => ALKENE.test(label.replace(/\((?:CH2=CH2|H2C=CH2|CD2=CD2|D2C=CD2|CF2=CF2|F2C=CF2)\)/g, ''));
+const oddAlkene = (label: string): boolean => [...label.matchAll(/\(([A-Za-z\d]{2,8})=([A-Za-z\d]{2,8})\)/g)].some(([, a, b]) =>
+  ALKENE_END.test(a) && ALKENE_END.test(b) && !['CH2=CH2', 'H2C=CH2', 'CD2=CD2', 'D2C=CD2', 'CF2=CF2', 'F2C=CF2'].includes(`${a}=${b}`));

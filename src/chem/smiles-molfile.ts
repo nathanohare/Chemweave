@@ -64,13 +64,14 @@ function openBondsMarked(rdkit: { get_mol(s: string): EngineMol | null }, mol: E
   try {
     if (!drawn?.is_valid()) return molblock;
     const said = new Set(bonds(mol).map(([a, b]) => `${Math.min(a, b)} ${Math.max(a, b)}`));
-    for (const [a, b] of bonds(drawn)) {
-      if (said.has(`${Math.min(a, b)} ${Math.max(a, b)}`)) continue;
-      const pair = (x: string, y: string) => `(?:${x}${y}|${y}${x})`, v2 = (k: number) => String(k).padStart(3);
-      molblock = molblock.replace(new RegExp(`^(${pair(v2(a), v2(b))}  2)  0`, 'm'), '$1  3')
-        .replace(new RegExp(`^(M {2}V30 \\d+ 2 (?:${a} ${b}|${b} ${a}))$`, 'm'), '$1 CFG=2');
-    }
-    return molblock;
+    const open = new Set(bonds(drawn).map(([a, b]) => `${Math.min(a, b)} ${Math.max(a, b)}`).filter((bond) => !said.has(bond)));
+    if (!open.size) return molblock;
+    const isOpen = (a: string, b: string) => open.has(`${Math.min(+a, +b)} ${Math.max(+a, +b)}`);
+    return molblock.split('\n').map((line) => {
+      const v2 = /^([ \d]{3})([ \d]{3}) {2}2 {2}0/.exec(line), v3 = /^M {2}V30 \d+ 2 (\d+) (\d+)$/.exec(line);
+      if (v2 && isOpen(v2[1], v2[2])) return `${line.slice(0, 9)}  3${line.slice(12)}`;
+      return v3 && isOpen(v3[1], v3[2]) ? `${line} CFG=2` : line;
+    }).join('\n');
   } finally {
     drawn?.delete();
   }
