@@ -30,5 +30,10 @@ describe('a file opened from an attachment', () => {
     const got = file.t.objects[1];
     expect(got.kind === 'picture' && new TextDecoder().decode(fileInside(got.embed!)!.bytes)).toBe('second');
     expect(said.at(-1)).toContain('a.txt');
+    // (nor into one with the same contents under another name; and with no object left there, the file is still kept)
+    file.t = { ...file.t, objects: { 1: attachment('c.txt', 'first, edited again') } };
+    expect(await save(strToU8('once more'))).toBe(false);
+    file.t = { ...file.t, objects: {} };
+    expect(await save(strToU8('once more'))).toBe(false);
   });
 });

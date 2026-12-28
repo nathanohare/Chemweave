@@ -3,7 +3,6 @@
 // Zotero moving a citation out of a footnote under Track Changes: rejecting the changes gives the footnote back, with
 // its citation.
 import { describe, expect, it } from 'vitest';
-import * as rt from '../src/richtext';
 import { newDocument, objectOffsets, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { decideEverywhere, trackedReplace } from '../src/document/revisions';
 import { runZotero, type ZoteroHost, type ZoteroPost } from '../src/document/zotero-live';
@@ -31,17 +30,22 @@ class Tracked implements ZoteroHost {
 
 
 describe('a citation moved out of a footnote with changes tracked', () => {
-  for (const words of ['', 'As shown in ']) it(`is back in the footnote on Reject All${words ? ', which has words of its own' : ''}`, async () => {
-    const steps = [['Document.convert', ['test-doc', ['1'], 'Http', [0]]], ['Document.complete', ['test-doc']]];
+  const move = async (host: Tracked, to: number): Promise<void> => {
+    const steps = [['Document.convert', ['test-doc', ['1', '3'].slice(0, host.t.objects[3] ? 2 : 1), 'Http', host.t.objects[3] ? [to, to] : [to]]], ['Document.complete', ['test-doc']]];
     const post: ZoteroPost = async () => { const [command, args] = steps.shift()!; return { status: 200, text: JSON.stringify({ command, arguments: args }) }; };
-    const note: DocObject = { kind: 'note', runs: [...(words ? [{ text: words }] : []), objectRun(1)] };
-    const host = new Tracked({ ...newDocument(), runs: [{ text: 'Text.' }, objectRun(2, { sup: true })], objects: { 1: { kind: 'cite', refs: [] }, 2: note } });
     await runZotero('setDocPrefs', host, post);
-    const inNote = (t: DocText): boolean => { const n = t.objects[2]; return n?.kind === 'note' && n.runs.some((r) => r.obj === 1); };
-    const back = decideEverywhere(host.t, false), kept = decideEverywhere(host.t, true);
-    expect([back.runs.filter((r) => r.obj !== undefined).map((r) => r.obj), inNote(back)]).toEqual([[2], true]);
-    expect(rt.plainText(back.runs)).toContain('Text.');
-    expect(kept.runs.some((r) => r.obj === 1)).toBe(true);
-    if (words) expect(inNote(kept)).toBe(false);
+  };
+  const cites = (t: DocText): (number | undefined)[] => t.runs.map((r) => r.obj).filter((x) => x !== undefined);
+  for (const [what, words, two] of [['alone', '', false], ['with words', 'As shown in ', false], ['with another', '', true]] as const) it(`is not lost on Reject All or Accept All: ${what}`, async () => {
+    const note: DocObject = { kind: 'note', runs: [...(words ? [{ text: words }] : []), objectRun(1), ...(two ? [objectRun(3)] : [])] };
+    const cite: DocObject = { kind: 'cite', refs: [] };
+    const host = new Tracked({ ...newDocument(), track: true, runs: [{ text: 'Text.' }, objectRun(2, { sup: true })], objects: { 1: cite, 2: note, ...(two ? { 3: cite } : {}) } } as DocText);
+    await move(host, 0);
+    const want = [...(words ? [2] : []), 1, ...(two ? [3] : [])];
+    for (const accept of [false, true]) expect(cites(decideEverywhere(host.t, accept))).toEqual(want);
+    // (and back into a footnote while nothing is decided yet)
+    await move(host, 1);
+    expect(cites(host.t)).not.toContain(1);
+    for (const accept of [false, true]) expect(cites(decideEverywhere(host.t, accept))).toHaveLength(words || two ? 2 : 1);
   });
 });

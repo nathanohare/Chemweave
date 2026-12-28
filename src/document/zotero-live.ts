@@ -25,7 +25,7 @@
 
 import * as rt from '../richtext';
 import type { TextRun } from '../model';
-import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
+import { objectOffsets, nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
 import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
@@ -448,13 +448,20 @@ class DocStore implements ZoteroStore {
       const t = this.t;
       if (t.objects[id]?.kind !== 'cite') return;
       const holder = noteHolding(t, id);
+      // (made outright where changes are tracked: the note's own text is changed outright, so a tracked mark would come
+      // back on Reject All to a note without its citation, or to no note at all, or the citation would be there twice)
+      const put = (at: number, runs: TextRun[]): void => {
+        const i = this.t.track ? objectOffsets(this.t.runs).get(at) : undefined;
+        if (i === undefined) this.host.replaceObject(at, runs);
+        else this.host.change({ ...this.t, runs: rt.replaceRange(this.t.runs, i, i + 1, runs) });
+      };
       if (want > 0 && holder === undefined) {
         // (citations in the text itself; those in a table's cells stay where they are)
         const run = t.runs.find((r) => r.obj === id);
         if (!run) return;
         const noteId = nextObjectId(t);
         this.host.change({ ...t, objects: { ...t.objects, [noteId]: { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...run, sup: undefined }] } } });
-        this.host.replaceObject(id, [{ ...run, obj: noteId, sup: true }]);
+        put(id, [{ ...run, obj: noteId, sup: true }]);
         return;
       }
       if (holder === undefined) return;
@@ -475,26 +482,16 @@ class DocStore implements ZoteroStore {
       const rest = n.runs.filter((r) => r.obj !== id);
       const before = lastOut.get(holder), beforeRun = before === undefined ? undefined : t.runs.find((r) => r.obj === before);
       if (!rest.some((r) => r.obj !== undefined || r.text.trim())) {
-        if (beforeRun) { this.host.replaceObject(before!, [beforeRun, citeRun]); this.host.replaceObject(holder, []); }
-        else this.host.replaceObject(holder, [citeRun]);
-        // (with changes tracked the number is still in the text, struck through: Reject All brings the note back)
-        if (!objectRunOf(this.t, holder)) {
-          const { [holder]: _n, ...objects } = this.t.objects;
-          this.host.change({ ...this.t, objects });
-        }
+        if (beforeRun) { put(before!, [beforeRun, citeRun]); put(holder, []); }
+        else put(holder, [citeRun]);
+        const { [holder]: _n, ...objects } = this.t.objects;
+        this.host.change({ ...this.t, objects });
         return;
       }
-      // (with changes tracked the citation stays in the note, struck through, not taken out for good: below)
       this.host.change({ ...t, objects: { ...t.objects, [holder]: { ...n, runs: rest } } });
-      const noteWas = n.runs;
       lastOut.set(holder, id);
-      if (beforeRun) this.host.replaceObject(before!, [beforeRun, citeRun]);
-      else this.host.replaceObject(holder, [mark, citeRun]);
-      const put = objectRunOf({ ...this.t, objects: {} }, id)?.rev;
-      if (put?.startsWith('ins|')) {
-        const kept = this.t.objects[holder];
-        if (kept?.kind === 'note') this.host.change({ ...this.t, objects: { ...this.t.objects, [holder]: { ...kept, runs: noteWas.map((r) => (r.obj === id ? { ...r, rev: `del|${put.slice(4)}` } : r)) } } });
-      }
+      if (beforeRun) put(before!, [beforeRun, citeRun]);
+      else put(holder, [mark, citeRun]);
     });
   }
   choose(text: string, labels: string[]): Promise<number> { return this.host.choose(text, labels); }

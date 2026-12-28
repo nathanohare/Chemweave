@@ -483,6 +483,9 @@ function pastedTarget(target: number, ids: Map<number, number>, objects: Record<
   return !placed || placed.has(id) ? id : -1;
 }
 
+/** What tells one embedded file from another that has taken its object's number: its name and contents. */
+const heldKey = (e: { name?: string; data: string }): string => `${e.name ?? ''}\n${e.data}`;
+
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
   view: DocView;
@@ -7219,7 +7222,7 @@ export class DocumentMode {
     if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
     // (what the object has held since this file was opened from it: undo frees its number, and another attachment can
     // take it, which this file must not be saved into)
-    const held = new Set([o.embed.data]);
+    const held = new Set([heldKey(o.embed)]);
     const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes, held));
     if (err) this.host.flash(err, 8000);
   }
@@ -7301,9 +7304,10 @@ export class DocumentMode {
   private saveCount = new WeakMap<DocFile, Map<number, number>>();
   private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array, held?: Set<string>): Promise<boolean | void> {
     const cur = f.t.objects[id];
-    if (cur?.kind !== 'picture' || !cur.embed) return;
+    // (false, and said so: the file opened from it is then kept, as it is the only place its changes are)
     const changed = (): boolean => { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; };
-    if (held && !held.has(cur.embed.data)) return changed();
+    if (cur?.kind !== 'picture' || !cur.embed) return held ? changed() : undefined;
+    if (held && !held.has(heldKey(cur.embed))) return changed();
     // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
     const counts = this.saveCount.get(f) ?? new Map<number, number>();
     this.saveCount.set(f, counts);
@@ -7313,7 +7317,7 @@ export class DocumentMode {
     if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return false; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
-    if (now?.kind !== 'picture' || !now.embed) return;
+    if (now?.kind !== 'picture' || !now.embed) return held ? changed() : undefined;
     // (a save started after this one: that one is the newer file, and this one must not put its file over it)
     if (counts.get(id) !== mine) return;
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
@@ -7323,7 +7327,7 @@ export class DocumentMode {
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
     // (the document may be behind another one by now)
     if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return false;
-    held?.add(embed.data);
+    held?.add(heldKey(embed));
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
