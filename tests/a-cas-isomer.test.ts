@@ -38,3 +38,17 @@ describe('CAS RN of a metal isomer', () => {
     }
   });
 });
+
+describe('CAS RN of a metal complex drawn too crooked to tell the isomer', () => {
+  it('is marked to be checked', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const pt = doc.addAtom(0, 0, 78);
+      // (the two chlorides 155 degrees apart)
+      for (const [deg, z] of [[0, 17], [155, 17], [78, 7], [258, 7]]) doc.addBond(pt.id, doc.addAtom(20 * Math.cos(deg * Math.PI / 180), 20 * Math.sin(deg * Math.PI / 180), z).id);
+    });
+    const odd = drawnOutMolfile(doc, doc.atoms.keys(), { coordination: true }).molblock;
+    const got = await casForStructure(smiles, deps(platin(true)), false, odd);
+    expect(got).toMatchObject({ kind: 'found', note: expect.stringContaining('tell isomers') });
+  });
+});

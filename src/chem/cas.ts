@@ -181,6 +181,9 @@ export function libraryCasCompound<T extends CasLibCompound>(lib: readonly T[], 
   return all.find((c) => !!c.molfile && leftOutStereo(c.molfile) === mine) ?? all.find((c) => !differentIsomers(mine, c.molfile ? leftOutStereo(c.molfile) : ''));
 }
 
+/** Is the library compound drawn as the very same isomer, not only one the drawings can't tell from it (a trans drawn at 155°)? */
+export const sameIsomerDrawn = (c: CasLibCompound, molfile: string): boolean => !molfile || leftOutStereo(molfile) === (c.molfile ? leftOutStereo(c.molfile) : '') && !leftOutStereo(molfile).includes('?');
+
 /** What a structure's CAS RN is kept by this session: its SMILES, and which isomer it is drawn as where the SMILES doesn't say. */
 export function casKey(smiles: string, molfile = ''): string {
   const iso = molfile ? leftOutStereo(molfile) : '';
@@ -264,9 +267,10 @@ export type CasFound =
 export async function casForStructure(smiles: string, deps: CasDeps, fresh = false, molfile = ''): Promise<CasFound> {
   const lib = await deps.library().catch(() => [] as CasLibCompound[]);
   const mine = libraryCasCompound(lib, smiles, molfile, (c) => !!(c.cas.trim() || c.synonyms.some((s) => readCas(s)?.kind === 'cas')));
+  const unsure = mine && sameIsomerDrawn(mine, molfile) ? '' : ISOMER_NOTE;
   if (mine && !fresh) {
     const nums = [mine.cas.trim(), ...mine.synonyms.map((s) => readCas(s)).filter((r): r is Extract<CasRead, { kind: 'cas' }> => r?.kind === 'cas').map((r) => r.cas)].filter(Boolean);
-    return { kind: 'found', cas: [...new Set(nums)], name: mine.name || undefined, from: 'your Compound Library' };
+    return { kind: 'found', cas: [...new Set(nums)], name: mine.name || undefined, from: 'your Compound Library', ...(unsure && { note: unsure }) };
   }
   const kept = fresh ? null : deps.memory.byKey(smiles);
   const keptNote = kept ? isomerNote(foundAsText(kept.as) ?? '', molfile) : '';

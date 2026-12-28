@@ -75,7 +75,7 @@ import { COMMON_ADDUCTS } from './chem/hrms';
 import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
 import { foundAsText, pubchemName, pubchemFind, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { unreadPart } from './chem/name-error';
-import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, casKey, isomerNote, libraryCasCompound, type CasDeps, type CasFound } from './chem/cas';
+import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, casKey, isomerNote, sameIsomerDrawn, ISOMER_NOTE, libraryCasCompound, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
@@ -20108,7 +20108,8 @@ function casStateOf(smiles: string, molfile = ''): CasState {
   const st = casStates.get(casKey(smiles, molfile));
   if (st) return st;
   const mine = library.loaded ? libraryCasCompound(library.now.compounds, smiles, molfile, (c) => readCas(c.cas)?.kind === 'cas') : undefined;
-  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library' };
+  const unsure = mine && !sameIsomerDrawn(mine, molfile) ? ISOMER_NOTE : '';
+  if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library', ...(unsure && { note: unsure }) };
   const kept = casMemory.byKey(smiles);
   const note = kept ? isomerNote(foundAsText(kept.as) ?? '', molfile) : '';
   if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(note && { note }) };
@@ -20189,7 +20190,7 @@ async function findCasChosen(): Promise<void> {
   const key = await chosenLookup(f);
   if (!key) return;
   showAnalysisList();
-  const molfile = drawnOutMolfile(doc, f, { coordination: true }).molblock, had = casStates.get(casKey(key, molfile))?.kind;
+  const molfile = drawnOutMolfile(doc, weighInputs(doc, f, editor.measure()).atoms, { coordination: true }).molblock, had = casStates.get(casKey(key, molfile))?.kind;
   const got = await findCas(key, had === 'none' || had === 'error', molfile);
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
   if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.${got.note ? ` ${got.note}` : ''}`, got.note ? 10000 : undefined);

@@ -546,9 +546,11 @@ NICK_NAMES = nickNames();
 
 /** The built-in nicknames, which one of the person's own can't replace. */
 const BUILT_IN = new Set(Object.keys(NICKNAMES));
+/** Formulas that are no one's to name: a nickname NC or CN would replace the isocyano or cyano group in every label. */
+const RESERVED = new Set(['NC', 'CN']);
 
 /** Is this one of the program's own nicknames (Boc, Ph, TBS…)? */
-export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name);
+export const isBuiltInNickname = (name: string): boolean => BUILT_IN.has(name) || RESERVED.has(name);
 
 /** The program's own nicknames and their SMILES (first atom where it joins). */
 export const builtInNicknames = (): [string, string][] => [...BUILT_IN].map((n) => [n, NICKNAMES[n]]);
@@ -620,7 +622,7 @@ const saysGroup = (read: MiniGraph | null, g: MiniGraph | null): boolean => !!re
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
-    if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
+    if (!name || BUILT_IN.has(name) || RESERVED.has(name) || typeof smi !== 'string' || !smi) continue;
     if (fromFile && onlyThisGroup(name, smi)) continue;
     // (nor a formula's text over the group it says, CH3CH2NH: as a name, none of its characters would tell an atom any more; labelAtomAt)
     if (fromFile && !(name in NICKNAMES) && !/[@/\\]/.test(smi) && readsAsFormula(name, false) && saysGroup(labelGraph(name), atomLabelGraph({ group: smi }))) continue;
@@ -5740,6 +5742,17 @@ export function labelAsRead(label: string, boxed = true): string {
   return box ? box[1] + box[2] : (boxed ? boxedLabel(body) : null) ?? body;
 }
 
+/**
+ * A label with ethylene in brackets and an alkali metal, read with that metal bonded covalently or the ethylene opened
+ * to a carbanion: PtCl3(CH2=CH2)K or K((C2H4)PtCl3). The metal is a cation there, so the reading is wrong: not read.
+ */
+function brokenEthyleneSalt(label: string, g: MiniGraph): boolean {
+  if (!/\((?:C2H4|CH2=CH2|H2C=CH2)\)/.test(label)) return false;
+  const alkali = new Set([3, 11, 19, 37, 55]);
+  if (!g.atoms.some((a) => alkali.has(a.z)) || !g.atoms.some((a) => isMetal(a.z) && !alkali.has(a.z))) return false;
+  return g.bonds.some((b) => alkali.has(g.atoms[b.a].z) || alkali.has(g.atoms[b.b].z)) || g.atoms.some((a) => a.z === 6 && !!a.charge);
+}
+
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   if (!NICKNAMES[label]) label = chargeAsUsual(label);
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
@@ -5757,6 +5770,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
     if (!(e instanceof TooBig)) throw e;
     r = { g: null, over: [] };
   }
+  if (r.g && brokenEthyleneSalt(label, r.g)) r = { g: null, over: [] };
   if (graphCache.size > 2000) graphCache.clear();
   graphCache.set(key, r);
   return r;
