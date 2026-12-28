@@ -44,6 +44,42 @@ describe('an ion whose groups show its charge', () => {
   });
 });
 
+describe('an ion with a hydroxyl group', () => {
+  it('is M itself when the OH is on a carbon', () => {
+    // (2-hydroxypropyltrimethylammonium C6H16NO+, 2-hydroxy-2-phenylethyltrimethylammonium C11H18NO+, choline C5H14NO+)
+    expect(read('(CH3)3NCH2CH(OH)CH3+ 118.1226')).toEqual(itself('C6H16NO+'));
+    expect(read('C6H5CH(OH)CH2N(CH3)3+ 180.1383')).toEqual(itself('C11H18NO+'));
+    expect(read('(CH3)3N(CH2)2(OH)+ 104.1070')).toEqual(itself('C5H14NO+'));
+  });
+  it('is [M+H]+ when the OH is on the charged atom, or an acid\'s', () => {
+    // (triphenylphosphine oxide C18H15OP, trimethylamine N-oxide C3H9NO, dimethyl sulfoxide C2H6OS, phosphocholine C5H14NO4P, betaine C5H11NO2)
+    for (const ion of ['(C6H5)3P(OH)+', '(C6H5)2P(OH)C6H5+']) expect(read(`${ion} 279.0933`), ion).toMatchObject({ adduct: '[M+H]+', formula: 'C18H15OP' });
+    for (const ion of ['(CH3)3N(OH)+', '(CH3)3(OH)N+']) expect(read(`${ion} 76.0757`), ion).toMatchObject({ adduct: '[M+H]+', formula: 'C3H9NO' });
+    expect(read('(CH3)2S(OH)+ 79.0212')).toMatchObject({ adduct: '[M+H]+', formula: 'C2H6OS' });
+    expect(read('(CH3)3NCH2CH2OP(O)(OH)2+ 184.0733')).toMatchObject({ adduct: '[M+H]+', formula: 'C5H14NO4P' });
+    expect(read('(CH3)3NCH2C(O)(OH)+ 118.0863')).toMatchObject({ adduct: '[M+H]+', formula: 'C5H11NO2' });
+  });
+});
+
+describe('a boron compound that took up a base', () => {
+  const neg = (ion: string, name: string) => read(ion, name, 'ESI−');
+  it('is the neutral compound with hydroxide or an alkoxide, and says so', () => {
+    // (phenylboronic acid, C6H7BO2; its diethyl ester, C10H15BO2; boric acid, BH3O3)
+    const acid = neg('C6H5B(OH)3− 139.0572', 'Phenylboronic acid');
+    expect(acid).toMatchObject({ adduct: '[M+OH]−', formula: 'C6H7BO2' });
+    expect(acid.warnings).toHaveLength(1);
+    expect(acid.warnings[0]).toContain('change the adduct to [M]⁻ and the formula to C₆H₈BO₃⁻');
+    expect(neg('C6H5B(OH)2(OCH3)− 153.0729', 'Phenylboronic acid')).toMatchObject({ adduct: '[M+OCH3]−', formula: 'C6H7BO2' });
+    expect(neg('C6H5B(OC2H5)3− 223.1511', 'Diethyl phenylboronate')).toMatchObject({ adduct: '[M+OC2H5]−', formula: 'C10H15BO2' });
+    expect(neg('B(OH)4− 79.0208', 'Boric acid')).toMatchObject({ adduct: '[M+OH]−', formula: 'BH3O3' });
+  });
+  it('is M itself for a borate salt, and with the OH on a carbon', () => {
+    for (const name of ['Potassium trihydroxy(phenyl)borate', 'Trihydroxy(phenyl)borate']) expect(neg('C6H5B(OH)3− 139.0572', name), name).toEqual(itself('C6H8BO3-', '−'));
+    // (trimethyl(hydroxyphenyl)borate, C9H14BO−)
+    expect(neg('C6H4(OH)B(CH3)3− 149.1143', 'Compound 7')).toEqual(itself('C9H14BO-', '−'));
+  });
+});
+
 describe('an ion that took up a proton', () => {
   it('stays [M+H]+ of the neutral compound', () => {
     // (tributylamine C12H27N, N,N-dimethylaniline C8H11N, butylamine C4H11N, triphenylphosphine oxide C18H15OP)
@@ -73,6 +109,18 @@ describe('an ion with only its atoms counted', () => {
     expect(got.warnings[0]).toContain('C₁₉H₄₂N⁺ can be [M+H]⁺ of the amine C₁₉H₄₁N or a quaternary ammonium ion');
     // (a name that says it is one settles it)
     expect(read('C19H42N+ 284.3312', 'Hexadecyltrimethylammonium bromide')).toEqual(itself('C19H42N+'));
+  });
+  it('says so for other ions rich in hydrogen, phosphonium ions and two charges', () => {
+    // (benzyltrimethylammonium, acetylcholine, methyltriphenylphosphonium, tetraphenylphosphonium C24H20P+, hexamethonium)
+    for (const ion of ['C10H16N+ 150.1277', 'C7H16NO2+ 146.1176', 'C7H16O2N+ 146.1176', 'C19H18P+ 277.1141', 'C24H20P+ 339.1297', 'C12H30N2²⁺ 101.1199'])
+      expect(read(ion).warnings, ion).toHaveLength(1);
+    expect(read('C7H16NO2+ 146.1176', 'Acetylcholine').warnings).toHaveLength(1);
+    expect(read('C12H30N2²⁺ 101.1199').warnings[0]).toContain('change the adduct to [M]²⁺ and the formula to C₁₂H₃₀N₂²⁺');
+  });
+  it('says nothing when the name is a neutral compound\'s', () => {
+    // (PubChem: triethylamine C6H15N, butan-1-amine C4H11N, triethanolamine C6H15NO3, leucine C6H13NO2, triphenylphosphine C18H15P)
+    for (const [ion, name] of [['C6H16N+ 102.1277', 'Triethylamine'], ['C6H16N+ 102.1277', 'Triethylamine hydrochloride'], ['C4H12N+ 74.0964', 'Butan-1-amine'], ['C6H16NO3+ 150.1125', 'Triethanolamine'], ['C6H14NO2+ 132.1019', 'Leucine'], ['C18H16P+ 263.0984', 'Triphenylphosphine']])
+      expect(read(ion, name), name).toMatchObject({ adduct: '[M+H]+', warnings: [] });
   });
   it('says nothing for an ordinary protonated compound', () => {
     // (N,N-dimethylaniline)

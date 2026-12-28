@@ -538,6 +538,23 @@ function bondsFrom(part: string, right: boolean, others: boolean): number {
   if (!/C(?![a-z])/.test(chain) || (right && !/^\(?C(?![a-z])/.test(chain)) || !(oneBond(chain) || (others && /[NP]/.test(chain) && groupsOut(`(${chain})`)))) return NaN;
   return (right ? count : 0) + 1;
 }
+/** Any number of whole groups in brackets, (C6H5)2(CH(CH3)2), but not a chain's (CH2)5. */
+const GROUPS = String.raw`(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*`;
+/** A group in brackets on one of these atoms itself, N(CH3)3(OH) or (CH3)3(OH)N, not on a carbon beside it, CH2CH(OH)CH2N. */
+const onAtom = (atoms: string, group: string): RegExp => new RegExp(String.raw`(?:${atoms})(?![a-z])\d*${GROUPS}\(${group}\)|(?:^|\()${GROUPS}\(${group}\)\d*${GROUPS}(?:${atoms})(?![a-z])`);
+const ACID_OH = onAtom('N|P|As|S', 'OH');
+const ALKOXIDE = 'O(?:CH3|Me|C2H5|CH2CH3|Et)';
+const BORON_OH = onAtom('B', 'OH'), BORON_OR = onAtom('B', ALKOXIDE);
+/** The ion printed after "calcd for" as a formula with its groups in brackets, with no charge, labels or brackets round the whole; '' when it is none. */
+function condensedIon(line: string): string {
+  const printed = plainGroups((afterCalcd(line) ?? '').replace(/^\(?\[(?!\d)|^\{/, '')).replace(/\[\d{1,3}([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])/g, '');
+  let ion = /^[A-Za-z0-9()]+/.exec(printed)?.[0] ?? '';
+  // (brackets round the whole: (C16H33N(CH3)3)+)
+  while (!balanced(ion) && ion.endsWith(')')) ion = ion.slice(0, -1);
+  if (!balanced(ion)) return '';
+  for (let whole = /^\((.*)\)$/.exec(ion); whole && balanced(whole[1]); whole = /^\((.*)\)$/.exec(ion)) ion = whole[1];
+  return ion;
+}
 /**
  * Whether the ion printed after "calcd for" shows by its groups that it is charged itself, with no proton added or lost: every
  * bond of its nitrogen, phosphorus, arsenic or sulfur is to a group (C16H33N(CH3)3+, (C4H9)4N+, CH3P(C6H5)3+, (CH3)3S+), as
@@ -546,14 +563,11 @@ function bondsFrom(part: string, right: boolean, others: boolean): number {
 function chargedByGroups(line: string, sign: string, charges: number, name: string): boolean {
   // (an ylide or a betaine is neutral, and took up its proton on a carbon or an oxygen)
   if (sign === '+' && /\bylide?\b|phosphoranyliden|phosphorane\b|betaine/i.test(name)) return false;
-  const printed = plainGroups((afterCalcd(line) ?? '').replace(/^\(?\[(?!\d)|^\{/, '')).replace(/\[\d{1,3}([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])/g, '');
-  let ion = /^[A-Za-z0-9()]+/.exec(printed)?.[0] ?? '';
-  // (brackets round the whole: (C16H33N(CH3)3)+)
-  while (!balanced(ion) && ion.endsWith(')')) ion = ion.slice(0, -1);
-  if (!balanced(ion)) return false;
-  for (let whole = /^\((.*)\)$/.exec(ion); whole && balanced(whole[1]); whole = /^\((.*)\)$/.exec(ion)) ion = whole[1];
-  // (so can the inner salt of an acid: (CH3)3NCH2COOH+ is betaine's [M+H]+ as well as its chloride's cation)
-  if (sign === '+' && /COOH|CO2H|SO3H|PO3H|\(OH\)/.test(ion)) return false;
+  const ion = condensedIon(line);
+  if (!ion) return false;
+  // (so can the inner salt of an acid: (CH3)3NCH2COOH+ is betaine's [M+H]+ as well as its chloride's cation; and an OH on the charged atom
+  // is an oxide's proton, (C6H5)3P(OH)+. One on a carbon, (CH3)3NCH2CH(OH)CH3+, is an alcohol's)
+  if (sign === '+' && (/COOH|CO2H|C\(O\)\(?OH|SO3H|PO3H/.test(ion) || ACID_OH.test(ion))) return false;
   let depth = 0, found = 0;
   for (const m of ion.matchAll(/[()]|[A-Z][a-z]?\d*/g)) {
     if (m[0] === '(') depth++;
@@ -567,10 +581,43 @@ function chargedByGroups(line: string, sign: string, charges: number, name: stri
   }
   return found === charges;
 }
-/** Whether an ion's formula, C19H42N+, is that of an amine with no ring or double bond that took up a proton, and so just as well that of a quaternary ammonium ion. */
-function maybeQuaternary(ion: string): boolean {
-  const m = /^C(\d+)H(\d+)N(?:O\d*)?\+$/.exec(ion);
-  return !!m && Number(m[1]) >= 4 && Number(m[2]) === 2 * Number(m[1]) + 4;
+/**
+ * The base a boron compound took up in an ion printed with its groups, OH in C6H5B(OH)3− (phenylboronic acid's [M+OH]−) or OCH3 in C6H5B(OH)2(OCH3)−; '' when there
+ * is none, or the name is the borate's own.
+ */
+function baseOnBoron(line: string, name: string): string {
+  if (/oxy\W?(?:\([a-z]+\))?[a-z]*borate\b|boranuide\b/i.test(name)) return '';
+  const ion = condensedIon(line), oh = BORON_OH.test(ion), or = BORON_OR.test(ion);
+  if (!or) return oh ? 'OH' : '';
+  const alkoxide = /\(O(CH3|Me)\)/.test(ion) ? 'OCH3' : 'OC2H5';
+  // (a boronic acid keeps its two OH; an ester or a borinic acid took up the hydroxide)
+  return !oh || (/\(OH\)2/.test(ion) && !new RegExp(String.raw`\(${ALKOXIDE}\)\d`).test(ion)) ? alkoxide : 'OH';
+}
+/** A name that is a neutral compound's by its ending or its acid (an amine, an amide, a hydrochloride), so that its ion took up a proton. */
+function namesNeutral(name: string): boolean {
+  const n = name.trim().replace(/\s*\([^()]*\)$/, '');
+  if (/\b(?:di|tri)?hydro(?:chlor|brom|iod)ide\b/i.test(n)) return true;
+  return /(?:ine|amide|imide|oxide|ol|one|al|ate|acid|ether|nitrile|ene|ane|yne|ole)$/i.test(n) && !/(?:choline|muscarine|neurine|hydroxide|(?:sulf|tosyl|mesyl|trifl|phosph|bor)ate)$/i.test(n);
+}
+/**
+ * What an ion whose formula alone is printed could be besides a protonated compound, for its warning: [the neutral compound, the ion], or null when it isn't
+ * likely. Of one N, only an ion with more than three H for each two C counts (C19H42N+, C10H16N+, C7H16NO2+): almost any protonated compound with a
+ * nitrogen could be a quaternary ion by its atoms, and a warning on each of them would hide the ones that matter.
+ */
+function maybeQuaternary(bare: string, charges: number, name: string): [string, string] | null {
+  // (one printed with its groups, (C4H9)3NH+, was read by them)
+  const elements = bare.match(/[A-Z][a-z]?/g) ?? [];
+  if (charges > 2 || new Set(elements).size < elements.length || namesNeutral(name)) return null;
+  let counts: chem.Counts;
+  try { counts = chem.labeledFormula(bare); } catch { return null; }
+  if ([...counts.keys()].some((el) => !/^[CHNOP]$/.test(el))) return null;
+  const [c, h, n, o, p] = ['C', 'H', 'N', 'O', 'P'].map((el) => counts.get(el) ?? 0);
+  // (four carbons to each charged atom, an even number of electrons, and no more H than its bonds hold)
+  if (n + p !== charges || (n && p) || c < 4 * charges || h % 2 || h > 2 * c + 2 + 2 * charges || h < charges) return null;
+  // (a phosphorus with oxygen is most often a phosphine oxide or a phosphate with a proton)
+  if (p ? o : charges === 1 && 2 * h <= 3 * c) return null;
+  const two = charges === 2;
+  return [o ? 'neutral compound' : `${two ? 'di' : ''}${p ? 'phosphine' : 'amine'}`, two ? `an ion with two ${p ? 'phosphonium' : 'quaternary ammonium'} groups` : p ? 'a phosphonium ion' : 'a quaternary ammonium ion'];
 }
 /** Whether a text begins with such an ion (complexFormula). */
 function complexAt(text: string): boolean {
@@ -1678,8 +1725,16 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const plainM = protonated(line) && !/\bhydrid[eo]|\bsalt\b|(?:phosph|bor|trifl|nitr|perchlor)ate\b/i.test(into.name);
     const complexIon = (COMPLEX_ION.test(line) || complexFormula(line)) && hasMetal(printed);
     // (a negative ion of an "iridium complex" is that of a neutral compound, as with no charge printed)
-    const ofSalt = (sign: string) => !plainM && (complexIon || chargedByGroups(line, sign, charges, into.name) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name)));
+    const ofSalt = (sign: string) => !plainM && (complexIon || (chargedByGroups(line, sign, charges, into.name) && !(sign === '−' && baseOnBoron(line, into.name))) || /\bate\b/i.test(into.name) || (sign === '−' ? namesSalt(into.name) : /ium\b|\bsalt\b/i.test(into.name)));
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
+    const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
+    // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
+    const warnQuaternary = (bare: string) => {
+      const either = maybeQuaternary(bare, charges, into.name);
+      if (!either) return;
+      const q = charges > 1 ? '²⁺' : '⁺', took = charges > 1 ? '[M+2H]²⁺' : '[M+H]⁺', ion = shown(bare) + q;
+      into.warnings.push(`HRMS: no adduct is printed, and the ion ${ion} can be ${took} of the ${either[0]} ${shown(value.formula!)} or ${either[1]}, [M]${q}. ${took} was taken; if the compound is a salt of such an ion, change the adduct to [M]${q} and the formula to ${ion}.`);
+    };
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, line), natural: string[] = [], kept: string[] = [];
@@ -1723,6 +1778,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
           value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }) + (adduct === own && !eiIonization(ion) ? `${plainToSuper(String(charges))}${sign === '+' ? '⁺' : '⁻'}` : '');
           break;
         }
+        if (value.adduct === '[M+2H]2+') warnQuaternary(bare);
       } else if (ofSalt(sign)) {
         value.adduct = `[M]${sign}`;
         const g = mFormula(formula, value.adduct, calcd, { labeled, natural, kept });
@@ -1737,15 +1793,15 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         try { ionCounts = chem.labeledFormula(bare); } catch { /* (read below as before) */ }
         const metals = ['[M+Na]+', '[M+K]+', '[M+Li]+'].filter((a) => ionCounts.has(a.slice(3, -2)));
         const tries = sign === '+' ? [...metals, ...['[M+H]+', '[M+Na]+', '[M+K]+', '[M]+'].filter((a) => !metals.includes(a))] : ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M]−'];
+        // (a boronic acid or its ester with the solvent's hydroxide or methoxide on its boron)
+        const base = sign === '−' && chargedByGroups(line, sign, charges, into.name) ? baseOnBoron(line, into.name) : '';
+        if (base) tries.unshift(`[M+${base}]−`);
         for (const adduct of tries) {
           const g = mFormula(bare, adduct, calcd, { labeled, natural: [], kept: [] });
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }); break; }
         }
-        // (a formula alone can't tell the two apart, so it is said)
-        if (value.adduct === '[M+H]+' && maybeQuaternary(formula)) {
-          const shown = (f: string) => f.replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d))).replace('+', '⁺');
-          into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(formula)} can be [M+H]⁺ of the amine ${shown(value.formula)} or a quaternary ammonium ion, [M]⁺. [M+H]⁺ was taken; if the compound is a quaternary ammonium salt, change the adduct to [M]⁺ and the formula to ${shown(formula)}.`);
-        }
+        if (value.adduct === '[M+H]+') warnQuaternary(bare);
+        if (base && value.adduct === tries[0]) into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
         const protonated = tries.find((a) => a.includes('+H]'))!;
         // (only a fit that takes the H off: with no calculated value the printed formula itself is
         // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
