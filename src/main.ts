@@ -18074,6 +18074,7 @@ async function saveWorkspace(choosePlace: boolean): Promise<void> {
   ], {
     ok: path ? 'Save' : 'Choose Folder…',
     note: (path ? `Saves the open tabs as the workspace ${baseName(path)}.` : 'A workspace is a folder with your files and a small .ciworkspace file listing the tabs, their order and split views. Next, choose or make a folder and name the workspace.')
+      + (ws.tabs.some((t) => t.mode === 'si') ? ' SI projects are listed where they are, not copied.' : '')
       + (unsaved.length ? ` These tabs have never been saved and go into the workspace folder: ${unsaved.join(', ')}.` : ''),
   });
   if (!r) return;

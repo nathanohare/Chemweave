@@ -128,6 +128,8 @@ interface OpenAt {
   notTheFile?: boolean;
   /** Set when the file had a tab already, which was gone to: no tab was made. */
   there?: boolean;
+  /** The browser's handles found to be this same file as it was opened again while it was still opening. */
+  handles?: ReadonlySet<FileHandle>;
   /** The workspace that lists the file (openWorkspaceFiles). */
   listedBy?: Listing;
   /** Given a list, each tab made for the file is added to it (a workspace's: every one it opened), never one opened meanwhile by hand. */
@@ -1065,8 +1067,8 @@ export class Workspace {
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
     if (ref.kind === 'handle' && ext !== WORKSPACE.extension) {
-      const open = async (s: SavedSince | null) => {
-        const how = at(), had = new Set(this.tabs);
+      const open = async (s: SavedSince | null, handles?: ReadonlySet<FileHandle>) => {
+        const how: OpenAt = { ...at(), handles }, had = new Set(this.tabs);
         const ok = await this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, how);
         // (what it held before is in no file now: closing it asks, and a recovery copy is made at once)
         const t = s?.unsaved && ok ? how.made ?? this.tabs.find((x) => x.mode === 'si' && !had.has(x)) : undefined;
@@ -1079,7 +1081,7 @@ export class Workspace {
       };
       try {
         // (a project isn't held for an earlier opening, but its file may be being saved as any other)
-        return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then(open) : this.openHandle(ref.handle, bytes, open));
+        return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then((s) => open(s)) : this.openHandle(ref.handle, bytes, open));
       } catch (e) {
         await showError(`Could not open ${name}: ${e instanceof Error ? e.message : String(e)}`);
         return false;
@@ -1099,21 +1101,25 @@ export class Workspace {
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
 
-  /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done. */
-  private openingHandles: { handle: FileHandle; done: Promise<void> }[] = [];
+  /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done and all the handles found to be its file (one set for all its openings). */
+  private openingHandles: { handle: FileHandle; same: Set<FileHandle>; done: Promise<void> }[] = [];
 
   /**
    * `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab; and once every
    * save to it is (`savedSince`).
    */
-  private async openHandle(handle: FileHandle, bytes: Uint8Array, open: (since: SavedSince | null) => Promise<boolean>): Promise<boolean> {
+  private async openHandle(handle: FileHandle, bytes: Uint8Array, open: (since: SavedSince | null, handles: ReadonlySet<FileHandle>) => Promise<boolean>): Promise<boolean> {
     const earlier = [...this.openingHandles];
     let finish = () => {};
-    const me = { handle, done: new Promise<void>((r) => { finish = r; }) };
+    const me = { handle, same: new Set([handle]), done: new Promise<void>((r) => { finish = r; }) };
     this.openingHandles.push(me);
     try {
-      for (const o of earlier) if (await sameFile(o.handle, handle)) await within(o.done, OPEN_WAIT_MS);
-      return await open(await this.savedSince(handle, bytes));
+      for (const o of earlier) {
+        if (!(await sameFile(o.handle, handle))) continue;
+        if (o.same !== me.same) { for (const h of me.same) o.same.add(h); me.same = o.same; }
+        await within(o.done, OPEN_WAIT_MS);
+      }
+      return await open(await this.savedSince(handle, bytes), me.same);
     } finally {
       finish();
       this.openingHandles.splice(this.openingHandles.indexOf(me), 1);
@@ -1395,10 +1401,11 @@ export class Workspace {
    * before its tab is made: another opening of it that took longer than OPEN_WAIT_MS may have made
    * one meanwhile (nothing is waited for here, so two that end together make one tab).
    * (As the computer compares paths: on Windows, another spelling of the path in capitals is the same
-   * file. The browser says whether two of its handles are one file: `byHandle`.)
+   * file. The browser says whether two of its handles are one file: `byHandle`, and `at.handles` for those being opened with it.)
    */
   private alreadyOpen(name: string, ref: FileRef, at: OpenAt, byHandle: Tab | null = null): boolean {
-    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : byHandle;
+    const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path))
+      : byHandle ?? this.tabs.find((t) => t.ref.kind === 'handle' && at.handles?.has(t.ref.handle));
     if (!same) return false;
     at.there = true;
     // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
@@ -2373,8 +2380,9 @@ export class Workspace {
         if (!(await this.save(t))) return false;
       }
     }
-    // (an SI project's file is listed where it is, and saved by its own Save; a project kept as a folder has no file to open it by)
+    // (an SI project's file is listed where it is, never copied; a project kept as a folder has no file to open it by)
     const listed = this.tabs.filter((t) => own.includes(t) || (t.mode === 'si' && t.ref.kind === 'path' && extensionOf(t.ref.path) === CHEMSI.extension));
+    if (opts.saveChanges) for (const t of listed) if (t.mode === 'si' && t.dirty && !(await this.save(t))) return false;
     const index = new Map(listed.map((t, i) => [t, i]));
     const tabs: WorkspaceEntry[] = listed.map((t) => {
       // (the split screen: the left tab names the right one)
@@ -2414,7 +2422,11 @@ export class Workspace {
     const mine: Listing = listedBy ?? { shown: null };
     this.workspacesDone.set(here, mine);
     this.workspacesOpening.push(here);
-    try { await this.quietly(() => this.openWorkspaceFiles(text, path, into, listedBy)); } finally { this.workspacesOpening.splice(this.workspacesOpening.indexOf(here), 1); }
+    try { await this.quietly(() => this.openWorkspaceFiles(text, path, into, mine, !!listedBy)); } finally {
+      this.workspacesOpening.splice(this.workspacesOpening.indexOf(here), 1);
+      // (nothing of them is needed once the outermost is open, and closed tabs would be kept by it)
+      if (!this.workspacesOpening.length) this.workspacesDone.clear();
+    }
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
@@ -2430,7 +2442,7 @@ export class Workspace {
    */
   fromLink = 0;
 
-  private async openWorkspaceFiles(text: string, path: string, into: Tab[], listedBy?: Listing): Promise<void> {
+  private async openWorkspaceFiles(text: string, path: string, into: Tab[], mine: Listing, isListed: boolean): Promise<void> {
     let list;
     try {
       list = parseWorkspace(text);
@@ -2469,7 +2481,9 @@ export class Workspace {
       // (stamped before it is read, so a change written meanwhile is seen at the next save)
       const stamp = await stampOf({ kind: 'path', path: full });
       try {
-        bytes = await readPath(full);
+        // (an SI project's file can be of many gigabytes, and is unpacked from where it is: not read here)
+        if (this.opensByPath(full) && !(await pathExists(full))) throw new Error('not found');
+        bytes = this.opensByPath(full) ? new Uint8Array(0) : await readPath(full);
       } catch {
         missing.push(e.file);
         opened.push(null);
@@ -2510,8 +2524,8 @@ export class Workspace {
       // (the one with the tab that was showing, if there were several)
       if (t && p && t !== p && (!pair || ((t === show || p === show) && pair.left !== show && pair.right !== show))) pair = { left: t, right: p };
     });
-    if (listedBy) listedBy.shown = show ? { show, pair } : null;
-    else this.showOpened(show, pair, last, first, added, spare && !opened.includes(spare) ? spare : null, spareChanges);
+    mine.shown = show ? { show, pair } : null;
+    if (!isListed) this.showOpened(show, pair, last, first, added, spare && !opened.includes(spare) ? spare : null, spareChanges);
     // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
     // writes back to: that would take them off its list. Save Workspace asks for a place instead)
     if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;

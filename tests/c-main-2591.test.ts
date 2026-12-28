@@ -43,6 +43,7 @@ import { newDocument } from '../src/document/document';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { parseWorkspace, workspaceText } from '../src/io/workspace-file';
+import { samePath } from '../src/io/same-path';
 import * as clipboard from '../src/io/clipboard';
 import { bracketsAround } from '../src/objects';
 import { SIDES, SIDE_NAMES, fixedCount, pageCount, pageExtent, setWall, wallsOf } from '../src/page-grid';
@@ -125,6 +126,10 @@ describe('a Mass Fragmentation line across two structures', () => {
     const d = drawn((x) => { for (const at of [100, 0]) { const a = x.addAtom(at, 0), b = x.addAtom(at, 20), c = x.addAtom(at + 20, 0); ids.push(x.addBond(a.id, b.id).id, x.addBond(b.id, c.id).id); } });
     expect(fragments.crossedBonds(d, { x: -5, y: 11 }, { x: 130, y: 9 })).toEqual([ids[2], ids[3], ids[0], ids[1]]);
     expect(fragments.crossedBonds(d, { x: 130, y: 9 }, { x: -5, y: 11 })).toEqual([ids[1], ids[0], ids[3], ids[2]]);
+    // (nor one that isn't shown, as in a ChemDraw object hidden in PowerPoint)
+    d.edit('hide', () => { for (const a of [...d.fragmentOf(d.bonds.get(ids[2])!.a1)]) d.updateAtom(a, { ole: { id: 1, hidden: true } } as never); });
+    expect(fragments.brokenBonds(d, { x: -5, y: 11 }, { x: 130, y: 9 })).toEqual([ids[0], ids[1]]);
+    d.undo();
     // (and only those are shown as breaking)
     expect(fragments.brokenBonds(d, { x: -5, y: 11 }, { x: 130, y: 9 })).toEqual([ids[2], ids[3]]);
   });
@@ -258,6 +263,29 @@ describe('Save Workspace with an SI project’s file open', () => {
     expect(list.tabs[list.active].file).toBe('a.cdxml');
     expect(disk.has('/w/Paper.chemsi')).toBe(false);
   });
+  it('saves its changes with those of the other tabs, only when asked to', async () => {
+    const { ws } = workspace();
+    disk.set('/w/a.cdxml', drawingFile());
+    await ws.openWorkspace(workspaceText({ tabs: [{ file: 'a.cdxml' }], active: 0 }), '/w/All.ciworkspace');
+    const save = vi.fn(async () => true);
+    (ws as unknown as { hooks: { si: unknown } }).hooks.si = { save };
+    const si = { ...ws.active, id: 999, mode: 'si', name: 'SI', dirty: true, ref: { kind: 'path', path: '/other/Paper.chemsi' }, deck: null, book: null, document: null } as Tab;
+    ws.tabs.unshift(si);
+    expect(await ws.saveWorkspace('/w/All.ciworkspace', { copyIn: true, saveChanges: false })).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(await ws.saveWorkspace('/w/All.ciworkspace', { copyIn: true, saveChanges: true })).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+  it('is opened again without being read whole first', async () => {
+    const { ws, flashes } = workspace();
+    const open = vi.fn(async () => {});
+    (ws as unknown as { hooks: { si: unknown } }).hooks.si = { open };
+    disk.set('/w/Paper.chemsi', bytes('x'));
+    await ws.openWorkspace(workspaceText({ tabs: [{ file: 'Paper.chemsi' }, { file: 'Gone.chemsi' }], active: 0 }), '/w/All.ciworkspace');
+    expect(open.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['/w/Paper.chemsi']);
+    expect(reads).not.toContain('/w/Paper.chemsi');
+    expect(flashes.join(' ')).toContain('Not found: Gone.chemsi');
+  });
 });
 
 describe('Page Setup on a ChemDraw poster', () => {
@@ -314,7 +342,44 @@ describe('a file opened again while it is still opening after half a minute', ()
   });
 });
 
+describe('a file of the browser’s opened again while it is still opening after half a minute', () => {
+  it('has one tab', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ws } = workspace();
+      // (two handles for one file, as two picks of it give)
+      const handle = (): object => { const h = { kind: 'file', name: 'Data.xlsx', n: 1, isSameEntry: async (o: { n: number }) => o.n === 1, getFile: async () => ({ lastModified: 1, size: 1, arrayBuffer: async () => bytes('x').buffer }) }; return h; };
+      let go = noop as () => void;
+      slow.set('Data.xlsx', new Promise<void>((r) => { go = r; }));
+      const open = () => ws.openBytes(bytes('x'), 'Data.xlsx', { kind: 'handle', handle: handle() } as never, 'Data.xlsx', { modified: 1, size: 1 });
+      const one = open();
+      await vi.advanceTimersByTimeAsync(10);
+      const two = open();
+      await vi.advanceTimersByTimeAsync(31_000);
+      go();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await Promise.all([one, two])).toEqual([true, true]);
+      expect(ws.tabs.filter((t) => t.name === 'Data.xlsx')).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe('workspaces that list each other many times over', () => {
+  it('are told by where they are, however the path to them is written', async () => {
+    const { ws, flashes } = workspace();
+    disk.set('/w/a.cdxml', drawingFile());
+    const text = workspaceText({ tabs: [{ file: 'a.cdxml' }, { file: 'x/../A.ciworkspace' }, { file: './A.ciworkspace' }], active: 0 });
+    for (const at of ['/w/A', '/w/x/../A', '/w/./A', '/w/x/../x/../A']) disk.set(`${at}.ciworkspace`, bytes(text));
+    await ws.openWorkspace(text, '/w/A.ciworkspace');
+    expect(reads.filter((p) => p.endsWith('A.ciworkspace')).length).toBeLessThan(3);
+    expect(flashes.join(' ')).toContain('already being opened');
+    expect(ws.tabs.filter((t) => t.name === 'a.cdxml')).toHaveLength(1);
+    expect(samePath('/a/b/../c', '/a/c', false)).toBe(true);
+    expect(samePath('C:\\a\\.\\b\\\\c', 'c:/a/b/c')).toBe(true);
+    // (a server's path is not one of this computer, and a name of dots is a name)
+    expect(samePath('//a/c', '/a/c', false)).toBe(false);
+    expect(samePath('/a/...', '/a', false)).toBe(false);
+  });
   it('are each opened once, and the tab to show is still found', async () => {
     const { ws, flashes } = workspace();
     disk.set('/w/a.cdxml', drawingFile());

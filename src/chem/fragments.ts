@@ -7,6 +7,7 @@ import { outsideValence, type Doc, type TextRun } from '../model';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { buildVariant, genericSites, placeGroups } from './markush';
 import { fragmentCuts, hasNumbered } from './polymer';
+import { atomDrawn } from '../editor/frames';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -21,7 +22,8 @@ export function crossedBonds(doc: Doc, p: Vec, q: Vec): number[] {
   const out: { id: number; at: number }[] = [];
   const side = (a: Vec) => (q.x - p.x) * (a.y - p.y) - (q.y - p.y) * (a.x - p.x);
   for (const b of doc.bonds.values()) {
-    if (outsideValence(b)) continue;
+    // (a structure that isn't shown, in a hidden figure or ChemDraw object, is not crossed)
+    if (outsideValence(b) || !atomDrawn(doc, b.a1) || !atomDrawn(doc, b.a2)) continue;
     const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);
     if (!a1 || !a2 || !crosses(p, q, a1, a2)) continue;
     // where on the bond the line passes, then how far along the line that is
