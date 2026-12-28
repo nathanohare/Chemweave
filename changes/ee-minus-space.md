@@ -1,0 +1,1 @@
+Fixed: SI Project: Manuscript Check reads an ee typed with a space after its minus sign, such as "− 94% ee" or "ee = − 94%", as the other enantiomer's, so it no longer agrees with "94% ee". The same goes for a minus after "ee =" with no % sign, and after "e.e. =".

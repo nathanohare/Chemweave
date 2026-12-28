@@ -55,6 +55,8 @@ const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
   ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  // (a minus with a space after it, "ee = − 94%", only after "=", ":" or "of": in "ee – 94%" it can be a dash)
+  ['ee', String.raw`(?:\bee\s*(?:[=:]|of)|enantiomeric\s+excess\s+of)\s*(?<v>[<>≥≤]?\s*-\s${NUM})\s*%`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   // ("(97:3) er": all its brackets hold, compile)
@@ -101,12 +103,16 @@ const COMPILED = PATTERNS.map(compile);
 /**
  * An ee as matched, with its minus as a table's is written ("−94", the other enantiomer). One before "94% ee" is a minus at the
  * start or after a bracket, a comma, "=" or "of", not where it can be a dash between two values ("10:1 dr –94% ee", "92 –94% ee").
+ * A space may follow it ("− 94% ee"), but not where it can be the dash of a list's line ("- 92% yield\n- 94% ee").
  */
 function signedEe(t: string, m: RegExpExecArray): string {
   const v = m.groups!.v.replace(/\s+/g, '');
   if (v.includes('-')) return v.replace('-', '−');
-  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
-  return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
+  const near = t.slice(Math.max(0, m.index - 12), m.index);
+  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(near);
+  if (!before || !/^[^\S\n\r]?\d/.test(m[0])) return v;
+  const listDash = /^\s/.test(m[0]) && /(?:^|\n)\s?-$/.test(near) && (near.includes('\n') || /\n\s?-\s/.test(t));
+  return listDash ? v : `${before[1]}−${v}`;
 }
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 

@@ -541,8 +541,9 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   }
   // (the number that is the ee's, with its sign: "ee = −94%")
   const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? bare), n = numberOf(ee);
-  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
-  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
+  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95; also after its name, "ee = −95", "e.e.: − 95%")
+  const minus = /^(?:\D*(?:[=:]|\sof\s))?\s?([<>≥≤]?)\s?[-−–]\s?\d/.exec(ee);
+  return n ? [n[0] || (minus?.[1] ?? /^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), minus ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
