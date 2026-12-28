@@ -2889,7 +2889,9 @@ export class SiProject {
   async replyToFlag(anchor: string, text: string): Promise<void> {
     this.checkWritable();
     if (!text.trim()) return;
-    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.byName, at: localIso(new Date()) }); });
+    // (an answer to a resolved comment says which one it answers: a newer one may turn out to be open on the field)
+    const answered = this.openFlag(anchor) ? undefined : this.flagFile.threads[anchor]?.resolved?.flag.at;
+    await this.changeFlagFile((f) => { threadOf(f, anchor).replies.push({ text: text.trim(), by: this.byName, at: localIso(new Date()), ...(answered ? { to: answered } : {}) }); });
   }
 
   /** Change a reply's text (`reply` its place), or the flag's own (`reply` null). */
