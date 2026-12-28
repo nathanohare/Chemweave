@@ -8,7 +8,7 @@
 // drawing lays it out) and bonds, keyed by the drawing's atom and bond ids. Nothing here
 // interprets chemistry; it is lines, text and a depth per element.
 
-import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
+import { isWedge, type Atom, type Bond, type BondDisplay, type DoublePos, type Doc } from '../model';
 import { ownInk, type Ink } from '../chem/label-ink';
 import { labelSpec, type GlyphRun } from '../chem/labels';
 import { kindIn } from './kind';
@@ -153,7 +153,7 @@ export interface MBond {
   /** Whether its second atom shows a label (a wavy wedge keeps clear of it). */
   farLabel?: boolean;
   /** A ligand bonded face on, drawn as a line to each of its atoms: those atoms, and the metal. */
-  spokes?: { from: string; to: string[] };
+  spokes?: { from: string; to: string[]; /** A wedge's narrow end is at the ligand's atoms, not the metal. */ narrowAtRing?: true };
 }
 
 export interface MStyle {
@@ -327,8 +327,8 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
     const m = bondOf(doc, b, r), p = back?.get(b.a1), q = back?.get(b.a2);
-    // (as the renderer shades them: not one with a color or a bold width of its own)
-    if (p !== undefined && q !== undefined && !b.color && b.boldWidth === undefined) {
+    // (as the renderer shades them: not one with a color of its own)
+    if (p !== undefined && q !== undefined && !b.color) {
       const shade = shadeLook(shadeStep((p + q) / 2));
       m.color = hexRgb(shade.color);
       m.w *= shade.width;
@@ -539,7 +539,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
     z: multi ? b.z ?? -b.id : bondLayer(b), color: hexRgb(b.color),
     w: main === 'bold' ? look.bold : look.line, s: b.s ?? 1, rungs,
     look, main, side, bare, farLabel, ...(second ? { second } : {}),
-    ...(multi ? { spokes: { from: String(multi === q ? p.id : q.id), to: multi.multi!.map(String) } } : {}),
+    ...(multi ? { spokes: { from: String(multi === q ? p.id : q.id), to: multi.multi!.map(String), ...(multi === p && isWedge(b.display) ? { narrowAtRing: true } : {}) } } : {}),
   };
 }
 

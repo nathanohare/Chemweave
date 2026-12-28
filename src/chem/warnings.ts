@@ -10,7 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
-import { bracketedSalt, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
+import { bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
@@ -21,7 +21,7 @@ import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
-import { carboxylateOnMetal, givenPairs, labelOnMetal } from './given-pairs';
+import { carboxylateOnMetal, isOxyanion, givenPairs, labelOnMetal } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
@@ -232,9 +232,12 @@ function singleInRing(doc: Doc, a: Atom): boolean {
  */
 function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelDoubt | undefined {
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
-  if (doubt !== 'hydrogens' && doubt !== 'open') return doubt;
-  // (a listed compound on its own, H2CrO4, is read as that, not as its text is built)
-  if (a.charge || a.radical || (alone && isLoneCompound(a))) return undefined;
+  if (doubt === 'oxygens') return doubt;
+  // (a listed compound on its own, H2CrO4, or a reagent by its name, DCM or PCC, is read as that, not as its text is built)
+  // (nor is a complex ion's cyanide or thiocyanate, FeSCN2+, read as the text alone is: its charge digit is told apart)
+  if (alone && (isLoneCompound(a) || (doubt === 'hydrogens' && /CN[2-6]?\d?[+\-−]$/.test(a.label!) && holdsMetal(a.label!)))) return undefined;
+  if (a.charge || a.radical) return undefined;
+  if (doubt === 'state') return doubt;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
   return doubt;
 }
@@ -310,6 +313,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
     else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
+    // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show)
+    else if (!a.group && toMetal > 1 && isOxyanion(a.label)) out.push(`“${given.label}” may be read wrongly: the metal is joined to an atom that has no bond or lone pair to give. Check its structure, or draw it.`);
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
@@ -334,7 +339,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const stated = a.group ? null : statedOver(a, bonds - (metal ? givenToIt(doc, a) : 0));
       const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
       // (a listed compound on its own, NH4Cl or HNO3, has too many bonds only when its text is read atom by atom)
-      const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
+      const lone = !bonds && !a.group && onContactsOnly(doc, a.id) && isLoneCompound(a);
+      const over = a.group || lone ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o)), ...(later?.over ?? []),
@@ -360,12 +366,12 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         // (or a dative bond that several of its atoms could give the pair for)
         const say: { several?: boolean } = {}, ends = metalEnds(doc, a.id, say);
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few || later?.taken ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
+        const doubt = few || later?.taken || lone ? undefined : doubtful(a, headExt, toMetal, !doc.adj.get(a.id)?.length) ?? (toMetal && !headExt && !ends.size && givesFromCarbon(a.label) ? 'carbon' : undefined)
           // (a salt between two metals, CH3COONa: which atoms hold them isn't told by its text)
-          ?? (toMetal > 1 && !headExt && !a.group && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
+          ?? (toMetal > 1 && !a.group && !headExt && saltAnionAt(a.label) !== null ? 'carbon' : undefined);
         if (few) out.push(few);
         else if (say.several) out.push(drawnFrom(doc, a.id) > 1 ? `The dative bonds from “${a.label}” could be from several of its atoms. Draw each from the letter of the one you mean, or draw the label out.` : `The dative bond from “${a.label}” could be from several of its atoms. Draw it from the letter of the one you mean, or draw the label out.`);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
+        else if (doubt) out.push(`“${given.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'open' ? 'an oxygen or sulfur on the metal has a bond left over, which may be given a hydrogen' : doubt === 'state' ? 'the metal would be in a higher oxidation state than any it is known in' : doubt === 'carbon' ? 'the metal is joined to an atom that has no bond or lone pair to give' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {
