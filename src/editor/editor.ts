@@ -446,6 +446,8 @@ export interface Selection {
    * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
    */
   leftOut?: Set<number>;
+  /** What Cut takes away, and nothing else: a plain frame without what it is drawn round, which stays (cutTargets, copiedIds). */
+  exact?: true;
 }
 
 /** The selection an undo step keeps on each side of it (Doc.markStep), for Undo and Redo to put back. */
@@ -9697,7 +9699,7 @@ export class Editor {
     // away gives a hydrogen back whichever point goes and whatever has been undone since)
     const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), was: new Map<string, Partial<Atom>>() };
     this.ownBondPoints.set(doc.contentsKey, own);
-    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>): string => `${at}:${of.z}:${of.label ?? ''}`;
+    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>, point?: number): string => `${point ?? ''}|${at}:${of.z}:${of.label ?? ''}`;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
       if (whole && own.byPoint.has(id) && doc.degree(id) === 1) {
@@ -9705,7 +9707,9 @@ export class Editor {
         // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: what
         // comes back is what the atom was when it stood as it stands now, so one hydrogen comes back
         // whichever of the points is taken away)
-        const back = own.was.get(leftAs(host.id, host));
+        // (and first what it was when this very point was put on it as it stands now: another put on since and undone,
+        // with the H-Dot made an H-Dash in between, says nothing of it)
+        const back = own.was.get(leftAs(host.id, host, id)) ?? own.was.get(leftAs(host.id, host));
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
         if (back && host.charge === back.charge) doc.updateAtom(host.id, back);
@@ -9727,6 +9731,7 @@ export class Editor {
       const { label, z } = doc.atoms.get(id)!;
       own.byPoint.set(t.id, id);
       own.was.set(leftAs(id, { label, z }), was);
+      own.was.set(leftAs(id, { label, z }, t.id), was);
       return t.id;
     }
     return id;

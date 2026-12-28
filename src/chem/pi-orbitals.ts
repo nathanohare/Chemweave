@@ -273,7 +273,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
       const way = end ? neg(up) : up, dir = laid(way), near = deep ? Math.max(-1, Math.min(1, round(d[i] + (way[2] * full) / 2 / deepness, 100))) : d[i], len = full * scaleOf(look, near), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : level && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
-      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && level ? { rot: lobeAlong(a, way, 1).rot } : {}) };
+      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && look.side ? { rot: lobeAlong(a, way, 1).rot } : {}) };
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
     }
   });

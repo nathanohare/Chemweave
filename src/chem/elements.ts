@@ -1209,8 +1209,25 @@ export function bracketedComplex(label: string): string | null {
   return m && isMetal(elementNumber(m[1]) ?? 0) && !GROUP_LIKE.has(m[1]) && !startsAsGroup(label) ? m[0] : null;
 }
 
-/** A platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2 or HPtBu(CO)(PPh3): no phosphine, which holds no whole phosphine or CO. */
-export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmpe|cod|COD|bpy|bipy|phen|C2H4\)|AsPh3|SMe2)/;
+/** A ligand that gives a metal a pair and that no phosphorus holds, as it is written in brackets of its own: CO, NH3, py, dppe, SMe2 or a phosphite. */
+const GIVES_PAIR = /^(?:CO|NCMe|NCCH3|MeCN|CH3CN|NCPh|PhCN|CN|NC|dpp[a-z]|dcpe|dmpe|cod|COD|bpy|bipy|phen|py|C2H4|AsPh3|SMe2|OH2|H2O|NH3|NMe3|NEt3|PH3|PF3|P\(O[A-Za-z\d]{1,12}\)3)$/;
+
+/**
+ * Whether a label is a platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2, HPtBu(NH3)2 or
+ * HPtBu(Cl)(PPh3): one of them, wherever it stands, gives a pair of its own (a whole phosphine, CO, an amine), which no
+ * phosphorus holds. HPtBu(PPh2) and HPtBu(Cl) are phosphines.
+ */
+export function platinumHydride(label: string): boolean {
+  const head = /^H\d?Pt-?Bu2?(?=\()/.exec(label);
+  if (!head) return false;
+  let depth = 0, from = 0;
+  for (let i = head[0].length; i < label.length; i++) { // bounded: the label's own characters
+    if (label[i] === '(' && depth++ === 0) from = i + 1;
+    else if (label[i] === ')' && --depth === 0 && i - from <= 40) { const own = label.slice(from, i); if (GIVES_PAIR.test(own) || isPhosphine(own)) return true; }
+    if (depth < 0) return false;
+  }
+  return false;
+}
 
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
@@ -1221,7 +1238,7 @@ export const PLATINUM_HYDRIDE = /^H\d?Pt-?Bu\((?:P[A-Z(]|CO\)|CN|NC|dpp|dcpe|dmp
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  if (/^(?:PtBu|Os-?Bu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(t) && !PLATINUM_HYDRIDE.test(t))) return true;
+  if (/^(?:PtBu|Os-?Bu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(t) && !platinumHydride(t))) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
   return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])

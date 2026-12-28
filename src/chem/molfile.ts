@@ -11,7 +11,7 @@ import { haptoKekule, lineLigands } from './hapto-kekule';
 import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, startsWithOxide } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, isOwnName, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph, oxoanionOxygens, wholeNitrate, startsWithOxide } from './labels';
 import { unsaidWedges } from './label-sides';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
@@ -1036,8 +1036,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (an oxoanion's coordination bond meets one of its oxygens, not the atom they all stand on, and
     // two metals on one sulfate take a charged oxygen each, in the order the bonds were drawn)
     const onO = i ? undefined : anionAt.get(id);
-    if (onO?.length && (dative.has(b.id) || ateLater.has(b.id) || b.display === 'dative')) {
-      const metals = (doc.adj.get(id) ?? []).filter((bid) => dative.has(bid) || ateLater.has(bid) || doc.bonds.get(bid)!.display === 'dative').sort((x, y) => x - y);
+    // (an arrow drawn into it, from an N to the Mo of MoO4 2−, meets the metal; and only bonds that are written, to no character of their own, share the oxygens)
+    const gives = (x: Bond): boolean => (x.display === 'dative' ? x.a1 === id : dative.has(x.id) || ateLater.has(x.id));
+    if (onO?.length && gives(b)) {
+      const metals = (doc.adj.get(id) ?? []).filter((bid) => { const x = doc.bonds.get(bid)!; return gives(x) && inSet.has(x.a1 === id ? x.a2 : x.a1) && !(x.a1 === id ? x.beginAttach : x.endAttach); }).sort((x, y) => x - y);
       return (L ? L.base : attach.get(id)!) + onO[Math.min(Math.max(0, metals.indexOf(b.id)), onO.length - 1)];
     }
     // (a dative bond takes none of the atom's valence, any other its order)
@@ -1523,6 +1525,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // atom for atom: then its atoms are the label's in the same order)
     const asWritten = (): boolean => readAsWritten(labelGraph(a.label!, own, doc.degree(id)), g!);
     if (a.label && (!a.group || asWritten()) && g.atoms.length > 1 && !(isCarbonylLabel(a.label) && toMetal(id))) labelAt.set(id, { base, label: a.label, ext: own, read: own - later, n: g.atoms.length, ...(a.group ? { kept: g } : {}) });
+    if (a.label && !a.group && !a.charge && doc.degree(id) > 1) g = wholeNitrate(g);
     const onO = a.label ? oxoanionOxygens(g) : [];
     if (onO.length) anionAt.set(id, onO);
     // For a file, the group's atoms laid out at bond length, away from the atoms it is bonded to, and

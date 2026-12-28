@@ -61,17 +61,23 @@ function sideOn(m: Mol, metal: number, to: number): boolean {
 /** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
 function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
-  const takes = m.nbrs[metal].filter(({ to, order }) => {
+  const takes = new Set(m.nbrs[metal].filter(({ to, order }) => {
     const x = m.atoms[to].z;
     // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
     if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
     return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
-  }).length;
+  }).map(({ to }) => to));
   // (a pair given to the metal may be drawn as a pair of charges instead of a line: the plus on a
   // ligand says it gave the pair, whether the minus is on the metal, Pt2−(NH3+)2Cl2, or the complex
   // is a cation and the metal is drawn without one, [Pt(NH3+)2(py+)2]2+)
-  const plus = m.nbrs[metal].reduce((n, { to, order }) => n + (order === 1 && m.atoms[to].charge > 0 ? m.atoms[to].charge : 0), 0);
-  return ion !== undefined && takes + charge + plus === ion;
+  // (each ligand once: the O of an aqua ligand drawn O+ is counted by its line already; and a plus with its minus beside it,
+  // a nitro's N+, is the ligand's own and says nothing about the pair)
+  const plus = m.nbrs[metal].reduce((n, { to, order }) => {
+    if (order !== 1 || takes.has(to) || !(m.atoms[to].charge > 0)) return n;
+    const beside = m.nbrs[to].reduce((t, x) => t + (x.to !== metal ? Math.min(0, m.atoms[x.to].charge) : 0), 0);
+    return n + Math.max(0, m.atoms[to].charge + beside);
+  }, 0);
+  return ion !== undefined && takes.size + charge + plus === ion;
 }
 
 /** The marks of the ligands opposite each other round a metal, or null where the drawing doesn't show it. */

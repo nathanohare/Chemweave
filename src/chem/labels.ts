@@ -12,7 +12,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { borateSalt, plainSalt, respelled } from './label-respell';
-import { ownName, AMINE_FIRST, PLATINUM_HYDRIDE, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
+import { ownName, AMINE_FIRST, platinumHydride, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, lewisAdduct, isLewisAdduct, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, NITRIDO_METALS, porphyrinAt, CARBOXYLATE, CHAIN_END } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { lacksCharge, paddlewheelHalves, BONDED_PAIRS, raisedCount, twoCompounds } from './loose-ligands';
@@ -876,7 +876,7 @@ export function tokenize(label: string): Token[] {
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
       // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
       const spelled = /^(?:Pt-?Bu|N(?:i-?Pr|i-?Bu))/.test(rest) ? around(body(), i, (spans ??= bracketSpans(body()))) : '';
-      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && !PLATINUM_HYDRIDE.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && !/^Pt-?Bu/.test(spelled) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(body())) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && !platinumHydride(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -7138,7 +7138,7 @@ const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
  */
 export function oxoanionOxygens(g: MiniGraph): number[] {
   const first = g.atoms[0];
-  if (!first || first.z === 8 || first.charge || first.hCount || g.atoms.length < 3) return [];
+  if (!first || first.z === 8 || (first.charge && !(first.z === 7 && first.charge === 1)) || first.hCount || g.atoms.length < 3) return [];
   if (!g.atoms.slice(1).every((x) => x.z === 8 && !x.dummy) || g.bonds.length !== g.atoms.length - 1) return [];
   if (!g.bonds.every((b) => b.a === 0 || b.b === 0)) return [];
   const group = groupNumber(first.z), ve = group === null ? null : group >= 13 ? group - 10 : group;
@@ -7147,6 +7147,13 @@ export function oxoanionOxygens(g: MiniGraph): number[] {
   return g.atoms.flatMap((x, i) => (i > 0 && x.charge < 0 && !x.hCount && g.bonds.some((b) => (b.a === i || b.b === i) && b.order === 1) ? [i] : []));
 }
 
+/** A nitrate read with one − and an oxygen left a bond short, N(=O)(O)O⁻, with the + on its N and a − on both oxygens (IUPAC Red Book 2005, table IX); any other graph as it is. */
+export function wholeNitrate(g: MiniGraph): MiniGraph {
+  const singles = g.bonds.filter((b) => b.a === 0 && b.order === 1).map((b) => b.b), doubles = g.bonds.filter((b) => b.a === 0 && b.order === 2);
+  if (g.atoms.length !== 4 || g.atoms[0].z !== 7 || g.atoms[0].charge || singles.length !== 2 || doubles.length !== 1 || !g.atoms.slice(1).every((x) => x.z === 8 && !x.hCount && !x.dummy)
+    || g.atoms.filter((x) => x.charge).map((x) => x.charge).join() !== '-1') return g;
+  return { ...g, atoms: g.atoms.map((x, i) => (i === 0 ? { ...x, charge: 1 } : singles.includes(i) ? { ...x, charge: -1 } : x)) };
+}
 
 /**
  * A metal's oxo ion (or thio), a label with no bond given its charge: CrO4 2−, MnO4 −, Cr2O7 2−, HCrO4 −, MoS4 2−,

@@ -12,6 +12,7 @@ import type { Selection } from '../src/editor/arrange';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
 import { emptyTable } from '../src/table';
+import { extractDrawing } from '../src/io/extract-drawing';
 import { toMolfile } from '../src/chem/molfile';
 import { labelGraph } from '../src/chem/labels';
 import { metalFormula } from '../src/chem/elements';
@@ -95,6 +96,10 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
     expect(reads('HPtBu(PMe3)2')).toBe(fromSmiles('CCC[CH2][PtH].CP(C)C.CP(C)C'));
     expect(reads('HPtBu(PMe3)2')).toBe(reads('HPt(Bu)(PMe3)2'));
     expect(reads('HPtBu(PMe3)2')).not.toBe(reads('HPt(tBu)(PMe3)2'));
+    // (whichever bracket the ligand is in, and an ammonia, a water or a phosphite as well)
+    for (const [one, other] of [['HPtBu(NH3)2', 'HPt(Bu)(NH3)2'], ['HPtBu(OH2)2', 'HPt(Bu)(OH2)2'], ['HPtBu(P(OMe)3)2', 'HPt(Bu)(P(OMe)3)2'], ['HPtBu(Cl)(PMe3)2', 'HPt(Bu)(Cl)(PMe3)2']]) expect(reads(one), one).toBe(reads(other));
+    // (a phosphide with two groups can sit on the phosphorus: a diphosphane)
+    expect(reads('HPtBu(PPh2)')).toBe(fromSmiles('CC(C)(C)PP(c1ccccc1)c1ccccc1'));
     // (a phosphine whose own groups are all written stays one)
     expect(reads('HPtBu3')).toBe(reads('(HPtBu3)'));
     expect(reads('HPtBu2')).toBe(reads('(HPtBu2)'));
@@ -130,7 +135,10 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
       labelGraph(`Pd${'F'.repeat(n)}`, 1);
       return Math.max(1, performance.now() - at);
     };
-    expect(took(8000) / took(2000)).toBeLessThan(12);
+    // (within the 2000 characters a label is read with)
+    // (once first, so the reader is not timed while it is being compiled)
+    took(1000);
+    expect(took(1980) / took(495)).toBeLessThan(12);
     // (a carboxylate written inside a label is still read as one)
     expect(reads('PhI(O2CMe)2')).toBe(reads('PhI(OAc)2'));
   });
@@ -138,10 +146,10 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
 
 describe('a file made of a drawing with a label that is an ion of its own', () => {
   /** Each coordination bond of the file, as the atom it starts at and its number there, and the metal it ends at. */
-  const coordination = (label: string, metals: number[], display: 'solid' | 'dative' = 'solid', files = false): string[] => {
+  const coordination = (label: string, metals: number[], display: 'solid' | 'dative' = 'solid', files = false, more: { charge?: number } = {}): string[] => {
     const doc = new Doc();
     doc.edit('Draw', () => {
-      const an = doc.addAtom(20, 0, 6, { label }).id;
+      const an = doc.addAtom(20, 0, 6, { label, ...more }).id;
       metals.forEach((z, i) => { doc.addBond(an, doc.addAtom(0, 20 * i, z).id, 1, display); });
     });
     const lines = toMolfile(doc, doc.atoms.keys(), '', files ? { files: true } : {}).molblock.split('\n');
@@ -161,6 +169,16 @@ describe('a file made of a drawing with a label that is an ion of its own', () =
     // 5th ed., Pearson 2014, §16.9 and §7.11)
     expect(coordination('SeO4^2-', [29]).map(ends)).toEqual(['O-Cu']);
     expect(coordination('CO3^2-', [20]).map(ends)).toEqual(['O-Ca']);
+    // (the charge given with the Charge tool instead of typed, on two metals: an oxygen for each)
+    for (const [label, charge] of [['SO4', -2], ['CO3', -2], ['NO3', -1], ['SeO4', -2]] as const) {
+      const got = coordination(label, [29, 29], 'solid', false, { charge });
+      expect(got.map(ends), label).toEqual(['O-Cu', 'O-Cu']);
+      expect(new Set(got).size, label).toBe(2);
+    }
+    // (an arrow into the ion of a metal, a donor's on the molybdenum of molybdate, ends at that metal)
+    const into = new Doc();
+    into.edit('Draw', () => { into.addBond(into.addAtom(0, 0, 7).id, into.addAtom(20, 0, 6, { label: 'MoO4^2-' }).id, 1, 'dative'); });
+    expect(canon(toMolfile(into, into.atoms.keys(), '', { coordination: true }).molblock)).toBe(fromSmiles('N->[Mo](=O)(=O)([O-])[O-]'));
     // (a line drawn as a coordination bond by hand meets that oxygen too, in the file that keeps it)
     expect(coordination('SeO4^2-', [29], 'dative', true).map(ends)).toEqual(['O-Cu']);
     expect(coordination('SeO4^2-', [29], 'solid', true).map(ends)).toEqual(['O-Cu']);
@@ -392,6 +410,11 @@ describe('Cut on a plain frame drawn round a table', () => {
     // (the table stays, so the structures in its cells stay with it)
     expect(took.shapes.has(tid)).toBe(false);
     for (const id of ids) expect(took.atoms.has(id)).toBe(false);
+    // (nor is an empty copy of the table put on the clipboard, though a plain copy takes it with its structures)
+    const cut = extractDrawing(doc, { ...took, exact: true });
+    expect([...cut.shapes.keys()]).toEqual([frame]);
+    expect(cut.shapes.get(frame)!.frame!.shapes).toEqual([]);
+    expect(extractDrawing(doc, ed.copyTargets(ed.copySelection())).shapes.has(tid)).toBe(true);
     // (and the cut itself, which takes what was copied: main.ts cutSelection)
     ed.selectWithNotes(took, ed.selectionNotes());
     ed.deleteSelection({ asIs: true, whole: true });
@@ -424,6 +447,26 @@ describe('a square planar complex drawn with its charges apart', () => {
     expect(marks(false, true)).toBe(marks(false, false));
   });
 
+  it('counts a ligand once when its O or S has the plus', () => {
+    const marks = (label: string, z: number, cis: boolean): string => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const m = doc.addAtom(0, 0, 78, { charge: -2 }).id;
+        const at = [[20, 0], [-20, 0], [0, 20], [0, -20]] as const;
+        (cis ? ['Cl', 'Cl', 'L', 'L'] : ['Cl', 'L', 'Cl', 'L']).forEach((k, i) => {
+          doc.addBond(m, doc.addAtom(at[i][0], at[i][1], k === 'Cl' ? 17 : z, k === 'L' ? { charge: 1, label } : {}).id, 1, 'solid');
+        });
+      });
+      return leftOutStereo(toMolfile(doc, doc.atoms.keys()).molblock);
+    };
+    // (cis- and trans-PtCl2(SMe2)2 are different compounds, as cisplatin and transplatin are: Greenwood and Earnshaw,
+    // Chemistry of the Elements, 2nd ed., 1997, section 27.3.4)
+    for (const [label, z] of [['OH2', 8], ['SMe2', 16]] as const) {
+      expect(marks(label, z, true), label).not.toBe('');
+      expect(marks(label, z, true), label).not.toBe(marks(label, z, false));
+    }
+  });
+
   it('tells cis from trans for a cation whose ligands all give a pair', () => {
     /** cis or trans [Pt(NH3)2(NH2Me)2]2+, with every pair drawn as a pair of charges. */
     const marks = (cis: boolean): string => {
@@ -442,6 +485,27 @@ describe('a square planar complex drawn with its charges apart', () => {
     // 5th ed., Pearson 2014, §20.11)
     expect(marks(true)).not.toBe('');
     expect(marks(true)).not.toBe(marks(false));
+  });
+});
+
+describe('a point of attachment taken off after another was undone', () => {
+  it('gives back the H-Dot the carbon had when that point was put on it', () => {
+    const { doc, ed } = editorOn();
+    let id = 0;
+    doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6).id; for (const [x, y] of [[20, 0], [-10, 17], [-10, -17]]) doc.addBond(id, doc.addAtom(x, y, 6).id, 1); });
+    const mark = (hDot: 'dot' | 'dash') => doc.edit('H', () => doc.updateAtom(id, { hDot }));
+    const point = () => { ed.setAttachPoint(id, 'Wavy'); return [...doc.atoms.values()].find((a) => a.attach)!.id; };
+    mark('dot');
+    const a = point();
+    ed.setAttachPoint(a, null, true);
+    expect(doc.atoms.get(id)!.hDot).toBe('dot');
+    mark('dash');
+    point();
+    // (back to where the first point is on the carbon)
+    doc.undo(); doc.undo(); doc.undo();
+    expect(doc.atoms.get(a)?.attach).toBe('Wavy');
+    ed.setAttachPoint(a, null, true);
+    expect(doc.atoms.get(id)!.hDot).toBe('dot');
   });
 });
 
@@ -495,6 +559,22 @@ describe('the π orbitals of a system with no plane of its own', () => {
       // straight at them, which leaves every side of it as near)
       if (Math.abs(u[2]) < 0.9) expect(up[2], `${degrees}°`).toBeGreaterThan(0.05);
     }
+  });
+
+  it('keeps a blended surface up the page when a tilted molecule is moved', () => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    // (drawn up the page, so its lobes point across it)
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 6, { depth: -3 }).id, b = doc.addAtom(0, 14, 6, { depth: 3 }).id;
+      doc.addBond(a, b, 2);
+      ids = [a, b];
+    });
+    addPi(doc, ids, { side: true, style: 'mo' });
+    const was = ups(doc);
+    doc.edit('Move', () => { for (const id of ids) doc.updateAtom(id, { x: doc.atoms.get(id)!.x + 30 }); });
+    expect(ups(doc)).toEqual(was);
+    expect(Math.abs(was[0][0])).toBeGreaterThan(0.99);
   });
 
   it('says that a group written as a label leaves its π bonds out', () => {
