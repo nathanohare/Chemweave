@@ -4,7 +4,7 @@
 // chemistry values are checked.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemsOf, type Files } from '../src/si/merge/items';
-import { KEEP_DAYS, newWho, Session, type Problem } from '../src/si/share/session';
+import { newWho, Session, type Problem } from '../src/si/share/session';
 import { Reviewer } from '../src/si/share/review';
 import { valuesOf, type Json } from '../src/si/project';
 import { spectrumItems } from '../src/si/spectra';
@@ -17,7 +17,7 @@ import * as spell from '../src/ui/si-spell';
 import { sharedWords, type Said } from '../src/ui/si-share';
 import { browserParts, inside } from './c-si-helpers';
 import { makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
-import { C, C2, dec, enc, Person, read } from './si-merge-helpers';
+import { C, C2, Person, read } from './si-merge-helpers';
 import { fixture } from './si-merge-fixture';
 import { Cloud, Computer, settle } from './si-share-cloud';
 import { two as programs } from './si-share-program';
@@ -61,40 +61,10 @@ describe('a shared SI project', () => {
     await b.session.save();
     expect(await b.pc.copies()).toEqual([]);
     expect(b.pc.here.get('put away/P-LAPTOP.chemsi')!.value).toBe(newer);
+    expect([C, C2].map((id) => read(b.files, id).values.yield.percent)).toEqual(['99', '82']);
   });
 
-  it('is not another one saved over it, when neither has a section', async () => {
-    const plain = (title: string, more: Json = {}): Files => new Map([['project.json', enc(JSON.stringify({ format_version: 1, title, ...more, section_tree: [] }))], ['references.json', enc('[]')]]);
-    const over = async (now: Files): Promise<{ problems: Problem['what'][]; settings: Json }> => {
-      const { cloud, a, b } = await two(plain('Alpha')), files = new Map(a.files);
-      files.set('project.json', enc(dec(files.get('project.json')).replace('"Alpha"', '"Alpha", "authors": "Example Lab"')));
-      a.files = files; await a.session.save(); settle(cloud); await b.session.save();
-      b.pc.put('P.chemsi', now);
-      const got = await b.session.save();
-      return { problems: got.problems.map((p) => p.what), settings: JSON.parse(dec(b.files.get('project.json'))) as Json };
-    };
-    const other = await over(plain('Beta', { subtitle: 'Another project' }));
-    expect(other.problems).toContain('other');
-    expect(other.settings).toMatchObject({ title: 'Alpha', authors: 'Example Lab' });
-    // (saved by a program that knows of no history: with another title only, or with other settings under its own)
-    for (const its of [plain('Beta', { authors: 'Example Lab' }), plain('Alpha', { subtitle: 'New' })]) expect((await over(its)).problems).not.toContain('other');
-  });
 
-  it('leaves nothing in the Changes folder once every change has been in the file long enough', async () => {
-    const { cloud, a, b } = await two();
-    await a.yield(C, '71').session.save(); await b.yield(C2, '82').session.keep(); settle(cloud);
-    a.days = KEEP_DAYS + 1; await a.session.save();
-    // (another computer's change file still names what the history started from)
-    settle(cloud); await a.session.save();
-    expect(await b.pc.changeFiles()).toHaveLength(1);
-    expect(await b.pc.files()).not.toEqual([]);
-    await b.session.save(); settle(cloud);
-    b.days = 2 * KEEP_DAYS + 3; await b.session.save(); settle(cloud);
-    expect([await b.pc.changeFiles(), await b.pc.files()]).toEqual([[], []]);
-    // (and it is there again with the next change)
-    await b.yield(C2, '83').session.save();
-    expect([(await b.pc.changeFiles()).length, (await b.pc.files()).length]).toEqual([1, 1]);
-  });
 
   it('says what was wrong with a change file for as long as it can’t be read again', () => {
     const where = 'B 1 (LAPTOP).chemchanges', look = (what: Problem['what'] | null, was: Said[]) => sharedWords({ isChanged: false, brought: [], missing: [], problems: what ? [{ what, where }] : [] } as never, 'My SI.chemsi', was, false);
@@ -115,8 +85,8 @@ describe('a shared SI project', () => {
     await t.b.folder.writeText(path(), JSON.stringify(o, null, 2) + '\n');
     for (let i = 0; i < 2; i++) for (const p of [t.b, t.a]) { await p.live.save(); settle(t.cloud); }
     const cards = new Reviewer(t.a.live.session.state, t.a.live.session.who, { compound: () => null, isMine: (e) => e.who === t.a.live.session.who }).open({ base: {}, cards: {} });
-    const old = cards.flatMap((c) => (c.type === 'update' ? c.parts.map((x) => x.old?.text ?? '') : [])).filter((x) => x.includes(' | '));
-    expect(old.filter((x) => x.split(' | ').includes(met) && x.startsWith('3 |'))).toEqual(['3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 90']);
+    const old = cards.flatMap((c) => (c.type === 'update' ? c.parts.map((x) => x.old?.text ?? '') : [])).filter((x) => x.split(' | ').includes(met));
+    expect(old.sort()).toEqual(['(%)b | 95 | 81 | 90 | 23 | 91 | 88 | <5', '3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 90']);
   });
 });
 
@@ -155,6 +125,8 @@ describe('a command given while something is still being saved', () => {
     x.picked = { kind: 'box', id: first, where: step.id };
     await done; await tick(40);
     expect(schemeEdit.editorData(scheme).steps[0].products.map((b) => b.id)).toEqual([second, first]);
+    // (and the one clicked meanwhile is selected after it)
+    expect(x.picked).toMatchObject({ id: first });
   });
 });
 
@@ -202,5 +174,19 @@ describe('typing on SI Project’s pages', () => {
     box.firstChild!.lastChild!.textContent += 'was';
     box.dispatchEvent(new Event('input'));
     expect([box.firstChild!.textContent!.replace(/\u00a0/g, ' '), box.lastChild!.textContent]).toEqual(['H2SO4 was', 'H2SO4\u00a0solution']);
+    // (two paragraphs pasted after it: an ordinary space, with the text cursor in the second)
+    const lines = document.createElement('div');
+    lines.contentEditable = 'true';
+    lines.innerHTML = '<div>H2SO4 </div><div>End</div>';
+    document.body.append(lines);
+    getSelection()!.collapse(lines.firstChild!.firstChild, 6);
+    spell.formatTyped(lines, ' ');
+    lines.firstChild!.lastChild!.textContent = '\u00a0solution';
+    const more = document.createElement('div');
+    more.textContent = 'and more';
+    lines.insertBefore(more, lines.lastChild);
+    getSelection()!.collapse(more.firstChild, 8);
+    lines.dispatchEvent(new Event('input'));
+    expect(lines.firstChild!.textContent).toBe('H2SO4 solution');
   });
 });

@@ -382,8 +382,8 @@ export class Reviewer {
     const isRow = r.type === 'row', parts = this.s.file(r.file)?.parts.get(r.item), g = this.view.grid(r.item), there = new Set(isRow ? g.cols : g.rows);
     const across = this.view.sorted((isRow ? parts?.col : parts?.row) ?? []), at = new Map(across.map((k, i) => [regOf(k)!.part, i])), of = (k: string): string => { const c = regOf(k)!; return (isRow ? c.col : c.part) ?? ''; };
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
-    // (a column taken out in the same save as the row: the cell where they met is told with the row, as the column's own words leave it out)
-    const goneBy = (k: string): Entry | null => last(this.s.versions(k), (v) => !v.undo && v.value === null)?.entry ?? null, by = isRow ? goneBy(key) : null;
+    // (a column taken out in the same save as the row: the cell where they met is told with both)
+    const goneBy = (k: string): Entry | null => last(this.s.versions(k), (v) => !v.undo && v.value === null)?.entry ?? null, by = goneBy(key);
     const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i]) || (by !== null && goneBy(across[i]) === by)); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
     return shown.flatMap((k) => this.stood(k, undefined, (v) => v !== null && v !== '-') ?? []);
   }

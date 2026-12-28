@@ -23,7 +23,7 @@
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
 import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, plainFiles, rankAll, record, recordOutside, SameEntryError, stateAt, stateOf, withoutHistory, type History } from '../merge/history';
-import { besideContent, filesOf, foldersWith, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items, jsonKey } from '../merge/items';
+import { besideContent, filesOf, foldersWith, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
 import { FORMAT_VERSION } from '../project';
@@ -164,15 +164,10 @@ export const notAProject = (e: unknown): Error => Object.assign(e instanceof Err
 /** Whether `readCopy` said that the file is no project file at all. */
 export const isNotAProject = (e: unknown): boolean => typeof e === 'object' && e !== null && (e as Record<string, unknown>)[NOT_A_PROJECT] === true;
 const problemOf = (e: unknown, where: string): Problem => ({ what: whyNot(e), where, detail: e instanceof Error ? e.message : String(e) });
-const TITLE = jsonKey('', 'project.json', 'title'), SAVED_BY = jsonKey('', 'project.json', 'saved_by_version');
-/**
- * Whether two are one project, by the compounds and sections in them: at least half of the ones in the smaller (one without
- * any is never the same as one with some). Two without any are when they have one title, or differ in nothing else.
- */
+/** Whether two are one project, by the compounds and sections in them: at least half of the ones in the smaller (one without any is never the same as one with some). */
 function isSameProject(a: Items, b: Items): boolean {
   const [x, y] = [a, b].map((l) => new Set([...l.keys()].map(ownerOf).filter(Boolean)));
-  if (!x.size && !y.size) return a.get(TITLE)?.value === b.get(TITLE)?.value || [...new Set([...a.keys(), ...b.keys()])].every((k) => k === TITLE || k === SAVED_BY || a.get(k)?.value === b.get(k)?.value);
-  if (!x.size || !y.size) return false;
+  if (!x.size || !y.size) return x.size === y.size;
   return [...x].filter((id) => y.has(id)).length * 2 >= Math.min(x.size, y.size);
 }
 /** Changes of nobody known, made by another program: like one's own, kept in the change file, as one's own may be made after them. */
@@ -221,8 +216,6 @@ export class Session {
   private written = new Set<string>();
   /** The files that change files of this computer named which no longer do. */
   private loose = new Set<string>();
-  /** What the histories of this computer's change files that are gone started from, likewise. */
-  private starts = new Set<string>();
   private start: Uint8Array;
   private busy: Promise<unknown> = Promise.resolve();
 
@@ -861,7 +854,7 @@ export class Session {
     const ours = new Set([...entries, ...[...this.read].filter(([n]) => n !== name && this.isOurs(n)).flatMap(([, x]) => x.file.entries)].map((e) => e.id)), done = new Map([...this.done].filter(([id]) => ours.has(id)));
     const there = await this.store.readChange(name).catch(() => null);
     for (const e of this.read.get(name)?.file.entries ?? []) if (this.isDone(e.id)) for (const h of filesIn(e)) this.loose.add(h);
-    if (!entries.length && !done.size) { if (there) { const f = readChangeFile(there); if (typeof f !== 'string') this.starts.add(f.start); await this.store.removeChange(name); this.read.delete(name); this.listed = null; } return; }
+    if (!entries.length && !done.size) { if (there) { await this.store.removeChange(name); this.read.delete(name); this.listed = null; } return; }
     // (the files first: a change file never names one that was not written, or that has gone since)
     const start = hashOf(this.start), files = new Set(await this.store.files());
     for (const h of [start, ...new Set(entries.flatMap(filesIn))]) { const b = h === start ? this.start : this.blobs.get(h); if (isOff?.()) return; if (b && !(this.written.has(h) && files.has(h))) { await this.store.writeFile(h, b); this.written.add(h); } }
@@ -880,14 +873,9 @@ export class Session {
     for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
       await this.store.removeChange(n); this.read.delete(n); all.delete(n);
       for (const h of f.entries.flatMap(filesIn)) this.loose.add(h);
-      this.starts.add(f.start);
     }
     // (one that can't be read may name any of them)
-    if (problems.length) return;
-    // (what the history started from, kept beside the change files for a project file that lost it: gone with the last one of them)
-    const starts = new Set([...all.values()].map((f) => f.start));
-    for (const h of this.starts) { if (h && !starts.has(h)) { await this.store.removeFile(h); this.written.delete(h); } this.starts.delete(h); }
-    if (!this.loose.size) return;
+    if (!this.loose.size || problems.length) return;
     const used = new Set([...all.values()].flatMap((f) => f.entries.flatMap(filesIn))), has = new Set([...whole.values()].map(hashOf));
     for (const h of this.loose) { if (!used.has(h) && has.has(h)) await this.store.removeFile(h); this.loose.delete(h); }
   }

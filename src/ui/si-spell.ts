@@ -330,7 +330,7 @@ function keptOf(box: HTMLElement): Kept {
     k.menu = null;
     if (applying || !k.changes.length) return;
     const was = k.now, how = (e as InputEvent).inputType;
-    settleSpaces(box, k, how);
+    settleSpaces(box, k, how, was);
     k.now = box.innerHTML;
     // Ctrl+Z puts the caret back where it was before a change made here too: the browser's own Undo selects the characters
     // that were changed, so what is typed next would take the place of a digit
@@ -348,7 +348,7 @@ function keptOf(box: HTMLElement): Kept {
       }
       const block = c?.after && blocksOf(box)[c.after.block];
       if (block) caretAt(block, c.after!.to);
-      if (c) { settleSpaces(box, k, how); k.now = box.innerHTML; }
+      if (c) { settleSpaces(box, k, how, was); k.now = box.innerHTML; }
     }
   });
   return k;
@@ -364,14 +364,18 @@ const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
  * with text or a mention after it, non-breaking at the end of its line (SiRichBox reads that one as an ordinary one). One that is at the end again because what came
  * after it was undone or deleted has the caret after it (Chromium puts it in the subscript, where typing would go on).
  */
-function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
+function settleSpaces(box: HTMLElement, k: Kept, how: string, /** The paragraph it is for, or the box as it was before: every one that was changed since. */ since: string | Block): void {
   if (!k.typed.size) return;
-  // (only where something was changed, and in the paragraph a new one was split from: the same words in another paragraph can have
-  // a non-breaking space someone wants there. With no selection in the box, all of them)
-  const all = blocksOf(box), sel = getSelection(), node = sel?.rangeCount ? sel.getRangeAt(0).startContainer : null;
-  const here = node && box.contains(node) ? all.findIndex((b) => b.nodes().some((n) => n.contains(node))) : -1;
-  const isSplit = /^insert(?:Paragraph|LineBreak)$/.test(how);
-  for (const block of here < 0 ? all : all.slice(Math.max(0, here - (isSplit ? 1 : 0)), here + 1)) {
+  // (only the paragraphs that were changed: the same words in another one can have a non-breaking space someone wants there)
+  const htmlOf = (b: Block): string => b.nodes().map((n) => (n instanceof Element ? n.outerHTML : `#${n.textContent}`)).join('');
+  let changed: Block[];
+  if (typeof since === 'string') {
+    const old = document.createElement('template');
+    old.innerHTML = `<div>${since}</div>`;
+    const was = new Set(blocksOf(old.content.firstChild as HTMLElement).map(htmlOf));
+    changed = blocksOf(box).filter((b) => !was.has(htmlOf(b)));
+  } else changed = [since];
+  for (const block of changed) {
     const { text, at } = textOf(block), look = lookOf(at, block);
     for (let i = 1; i < text.length; i++) {
       const [t, start] = at[i];
@@ -663,7 +667,7 @@ export function formatTyped(box: HTMLElement, key: string): void {
     if (k.typed.size > 500) k.typed.clear();
     k.typed.add(spaced(after.text.slice(0, index)));
     // (with bold text or a mention after it already, it is an ordinary one from the start: the box is saved now)
-    settleSpaces(box, k, 'insertText');
+    settleSpaces(box, k, 'insertText', block);
     k.now = box.innerHTML;
   }
 }
