@@ -2,6 +2,7 @@
 //
 // Small OpenDocument files that took seconds to open: a tall merged cell with borders, a long caption
 // referred to from a row repeated many times, and one picture cropped in many frames.
+import { crc32 } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { readOdt } from '../src/io/odt';
@@ -27,6 +28,24 @@ describe('an OpenDocument text', () => {
     const st = '<style:style style:name="g" style:family="graphic"><style:graphic-properties fo:clip="rect(0.1in, 0.1in, 0.1in, 0.1in)"/></style:style>';
     const frame = '<draw:frame draw:style-name="g" svg:width="1in" svg:height="1in"><draw:image xlink:href="Pictures/a.svg"/></draw:frame>';
     const { ms } = timed(file(`<text:p>${frame.repeat(4000)}</text:p>`, st, { 'Pictures/a.svg': strToU8(svg) }));
+    expect(ms).toBeLessThan(6000);
+  }, 120_000);
+
+  it('with a PNG full of extra data cropped in many places opens quickly', () => {
+    // (a 1 x 1 PNG, PNG third edition, with an empty Exif directory followed by 8 MB it does not use)
+    const chunk = (name: string, data: Uint8Array) => {
+      const out = new Uint8Array(12 + data.length), view = new DataView(out.buffer);
+      view.setUint32(0, data.length); out.set(strToU8(name), 4); out.set(data, 8);
+      view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+      return out;
+    };
+    const exif = new Uint8Array(8_000_000); exif.set([0x4d, 0x4d, 0, 42, 0, 0, 0, 8]);
+    const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', new Uint8Array([0, 0, 0, 100, 0, 0, 0, 100, 8, 0, 0, 0, 0])), chunk('eXIf', exif), chunk('IDAT', new Uint8Array(1)), chunk('IEND', new Uint8Array(0))];
+    const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (png.set(p, at), at + p.length), 0);
+    const st = '<style:style style:name="g" style:family="graphic"><style:graphic-properties fo:clip="rect(0.1in, 0.1in, 0.1in, 0.1in)"/></style:style>';
+    const frame = '<draw:frame draw:style-name="g" svg:width="1in" svg:height="1in"><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
+    const { ms } = timed(file(`<text:p>${frame.repeat(1000)}</text:p>`, st, { 'Pictures/a.png': png }));
     expect(ms).toBeLessThan(6000);
   }, 120_000);
 });

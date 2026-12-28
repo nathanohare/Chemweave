@@ -253,7 +253,8 @@ export function spanOf(t: TableData, r: number, c: number): number {
   if (n === undefined) {
     let k = c + 1;
     while (k < g.length && g[k] === me) k++;
-    SPANS.set(me, (n = k - c));
+    n = k - c;
+    if (n > 1) SPANS.set(me, n);
   }
   return n;
 }
@@ -269,7 +270,8 @@ export function rowSpanOf(t: TableData, r: number, c: number): number {
   if (n === undefined) {
     let k = r + 1;
     while (k < g.length && g[k][c] === me) k++;
-    ROW_SPANS.set(me, (n = k - r));
+    n = k - r;
+    if (n > 1) ROW_SPANS.set(me, n);
   }
   return n;
 }

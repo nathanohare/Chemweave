@@ -21,4 +21,13 @@ describe('a Word file with thousands of bookmarks in a table cell', () => {
     expect(Object.keys(doc.objects ?? {}).length).toBeGreaterThan(0);
     expect(grown).toBeLessThan(400e6);
   }, 60_000);
+
+  it('and thousands of references to one long caption open quickly', async () => {
+    const caption = `<w:p><w:bookmarkStart w:id="1" w:name="_Ref1"/><w:r><w:t xml:space="preserve">${'w '.repeat(200_000)}Table </w:t></w:r><w:fldSimple w:instr=" SEQ Table "><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> end</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>`;
+    const ref = '<w:p><w:fldSimple w:instr=" REF _Ref1 \\h "><w:r><w:t>Table 1</w:t></w:r></w:fldSimple></w:p>';
+    const bytes = zipSync({ 'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body>${caption}${ref.repeat(3000)}</w:body></w:document>`) });
+    const t = performance.now();
+    await readDocx(bytes);
+    expect(performance.now() - t).toBeLessThan(6000);
+  }, 120_000);
 });

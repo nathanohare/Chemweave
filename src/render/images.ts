@@ -384,6 +384,24 @@ export function believableDpi(dpi: number): number | null {
  * one no picture has. The file gives them for the pixels as stored: a picture shown turned a quarter has its rows across.
  */
 export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } | null {
+  return readOnce(b, `dpi ${mime}`, () => readDpi(b, mime));
+}
+
+/**
+ * What a picture's header says, read once for each file: a document can show one picture in thousands of places, and finding
+ * a PNG's chunks (or the size of an SVG past a long comment) goes through megabytes.
+ */
+function readOnce<T extends object>(b: Uint8Array, what: string, read: () => T | null): T | null {
+  let got = HEADERS.get(b);
+  if (!got) HEADERS.set(b, (got = new Map()));
+  const key = `${what} ${pngTurns.on}`;
+  let v = got.get(key) as T | null | undefined;
+  if (v === undefined) got.set(key, (v = read()));
+  return v && { ...v };
+}
+const HEADERS = new WeakMap<Uint8Array, Map<string, object | null>>();
+
+function readDpi(b: Uint8Array, mime: string): { x: number; y: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let got: [number, number] | null = null;
   if (mime === 'image/png') {
@@ -397,10 +415,12 @@ export function shownDpi(b: Uint8Array, mime: string): { x: number; y: number } 
   return !x || !y ? null : pictureTurn(b) >= 5 ? { x: y, y: x } : { x, y };
 }
 
-const SVG_FAR = new WeakMap<Uint8Array, { w: number; h: number } | null>();
-
 /** A picture's size in pixels as it is shown, from its header (a photo turned by its Exif orientation: its size upright). */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  return readOnce(b, `size ${mime}`, () => readSize(b, mime));
+}
+
+function readSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
     const raster = shownPictureSize(b, mime);
@@ -415,11 +435,7 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
     if (mime === 'image/svg+xml') {
       // (the root of a file with a long comment or DOCTYPE before it is past the first 64 KB: read on only then)
       const size = svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
-      if (size || b.length <= 65536) return size;
-      // (read once for each file: a document can show one picture in thousands of places)
-      let far = SVG_FAR.get(b);
-      if (far === undefined) SVG_FAR.set(b, (far = svgSize(new TextDecoder().decode(b.subarray(0, 8 * 1024 * 1024)))));
-      return far && { ...far };
+      return size || b.length <= 65536 ? size : svgSize(new TextDecoder().decode(b.subarray(0, 8 * 1024 * 1024)));
     }
   } catch {
     return null;

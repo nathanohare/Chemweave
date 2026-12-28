@@ -4064,10 +4064,17 @@ class DocxReader {
       for (const m of p.ps.marks) if (!paras.has(m.toLowerCase())) paras.set(m.toLowerCase(), text);
     }
     const words = (s: string) => s.replace(/\s+/g, ' ').trim();
+    // (each caption's label is read once: thousands of references can point to one long one)
+    const labelled = new Map<number, string>();
+    const labelOf = (seq: number) => {
+      let l = labelled.get(seq);
+      if (l === undefined) labelled.set(seq, (l = words(shown.get(at.get(seq)!) ?? '')));
+      return l;
+    };
     return {
       paras,
       is: (seq, text) => {
-        const label = words(shown.get(at.get(seq)!) ?? ''), num = words(shown.get(seq) ?? ''), was = words(text);
+        const label = labelOf(seq), num = words(shown.get(seq) ?? ''), was = words(text);
         // (no text, or Word's own error, says nothing of what it was to show)
         if (!was || was === label || /^Error!/.test(was)) return true;
         // (another number of the same kind: Word had not brought it up to date)

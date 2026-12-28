@@ -172,10 +172,10 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   const own = formatUnit(numFmt);
   if (own === undefined) {
     // a percentage cell holds hundredths: "5 mol%" (or "5 % ee") typed into it is 0.05, shown 5%; another unit
-    // can't be shown there and stays text ("5%" alone is left to be read as a percentage)
-    if (!/%/.test(numFmt.split(';')[0].replace(/"[^"]*"|\\.|_.|\*./g, '')) || /^[^a-z]*(?:e[+\-−]?\d+)?\s*%$/i.test(s)) return { input };
+    // can't be shown there and stays text ("5%" alone is no unit here: it is left to be read as a percentage)
+    if (!/%/.test(numFmt.split(';')[0].replace(/"[^"]*"|\\.|_.|\*./g, ''))) return { input };
     const t = typedWithUnit(s);
-    if (!t) return { input };
+    if (!t || t.u.unit === '%' || !Number.isFinite(t.value)) return { input };
     const of = SIZES[t.u.unit]?.of;
     return { input: of === 'loading' || of === 'percent' ? String(Number((t.value / 100).toPrecision(15))) : `'${input}` };
   }
