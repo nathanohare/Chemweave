@@ -40,6 +40,25 @@ describe('a job of a Gaussian log that prints no coordinates', () => {
       expect(r.note).toContain('Job 2 of the log gives neither coordinates nor a formula: check that it is on the same molecule.');
     }
   });
+  it('is known by the program\'s own stoichiometry, not by a title that has the word', () => {
+    const own = [' Stoichiometry    H2O', ' Framework group  C2V[C2(O),SGV(H2)]'];
+    for (const title of [' Stoichiometry H3N', ' Stoichiometry Check of the amine', ' Checking the Stoichiometry H3N']) {
+      const r = single([' ' + '-'.repeat(20), title, ' ' + '-'.repeat(20), ...own]);
+      expect(r.free, title).not.toBeNull();
+      expect(r.note, title).not.toContain('another molecule');
+    }
+    // (ghost atoms are none of it, and a word that is no formula says nothing)
+    expect(single([' Stoichiometry    H2OBq2']).free).not.toBeNull();
+    expect(single([' Stoichiometry    Unknown']).note).toContain('gives neither coordinates nor a formula');
+  });
+  it('is named when it takes only the geometry or the imaginary frequencies of another', () => {
+    const stopped = job('#p freq b3lyp/6-31g(d)', [...orientation(WATER), scf('-76.4089533'), ' ******    1 imaginary frequencies (negative Signs) ******'], false), plain = job('#p b3lyp/6-31g(d)', [...orientation(WATER), scf('-76.4089533')]);
+    for (const first of [stopped, plain]) {
+      const r = readQmOutput(`${first}\n${job('#p b3lyp/6-311g(d) nosymm', [scf('-56.5479000')])}`, 'a.log')!;
+      expect([r.scf, r.atoms.length]).toEqual([-56.5479, 3]);
+      expect(r.note).toContain('Job 2 of the log gives neither coordinates nor a formula: check that it is on the same molecule.');
+    }
+  });
   it('that stopped before any energy leaves the job before it as it is', () => {
     const r = readQmOutput(`${frequencies}\n${job('#p b3lyp/6-31g(d)', [' Charge =  0 Multiplicity = 1', ' N  0. 0. 0.', ' H  0. 0. 1.', ''], false)}`, 'a.log')!;
     expect([r.scf, r.free, r.atoms.length]).toEqual([-76.4089533, -76.39, 3]);
@@ -76,5 +95,32 @@ describe('an optimization that stopped early', () => {
     // (one that ran to its end, its banners not found: its energy is the last job's)
     const all = readQmOutput(orca(input, [...body, '                             ****ORCA TERMINATED NORMALLY****']), 'a.out')!;
     expect([all.theory, all.charge]).toEqual(['DLPNO-CCSD(T)/def2-TZVP', 1]);
+  });
+});
+
+describe('a job with ghost atoms', () => {
+  // (a ghost atom has the atomic number 0 in the orientation: Gaussian 16 User's Reference, Counterpoise)
+  const ghosts = (atoms: Atom[]): Atom[] => [...atoms, [0, 0, 0, 3]];
+  const free = [' Sum of electronic and thermal Enthalpies=           -76.380000', ' Sum of electronic and thermal Free Energies=        -76.390000'];
+  const after = (atoms: Atom[], done = true) => readQmOutput(`${job('#p freq b3lyp/6-31g(d)', [...orientation(WATER), scf('-76.4089533'), ...free])}\n${job('#p b3lyp/6-311g(d)', [...orientation(atoms), scf('-76.4500000')], done)}`, 'a.log')!;
+  it('is compared by the molecule\'s own atoms', () => {
+    for (const done of [true, false]) {
+      expect(after(ghosts(WATER), done).free).toBeCloseTo(-76.45 + (-76.39 - -76.4089533), 9);
+      // (moved: the frequencies are of another geometry)
+      const moved = after(ghosts(stretched(1.2)), done);
+      expect([moved.free, moved.enthalpy]).toEqual([null, null]);
+      expect(moved.note).toContain('at another geometry');
+    }
+  });
+});
+
+describe('an ORCA output with many job banners', () => {
+  it('has the atoms of an input read once', () => {
+    const atoms = Array.from({ length: 4000 }, (_, i) => `|  ${i + 3}> ${i % 3 ? 'H' : 'O'} 0 0 ${i}`), banner = (n: number) => `$$$$$$$$$$$$$$$$  JOB NUMBER  ${n} $$$$$$$$$$$$$$`;
+    const text = ['                                 * O   R   C   A *', '|  1> ! B3LYP def2-SVP', '|  2> * xyz 0 1', ...atoms, '|  9999> *', ...Array.from({ length: 3000 }, () => banner(1)), 'FINAL SINGLE POINT ENERGY       -76.400000000'].join('\n');
+    const from = performance.now();
+    expect(readQmOutput(text, 'a.out')?.scf).toBe(-76.4);
+    // budget: 12 million lines read again took over 5 s
+    expect(performance.now() - from).toBeLessThan(3000);
   });
 });
