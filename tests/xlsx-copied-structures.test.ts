@@ -179,6 +179,30 @@ describe('a structure copied in Excel to a sheet with another at the same addres
     expect(got.at(3, 3, 0)).toMatch(/^text .*\*/);
     expect(got.said.length).toBe(1);
   });
+  it('is itself, and so is its copy, where it was moved down its column after it was copied', async () => {
+    for (const old of [false, true]) {
+      const f = await two();
+      if (old) earlier(f);
+      copy(f, [1, 'A2'], [2, 'C5']);
+      copy(f, [1, 'A2'], [1, 'A5']);
+      clear(f, 1, 'A2');
+      const got = await open(f);
+      expect([got.at(1, 4, 0), got.at(2, 4, 2), got.at(2, 1, 0)], String(old)).toEqual(['R1 R2', 'R1 R2', 'R2 R1']);
+      expect(got.said).toEqual([]);
+    }
+  });
+  it('is not the other one saved in the cell it was put in, where it was moved after, in a file of an earlier version', async () => {
+    const f = await two();
+    earlier(f);
+    clear(f, 2, 'A2');
+    copy(f, [1, 'A2'], [2, 'A2']);
+    copy(f, [1, 'A2'], [1, 'A5']);
+    clear(f, 1, 'A2');
+    const got = await open(f);
+    // (which sheet's own the picture shows can't be told: its SMILES, and that is said)
+    expect(got.at(2, 1, 0)).toMatch(/^text .*\*/);
+    expect(got.said.length).toBe(1);
+  });
   it('is not the other where the other was deleted and it was cut, in a file of an earlier version', async () => {
     const f = await two();
     copy(f, [1, 'A2'], [2, 'C5']);

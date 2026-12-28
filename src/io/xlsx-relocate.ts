@@ -1041,12 +1041,19 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   // (formulas with the same names share their blocks, and the pairs made of them)
   const pairsOf = new Map<Block[], Map<Block[], Pairs>>();
   let pairs = 0;
+  // (the blocks saved for one name are written with each formula that reads it: one list of them for all)
+  const savedBlocks = new Map<string, Block[]>();
   // (a sheet Excel gave another name goes by its name now throughout, as the formulas put back do)
   const nameNow = new Map(sheets.map(({ s, ms }) => [ms.name.toLowerCase(), s.name.toLowerCase()]));
   for (const { s, put } of sheets) for (const f of put) {
     const is = of(f.formula, s.name, f.r, f.c);
     if (!is.length) continue;
-    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 })) : of(f.x.formula!, s.name, f.x.r, f.x.c);
+    let saved: Block[];
+    if (Array.isArray(f.x.wide)) {
+      const key = JSON.stringify(f.x.wide), had = savedBlocks.get(key);
+      saved = had ?? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on: nameNow.get(on.toLowerCase()) ?? on, r1, c1, r2, c2 }));
+      if (!had) savedBlocks.set(key, saved);
+    } else saved = of(f.x.formula!, s.name, f.x.r, f.x.c);
     if (saved.length !== is.length) continue;
     let made = pairsOf.get(saved)?.get(is);
     if (!made) {

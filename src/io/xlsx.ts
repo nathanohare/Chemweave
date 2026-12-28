@@ -3062,9 +3062,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   }
   /**
    * The saved structure a picture named for the cell `name` shows, by the image it shares with the others of that name: a
-   * sheet with one image under the name has its own structure's there, and one with more has copies from other sheets.
+   * sheet with one image under the name has its own structure's there, and one with more has copies from other sheets. 'either'
+   * where it can be the structure of either of two sheets.
    */
-  const byImage = (name: string, image: string, wrote: string): ModelCell | null => {
+  const byImage = (name: string, image: string, wrote: string): ModelCell | 'either' | null => {
     if (!images) {
       images = new Map();
       // (the column a structure was saved in, where Excel moved it with columns put in or taken out)
@@ -3085,20 +3086,23 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const p of pics) {
           const target = pkg.rels(drawing!).get(p.embed)?.target;
           if (!target) continue;
-          const bySheet: SheetImages = images!.get(p.name) ?? new Map(), had = bySheet.get(si) ?? { all: new Set<string>(), own: false, moved: false };
+          const bySheet: SheetImages = images!.get(p.name) ?? new Map(), had = bySheet.get(si) ?? { all: new Set<string>(), home: new Set<string>(), down: new Set<string>(), own: false, moved: false };
           // (a sort keeps a picture in its column: one of the sheet's own is there, and one only elsewhere may have been cut from another sheet)
           // (and another structure's then has its place: where none has, this may be a copy from another sheet, put in after the sheet's own was cleared)
           const from = kid(p.anchor, 'from'), at = from && anchorPos(from), was = home(si, el, p.name);
-          if (at && was && at.col === was.c) { if (at.row === was.r || over.has(keyOf(was.r, was.c))) had.own = true; else had.moved = true; }
+          if (at && was && at.col === was.c) { (at.row === was.r ? had.home : had.down).add(target); if (at.row === was.r || over.has(keyOf(was.r, was.c))) had.own = true; else had.moved = true; }
           had.all.add(target);
           images!.set(p.name, bySheet.set(si, had));
         }
       });
     }
     const here = images.get(name) ?? new Map() as SheetImages;
-    // (its image on no other sheet, elsewhere in its column with its place empty: cut and pasted there)
-    const only = [...here.values()].filter((x) => x.all.has(image)).length === 1;
-    const isOwn = (x: ImagesOn | undefined): boolean => !!x && (x.own || (x.moved && only));
+    // (elsewhere in its column with its place empty: moved there, unless the image is on a sheet that may have had it first,
+    // in or down from the place its own structure was saved in; where it is only a copy, in another column, it says nothing)
+    const rival = (x: ImagesOn, claims: (y: ImagesOn) => boolean): boolean => [...here.values()].some((y) => y !== x && y.all.has(image) && claims(y));
+    const isOwn = (x: ImagesOn | undefined): boolean => !!x && (x.own || (x.moved && !rival(x, (y) => y.home.has(image) || y.down.has(image))));
+    // (one in a sheet's own place, and moved down from the same place in another: either can be the copy)
+    if ([...here.values()].some((x) => x.home.has(image) && rival(x, (y) => !y.own && y.down.has(image)))) return 'either';
     let found: ModelCell | null = null;
     for (const [si, on] of here) {
       const { all } = on;
@@ -3116,8 +3120,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     })) return null;
     return one;
   };
-  /** The images of a sheet's pictures of one name, and whether one is where the sheet's own would be, or only in its column. */
-  type ImagesOn = { all: Set<string>; own: boolean; moved: boolean };
+  /** The images of a sheet's pictures of one name, and whether one is where the sheet's own would be, or only in its column; `home` and `down`: which image is in that very place, and which are elsewhere in its column. */
+  type ImagesOn = { all: Set<string>; home: Set<string>; down: Set<string>; own: boolean; moved: boolean };
   type SheetImages = Map<number, ImagesOn>;
   let images: Map<string, SheetImages> | undefined;
   /** A saved sheet's structures, by the cell each was saved in. */
@@ -3589,6 +3593,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // (or by the picture's name, which structures on two sheets may share: then by the image it has with the others of that name)
         if (there !== null) return here ?? there;
         const one = image ? byImage(p.name, image, wrote) : null;
+        if (one === 'either') return null;
         // (a structure in the cell it was saved in is itself, unless two pictures with its name are over it, the top one a copy from another sheet)
         return one ?? (home && own && own === here && !p.twice ? own : null);
       };

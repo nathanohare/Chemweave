@@ -6141,7 +6141,8 @@ export class Workbook {
         const sparse = this.sparseRows(s, R);
         if (sparse) {
           // (kept as others are, so that many formulas over it read it once and share its index)
-          const held = sparse.length + s.cells.size;
+          // (counted by the places its rows take: one cell in the last column fills a row up to it)
+          const held = sparse.reduce((n, row) => n + row.length, sparse.length + s.cells.size);
           if (this.blocks.worthKeeping(s, R, held) && this.onlyTyped(s, R)) this.blocks.keep(s, R, sparse, held);
           return sparse;
         }

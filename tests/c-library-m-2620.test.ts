@@ -29,21 +29,26 @@ type Read = { smiles: string; formula: string; mw: number; error?: string };
 const read = (mbs: string[]): Read[] => (mbs.length ? (respond(R, { type: 'analyze', id: 1, mols: mbs.map((molblock) => ({ molblock, map: [] })) } as never) as unknown as { results: Read[] }).results : []);
 
 describe('Check Library ▸ a repeat group in the file of a compound marked racemic in the library', () => {
-  /** CH3–CH(OH)–[CH2]3–CH3 with a wedge to its OH; `marked`: its stereocenter in an AND group. */
-  const hexanol = (marked: boolean): Doc => {
+  /** CH3–CH(OH)–[CH2]3–CH3 with a wedge to its OH; `marked`: its stereocenter in an AND group. `diol`: the next carbon with an OH and a wedge too, in the same group ('both') or in none. */
+  const hexanol = (marked: boolean, diol?: 'both' | 'one'): Doc => {
     const d = new Doc();
     d.edit('Draw', () => {
       const c = d.addAtom(0, 0), o = d.addAtom(0, -14.4, 8), a = d.addAtom(-12.5, 7.2), b = d.addAtom(12.5, 7.2), e = d.addAtom(25, 0);
       d.addBond(c.id, o.id, 1, 'wedge'); d.addBond(c.id, a.id); d.addBond(c.id, b.id); d.addBond(b.id, e.id);
       if (marked) d.updateAtom(c.id, { enhStereo: { type: 'and', group: 1 } });
+      if (diol) {
+        const o2 = d.addAtom(-12.5, 21.6, 8), m = d.addAtom(-25, 0);
+        d.addBond(a.id, o2.id, 1, 'wedge'); d.addBond(a.id, m.id);
+        if (diol === 'both') d.updateAtom(a.id, { enhStereo: { type: 'and', group: 1 } });
+      }
       const [l, r] = bracketsAround({ x1: 6.5, y1: 0, x2: 18.5, y2: 14 }, 'square');
       d.addShape(l); d.addShape({ ...r, repeat: '3' });
     });
     return d;
   };
   const PATH = 'C:\\Work\\scheme.cdxml';
-  const check = async (marked: boolean) => {
-    const d = hexanol(marked), file = hexanol(false), c = d.contents();
+  const check = async (marked: boolean, diol = false) => {
+    const d = hexanol(marked, diol ? 'both' : undefined), file = hexanol(diol, diol ? 'one' : undefined), c = d.contents();
     c.shapes = [];
     // (saved by an older version: no brackets, and its SMILES without the mark)
     const bare = structureDoc({ ...c, atoms: c.atoms.map((a) => ({ ...a, enhStereo: undefined })) }, ACS_1996), mb = toMolfile(bare, foundIn(d, { kind: 'drawing' })[0].atoms).molblock, r = read([mb])[0];
@@ -58,6 +63,9 @@ describe('Check Library ▸ a repeat group in the file of a compound marked race
   it('is listed with a doubt, so that the mark isn\'t taken off unasked', async () => {
     expect(await check(false)).toEqual([['repeat', 'C6H14O', undefined]]);
     expect(await check(true)).toEqual([['repeat', 'C6H14O', 'its stereochemistry is marked in the library and not in the file']]);
+  });
+  it('is listed with a doubt where its mark is on two stereocenters and the file\'s on one of them', async () => {
+    expect(await check(true, true)).toEqual([['repeat', 'C7H16O2', 'its stereochemistry is marked in the library and not in the file']]);
   });
 });
 

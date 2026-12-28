@@ -3,10 +3,11 @@
 // Excel files and spreadsheet formulas: values cut out of whole columns and named ranges that chemistry formulas read, manual
 // subscripts with Formula Style off, PivotTables whose source changed, σ of an S–O chain, charts with very small x values, whole rows
 // with one far cell, and files another program damaged or filled past what Excel holds. Every file is built here; the numbers are made up.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Package, PackageReader, REL } from '../src/io/ooxml';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { BlockCache } from '../src/sheet/block-cache';
 import { boxData, newChartBox, sameBoxData } from '../src/sheet/chart-box';
 import { hammettSigma } from '../src/sheet/fn-chem';
 import { sourcePrint } from '../src/io/xlsx-pivot-kept';
@@ -156,6 +157,25 @@ describe('whole rows with a cell far to the right', () => {
     // budget: 9 formulas over 49 million places took a minute
     expect(ms).toBeLessThan(8000);
   }, 120000);
+  it('are as wide taken one at a time as together', () => {
+    const wb = new Workbook(['Sheet', 'Data']);
+    wb.build(() => { wb.sheets[1].setInput(0, 16383, '1'); wb.sheets[1].setInput(1, 0, '7'); wb.sheets[1].setInput(2, 0, '5'); wb.sheets[1].setInput(199, 0, '2'); });
+    // (row 2 is empty in its last column, and two columns are taken of row 3 though it holds one)
+    const formulas = ['SUM(TAKE(INDEX(Data!1:200,2,0),1,-1))', 'COLUMNS(TAKE(INDEX(Data!1:200,3,0),,2))', 'SUM(TAKE(INDEX(Data!1:200,2,0),1,1))'];
+    wb.build(() => formulas.forEach((f, i) => wb.sheets[0].setInput(i, 0, `=${f}`)));
+    expect(formulas.map((_, i) => wb.sheets[0].value(i, 0))).toEqual([0, 2, 7]);
+  });
+  it('are kept only as far as the places they take allow', () => {
+    const wb = new Workbook(['Sheet', 'Data']), data = wb.sheets[1];
+    wb.build(() => { for (let r = 0; r < 300; r++) data.setInput(r, 16383, '1'); });
+    const kept = vi.spyOn(BlockCache.prototype, 'worthKeeping');
+    try {
+      wb.build(() => wb.sheets[0].setInput(0, 0, '=SUM(Data!1:300)'));
+      // (300 rows filled up to the last column, not the 300 cells in it)
+      expect(kept.mock.calls.length).toBeGreaterThan(0);
+      for (const [, , size] of kept.mock.calls) expect(size).toBeGreaterThanOrEqual(300 * 16384);
+    } finally { kept.mockRestore(); }
+  });
   it('count their empty cells and the ones with a value alike, asked twice', () => {
     const wb = new Workbook(['Sheet', 'Data']);
     wb.build(() => { wb.sheets[1].setInput(0, 0, 'Pd'); wb.sheets[1].setInput(39, 16383, 'Pd'); wb.sheets[1].setInput(20, 1, 'Ni'); });
