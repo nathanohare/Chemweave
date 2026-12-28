@@ -646,7 +646,8 @@ const SPELLED_OUT = /^(?:(OSO2(?:CF3|CH3|C2H5|C4F9|C6H5|C6F5|C6H4(?:-?(?:Me|CH3|
  * O is the triflate's and no oxide, and NiC5Me5NO as Ni(C5Me5)(NO), no pyridine. Any other label as it is.
  */
 function spelledOutBracketed(label: string): string {
-  const at = label.length < 80 ? label.search(/OSO2|C5(?:H|D|Me)5NO/) : -1;
+  // (the first that is in no brackets of its own: the second of Pd(OSO2CF3)OSO2CF3)
+  const at = label.length < 80 ? [...label.matchAll(/OSO2|C5(?:H|D|Me)5NO/g)].find((m) => label[m.index - 1] !== '(')?.index ?? -1 : -1;
   if (at < 1) return label;
   const m = SPELLED_OUT.exec(label.slice(at));
   const metal = [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));

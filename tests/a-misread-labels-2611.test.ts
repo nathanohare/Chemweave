@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+//
+// Labels that were read, saved and counted as another structure (coordinators #2611, #2612, #2637), each with nothing said about it.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { countElectrons } from '../src/chem/electrons';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { molfileToSave } from '../src/io/chem-formats';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** A label on its own, or on so many atoms of element z. */
+function drawn(label: string, z = 0, bonds = 1, charge = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  const id = doc.edit('Draw', () => {
+    const l = doc.addAtom(0, 0, 6, { label, charge }).id;
+    if (z) for (let k = 0; k < bonds; k++) doc.addBond(l, doc.addAtom(k ? -20 : 20, 3, z).id, 1);
+    return l;
+  });
+  return { doc, id };
+}
+const saved = ({ doc }: { doc: Doc }): string => canonical(toMolfile(doc, doc.atoms.keys()).molblock);
+const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+const reads = (label: string, smiles: string, z = 0): void => { const d = drawn(label, z); expect([saved(d), warned(d)], label).toEqual([canonical(smiles), '']); };
+const count = (label: string) => { const { doc, id } = drawn(label), [c] = countElectrons(doc, id); return { electrons: c.electrons, oxidation: c.oxidation, ligands: c.ligands.map((l) => `${l.count} ${l.name}`).join(', ') }; };
+
+const CF3SO2 = 'S(=O)(=O)C(F)(F)F', PCY3 = 'C1CCCCC1P(C1CCCCC1)C1CCCCC1';
+
+describe('a sulfonate written out after a ligand in brackets', () => {
+  // no source needed: triflate CF3SO3−, tosylate and mesylate, each held by an oxygen
+  it.each([
+    ['Pd(Cl)OSO2CF3', `Cl[Pd]O${CF3SO2}`], ['Pd(OAc)OSO2CF3', `CC(=O)O[Pd]O${CF3SO2}`], ['PdClOSO2CF3', `Cl[Pd]O${CF3SO2}`], ['Pd(OSO2CF3)OSO2CF3', `FC(F)(F)S(=O)(=O)O[Pd]O${CF3SO2}`],
+    ['Pd(Me)OSO2C6H4Me', 'C[Pd]OS(=O)(=O)c1ccc(C)cc1'], ['Pd(Cl)OSO2Me', 'Cl[Pd]OS(C)(=O)=O'],
+  ])('%s is on the metal by its oxygen, and the metal has no oxide', reads);
+});
+
+describe('dihydrogen', () => {
+  // W(CO)3(H2)(PCy3)2: Kubas et al., J. Am. Chem. Soc. 1984, 106, 451, an intact H2 on 18-electron tungsten(0)
+  it('in brackets on a metal is the whole molecule, first or last, and two hydrides are not', () => {
+    for (const label of ['W(H2)(CO)3(PCy3)2', '(H2)W(CO)3(PCy3)2']) {
+      reads(label, `[H][H].[C-]#[O+].[C-]#[O+].[C-]#[O+].[W].${PCY3}.${PCY3}`);
+      expect(count(label), label).toMatchObject({ electrons: 18, oxidation: 0 });
+    }
+    expect(saved(drawn('W(H)2(CO)3(PCy3)2'))).not.toContain('[H][H]');
+  });
+});
+
+describe('organic groups', () => {
+  // no source needed: each written out from its label
+  it('a nitro compound keeps the count and the charge of its last oxygen', () => {
+    reads('NO2CH2CH2(O)-', '[O-]CC[N+](=O)[O-]');
+    const d = drawn('NO2CH2CH2(O)2');
+    expect(saved(d) === canonical('[O]CC[N+](=O)[O-]') && !warned(d)).toBe(false);
+  });
+  it.each([['EtMeCHO', 'COC(C)CC'], ['MeEtCHO', 'COC(C)CC'], ['Me2CHO', 'COC(C)C'], ['N2CH2CH3', 'CN=NCC'], ['N2CHMe2', 'CN=NC(C)C']])('%s on a methyl', (label, smiles) => reads(label, smiles, 6));
+  it('an aldehyde with a ring between its methyl and CHO is still flagged on a bond, and a diazo carbon beside an azo group is still one', () => {
+    expect(warned(drawn('4-MeC6H4CHO', 6))).not.toBe('');
+    reads('N2CHN2Ph', '[N-]=[N+]=CN=Nc1ccccc1');
+  });
+});
+
+describe('ligands of a metal', () => {
+  // no source needed: diethyl ether beside two halides in brackets, as in PdCl2(OEt2); thiocyanates and cyanates of group 2, one − each
+  it.each([
+    ['Pd(Cl)2OEt2', 'Cl[Pd]Cl.CCOCC'], ['Mg(Br)2OEt2', 'Br[Mg]Br.CCOCC'], ['CaSCN2', 'N#CS[Ca]SC#N'], ['MgNCS2', 'S=C=N[Mg]N=C=S'],
+    // (tert-butylphosphines with a benzyl or an adamantyl)
+    ['ClAuPtBu2Bn', 'Cl[Au].CC(C)(C)P(Cc1ccccc1)C(C)(C)C'], ['ClAuPtBu2(Bn)', 'Cl[Au].CC(C)(C)P(Cc1ccccc1)C(C)(C)C'], ['PdPtBu2Bn', '[Pd].CC(C)(C)P(Cc1ccccc1)C(C)(C)C'],
+    // (the aminophosphine, before its metal or after it, and dimethyl sulfide on tin)
+    ['PdCl2(PtBu2NMe2)2', 'Cl[Pd]Cl.CN(C)P(C(C)(C)C)C(C)(C)C.CN(C)P(C(C)(C)C)C(C)(C)C'], ['(PtBu2NMe2)2PdCl2', 'Cl[Pd]Cl.CN(C)P(C(C)(C)C)C(C)(C)C.CN(C)P(C(C)(C)C)C(C)(C)C'], ['SnCl4Me2S', 'Cl[Sn](Cl)(Cl)Cl.CSC'],
+    // (ethylene-d4 and tetrafluoroethylene, held by the double bond as ethylene is)
+    ['Pt(C2D4)Cl2', 'Cl[Pt]Cl.[2H]C([2H])=C([2H])[2H]'], ['PdCl2(C2F4)', 'Cl[Pd]Cl.FC(F)=C(F)F'],
+  ])('%s', reads);
+  it('a butyl platinum hydride keeps its platinum, and the phosphine HPtBu2 has none', () => {
+    expect(saved(drawn('HPtBu(PMe3)2'))).toContain('Pt');
+    expect(saved(drawn('HPtBu2'))).not.toContain('Pt');
+  });
+  it('a nitrosyl after a cyclopentadienyl written out', () => {
+    // CpNiNO and Cp*NiNO have 18 electrons (Elschenbroich, Organometallics, 3rd ed., 2006, chapter 15): 10 + 5 + 3
+    for (const label of ['NiC5Me5NO', 'Ni(C5Me5)NO', 'NiCp*NO']) expect(count(label).electrons, label).toBe(18);
+    // (an acetate after a pyridine is no nitrosyl)
+    expect(count('PdC5H5NOAc').ligands).toBe('1 C5H5N, 1 OAc');
+  });
+  it('the count names each anion as it is typed', () => {
+    expect(count('Pd(OAc)OCOCF3').ligands).toBe('1 OAc, 1 OCOCF3');
+    expect(count('PdCl2(CH3OH)2').ligands).toBe('2 Cl, 2 CH3OH');
+  });
+});
+
+describe('an oxyanion drawn on a metal', () => {
+  // The anions by name in the IUPAC Red Book 2005, table IX; each holds a metal by an oxygen (kappa-O)
+  const IONS: [string[], string][] = [
+    [['SO42-', 'SO4²⁻', 'SO₄²⁻', 'SO4 2-', 'SO4(2-)'], 'O=S(=O)([O-])[O-]->[Cu]'], [['SeO42-', 'SeO4^2-'], 'O=[Se](=O)([O-])[O-]->[Cu]'], [['PO43-', 'PO4³⁻'], 'O=P([O-])([O-])[O-]->[Cu]'],
+    [['CO32-', 'CO3²⁻'], 'O=C([O-])[O-]->[Cu]'], [['NO3-', 'NO₃⁻'], 'O=[N+]([O-])[O-]->[Cu]'], [['ClO4-', 'ClO₄⁻'], 'O=Cl(=O)(=O)[O-]->[Cu]'], [['HSO4-'], 'O=S(=O)(O)[O-]->[Cu]'], [['HCO3-'], 'O=C(O)[O-]->[Cu]'],
+  ];
+  it('is held by an oxygen, however its charge is typed', () => {
+    for (const [labels, smiles] of IONS) for (const label of labels) reads(label, smiles, 29);
+    reads('NO3', 'O=[N+]([O-])O[Cu]', 29);
+    const beside = drawn('SO4', 29, 1, -2);
+    expect(saved(beside)).toBe(canonical('O=S(=O)([O-])[O-]->[Cu]'));
+  });
+  it('so in the files that write the label as a group, which keep its name', () => {
+    for (const [labels, smiles] of IONS) {
+      const { doc, id } = drawn(labels[0], 29);
+      expect(canonical(molfileToSave(doc, [...doc.atoms.keys()]).molblock), labels[0]).toBe(canonical(smiles));
+      const again = readCdxml(writeCdxml(doc)).doc;
+      // (its charge may come back beside the text: SO4 with 2−)
+      expect([...again.atoms.values()].some((a) => a.label?.startsWith(doc.atoms.get(id)!.label!.replace(/[23]?-$/, ''))), labels[0]).toBe(true);
+      expect(saved({ doc: again, id }), labels[0]).toBe(canonical(smiles));
+    }
+  });
+  it('has a warning, in its own words, where a bond is left over or two metals share it', () => {
+    for (const [label, bonds] of [['SO4', 1], ['SeO4', 1], ['CO3', 1], ['SO4', 2], ['SeO42-', 2], ['PO43-', 2]] as const) expect(warned(drawn(label, 29, bonds)), label).toContain(`“${label}” may be read wrongly`);
+  });
+  it('on a carbon is as it was', () => {
+    expect(warned(drawn('SO42-', 6))).toContain('SO42-');
+    expect(warned(drawn('NO3', 6))).not.toBe('');
+  });
+});
