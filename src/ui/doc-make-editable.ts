@@ -356,14 +356,19 @@ export function pictureBack(d: Drawing): Picture | null {
  * Its structures are drawn in the picture's look (`look`, measured) or the document's style.
  */
 export function figureFor(pic: Picture, size: { w: number; h: number }, choice: StyleChoice, look: PictureLook | null): Drawing {
-  const w = Math.round(size.w * 100) / 100, h = Math.round(size.h * 100) / 100;
+  const two = (x: number) => Math.round(x * 100) / 100;
+  // (a turned picture's area is that of what it covers, with the picture's own box in its middle: the trace is turned there)
+  const a = ((pic.rot ?? 0) * Math.PI) / 180, cs = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+  const w = two(size.w * cs + size.h * sn), h = two(size.w * sn + size.h * cs), left = two((w - size.w) / 2), top = two((h - size.h) / 2);
+  const float = pic.float ? structuredClone(pic.float) : undefined;
+  if (float && (left || top)) { float.x = two(float.x - left); float.y = two(float.y - top); }
   return {
     kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] },
     frame: { x: 0, y: 0, w, h },
-    ...(pic.float ? { float: structuredClone(pic.float) } : {}),
+    ...(float ? { float } : {}),
     ...(pic.look ? { look: structuredClone(pic.look) } : {}),
     ...(pic.alt ? { alt: pic.alt } : {}),
-    fromPicture: { picture: pic, at: { x: 0, y: 0, w, h }, style: choice, ...(look ? { look } : {}) },
+    fromPicture: { picture: pic, at: { x: left, y: top, w: two(size.w), h: two(size.h) }, style: choice, ...(look ? { look } : {}) },
   };
 }
 

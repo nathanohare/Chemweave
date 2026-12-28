@@ -201,7 +201,7 @@ export function formulaPart(part: string, elements = false): boolean {
  */
 function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set<number> {
   const sign = text[m.end];
-  if (!sign || !/[+\-−]/.test(sign)) return new Set();
+  if (!sign || !/[+\-−–]/.test(sign)) return new Set();
   const saved = chargeNote.text;
   const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
   chargeNote.text = saved;

@@ -887,12 +887,17 @@ export function parseBibtex(text: string): Reference[] {
   const refs: Reference[] = [];
   const start = /@(\w+)\s*\{/g;
   let m: RegExpExecArray | null;
+  let unclosed = false;
   while ((m = start.exec(text))) {
     const kind = m[1].toLowerCase();
-    if (kind === 'comment' || kind === 'string' || kind === 'preamble') continue;
+    const passed = kind === 'comment' || kind === 'string' || kind === 'preamble';
+    if (passed && unclosed) continue;
     let i = start.lastIndex, depth = 1;
     const from = i;
     while (i < text.length && depth) { if (text[i] === '{') depth++; else if (text[i] === '}') depth--; i++; }
+    // (what a comment, a string or a preamble holds is no reference: passed over whole. One never closed is passed over by its
+    // name alone, as are those after it, which would be looked through to the end again)
+    if (passed) { if (depth) unclosed = true; else start.lastIndex = i; continue; }
     const body = text.slice(from, depth ? i : i - 1);
     start.lastIndex = i;
     const e = bibtexFields(body);

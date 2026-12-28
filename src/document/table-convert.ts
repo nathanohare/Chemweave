@@ -9,6 +9,7 @@ import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraC
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, ownParagraph, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
+import { parseRev } from './revisions';
 import { asLinked, linkedHf, sectionsOf } from './sections';
 import { pushAll } from '../io/min-max';
 
@@ -17,7 +18,9 @@ export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string
 
 export const SEPARATOR_NAMES: [string, string][] = [['tab', 'Tabs'], ['comma', 'Commas'], ['semicolon', 'Semicolons'], ['para', 'Paragraphs'], ['other', 'Other']];
 
-const sepChar = (s: Separator): string => (s === 'tab' ? '\t' : s === 'comma' ? ',' : s === 'semicolon' ? ';' : s === 'para' ? '\n' : s.other.slice(0, 1) || '\t');
+/** The first character typed as another separator, whole (one past U+FFFF is two code units). */
+export const otherChar = (typed: string): string => [...typed.slice(0, 2)][0] ?? '';
+const sepChar = (s: Separator): string => (s === 'tab' ? '\t' : s === 'comma' ? ',' : s === 'semicolon' ? ';' : s === 'para' ? '\n' : otherChar(s.other) || '\t');
 
 function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
@@ -341,6 +344,10 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
   const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
   if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
+  // (a table put in or taken out with changes tracked: its text is, so Reject All takes it away or keeps it with the rest.
+  // What was deleted in a table only put in is in neither the text before nor the one after)
+  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev, change = parseRev(rev)?.kind;
+  if (change) runs.forEach((r, i) => { runs[i] = change === 'ins' && parseRev(r.rev)?.kind === 'del' && !r.text.includes('\n') ? { ...r, text: '' } : { ...r, rev: change === 'ins' && parseRev(r.rev)?.kind === 'ins' ? r.rev : rev }; });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];
@@ -443,19 +450,28 @@ export function mergeBlock(t: TableData, b: CellBlock): TableData {
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [];
   let any = false;
+  // (the bookmarks, index entries and citations of a cell with no text, for the next paragraph with some, or the last)
+  let left: ParaStyle = {};
+  const withLeft = (p: ParaStyle): ParaStyle => (Object.keys(left).length ? { ...p, ...withMarks(withMarks({}, left), p), ...(left.marks ? { marks: [...new Set([...left.marks, ...(p.marks ?? [])])] } : {}) } : p);
   for (let r = b.r0; r <= b.r1; r++) {
     for (let c = b.c0; c <= b.c1; c++) {
       if (isCovered(t, r, c)) continue;
       const cell = t.rows[r][c];
       // (empty cells add nothing, the top left one too: no empty paragraph above the text)
-      if (!cell.runs.some((x) => x.text)) continue;
+      if (!cell.runs.some((x) => x.text)) {
+        for (const p of cell.paras ?? []) if (p && (p.xe?.length || p.ta?.length || p.marks?.length)) left = { ...withMarks(withMarks({}, left), p), ...(left.marks || p.marks ? { marks: [...new Set([...(left.marks ?? []), ...(p.marks ?? [])])] } : {}) };
+        continue;
+      }
       if (any) runs.push({ ...(runs.length ? rt.lookOnly(rt.styleOf(runs[runs.length - 1])) : {}), text: '\n' });
       any = true;
       pushAll(runs, cell.runs);
       const n = paraCount(rt.plainText(cell.runs));
       for (let i = 0; i < n; i++) paras.push(cell.paras?.[i] ?? {});
+      paras[paras.length - n] = withLeft(paras[paras.length - n]);
+      left = {};
     }
   }
+  if (Object.keys(left).length) paras[Math.max(0, paras.length - 1)] = withLeft(paras[paras.length - 1] ?? {});
   const first = t.rows[b.r0][b.c0];
   const merged: TableCell = { ...first, runs: rt.normalizeRuns(runs).filter((x) => x.text) };
   if (paras.some((p) => Object.keys(p).length)) merged.paras = paras; else delete merged.paras;

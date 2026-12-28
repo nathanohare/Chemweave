@@ -727,6 +727,7 @@ export class DocumentMode {
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
       insertObject: (o, kind) => this.insertObject(o, kind),
+      goToCell: (x) => { if (x) this.startCell(x.id, x.r, x.c); else this.stopBox(); },
     });
     this.tables = new DocTablesUI({
       file: () => this.file,
@@ -1660,6 +1661,7 @@ export class DocumentMode {
     // the SI changed while this document wasn't shown (or it was just opened): its labels and pages follow it now
     if (f.t.siLink && this.siSeen.get(f) !== this.siTick) {
       this.siSeen.set(f, this.siTick);
+      this.siPanel.forget();
       void this.siUi.update(false, false, true).then(() => { if (this.file === f) this.siPanel.refresh(); });
     }
     this.siPanel.refresh();
@@ -2159,7 +2161,7 @@ export class DocumentMode {
     if (!f) return;
     const v = f.review;
     const tick = (on: boolean, label: string) => `${on ? '✓' : '\u2003'} ${label}`;
-    const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); };
+    const set = (patch: Partial<ReviewView>) => { f.review = { ...f.review, ...patch }; this.view.paint(); this.siPanel.refresh(); };
     const people = reviewers(f.t);
     const hidden = v.hidden ?? [];
     popupMenu(x, y, [
@@ -4246,7 +4248,12 @@ export class DocumentMode {
       };
       if (f.box) {
         e.preventDefault();
-        if (id === null || id === f.box.id) { const p = this.view.toDoc(e.clientX, e.clientY); word(f.box.ed, offsetAt(f.box.ed.layout(), p.x, p.y)); }
+        if (id === null || id === f.box.id) {
+          const p = this.view.toDoc(e.clientX, e.clientY), ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
+          // (a form field: its options, as in the text)
+          const form = f.t.protect ? undefined : [o, o - 1].map((at) => (at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined)).find((x) => x !== undefined && f.t.objects[x]?.kind === 'form');
+          if (form !== undefined) void this.indexes.formOptions(form); else word(ed, o);
+        }
         return;
       }
       if (id !== null && f.t.objects[id]?.kind === 'textbox') { e.preventDefault(); this.startBox(id, this.view.toDoc(e.clientX, e.clientY)); return; }
@@ -4559,6 +4566,21 @@ export class DocumentMode {
       return;
     }
     // a document protected for filling in forms: a click on a form field fills it in
+    if (f.t.protect?.edit === 'forms' && (!f.box || f.box.cell) && !e.shiftKey) {
+      // (one in a table's cell too)
+      const c = this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
+      if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
+        const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
+        for (const at of [o, o - 1]) {
+          const obj = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined;
+          if (obj === undefined || f.t.objects[obj]?.kind !== 'form') continue;
+          ed.select(at, at + 1);
+          void this.indexes.fill(obj);
+          return;
+        }
+      }
+      if (f.box && !c) this.stopBox();
+    }
     if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey) {
       const o = offsetAt(f.layout().text, p.x, p.y);
       for (const at of [o, o - 1]) {
@@ -6133,6 +6155,8 @@ export class DocumentMode {
         if (!f) return true;
         f.review = { ...f.review, mode: cmd.slice(7) as MarkupView };
         this.view.paint();
+        // (the Linked SI panel compares what the view shows)
+        this.siPanel.refresh();
         break;
       }
       case 'compare-docs': case 'combine-docs': this.thenBack(this.compare(cmd === 'combine-docs')); break;
@@ -7215,7 +7239,7 @@ export class DocumentMode {
     const shown = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, textW);
     const natural = shownSize({ w: got.w, h: 0 }, 1, textW);
     const scale = got.w > 0 && Math.abs(natural.w - shown.w) > 0.01 * shown.w ? Math.round((shown.w / got.w) * 1e4) / 1e4 : undefined;
-    return { kind: 'drawing', contents: got.contents, ...(scale ? { scale } : {}), ...(o.look ? { look: o.look } : {}), ...(o.float ? { float: o.float } : {}), ...(o.alt ? { alt: o.alt } : {}) };
+    return { kind: 'drawing', contents: got.contents, ...(scale ? { scale } : {}), ...(o.look ? { look: o.look } : {}), ...(o.float ? { float: o.float } : {}), ...(o.alt ? { alt: o.alt } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: o.flipH } : {}), ...(o.flipV ? { flipV: o.flipV } : {}) };
   }
 
   /** How many ChemDraw objects from ChemDraw a document has (kept as they came, or made drawings here). */
