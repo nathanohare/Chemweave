@@ -1,2 +1,1 @@
-Fixed: Desktop app: publishing a version again after a failed upload no longer drops the other systems' installers from what the update check reads.
-Fixed: Desktop app: a version with every installer is marked as the latest download even when its update channel step failed.
+Under the hood: publishing a version keeps a copy of latest.json, so a failed upload no longer drops another system's installers, and a failed update channel step no longer keeps a complete version from being marked latest.

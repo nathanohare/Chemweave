@@ -11,8 +11,8 @@
 //   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file> [<systems>]]]
 //     Once a platform is built and collected into <dir>: writes latest.json there, the newest
 //     version, what changed, and where each platform's signed installer is, with those an earlier
-//     publish of the same version put in <earlier latest.json> (there may be none; or a folder of
-//     such files: latest.json and, should that be lost, the systems' feeds). <body file>
+//     publish of the same version put in <earlier latest.json> (there may be none; or a folder
+//     with it and its copy, latest-copy.json, where the one first by name wins). <body file>
 //     gets the release's notes, which also say which of the <systems> ("windows macos linux" if
 //     left out) are still to come, and so does latest.json's own "waiting" list. (With
 //     only the command line's packages in <dir>, latest.json isn't written.)
@@ -143,7 +143,7 @@ export function withEarlier(latest, before) {
 /** The files that say what earlier publishes put on a release: `path` itself, or a folder's .json files. */
 function earlierFiles(path) {
   if (!path || !existsSync(path)) return [];
-  return statSync(path).isDirectory() ? readdirSync(path).filter((n) => n.endsWith('.json')).map((n) => join(path, n)) : [path];
+  return statSync(path).isDirectory() ? readdirSync(path).filter((n) => n.endsWith('.json')).sort().map((n) => join(path, n)) : [path];
 }
 
 /**
