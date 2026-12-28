@@ -26,7 +26,7 @@ export interface CopiedDrawing { contents: Contents; style: DocStyle }
  * clipboard, and the drawings of the cells with structures, by row and column of the table (`text`:
  * what the cell says to other programs).
  */
-export interface CopiedCells { id: string; text: string; html: string; drawings: Map<string, CopiedDrawing & { text: string }> }
+export interface CopiedCells { id: string; text: string; html: string; drawings: Map<string, CopiedDrawing & { text: string }>; /** The browser could put only the text on the clipboard, so no table of ours is there. */ textOnly?: boolean }
 
 let copiedCells: CopiedCells | null = null;
 
@@ -39,6 +39,12 @@ const oneSpace = (t: string) => t.replace(/\s+/g, ' ').trim();
 export function copiedCellsHtml(text: string): string | null {
   return copiedCells && text && text.replace(/\r\n?/g, '\n') === copiedCells.text.replace(/\r\n?/g, '\n') ? copiedCells.html : null;
 }
+
+/** Whether the cells copied here last reached the clipboard as text alone (no table of ours to know them by). */
+export function copiedCellsAsText(): boolean { return !!copiedCells?.textOnly; }
+
+/** The cells copied here last went on the clipboard as text alone (the browser refused the rest). */
+export function copiedCellsWereText(id: string): void { if (copiedCells?.id === id) copiedCells = { ...copiedCells, textOnly: true }; }
 
 /** The structures of cells copied here put with a table read back from the clipboard: where the table has the copy's mark and the cell still says what it did. */
 function withDrawings(rows: PastedRows, mark: string | null): void {
