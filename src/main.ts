@@ -54,7 +54,7 @@ import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } fr
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
-import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
+import { BUILT_IN_LOOKS, MAX_LOOKS, withLook, type HighlightLookPreset } from './ui/highlight-looks';
 import { figureBox } from './editor/table-figs';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
@@ -118,7 +118,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, downloadObjectFile, objectFile, watchObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, WATCH_EVERY_MS, ZIPPED_OFFICE, bringInObjectSaves, downloadObjectFile, objectFile, watchObjectFile, wholeObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -379,7 +379,7 @@ import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
-import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, newmanTextSize, heldNewman, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues, sheetTurn } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -3971,7 +3971,28 @@ function newmanWhenShown(key: object, id: number): void {
   newmanLater.set(key, ids);
 }
 /** Called each frame: the projections left waiting for the drawing showing now. */
+let newmanSeen: object | null = null, newmanVersion = -1;
+/** Those taken up in each drawing: once each, so an Undo of it stays undone and one that can't be calculated is said once. */
+const newmanTaken = new WeakMap<object, Set<number>>();
 function redoWaitingNewman(): void {
+  // (those a file was saved with half a second too early, in a drawing just shown or in one pasted into it)
+  if (newmanSeen !== doc.contentsKey || newmanVersion !== doc.version) {
+    newmanSeen = doc.contentsKey;
+    newmanVersion = doc.version;
+    for (const id of staleNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      newmanWhenShown(newmanSeen, id);
+    }
+    // (one that has other things in its frame isn't drawn again by itself, which would take them away: said instead)
+    for (const id of heldNewman(doc)) {
+      const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
+      if (taken.has(id)) continue;
+      newmanTaken.set(newmanSeen, taken.add(id));
+      flash('A Newman projection here is older than the last change to its structure. It was left as it is because something else lies in its frame. To draw it again, double-click it, but copy what you need from inside it first.', 9000);
+    }
+  }
   const ids = newmanLater.get(doc.contentsKey);
   if (!ids) return;
   newmanLater.delete(doc.contentsKey);
@@ -7195,6 +7216,7 @@ const ws: Workspace = new Workspace(doc, {
     return 'stop';
   },
   drawingLent: (tab) => drawingLent(tab),
+  bringIn: (tab) => bringInObjectSaves(tab),
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved' || fileScans.owed(ws.mainOf(tab))) void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
@@ -9476,8 +9498,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
  * the file is checked every couple of seconds, and each save there is handed to `changed` once
  * the file has stopped changing. In a browser the file is downloaded instead.
  */
-async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
-  // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
+async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null> {
+  // (the watch for its saves ends with the tab the object is in, or with the last window of its document: a closed one has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
   if (!isTauri()) {
     return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
@@ -9496,7 +9518,9 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   if (!await mayOpenObject(written.name)) return null;
   let path: string, dir = '';
   // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
-  const discard = () => { if (dir) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
+  // (nor does one with a save in it that the document didn't get)
+  let missed = false;
+  const discard = () => { if (dir && !missed) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
     dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
@@ -9507,8 +9531,25 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     discard();
     return `Could not open ${written.name}: ${String(e)}`;
   }
-  const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), gone: discard, emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
+  // (an error is no missing file: the watch looks again, and closing doesn't take the save for finished)
+  const stamp = async () => { const s = await invoke<{ modified: number; size: number } | null>('file_stamp', { path }); return s ? `${s.modified}:${s.size}` : ''; };
+  watchObjectFile({
+    stamp, read: () => readRef({ kind: 'path', path }), gone: discard,
+    // (one that comes in after all, its tab kept open, is no longer missed; one the document couldn't take is, and why was said)
+    changed: async (b) => {
+      missed = true;
+      missed = (await changed(b)) === false;
+      return !missed;
+    },
+    alive: () => ws.tabs.includes(ws.heirOf(tab)), owner: () => ws.heirOf(tab),
+    emptyOk: TEXT_OBJECT_FILE.test(written.name), whole: (b) => wholeObjectFile(written.name, b), steady: ZIPPED_OFFICE.test(written.name) ? 0 : WATCH_EVERY_MS,
+    // (as the tab or the window closes, in a box that waits: a message would go with the window)
+    missed: (closing) => {
+      missed = true;
+      const said = `The last changes to ${written.name} could not be brought into the document. They are in ${path}.`;
+      return closing ? showError(said) : flash(said, 12000);
+    },
+  }, await stamp().catch(() => ''));
   return null;
 }
 
@@ -17909,10 +17950,12 @@ async function saveHighlightLook(): Promise<void> {
   const name = got?.name.trim();
   if (!got || !name) return;
   const look: HighlightLookPreset = { name, ...(got.colour === 'true' ? { colour: h.colour } : {}), style: tidyStyle(h.style) ?? {} };
-  ownLooks = [...ownLooks.filter((l) => l.name !== name), look];
+  const kept = withLook(ownLooks, look);
+  if (!kept) { flash(`You have ${MAX_LOOKS} saved highlight styles, the most that are kept. Delete one first (Chemistry ▸ Highlight and Fill ▸ Delete Highlight Style).`, 8000); return; }
+  ownLooks = kept;
   storeSettings();
   looksChanged();
-  flash(`Saved the style “${name}”.`);
+  flash(`Saved the style “${kept[kept.length - 1].name}”.`);
 }
 
 /** Chemistry > Highlight and Fill > Delete Highlight Look…: forget one of your own looks. */
