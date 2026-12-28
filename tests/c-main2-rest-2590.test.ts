@@ -75,7 +75,7 @@ describe('Live Link reading a tab by name', () => {
   });
 });
 
-describe('Ink to Structures reading an answer', () => {
+describe('Convert Ink with AI reading an answer', () => {
   const marks = inkMarks([{ id: 1, pts: [[50, 50], [60, 50], [60, 60], [50, 50]] } as unknown as InkLine]);
   it('says when the words were too long to read whole, and is not sure of them', () => {
     const long = 'a'.repeat(2500);
