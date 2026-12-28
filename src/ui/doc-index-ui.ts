@@ -182,12 +182,12 @@ export class DocIndexUI {
 
   /** The form fields in the text and in its tables' cells, in order, those deleted with changes tracked left out; and each cell's own place in that order. */
   private formPlaces(f: DocFile): { fields: FormPlace[]; cells: Map<string, number[]> } {
-    const t = f.t, fields: FormPlace[] = [], cells = new Map<string, number[]>(), seen = new Set<number>();
+    const t = f.t, gone = f.gone, fields: FormPlace[] = [], cells = new Map<string, number[]>(), seen = new Set<number>();
     const walk = (runs: readonly TextRun[], path: number[], cell?: Cell): void => {
       let at = 0;
       if (cell) cells.set(`${cell.id}:${cell.r}:${cell.c}`, path);
       for (const r of runs) {
-        const o = r.obj !== undefined && parseRev(r.rev)?.kind !== 'del' ? t.objects[r.obj] : undefined;
+        const o = r.obj !== undefined && parseRev(r.rev)?.kind !== 'del' && !gone?.(r) ? t.objects[r.obj] : undefined;
         if (o?.kind === 'form') fields.push({ id: r.obj!, ...(cell ? { cell } : {}), at, order: [...path, at] });
         else if (o?.kind === 'table' && !seen.has(r.obj!)) {
           // (each table once: a damaged file's can hold itself)

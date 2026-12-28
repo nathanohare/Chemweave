@@ -45,6 +45,13 @@ describe('the Linked SI panel for a compound deleted from the SI', () => {
     expect(body.textContent).toContain('3b');
     expect(body.textContent).toContain('No longer in the SI');
   });
+  it('and so a compound number of the document that is linked to it', async () => {
+    const seq = { kind: 'seq', name: 'Compound', si: { '': 'c9' } } as never as DocObject;
+    const { panel, body } = panelOn({ runs: [{ text: 'Alcohol ' }, objectRun(1)], paras: [{}], objects: { 1: seq } }, () => siView(['c1', '2a']));
+    panel.refresh();
+    await settle();
+    expect(body.textContent).toContain('No longer in the SI');
+  });
 });
 
 describe('an SI update finished after the document was unlinked', () => {

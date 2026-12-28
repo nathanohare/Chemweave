@@ -1,4 +1,4 @@
-Fixed: Document: Convert Table to Text on a table inserted or deleted with changes tracked keeps the text tracked, so Reject All takes it away again.
+Fixed: Document: Convert Table to Text on a table inserted or deleted with changes tracked keeps the text tracked, so Reject All takes an inserted one away and puts a deleted one back.
 Fixed: Document: the chemistry check no longer offers to lower the raised 2 of SO₄²– when its minus is typed as an en dash.
 Fixed: Document: a page number field in a table that goes over several pages shows the page of its own row, on the page and in saved Word files.
 Fixed: Document: Merge Cells keeps the index entries, authority citations and bookmarks of cells with no text.

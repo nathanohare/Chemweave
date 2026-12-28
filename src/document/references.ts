@@ -882,26 +882,33 @@ function flipName(name: string): string {
   return `${n.slice(k + 1)}, ${n.slice(0, k)}`;
 }
 
+/** The kinds of BibTeX entry with a kind of reference of their own. */
+const BIBTEX_TYPES: Record<string, RefType> = { article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' };
+
 /** References from a BibTeX file (exported from Zotero, EndNote, Mendeley or a journal). */
 export function parseBibtex(text: string): Reference[] {
   const refs: Reference[] = [];
-  const start = /@(\w+)\s*\{/g;
+  const start = /@(\w+)\s*([{(])/g;
   let m: RegExpExecArray | null;
   let unclosed = 0;
   while ((m = start.exec(text))) {
     const kind = m[1].toLowerCase();
     const passed = kind === 'comment' || kind === 'string' || kind === 'preamble';
+    // (round brackets after an address, name@example (home), are no entry)
+    if (m[2] === '(' && !passed && !Object.hasOwn(BIBTEX_TYPES, kind)) continue;
     if (passed && unclosed > 20) continue;
     let i = start.lastIndex, depth = 1;
     const from = i;
-    while (i < text.length && depth) { if (text[i] === '{') depth++; else if (text[i] === '}') depth--; i++; }
+    // (in round brackets too, @string(…), which end at the first one outside the braces in it; a brace after a backslash is text)
+    if (m[2] === '{') while (i < text.length && depth) { if (text[i] === '\\') i++; else if (text[i] === '{') depth++; else if (text[i] === '}') depth--; i++; }
+    else for (let inner = 0; i < text.length && depth; i++) { if (text[i] === '\\') i++; else if (text[i] === '{') inner++; else if (text[i] === '}') inner--; else if (text[i] === ')' && inner <= 0) depth = 0; }
     // (what a comment, a string or a preamble holds is no reference: passed over whole. One never closed is passed over by its
     // name alone; after many of those, each looked through to the end, so are the rest)
     if (passed) { if (depth) unclosed++; else start.lastIndex = i; continue; }
     const body = text.slice(from, depth ? i : i - 1);
     start.lastIndex = i;
     const e = bibtexFields(body);
-    const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
+    const type = BIBTEX_TYPES[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
       type, authors, title: untagged(delatex(e.title ?? '')),

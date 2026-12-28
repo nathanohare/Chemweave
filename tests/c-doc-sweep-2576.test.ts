@@ -46,6 +46,30 @@ describe('Convert Table to Text for a table put in with changes tracked', () => 
     expect(plain(got)).toContain('Inner');
     expect(plain(decideEverywhere(got, false))).not.toContain('Inner');
   });
+  it('of a deleted table leaves what someone else had deleted in it theirs', () => {
+    const theirs = revText({ kind: 'del', author: 'Reviewer', date: '2026-12-15T10:00:00Z' }), o = cellsWith(['one']) as { kind: 'table'; table: TableData };
+    o.table.rows[0][0].runs = [{ text: 'one' }, { text: ' old', rev: theirs }];
+    const got = tableToText(make([{ ...objectRun(1), rev: by('del') }, { text: '\nAfter' }], { 1: o as never }), 1, 'tab')!.t;
+    expect(got.runs.find((r) => r.text === ' old')?.rev).toBe(theirs);
+    expect(got.runs.find((r) => r.text === 'one')?.rev).toBe(by('del'));
+  });
+  it('keeps the comment on an inserted table whose only text was deleted', () => {
+    const o = cellsWith(['']) as { kind: 'table'; table: TableData };
+    o.table.rows[0][0].runs = [{ text: 'gone', rev: by('del') }];
+    const got = tableToText(make([{ text: 'Before\n' }, { ...objectRun(1), rev: by('ins'), cmt: '5' }, { text: '\nAfter' }], { 1: o as never }), 1, 'tab')!.t;
+    expect(plain(got)).toBe('Before\n\nAfter');
+    expect(got.runs.some((r) => r.cmt === '5')).toBe(true);
+  });
+  it('and a table made from text of which only the first words were inserted is not itself an insertion', () => {
+    const t = make([{ text: 'New', rev: by('ins') }, { text: ' alkene\t85%' }]), got = textToTable(t, 0, plain(t).length, { cols: 2, sep: 'tab', width: 400 } as never)!;
+    expect(got.t.runs.find((r) => r.obj !== undefined)?.rev).toBeUndefined();
+    const back = plain(tableToText(decideEverywhere(got.t, false), (got as { id: number }).id, 'tab')!.t);
+    expect(back).toContain(' alkene\t85%');
+    expect(back).not.toContain('New');
+    // (all of it inserted, the table is too)
+    const all = make([{ text: 'New alkene\t85%', rev: by('ins') }]);
+    expect(textToTable(all, 0, plain(all).length, { cols: 2, sep: 'tab', width: 400 } as never)!.t.runs.find((r) => r.obj !== undefined)?.rev).toBe(by('ins'));
+  });
 });
 
 describe('a character outside the first 65,536 as the separator of a table', () => {
@@ -76,6 +100,13 @@ describe('the chemistry check of a sulfate with an en dash for its minus', () =>
     const text = 'SO42\u2013';
     const look = (i: number) => ({ pos: i === 2 ? 'sub' as const : i > 2 ? 'sup' as const : 'base' as const, italic: false });
     expect(findIssues(text, look).filter((x) => x.start <= 3 && x.end > 3)).toEqual([]);
+  });
+  it('takes a dash after a neutral compound for a dash', () => {
+    // (beta-cyclodextrin, C42H70O35, PubChem CID 444041, and a perfluorododecyl chain)
+    for (const text of ['C42H70O35\u2013 a cyclic sugar', 'C12F25\u2013(CH2)2OH']) {
+      const got = findIssues(text, () => ({ pos: 'base', italic: false }));
+      expect([text, got.length > 0, got.some((x) => /[\u2070-\u207e\u00b2\u00b3\u00b9]/.test(x.fixed ?? ''))]).toEqual([text, true, false]);
+    }
   });
 });
 
@@ -116,6 +147,10 @@ describe('a BibTeX file with an entry inside a comment', () => {
     expect(titles(`@comment{ ${entry('old')} }\n${entry('new')}`)).toEqual(['A paper on new']);
     expect(titles(`@string{acs = {ACS}}\n@preamble{ "{x}" }\n${entry('new')}`)).toEqual(['A paper on new']);
     expect(titles(`@comment{ never closed\n@comment{ ${entry('old')} }\n${entry('new')}`)).toEqual(['A paper on new']);
+    // (in round brackets too, and with a brace that is only text)
+    expect(titles(`@comment(${entry('old')})\n@string(acs = "ACS")\n${entry('new')}`)).toEqual(['A paper on new']);
+    expect(titles(`@comment{ a \\} ${entry('old')} }\n${entry('new')}`)).toEqual(['A paper on new']);
+    expect(titles(`From jdoe@example (home)\n${entry('new')}`)).toEqual(['A paper on new']);
     // (a comment never closed doesn't take the rest with it)
     expect(titles(`@comment{ note\n${entry('new')}`)).toEqual(['A paper on new']);
   });
@@ -171,6 +206,9 @@ describe('Make Editable for a rotated picture', () => {
     // (the middle of the page area stays where it was)
     expect([d.float!.x + 20, d.float!.y + 50]).toEqual([100, 80]);
     expect(pictureBack(d)).toMatchObject({ rot: 90 });
+    // (nor where the area is wider than the text, and shown smaller: 200 points of a picture 160 high, in a text 80 wide)
+    const wide = figureFor(turned, { w: 20, h: 160 }, 'match', null, undefined, 80);
+    expect([wide.float!.x + 40, wide.float!.y + 5]).toEqual([60, 140]);
     expect(figureFor(picture as never, { w: 100, h: 40 }, 'match', null).fromPicture!.at).toEqual({ x: 0, y: 0, w: 100, h: 40 });
   });
 });

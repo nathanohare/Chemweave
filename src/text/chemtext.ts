@@ -194,6 +194,9 @@ export function formulaPart(part: string, elements = false): boolean {
   return !!m && rest(m[0].length) && m[1].match(/[A-Z][a-z]?/g)!.every((el) => ELEMENTS.includes(el));
 }
 
+/** A formula of an organic compound: carbon and hydrogen (but for hydrogen carbonate), or three carbons or more. */
+const CARBON_FORMULA = /^(?!HCO3$)(?=.*C(?![a-z]))(?:.*H(?![a-z])|.*C(?:[3-9]|\d\d))/;
+
 /**
  * Where an ion's charge is when a formula match is followed by a sign: the places of its digit
  * and of the sign (text/charge-digits.ts reads it, by the IUPAC rule: a sign no letter or digit
@@ -202,6 +205,8 @@ export function formulaPart(part: string, elements = false): boolean {
 function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set<number> {
   const sign = text[m.end];
   if (!sign || !/[+\-−–]/.test(sign)) return new Set();
+  // (an en dash is a dash as often: a minus after an ion with no carbon chain in it, SO42–, not after a neutral compound, C42H70O35– or C12F25–(CH2)2OH)
+  if (sign === '–' && (text[m.end + 1] === '(' || CARBON_FORMULA.test(text.slice(m.start, m.end)))) return new Set();
   const saved = chargeNote.text;
   const edits = chargeDigitEdits(text.slice(m.start, m.end + 2), () => false, 0, m.end - m.start + 1);
   chargeNote.text = saved;

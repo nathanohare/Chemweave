@@ -677,6 +677,12 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
     const ms = mentionsIn(runs, c, { paras: [t.paras[p]] });
     for (const m of ms) {
       if (m.inSi || (m.key && m.seq === undefined) || seenMissing.has(normId(m.id))) continue;
+      // (a compound number linked to a compound that was taken out of the SI, as a field of one is)
+      if (m.key) {
+        if (!seenMissing.has('gone:' + m.key)) out.push({ level: 'problem', key: m.key, id: m.id, what: 'field', manuscript: m.id, si: 'no longer in the SI', where: `paragraph ${p + 1}`, message: `${m.id} points at a compound that is no longer in the SI.` });
+        seenMissing.add('gone:' + m.key);
+        continue;
+      }
       seenMissing.add(normId(m.id));
       out.push({ level: 'note', key: '', id: m.id, what: 'compound', manuscript: 'mentioned', si: 'not in the SI', where: `paragraph ${p + 1}`, message: `${m.id} is mentioned in paragraph ${p + 1} but is not in the SI.` });
     }

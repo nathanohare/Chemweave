@@ -144,7 +144,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   if (!table.rows.length) table.rows.push(Array.from({ length: n }, () => ({ runs: [] })));
   const id = nextObjectId(t);
   const start = paraRange(text, first).start, end = paraRange(text, last).end;
-  const style = rt.styleOf(rt.sliceRuns(t.runs, start, Math.max(start + 1, end))[0] ?? { text: '' });
+  const from = rt.sliceRuns(t.runs, start, Math.max(start + 1, end)), first0 = rt.styleOf(from[0] ?? { text: '' });
+  // (put in or taken out with changes tracked only when all of its text is: the first word's own change is in its cell, and Reject All would take the rest of the text with it)
+  const style = from.every((r) => r.rev === first0.rev) ? first0 : { ...first0, rev: undefined };
   const atEnd = end >= text.length;
   // (the comments on any of its text go on the table, as a comment on part of a cell does when a file is read: docx-read.ts cmtOnObject)
   // (one only on the last paragraph's end mark too, unless it goes on into the text after it)
@@ -260,9 +262,11 @@ interface TextPiece { runs: TextRun[]; paras: ParaStyle[] }
 function trackedAs(r: TextRun, rev: string): TextRun {
   const change = parseRev(rev), own = parseRev(r.rev);
   if (!change || !own) return { ...r, rev };
+  // (what someone else had taken out before is theirs, as in a Word file: docx-write.ts trackedTable)
+  if (change.kind === 'del' && own.kind === 'del') return r;
   if (change.kind === 'ins') return own.kind === 'ins' ? r : r.text.includes('\n') ? { ...r, rev } : { ...r, text: '' };
-  const over = own.kind === 'ins' ? { author: own.author, date: own.date } : own.over;
-  return { ...r, rev: over && !change.over ? revText({ kind: 'del', author: change.author, date: change.date, over }) : rev };
+  const over = { author: own.author, date: own.date };
+  return { ...r, rev: change.over ? rev : revText({ kind: 'del', author: change.author, date: change.date, over }) };
 }
 
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
@@ -343,7 +347,7 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
   const p = paraCount(text.slice(0, at)) - 1;
   const N = paraFromStyle(styleOf(t, {}), {});
   const lines = tableParas(t, o.table, sep, N);
-  const runs: TextRun[] = [];
+  let runs: TextRun[] = [];
   const ps: ParaStyle[] = [];
   lines.forEach((l, i) => {
     if (i > 0) runs.push({ text: '\n' });
@@ -354,12 +358,13 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     // (a cell's index entries and citations go with its text, on the first paragraph it makes)
     for (let k = 0; k < n; k++) ps.push({ ...(l.paras[k] ?? N), ...(k === 0 ? withMarks({}, l.marks) : {}) });
   });
+  // (before its comments: what was taken out of a table only put in is gone, and can hold none)
+  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev;
+  if (rev) runs = runs.map((r) => trackedAs(r, rev)).filter((r) => r.text);
   // (a comment on the table that is on none of its text, as one read from a file is, goes on all of it)
   const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
   const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
   if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
-  const rev = rt.sliceRuns(t.runs, at, at + 1)[0]?.rev;
-  if (rev) runs.forEach((r, i) => { runs[i] = trackedAs(r, rev); });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];

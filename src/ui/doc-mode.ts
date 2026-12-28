@@ -4251,7 +4251,7 @@ export class DocumentMode {
         if (id === null || id === f.box.id) {
           const p = this.view.toDoc(e.clientX, e.clientY), ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
           // (a form field: its options, as in the text)
-          const form = f.t.protect ? undefined : [o, o - 1].map((at) => (at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined)).find((x) => x !== undefined && f.t.objects[x]?.kind === 'form');
+          const form = f.t.protect ? undefined : this.formAt(f, ed, p, o);
           if (form !== undefined) void this.indexes.formOptions(form); else word(ed, o);
         }
         return;
@@ -4337,6 +4337,22 @@ export class DocumentMode {
     const place = f.box ? undefined : this.similar?.ranges.find(on);
     if (place) { this.similar!.at = [place[0], place[1]]; ed.select(place[0], place[1]); return; }
     ed.setCaret(placeAt(lay, p.x, p.y));
+  }
+
+  /** The form field at a place in a cell or text box, selected: the one clicked on, or the nearest within 3 points, not one beside it in a wide cell nor one deleted or hidden by the markup view. */
+  private formAt(f: DocFile, ed: TextEditing, p: { x: number; y: number }, o: number): number | undefined {
+    const lay = ed.layout();
+    let near: number | undefined, nearAt = 0;
+    for (const at of [o, o - 1]) {
+      const run = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;
+      if (!run || obj === undefined || f.t.objects[obj]?.kind !== 'form' || parseRev(run.rev)?.kind === 'del' || f.gone?.(run)) continue;
+      const a = caretPos(lay, at), b = caretPos(lay, at + 1, true), line = lay.lines[a.line], x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
+      if (p.x < x1 - 3 || p.x > x2 + 3 || p.y < line.y - line.ascent - 3 || p.y > line.y + line.descent + 3) continue;
+      if (p.x >= x1 && p.x <= x2) { ed.select(at, at + 1); return obj; }
+      if (near === undefined) { near = obj; nearAt = at; }
+    }
+    if (near !== undefined) ed.select(nearAt, nearAt + 1);
+    return near;
   }
 
   /** A figure, picture or text box of the document's own text floating on the page, not behind the text: over a table, it is what is clicked, not the cell. */
@@ -4571,24 +4587,16 @@ export class DocumentMode {
       const over = this.objectAt(e.clientX, e.clientY), c = over !== null && this.floatsOver(over) ? null : this.cellAt(p), table = c ? f.t.objects[c.id] : undefined, runs = c && table?.kind === 'table' ? table.table.rows[c.r]?.[c.c]?.runs : undefined;
       if (c && runs?.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'form') && this.startCell(c.id, c.r, c.c) && f.box) {
         const ed = f.box.ed, o = offsetAt(ed.layout(), p.x, p.y);
-        for (const at of [o, o - 1]) {
-          const obj = at >= 0 ? rt.sliceRuns(ed.t.runs, at, at + 1)[0]?.obj : undefined;
-          if (obj === undefined || f.t.objects[obj]?.kind !== 'form') continue;
-          // (on the field itself, not beside it in a wide cell)
-          const lay = ed.layout(), a = caretPos(lay, at), b = caretPos(lay, at + 1, true), line = lay.lines[a.line];
-          if (p.x < Math.min(a.x, b.x) - 3 || p.x > Math.max(a.x, b.x) + 3 || p.y < line.y - line.ascent - 3 || p.y > line.y + line.descent + 3) continue;
-          ed.select(at, at + 1);
-          void this.indexes.fill(obj);
-          return;
-        }
+        const obj = this.formAt(f, ed, p, o);
+        if (obj !== undefined) { void this.indexes.fill(obj); return; }
       }
       if (f.box && !c) this.stopBox();
     }
     if (f.t.protect?.edit === 'forms' && !f.box && !e.shiftKey) {
       const o = offsetAt(f.layout().text, p.x, p.y);
       for (const at of [o, o - 1]) {
-        const obj = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0]?.obj : undefined;
-        if (obj === undefined || f.t.objects[obj]?.kind !== 'form') continue;
+        const run: TextRun | undefined = at >= 0 ? rt.sliceRuns(f.t.runs, at, at + 1)[0] : undefined, obj = run?.obj;
+        if (!run || obj === undefined || f.t.objects[obj]?.kind !== 'form' || parseRev(run.rev)?.kind === 'del' || f.gone?.(run)) continue;
         f.ed.select(at, at + 1);
         void this.indexes.fill(obj);
         return;
@@ -7039,8 +7047,8 @@ export class DocumentMode {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
         setLastEditStyle(choice);
         // (a rotated one aligned on the page keeps its place: the alignment would be of the larger area)
-        const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(o, size.w), this.objectPage(id)) : pic.float;
-        const fig = figureFor(pic, size, choice, look, fl);
+        const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(pic, size.w), this.objectPage(id)) : pic.float;
+        const fig = figureFor(pic, size, choice, look, fl, pg.w - pg.left - pg.right);
         this.closeCompare();
         if (!this.putObject(id, fig, 'Convert to Figure')) return;
         this.redraw();

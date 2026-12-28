@@ -540,7 +540,7 @@ function shortFinding(x: SiFinding): string {
   return x.message;
 }
 
-interface PanelRow { key: string; id: string; name: string; state: 'ok' | 'note' | 'warn' | 'missing'; text: string; findings: SiFinding[] }
+interface PanelRow { key: string; /** The SI key of a compound taken out of the SI. */ gone?: string; id: string; name: string; state: 'ok' | 'note' | 'warn' | 'missing'; text: string; findings: SiFinding[] }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -610,7 +610,7 @@ export class DocSiPanel {
     for (const x of findings.filter((y) => !y.key && y.what === 'compound')) rows.push({ key: '', id: x.id, name: '', state: x.level === 'problem' ? 'missing' : 'note', text: x.level === 'problem' ? 'Has values; not in the SI' : 'Not in the SI', findings: [x] });
     // (a number whose compound was taken out of the SI: it is no compound of the view, so none of the rows above)
     const inSi = new Set(view.targets.map((x) => x.key));
-    for (const x of findings.filter((y) => y.key && y.what === 'field' && !inSi.has(y.key))) rows.push({ key: '', id: x.id, name: '', state: 'missing', text: 'No longer in the SI', findings: [x] });
+    for (const x of findings.filter((y) => y.key && y.what === 'field' && !inSi.has(y.key))) rows.push({ key: '', gone: x.key, id: x.id, name: '', state: 'missing', text: 'No longer in the SI', findings: [x] });
     rows.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
     const unmentioned = view.targets.filter((x) => x.kind === 'compound' && !ids.has(x.key)).map((x) => x.label);
     const plan = renumberPlan(t, view, gone);
@@ -629,7 +629,7 @@ export class DocSiPanel {
     if (notes) sum.append(el('span', 'msi-chip note', `${notes} note${notes === 1 ? '' : 's'}`));
     // the compounds
     const list = el('div', 'msi-list');
-    const pickOf = (r: PanelRow): string => r.key || r.id;
+    const pickOf = (r: PanelRow): string => r.key || (r.gone ? `gone:${r.gone}` : r.id);
     if (!this.picked || !rows.some((r) => pickOf(r) === this.picked)) {
       const first = rows.find((r) => r.state === 'warn' || r.state === 'missing') ?? rows.find((r) => r.state === 'note');
       this.picked = first ? pickOf(first) : '';
@@ -648,7 +648,7 @@ export class DocSiPanel {
     if (!rows.length) list.append(el('p', 'muted msi-empty', 'No compound numbers yet. References ▸ SI Compound puts in a compound of the SI; Linked SI turns bold numbers typed into compound numbers.'));
     // what differs for the compound picked, with its fixes
     const fix = el('div', 'msi-fix');
-    const cur = rows.find((r) => (r.key || r.id) === this.picked);
+    const cur = rows.find((r) => pickOf(r) === this.picked);
     if (cur && cur.state !== 'ok') {
       for (const x of cur.findings) {
         const box = el('div', 'msi-finding');
