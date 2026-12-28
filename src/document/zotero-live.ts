@@ -477,14 +477,24 @@ class DocStore implements ZoteroStore {
       if (!rest.some((r) => r.obj !== undefined || r.text.trim())) {
         if (beforeRun) { this.host.replaceObject(before!, [beforeRun, citeRun]); this.host.replaceObject(holder, []); }
         else this.host.replaceObject(holder, [citeRun]);
-        const { [holder]: _n, ...objects } = this.t.objects;
-        this.host.change({ ...this.t, objects });
+        // (with changes tracked the number is still in the text, struck through: Reject All brings the note back)
+        if (!objectRunOf(this.t, holder)) {
+          const { [holder]: _n, ...objects } = this.t.objects;
+          this.host.change({ ...this.t, objects });
+        }
         return;
       }
+      // (with changes tracked the citation stays in the note, struck through, not taken out for good: below)
       this.host.change({ ...t, objects: { ...t.objects, [holder]: { ...n, runs: rest } } });
+      const noteWas = n.runs;
       lastOut.set(holder, id);
       if (beforeRun) this.host.replaceObject(before!, [beforeRun, citeRun]);
       else this.host.replaceObject(holder, [mark, citeRun]);
+      const put = objectRunOf({ ...this.t, objects: {} }, id)?.rev;
+      if (put?.startsWith('ins|')) {
+        const kept = this.t.objects[holder];
+        if (kept?.kind === 'note') this.host.change({ ...this.t, objects: { ...this.t.objects, [holder]: { ...kept, runs: noteWas.map((r) => (r.obj === id ? { ...r, rev: `del|${put.slice(4)}` } : r)) } } });
+      }
     });
   }
   choose(text: string, labels: string[]): Promise<number> { return this.host.choose(text, labels); }
