@@ -34,10 +34,12 @@ describe('labels saved as another structure', () => {
     // no source needed: the label written out
     for (const [label, smiles] of [['CH(NC)Me', 'CC(C)[N+]#[C-]'], ['CH2CH(NC)CO2Me', 'CCC([N+]#[C-])C(=O)OC'], ['CH(NC)2', 'CC([N+]#[C-])[N+]#[C-]'], ['C6H4(NC)', 'Cc1ccc([N+]#[C-])cc1'], ['(NC)2CH', 'CC(C#N)C#N'], ['CH2CN', 'CCC#N'],
       // (each of the two by itself, however the cyano group is written; and one on the atom after it)
-      ['CH(NC)CN', 'CC(C#N)[N+]#[C-]'], ['CH(NC)C#N', 'CC(C#N)[N+]#[C-]'], ['CH(CN)(NC)', 'CC(C#N)[N+]#[C-]'], ['CH(C#N)NC', 'CC(C#N)[N+]#[C-]'], ['(NC)CH(NC)', 'CC(C#N)[N+]#[C-]'], ['MeCH(NC)', 'CC(C)[N+]#[C-]'], ['CMe2(NC)', 'CC(C)(C)[N+]#[C-]'],
+      ['CH(NC)CN', 'CC(C#N)[N+]#[C-]'], ['CH(NC)C#N', 'CC(C#N)[N+]#[C-]'], ['CH(CN)(NC)', 'CC(C#N)[N+]#[C-]'], ['CH(C#N)NC', 'CC(C#N)[N+]#[C-]'], ['MeCH(NC)', 'CC(C)[N+]#[C-]'], ['CMe2(NC)', 'CC(C)(C)[N+]#[C-]'],
       ['CH2CH(NC)CO2Na', 'CCC([N+]#[C-])C(=O)O[Na]'], ['Me(NC)CH', 'CC(C)C#N'], ['Ph(NC)CH', 'CC(C#N)c1ccccc1'],
       ['CHF(NC)', 'CC(F)[N+]#[C-]'], ['CF2(NC)', 'CC(F)(F)[N+]#[C-]'], ['CCl2(NC)', 'CC(Cl)(Cl)[N+]#[C-]'], ['CH2CF2(NC)', 'CCC(F)(F)[N+]#[C-]'], ['(CH2)2(NC)', 'CCC[N+]#[C-]'], ['Ac(NC)CH', 'CC(C#N)C(C)=O'],
       ['H3C(NC)CH', 'CC(C)C#N'], ['Me3C(NC)CH', 'CC(C#N)C(C)(C)C'], ['(Me)3C(NC)CH', 'CC(C#N)C(C)(C)C'], ['Me2CH(NC)CH', 'CC(C#N)C(C)C'], ['(CH2)2CH(NC)Me', 'CCCC(C)[N+]#[C-]'], ['F3C(NC)CH', 'CC(C#N)C(F)(F)F']]) expectRead(label, smiles, 6);
+    // no source needed: the label written out (one that starts and ends with (NC) is written outward both ways, a dinitrile)
+    expectRead('(NC)CH(NC)', 'CC(C#N)C#N', 6);
     for (const [label, smiles] of [['CF3(NC)', 'FC(F)(F)[N+]#[C-]'], ['(CH2=CH)(NC)', 'C=C[N+]#[C-]'], ['C2H5(NC)', 'CC[N+]#[C-]'], ['CMe3(NC)', 'CC(C)(C)[N+]#[C-]'], ['CPh3(NC)', '[C-]#[N+]C(c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
     // (nor do brackets that don't pair up stop the program)
     for (const label of ['C))(NC)', ')(NC)', 'C()(NC)', '((NC)']) for (const z of [0, 6]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
