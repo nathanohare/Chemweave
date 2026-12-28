@@ -1759,6 +1759,21 @@ export class Deck {
     return i === this.index && this.attached ? this.host : this.slides[i].doc;
   }
 
+  /**
+   * The deck's own slides, whether or not Slide Master view is open: while it is open, `slides`
+   * holds its pages (the master and one page a layout) and the deck's own wait in the view.
+   * A command that reads what a presentation holds, such as Add Numbered from File, reads these.
+   */
+  get ownSlides(): readonly Slide[] {
+    return this.view ? this.view.real.slides : this.slides;
+  }
+
+  /** The drawing of one of the deck's own slides (ownSlides), the one being edited included. */
+  ownDocOf(i: number): Doc {
+    if (this.view) return this.view.real.slides[i].doc;
+    return this.docOf(i);
+  }
+
   /** Put the current slide into the app's document (its tab is shown). */
   attach(): void {
     if (this.attached || !this.current) return;

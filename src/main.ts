@@ -493,7 +493,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
-import type { LeftOut } from './library/left-out';
+import { leftOutNotes, type LeftOut } from './library/left-out';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
@@ -3524,7 +3524,12 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const fi = ex.map.indexOf(frontId), bi = ex.map.indexOf(backId);
   if (fi < 0 || bi < 0) throw new Error('Select a bond between two atoms drawn as atoms, not inside a label.');
   // (a bond at a numbered group's bracket can go from its last unit, once drawn out: its two drawn atoms then aren't joined)
-  if (hasNumbered(srcDoc, ids) && !readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) throw new Error('This bond crosses a bracket of a numbered repeat group, next to a unit that isn\'t drawn. Select another bond, or draw the units out first.');
+  // (asked whatever the structure holds: a bond the model doesn't have is no axis to look down, and the projection would be of atoms that aren't joined)
+  if (!readMolfile(ex.molblock)?.bonds.some((b) => (b.a === fi && b.b === bi) || (b.a === bi && b.b === fi))) {
+    throw new Error(hasNumbered(srcDoc, ids)
+      ? 'This bond crosses a bracket of a numbered repeat group, next to a unit that isn\'t drawn. Select another bond, or draw the units out first.'
+      : 'These two atoms aren\'t joined by a bond the 3-D model has, so there is nothing to look down. Select a single bond between two atoms.');
+  }
   // a group drawn as a label (OTBS, CO2Et) keeps its label in the projection
   const drawn = (i: number): string | null => {
     const id = ex.map[i];
@@ -3763,7 +3768,8 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   } else {
     const b = bondId !== null ? doc.bonds.get(bondId) : undefined;
     if (!b) { flash('Right-click a single bond (or click one with the Newman tool) to see its Newman projection.'); return; }
-    if (b.order !== 1) { flash('A Newman projection looks down a single bond: select one that can rotate.'); return; }
+    // (a hydrogen bond, an ionic contact or a dative bond is drawn between atoms that aren't joined, so there is nothing to look down or turn)
+    if (b.order !== 1 || outsideValence(b)) { flash('A Newman projection looks down a single bond: select one that can rotate.'); return; }
     front = frontId === b.a2 ? b.a2 : b.a1;
     back = front === b.a1 ? b.a2 : b.a1;
   }
@@ -9778,7 +9784,8 @@ async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<S
   const t = ws.mainOf(focusTab());
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
-  if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
+  // (the deck's own slides, not the master and layout pages that stand in their place while Slide Master view is open)
+  if (t.deck) t.deck.ownSlides.forEach((_, i) => docs.push(t.deck!.ownDocOf(i)));
   else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
@@ -9855,7 +9862,8 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
 
 /** The structures in an open tab, as they are now (not as saved). */
 function foundInTab(t: Tab): Found[] {
-  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i), firstSlideNumber(deck.settings)); }
+  // (as above: the deck's own slides, whatever Slide Master view has put in their place)
+  if (t.deck) { const deck = t.deck; return foundInSlides(deck.ownSlides.length, (i) => deck.ownDocOf(i), firstSlideNumber(deck.settings)); }
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
   // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
@@ -10128,7 +10136,10 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d), said);
       if (!got.length) return said.stopped || 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      if (!on || !points) return { smiles: unitToSearch(got) };
+      // (the parts that couldn't be read are left out of the search, which is of the rest: said, never passed over)
+      const notes = leftOutNotes(said);
+      const left = notes.length ? `The search is of the rest of the drawing. ${notes.join(' ')}` : undefined;
+      if (!on || !points) return { smiles: unitToSearch(got), ...(left ? { left } : {}) };
       // (one unit with its ends would be another group)
       if (got.some((g) => g.unit)) return 'The group is a polymer (brackets labeled n), which has no values of its own: draw one unit without the brackets to look that up.';
       const smiles = got.map((g) => g.smiles).join('.');
@@ -10137,7 +10148,7 @@ const knowledgeBaseHost = {
       const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
       const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
-      return canon ? { smiles: canon } : said.stopped || 'The group couldn\'t be read (check its valences).';
+      return canon ? { smiles: canon, ...(left ? { left } : {}) } : said.stopped || 'The group couldn\'t be read (check its valences).';
     },
     group: () => attachmentStart(sheetStyle()),
   },
@@ -12536,7 +12547,9 @@ function selectionContents(): Contents | string {
   // (without a bond Shift+clicked out of the selection, as Copy)
   const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
   const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return copiedDrawing(from, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  // (the counterions typed and grouped with the structure go with it, as they do everywhere else a structure is looked up: a salt is searched for as the salt)
+  const ions = new Set(groupedIons(from, atoms, editor.measure()).map((c) => c.id));
+  return copiedDrawing(from, { atoms, bonds, captions: ions, arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -14188,12 +14201,31 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab, as); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
+  // (the manuscripts linked to it follow it to its new file: the place they held is the project's old one, and a project that was never saved held only its temporary working folder, which goes when it closes)
+  const followed = followSiSaveAs(oldKey, { path: p.key, title: p.title });
+  if (followed) flash(followed === 1 ? 'The linked manuscript now links to the saved project.' : `${followed} linked manuscripts now link to the saved project.`, 6000);
   siChanged(oldKey);
   siChanged(p.key);
   void noteSiSource(p, st, st.counter.dirty);
   renderTabs();
   updateTitle();
   return true;
+}
+
+/**
+ * The open manuscripts linked to the project at `oldPath` are linked to `link` instead (one step
+ * of Undo each, as Linked SI makes); how many followed. A protected document can refuse it, and
+ * then keeps the link it had.
+ */
+function followSiSaveAs(oldPath: string, link: SiLink): number {
+  let n = 0;
+  for (const t of ws.tabs) {
+    const f = t.document;
+    const cur = f?.t.siLink;
+    if (!f || !cur || !samePath(cur.path, oldPath) || samePath(cur.path, link.path)) continue;
+    if (f.ed.update({ ...f.t, siLink: { ...cur, path: link.path, title: link.title || cur.title } } as DocText, 'Link SI')) n++;
+  }
+  return n;
 }
 
 // AutoSave for SI project files: a few seconds after changes stop (AutoSave and Recovery Options'
@@ -14582,6 +14614,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     renderTabs();
     updateTitle();
     if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+    // (the project holds more than this web version can open again, though the desktop app can: said after the save, as unpack-memory has it)
+    const tooBig = await webReopenWarning(st);
+    if (tooBig) flash(tooBig, 15000);
     return true;
   })();
   const plain = run.then((r) => r === true);
@@ -14599,6 +14634,28 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
 async function packWeb(st: SiWebState): Promise<Uint8Array> {
   const [{ packMemoryInTurns }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
   return packMemoryInTurns(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+}
+
+/**
+ * What to say about a web project too big for this browser to open again (unpack-memory's
+ * reopenWarning), or null when it isn't. A save is never refused for it, and neither is a
+ * recovery copy made of a project that could not be offered back.
+ */
+async function webReopenWarning(st: SiWebState): Promise<string | null> {
+  if (isTauri()) return null;
+  try {
+    const [{ reopenWarning }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+    return reopenWarning(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+  } catch { return null; }
+}
+
+/** How much a web project may hold ("1 GB") when it holds more than this browser can open again; null when it doesn't. */
+async function webTooBigToReopen(st: SiWebState): Promise<string | null> {
+  if (isTauri()) return null;
+  try {
+    const [{ tooBigToReopen, REOPEN_LIMIT_TEXT }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+    return tooBigToReopen(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name))) ? REOPEN_LIMIT_TEXT : null;
+  } catch { return null; }
 }
 
 // A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
@@ -14632,9 +14689,16 @@ if (!isTauri()) setInterval(() => {
   }), Date.now(), 8000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
-    if (t) void copySiWeb(t).finally(() => siWebCopyClock.done(id));
+    // (packing a big project can take longer than the two seconds between rounds: one copy of a project at a time, never several at once)
+    if (t && !siWebCopying.has(id)) {
+      siWebCopying.add(id);
+      void copySiWeb(t).finally(() => { siWebCopying.delete(id); siWebCopyClock.done(id); });
+    }
   }
 }, 2000);
+
+/** The tabs whose recovery copy is being written now: a pack that takes longer than a round is not started again. */
+const siWebCopying = new Set<number>();
 
 /** Keep a recovery copy of a web SI project's unsaved changes. */
 async function copySiWeb(t: Tab): Promise<void> {
@@ -14645,6 +14709,14 @@ async function copySiWeb(t: Tab): Promise<void> {
   if (saveQuestionOpen() || st.discarded) return;
   const changes = st.counter.changes;
   const key = `si-recovery/${st.recoveryId}`;
+  // (a copy this browser could not open again is no recovery: not kept, and said once, so the person saves to a file instead)
+  const tooBig = await webTooBigToReopen(st);
+  if (tooBig) {
+    st.copied = changes;
+    await siWebKept().then((k) => k.remove(key)).catch(() => {});
+    if (!siWebCopyTooBig) { siWebCopyTooBig = true; flash(`No recovery copy of ${st.name} is kept in this browser: it holds more than ${tooBig}, which is more than this web version can open again. Save it to a file to keep your changes (the desktop app opens a project this size).`, 15000); }
+    return;
+  }
   try {
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
@@ -14663,6 +14735,7 @@ async function copySiWeb(t: Tab): Promise<void> {
   }
 }
 let siWebCopyFailed = false;
+let siWebCopyTooBig = false;
 
 /** At start: web SI projects left with unsaved changes (a closed tab, a crash) are offered back. */
 async function recoverSiWeb(): Promise<void> {
@@ -14946,8 +15019,10 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
 
 /** What documents get of SI projects (the desktop app, and the in-memory projects of a dev browser). */
 const siAccess: SiAccess = {
-  // (not a project the web version opened: it has no place a link could find again)
-  open: () => ws.tabs.filter((t) => t.si && !(t.si.readOnly && !t.si.file) && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
+  // (not a project the web version opened, nor one not yet saved to a file of its own, such as one
+  // opened from a zip: its key is a temporary working folder, which goes when it closes, so a link
+  // to it would find nothing. Saving it makes it linkable, and a link follows a Save As.)
+  open: () => ws.tabs.filter((t) => t.si?.file && !siWebStates.has(t.si)).map((t) => ({ path: t.si!.key, title: t.si!.title })),
   pick: async () => {
     if (!isTauri()) { flash('SI projects link in the desktop app.', 6000); return null; }
     const path = await pickFilePath([{ name: 'SI projects', extensions: [CHEMSI.extension] }]).catch(async (e) => { await showError(String(e)); return null; });

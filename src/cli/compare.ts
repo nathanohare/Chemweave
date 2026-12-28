@@ -159,7 +159,8 @@ function figureDetails(s: Shape, style: Doc['style']): Record<string, unknown> {
       legend: c.legend, stacked: !!c.stacked, percent: !!c.percent, palette: c.palette, background: col(c.background), border: c.border !== false,
       font: c.font, fontSize: c.fontSize, alt: c.alt,
       series: c.series.map((x) => ({
-        name: x.name, x: x.x, y: x.y, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
+        // (a combo chart: which way this one is drawn and which axis it is measured against, both editable in Chart Data)
+        name: x.name, x: x.x, y: x.y, as: x.as, secondary: x.secondary, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
         smooth: !!x.smooth, dash: x.dash, lineWidth: x.lineWidth, labels: !!x.labels, errors: x.errors,
         ...(x.fit ? { fit: { kind: x.fit.kind, showEq: !!x.fit.showEq, showR2: !!x.fit.showR2, intercept: x.fit.intercept, color: col(x.fit.color) } } : {}),
       })),
@@ -265,7 +266,8 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
     ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
     ...(s.hidden ? { hidden: true } : {}), ...(s.link ? { link: s.link } : {}),
-    ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
+    // (a picture is drawn cropped, so two pictures of one image cropped differently are not the same picture)
+    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(s.crop ? { crop: [r2(s.crop.l), r2(s.crop.t), r2(s.crop.r), r2(s.crop.b)].join(' ') } : {}) } : {}),
   };
 }
 

@@ -807,7 +807,10 @@ function groupsArg(v: unknown, count: number): StereoGroupArg[] {
       const odd = atoms.find((n) => !Number.isInteger(n));
       if (odd !== undefined) throw new Error(`groups[${i}].atoms holds ${odd}: atom numbers are whole numbers.`);
     }
-    return { type, ...(type === 'and' || type === 'or' ? { group: Math.round(optNum(g.group, `groups[${i}].group`, 1, 1, 99)) } : {}), atoms };
+    // (a whole number, as the atom numbers and "structure" are: 1.2 and 1.4 rounded would both be group 1, and two groups meant to be apart would be written as one)
+    const group = type === 'and' || type === 'or' ? optNum(g.group, `groups[${i}].group`, 1, 1, 99) : undefined;
+    if (group !== undefined && !Number.isInteger(group)) throw new Error(`groups[${i}].group is ${group}: a stereo group's number is a whole number from 1 to 99.`);
+    return { type, ...(group !== undefined ? { group } : {}), atoms };
   });
   if (groups.filter((g) => g.atoms === 'all').length && groups.length > 1) throw new Error('A group with all the stereocenters ("atoms" left out or "all") can\'t go with other groups: give each group its atoms.');
   const owner = new Map<number, number>();
