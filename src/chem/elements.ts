@@ -511,8 +511,11 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const before = /^(?:(?:Cl|Br|I|F)\d?(?![a-z])|\([A-Za-z\d]{2,12}\)\d?){0,4}/.exec(label.slice(m.index + m[0].length))![0];
-    const from = m.index + m[0].length + before.length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me|Et|Ph|Bn|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|Si(?:Me|Et|Ph|i-?Pr|Pr)3|SiMe2t-?Bu|(?:[inst]-?)?(?:Pr|Bu))|S(?:Me|Et|Ph|Bn|H|(?:[inst]-?)?(?:Pr|Bu))|OCOCF3|Si(?:Me|Et|Ph|i-?Pr)3|NTf2|NO3|ClO4|CN|BF4|PF6|SbF6)(?:\d?(?:$|[A-Z(+−-])|\d?\d[+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    const before = /^(?:(?:Cl|Br|I(?!Pr|Mes)|F)\d?(?![a-z])|\([A-Za-z\d]{2,12}\)\d?){0,4}/.exec(label.slice(m.index + m[0].length))![0];
+    const from = m.index + m[0].length + before.length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me|Et|Ph|Bn|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|Si(?:Me|Et|Ph|i-?Pr|Pr)3|SiMe2t-?Bu|(?:[inst]-?)?(?:Pr|Bu))|S(?:Me|Et|Ph|Bn|H|(?:[inst]-?)?(?:Pr|Bu))|OCOCF3|Si(?:Me|Et|Ph|i-?Pr)3|NTf2|CN|SCN|NCS|N3(?!\d)|NO3(?!\d)|ClO4|BF4|PF6|AsF6|SbF6|H(?=$))(?:\d?(?:$|[A-Z(+−-])|\d?\d[+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    // (an N-heterocyclic carbene before an anion that has no bond to it, AuIPrSbF6)
+    const carbene = /^S?I(?:Pr|Mes)(?=(?:ClO4|BF4|PF6|AsF6|SbF6|NO3|N3|NCS|SCN|OT[fs]|H)$)/.exec(label.slice(from))?.[0];
+    if (carbene) return `${label.slice(0, from)}(${carbene})${label.slice(from + carbene.length)}`;
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's; never one that a count follows, PdPPh2Me2Cl)
     for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end)) && !/^\d/.test(label.slice(from + end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
@@ -694,7 +697,7 @@ function butylphosphineBracketed(label: string): string {
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
 const ENDS_IN_ANION = /(?:(ClO4|PF6|BF4|SbF6|AsF6|BPh4|BArF(?:4|20|24)?)|(NO3|OTf|NTf2|I3|\(I3\)))$/;
 /** A neutral ligand in brackets or a cyclopentadienyl, with its count, or a halide or hydride, as they follow or precede the metal of a cation. */
-const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind|\((?:Cp\*?|C5H5|C5Me5|Ind)\))(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|PPh2\(C[2-4]H[468]\)PPh2|C6H6|p-cymene|NCH|HCN|DMSO|DMF|P\((?:OMe|OEt|OPh)\)3|I(?:Pr|Mes))\)(\d?)|(Cl|Br|I|F|H)(\d?)(?![a-z])/y;
+const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind|\((?:Cp\*?|C5H5|C5Me5|Ind)\))(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|PPh2\(C[2-4]H[468]\)PPh2|C6H6|p-cymene|NCH|HCN|DMSO|DMF|P\((?:OMe|OEt|OPh)\)3|S?I(?:Pr|Mes))\)(\d?)|(Cl|Br|I|F|H)(\d?)(?![a-z])/y;
 /** Those of them that take two places on the metal, or three. */
 const CHELATES = /^\((?:cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|PPh2\(C[2-4]H[468]\)PPh2)\)/, ARENES = /^\((?:C6H6|p-cymene)\)/;
 
@@ -876,7 +879,7 @@ function spellMetal(label: string): string {
     const read = spellMetal(apart[1]);
     if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
   }
-  if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
+  if (/^(?:\[(?:RhCl\((?:COD|cod)\)|Rh\((?:COD|cod)\)Cl|\((?:COD|cod)\)RhCl)\]|\((?:RhCl\(cod\)|Rh\((?:COD|cod)\)Cl|\((?:COD|cod)\)RhCl)\))2$/.test(t)) return '(RhCl(COD))2';
   // (a cyclopentadienyl on a phosphine's or an amine's own atom, with no metal: CpPtBu2 is Cp–P(tBu)2, CpNiPr2 Cp–N(iPr)2)
   const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
   if (onRing) return `${onRing[1] === 'C5H5' ? 'Cp' : onRing[1] === 'C5Me5' ? 'Cp*' : onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
@@ -927,6 +930,10 @@ function spellMetal(label: string): string {
     return metalFormula(`${between[4]}(${between[1]})${between[2]}${between[3]}${more}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
+  // (an ethylene complex from its ligands, (C2H4)2RhCl or (C2H4)Pt(PPh3)2: from its metal, where the ethylene is a ligand of its own, not a chain's CH2CH2)
+  const ethylene = /^(\(C2H4\)[2-4]?)([A-Z][a-z]?)(?=[A-Z(])(?![A-Z(].*C2H4)(.{1,40})$/.exec(t), ethyleneOn = ethylene && !GROUP_LIKE.has(ethylene[2]) ? groupNumber(elementNumber(ethylene[2]) ?? 0) ?? 0 : 0;
+  // (not an aminoethyl's or a phosphinoethyl's N or P before its propyls or tert-butyls: (C2H4)NiPr2, (C2H4)PtBu2)
+  if (ethylene && !/^(?:Ni(?:Pr|Bu)|PtBu|OsBu)/.test(ethylene[2] + ethylene[3]) && ethyleneOn > 4 && ethyleneOn < 12) return spellMetal(`${ethylene[2]}${ethylene[3]}${ethylene[1]}`);
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
   const metal = elementNumber(lead?.[2] ?? '') ?? 0, column = groupNumber(metal) ?? 0;

@@ -792,7 +792,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
     // (with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
-    const salted = bracketedSalt(body), ofSalt = salted ? readComplexSalt(salted) : null;
+    // (a perchlorate typed without brackets is put in them by metalFormula, where it would be on the metal: AuPPh3ClO4 is as Au(PPh3)ClO4)
+    const salted = bracketedSalt(body) ?? (NICKNAMES[body] ? null : bracketedSalt(/ClO4$/.test(body) ? metalFormula(body).replace(/\(ClO4\)$/, 'ClO4') : metalFormula(body))), ofSalt = salted ? readComplexSalt(salted) : null;
     const metals = readMetalSalt(body) ?? (ofSalt ? { ...ofSalt, body } : readComplexSalt(body));
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
