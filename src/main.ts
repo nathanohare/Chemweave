@@ -6496,6 +6496,10 @@ async function smilesForCopy(molblock: string, polymer: PolymerForm | null, o: {
   return got.smiles;
 }
 
+/** What is said once a SMILES is copied: also which labels it has an atom of no element (*) for, not read as chemistry. */
+const copiedSmiles = (smiles: string, unread: readonly string[]): string =>
+  `Copied SMILES: ${smiles}${unread.length ? ` (* is a label not read as chemistry: ${[...new Set(unread)].slice(0, 5).join(', ')}${new Set(unread).size > 5 ? ', …' : ''})` : ''}`;
+
 /** Copy the selected structures as SMILES text (nothing when nothing is selected: the maintainer's decision, 2026-12-16). */
 async function copySmiles(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
@@ -6506,7 +6510,7 @@ async function copySmiles(): Promise<void> {
   const from = chemistryFrom();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
-  const { molblock, repeatLeft } = smilesMolfile(from, atoms, species);
+  const { molblock, repeatLeft, unknownLabels } = smilesMolfile(from, atoms, species);
   if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
   const smiles = await smilesForCopy(molblock, polymerForm(from, [...atoms], species, undefined, undefined, { mapped: true }), {
@@ -6522,7 +6526,7 @@ async function copySmiles(): Promise<void> {
     shown: 'the atom with the problem is now selected',
   });
   if (smiles === null) return;
-  await navigator.clipboard.writeText(smiles).then(() => flash('Copied SMILES: ' + smiles), () => flash('Could not use the clipboard.'));
+  await navigator.clipboard.writeText(smiles).then(() => flash(copiedSmiles(smiles, unknownLabels), unknownLabels.length ? 8000 : undefined), () => flash('Could not use the clipboard.'));
 }
 
 /** Paste the clipboard's text as SMILES (or a molfile), even when a drawing is on it too. */
@@ -15243,7 +15247,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // (only what is shown, as Copy As CDXML: a hidden figure's structures and hidden text boxes stay out)
     const d = withoutHidden(at);
     if (!d.atoms.size && !allSpecies(d).length) { flash(NOTHING_TO_COPY); return; }
-    const { molblock, repeatLeft } = smilesMolfile(d, d.atoms.keys(), drawingSpecies(d));
+    const { molblock, repeatLeft, unknownLabels } = smilesMolfile(d, d.atoms.keys(), drawingSpecies(d));
     if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
@@ -15262,7 +15266,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       whyNot: 'Could not make SMILES for this drawing.',
       shown: 'the selected structure',
     });
-    if (smiles !== null) await copyText(smiles, 'Copied SMILES: ' + smiles);
+    if (smiles !== null) await copyText(smiles, copiedSmiles(smiles, unknownLabels));
   },
   'copy-mol': () => {
     const at = pickedFigureDoc();

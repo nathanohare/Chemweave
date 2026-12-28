@@ -100,6 +100,32 @@ describe('Labels read as what they say', () => {
     expect(() => readSpecies('O2CNa')).not.toThrow();
     expect([labelGraph('O2CNa', 0), labelGraph('O2CNa', 1)]).toEqual([null, null]);
   });
+  it('a dimer of any metal is read in every spelling, and in a file its halides hold both metals', () => {
+    const file = (label: string) => {
+      const doc = new Doc();
+      doc.edit('draw', () => { doc.addAtom(100, 100, 6, { label }); });
+      const out = toMolfile(doc, [...doc.atoms.keys()], undefined, { files: true });
+      // (the pieces with a metal in them: a cyclooctadiene stays beside its metal)
+      return { unread: out.unknownLabels, pieces: canonical(out.molblock).split('.').filter((x) => /Rh|Ir/.test(x)).length };
+    };
+    for (const label of ['(RhCl(COD))2', '[RhCl(COD)]2', '[Rh(COD)Cl]2', '[Rh(cod)Cl]2', '[Rh(CO)2Cl]2', '[Cp*RhCl2]2', '[Cp*IrCl2]2']) expect([label, file(label)]).toEqual([label, { unread: [], pieces: 1 }]);
+    for (const [label, z] of [['[CpFe(CO)2]2', 26], ['[Fe(Cp)(CO)2]2', 26], ['[(CO)2FeCp]2', 26], ['[CpMo(CO)3]2', 42]] as const) {
+      const g = labelGraph(label, 0)!, metals = g?.atoms.flatMap((a, k) => (a.z === z ? [k] : []));
+      expect([label, metals?.length, g?.bonds.some((b) => metals.includes(b.a) && metals.includes(b.b))]).toEqual([label, 2, true]);
+    }
+    // (carbonyl halide anions short of their sign are no dimers; Ru(CO)3Cl2 is one, as tricarbonyldichlororuthenium(II) dimer)
+    for (const label of ['[Ru(CO)Cl5]2', '[Os(CO)Cl5]2', '[Re(CO)3Br3]2']) expect([label, labelGraph(label, 0)]).toEqual([label, null]);
+    expect(counts('[Ru(CO)3Cl2]2')).toEqual({ 6: 6, 8: 6, 17: 4, 44: 2 });
+  });
+  it('sodium and lithium carboxylates written from the oxygen are read, and the salts of saturated carbenes', () => {
+    all([['O2CPhNa', 'PhCO2Na'], ['O2CMeNa', 'MeCO2Na'], ['O2CCF3Na', 'CF3CO2Na']].map(([a, b]) => [a, read(b)] as [string, string]));
+    for (const [label, same] of [['AuSIPrSbF6', 'Au(SIPr)SbF6'], ['AgSIMesBF4', 'Ag(SIMes)BF4']]) { expect(read(same)).not.toBe('not read'); expect([label, read(label)]).toEqual([label, read(same)]); }
+    for (const label of ['O2CCH2K', 'O2CCH2CH2Na']) expect(() => labelGraph(label, 0)).not.toThrow();
+  });
+  it('NO2Ag is an ion pair, and a dithiocyanate or half a label is not a silyl isothiocyanate', () => {
+    expect(read('NO2Ag')).toBe(read('AgNO2'));
+    expect(read('NCSCH2')).not.toMatch(/N=C=S/);
+  });
 });
 
 describe('Labels in a molfile', () => {
@@ -132,5 +158,14 @@ describe('Labels in a molfile', () => {
     const { molblock, unknownLabels } = toMolfile(doc, [...doc.atoms.keys()]);
     expect(unknownLabels.length).toBeGreaterThan(50);
     expect(molblock.length).toBeLessThan(10_000_000);
+  }, 60_000);
+  it('text boxes and lone ions count against the most atoms written, and one not written is named', () => {
+    const doc = new Doc();
+    doc.edit('draw', () => { for (let i = 0; i < 120; i++) doc.addAtom((i % 20) * 40, Math.floor(i / 20) * 40, 6, { label: '(CH2)1900NH3', charge: 1 }); });
+    expect(toMolfile(doc, [...doc.atoms.keys()]).unknownLabels.length).toBeGreaterThan(50);
+    const graph = readSpecies('CH3(CH2)1800CH3')!.graph;
+    const out = toMolfile(new Doc(), [], undefined, { species: Array.from({ length: 120 }, (_, i) => ({ graph, x: i * 40, y: 0, text: 'CH3(CH2)1800CH3' })) });
+    expect(out.unknownLabels.length).toBeGreaterThan(50);
+    expect(out.molblock.length).toBeLessThan(10_000_000);
   }, 60_000);
 });
