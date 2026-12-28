@@ -4172,7 +4172,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (filters.length) book.build(() => { for (const { s, f } of filters) {
     s.restoreFilter(f);
     // (the rows hidden under its conditions are the filter's, as before saving: they go with a table cut and pasted, and show again with them)
-    if (Object.keys(f.conditions).length) markFiltered(s, f.range);
+    // (not where the list has a folded group: its rows would be taken to pass)
+    if (Object.keys(f.conditions).length && !foldedSpans(s, 'row').some((g) => g.from <= f.range.r2 && g.to >= f.range.r1)) markFiltered(s, f.range);
   } });
   for (const t of foreignTables) t.id = newTableId();
   // conditional formatting and validation rules from Excel's copy were given ids as read, which

@@ -43,7 +43,8 @@ export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number
  * row in it: going by it, Delete Sheet Rows would empty the sheet, so it is left out (and so for rows beside columns).
  */
 export function lineAreas(areas: readonly Range[], kind: 'row' | 'col'): readonly Range[] {
-  const across = (r: Range) => (kind === 'row' ? reaches(r, 'row') && r.r1 === 0 && !reaches(r, 'col') : reaches(r, 'col') && r.c1 === 0 && !reaches(r, 'row'));
+  const column = (r: Range) => r.r1 === 0 && reaches(r, 'row'), row = (r: Range) => r.c1 === 0 && reaches(r, 'col');
+  const across = (r: Range) => (kind === 'row' ? column(r) && !row(r) : row(r) && !column(r));
   const kept = areas.filter((r) => !across(r));
   return kept.length ? kept : areas;
 }

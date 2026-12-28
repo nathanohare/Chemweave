@@ -349,6 +349,9 @@ function splitRef(text: string, dr = 0, dc = 0): { sheet?: string; range: Range 
   const r1 = p.absRow ? p.row : wrapped(p.row + dr, MAX_ROWS), c1 = p.absCol ? p.col : wrapped(p.col + dc, MAX_COLS);
   const r2 = q.absRow ? q.row : wrapped(q.row + dr, MAX_ROWS), c2 = q.absCol ? q.col : wrapped(q.col + dc, MAX_COLS);
   const fixed = p.absRow && p.absCol && q.absRow && q.absCol;
+  // (one end over the edge and not the other: the two would change places and take in the sheet between)
+  const over = (c: { row: number; col: number; absRow: boolean; absCol: boolean }) => [!c.absRow && (c.row + dr < 0 || c.row + dr >= MAX_ROWS), !c.absCol && (c.col + dc < 0 || c.col + dc >= MAX_COLS)];
+  if (parts.length === 2 && over(p).some((x, i) => x !== over(q)[i])) return { sheet, range: null, fixed };
   if (r1 < 0 || c1 < 0 || r2 < 0 || c2 < 0 || r1 >= MAX_ROWS || r2 >= MAX_ROWS || c1 >= MAX_COLS || c2 >= MAX_COLS) {
     return { sheet, range: null, fixed };
   }

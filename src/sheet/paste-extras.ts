@@ -167,9 +167,10 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
 
   /** A sheet's rules once the copied ones are on the cells pasted on. */
   const rules = <T extends { id: number; ranges: Range[] }>(kind: Kind<T>, list: T[], copied: T[]): T[] => {
-    let fits = true, pieces = 0;
+    let fits = true;
     const pasted = copied.flatMap((rule) => {
       const ranges: Range[] = [];
+      let pieces = 0;
       for (const r of rule.ranges) {
         // (a block repeated: the pieces of all a rule's ranges count, not only each one's)
         const at = fits ? place(r) : null;

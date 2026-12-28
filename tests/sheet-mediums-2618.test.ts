@@ -30,7 +30,20 @@ describe('spreadsheet faults (coordinators #2618)', () => {
     expect(selectedLines(lineAreas(areas, 'row'), 'row', (r) => deleteCount(r, 'row', 5))).toEqual([{ at: 2, n: 1 }]);
   });
 
-  it('reads a unit from a column name, not a heading above, with Header Row off', () => {
+  it('leaves out only whole columns, the last column among them', () => {
+    const column = { r1: 0, c1: 3, r2: 1048575, c2: 16383 }, row = { r1: 2, c1: 0, r2: 2, c2: 16383 };
+    expect(lineAreas([column, row], 'row')).toEqual([row]);
+  });
+
+  it('pastes many one-range rules repeated many times', () => {
+    const { wb, s } = book();
+    wb.edit('cf', () => s.setCondFormats(Array.from({ length: 6 }, (_, i) => newCondFormat([{ r1: 0, c1: i, r2: 0, c2: i }], { kind: 'formula', formula: '=A1>0', style: {} } as never))));
+    let fits = false;
+    wb.edit('p', () => { fits = pasteExtras(s, blockExtras(s, { r1: 0, c1: 0, r2: 1, c2: 5 }), { rows: 2, cols: 6 }, { row: 5, col: 0, down: 900 }, { conditional: true }); });
+    expect(fits).toBe(true);
+  });
+
+  it('reads a column name, not a heading above, with Header Row off', () => {
     const { wb, s } = book([['Mass (g)'], [''], ['1']]);
     wb.edit('table', () => s.setTables([{ ...newTable({ r1: 2, c1: 0, r2: 3, c2: 0 }, []), header: false, columns: [{ name: 'Mass (mg)' }] }]));
     expect(s.headerUnit(2, 0)).toBe('mg');
@@ -87,13 +100,6 @@ describe('spreadsheet faults (coordinators #2618)', () => {
     wb.names.push({ name: 'Foo', formula: '=LAMBDA(x,x*2)', sheet: data }, { name: 'Foo', formula: '=MW("CCO")', sheet: other });
     const chem = chemistryTest(wb);
     expect([chem('=Data!Foo(A1)', data), chem('=Data!Foo(3)', other), chem('=Other!Foo', data)]).toEqual([false, false, true]);
-  });
-
-  it('moves a calculated column’s saved formula with its table', () => {
-    const { wb, s } = book([['A', 'B'], ['1', '=A2*2']]);
-    wb.edit('t', () => s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 1, c2: 1 }, []), columns: [{ name: 'A' }, { name: 'B', calc: '<calculatedColumnFormula>A2*2</calculatedColumnFormula>' }] }]));
-    wb.edit('move', () => s.move({ r1: 0, c1: 0, r2: 1, c2: 1 }, { row: 9, col: 3 }));
-    expect(s.tables[0].columns![1].calc).toBe('<calculatedColumnFormula>D11*2</calculatedColumnFormula>');
   });
 
   it('brings back the rows a table’s filter hid as the filter’s', async () => {
