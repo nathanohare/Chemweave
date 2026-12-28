@@ -411,7 +411,7 @@ export class SiProject {
     const g = async (): Promise<T> => {
       this.busy = true;
       // (a newer file format found on the way: read-only once what was done is put back)
-      try { return await f(); } finally { this.busy = false; if (this.overtaken) this.readOnly = true; }
+      try { return await f(); } finally { this.busy = false; if (this.overtaken) this.readOnlyNow(this.newerFormatSaid()); }
     };
     const run = this.chain.then(g, g);
     this.chain = run.catch(() => {});
@@ -569,8 +569,13 @@ export class SiProject {
    */
   stopSaving(why: string): void {
     if (this.readOnly) return;
-    this.readOnly = true;
     this.stoppedSaving = true;
+    this.readOnlyNow(why);
+  }
+  /** Read-only from here on, and the person is told why. */
+  private readOnlyNow(why: string): void {
+    if (this.readOnly) return;
+    this.readOnly = true;
     this.lostWhy = why;
     this.onReadOnly?.(why);
   }
@@ -958,8 +963,13 @@ export class SiProject {
     const why = this.newerFormatSaid();
     if (!this.overtaken) this.warnings.unshift(why);
     this.overtaken = true;
-    if (!this.busy) this.readOnly = true;
+    if (!this.busy) this.readOnlyNow(why);
     throw new SiProjectError(`Your change was not saved: another program saved this project in a newer file format meanwhile. ${why}`);
+  }
+  /** Before files are moved for a change that `project.json` is saved with: refused at once when that is in a newer file format by now, as they can't be put back in a project that is read-only then. */
+  async checkSavedFormat(): Promise<void> {
+    const got = await this.readJson(PROJECT_FILE);
+    if (got.ok && isObj(got.data)) this.checkFormat(got.data.format_version);
   }
   private newerFormatSaid(): string {
     // (2: one that several people changed, src/si/share/session.ts, SHARED_FORMAT)
@@ -983,7 +993,12 @@ export class SiProject {
   /** Pages shown here that another program took out of their list: a save doesn't put them back in it. */
   private unlisted = new WeakMap<object, Set<string>>();
   /** A page the person puts in a list stands in it again, also when another program had taken it off. */
-  private listed(items: object, id: string): void { this.unlisted.get(items)?.delete(id); }
+  private listed(items: object, id: string): void { this.listAgain(items, id); }
+  /** The same; gives what takes it off again, for a change that could not be saved. */
+  listAgain(items: object, id: string): () => void {
+    const off = this.unlisted.get(items), was = off?.delete(id);
+    return () => { if (was) off!.add(id); };
+  }
   /** An order of pages as another program has it: theirs that aren't shown here keep their places, and the ones here follow it. `was`: the list before that program changed it; one of it that is there no longer was taken off. */
   private takeOrder(items: { id: string }[], order: unknown, was?: unknown): void {
     const off = this.unlisted.get(items) ?? new Set<string>();

@@ -2,6 +2,8 @@
 // Saves of an SI project while another program changes the same files (coordinators #2614).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryFolder } from '../src/si/folder';
+import * as E from '../src/si/scheme-edit';
+import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { compoundAnchor, FLAGS_FILE } from '../src/si/flag-threads';
 import { JournalFolder } from '../src/si/journal';
 import { ChangedOutsideError, SiProject } from '../src/si/project';
@@ -81,11 +83,14 @@ describe('an SI project that another program changes meanwhile', () => {
   });
 
   it('saves nothing over project settings in a newer file format', async () => {
-    const { p, outside, read } = await project(), was = p.settings.title;
+    const { p, outside, read } = await project(), was = p.settings.title, said: string[] = [];
+    p.onReadOnly = (m) => { said.push(m); };
     await outside('project.json', (x) => { x.format_version = 9; x.new_thing = 1; });
     await expect(p.changeSettings(['title'], () => { p.settings.title = 'Mine'; })).rejects.toThrow(/newer file format/);
     expect(await read('project.json')).toMatchObject({ format_version: 9, new_thing: 1 });
     expect([p.readOnly, p.settings.title]).toEqual([true, was]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('file format 9');
   });
 
   it('leaves no section half deleted or half added when the project is in a newer file format', async () => {
@@ -97,6 +102,24 @@ describe('an SI project that another program changes meanwhile', () => {
     await q.outside('project.json', (x) => { x.format_version = 9; });
     await expect(q.p.addSection('text', 'Notes')).rejects.toThrow(/newer file format/);
     expect([files(q.disk), q.p.readOnly]).toEqual([hadQ, true]);
+    // (nor half restored from the Trash)
+    const t = await project();
+    await t.p.deleteSection(t.data.id);
+    const gone = [...t.disk.files.keys()].sort();
+    await t.outside('project.json', (x) => { x.format_version = 9; });
+    await expect(restoreFromTrash(t.p, (await listTrash(t.p))[0].id)).rejects.toThrow(/newer file format/);
+    expect([...t.disk.files.keys()].sort()).toEqual(gone);
+  });
+
+  it('lists a compound of a scheme again once a box shows it', async () => {
+    const { p, data, outside, read } = await project(), k = await p.addScheme(data.id), file = `${k.folder}/scheme.json`;
+    const box = E.editorData(k).steps[0].products[0], made = (await E.markAsCompound(p, k, String(box.id)))!;
+    await E.unlinkBox(p, k, String(box.id));
+    await outside(file, (x) => { x.children = []; });
+    await p.saveScheme(k);
+    expect((await read(file)).children).toEqual([]);
+    await E.linkCompound(p, k, String(box.id), made.id);
+    expect((await read(file)).children).toEqual([made.id]);
   });
 
   it('says so when the flag reply being changed was changed by another program', async () => {

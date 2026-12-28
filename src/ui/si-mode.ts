@@ -6141,7 +6141,12 @@ export class SiMode {
         await this.act(async () => {
           this.fillFailed.set(c, { fill, at: Infinity });
           // (the wait starts when the save has failed: one that fails slowly would be tried without end)
-          try { await this.saveFound(c, p); } catch (e) { this.fillFailed.set(c, { fill, at: Date.now() }); throw e; }
+          try { await this.saveFound(c, p); } catch (e) {
+            this.fillFailed.set(c, { fill, at: Date.now() });
+            // (nobody asked for this one: made again later, it never goes over what another program has there)
+            if (e instanceof ChangedOutsideError) p.asking(e);
+            throw e;
+          }
           this.fillFailed.delete(c);
         }, false, c, undefined, 'Edit', c.folder);
         return;
