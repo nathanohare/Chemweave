@@ -248,6 +248,19 @@ export function insertColumn(t: Json, at: number, align: Align = 'center'): void
   if (Array.isArray(t.widths)) { while (t.widths.length < n) t.widths.push(null); t.widths.splice(at, 0, null); }
 }
 
+/** Add empty columns after the last until there are `n`, in one pass: one at a time takes minutes for a very wide table. */
+export function padColumns(t: Json, n: number): void {
+  squareUp(t);
+  const had = colCount(t), ids = tableIds(t);
+  if (n <= had) return;
+  for (const row of rowsOf(t)) while (row.length < n) row.push({ text: '' });
+  const cols = t.columns as unknown[];
+  while (cols.length < n) cols.push('center');
+  if (ids) for (let c = had; c < n; c++) ids.cols.push(freshId());
+  // (SI Assistant's "widths": a new column's fits its text)
+  if (Array.isArray(t.widths)) while (t.widths.length < n) t.widths.push(null);
+}
+
 /** Remove column `c`. A merged cell starting there moves right a column; one passing through it gets narrower. */
 export function deleteColumn(t: Json, c: number): void {
   squareUp(t);

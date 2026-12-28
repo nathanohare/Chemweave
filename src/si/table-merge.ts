@@ -11,7 +11,7 @@
 import { copyFloats, cloneJson, dumpPyJson, isFloat, markFloat } from './pyjson';
 import { IDS_KEY, idsIn, type FiledIds } from './ids';
 import { freshId } from './table-ids';
-import { FORMAT_KEY, MAX_EDITED_CELLS, colCount, deleteColumn, deleteRows, insertColumn, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
+import { FORMAT_KEY, MAX_EDITED_CELLS, colCount, deleteColumn, deleteRows, insertColumn, padColumns, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
 import { pushAll } from '../io/min-max';
 import { CAPTION_KEY } from './object-captions';
 import type { Json } from './project';
@@ -137,7 +137,7 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
   if (more.length) {
     // (one below the other is up to twice what each may be; rows of one as wide as the other's can be far more)
     checkCells(rowsOf(t).length + more.length, Math.max(n, colCount(t)), 2 * MAX_EDITED_CELLS);
-    for (let c = colCount(t); c < n; c++) insertColumn(t, c);
+    padColumns(t, n);
     const own = heads(theirs) ? null : linesOf(base, mine);
     if (isTurned(base, theirs) || (own && own.cols.some((c, i) => c !== i && i < colCount(base)))) below.push('columns');
     for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
