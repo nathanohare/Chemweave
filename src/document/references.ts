@@ -30,7 +30,7 @@ export interface Reference {
   /** Never changes (citations point to it): "r-1a2b3c". */
   id: string;
   type: RefType;
-  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Bell and Howell}": see groupName). */
+  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Bell and Howell}": see groupName). A family name alone may end in a comma ("van der Example,": see familyAlone). */
   authors: string[];
   title: string;
   /** The journal (abbreviated, as printed: Org. Lett.), or for a chapter the book's title. */
@@ -140,11 +140,20 @@ export function groupAuthor(name: string): string {
   return n && surname(n) !== n ? `{${n}}` : n;
 }
 
-/** A family name that came with no given name, as an author: whole, as a group's is ("van der Example", or a group that Mendeley keeps as a family name). */
-export const familyAlone = (family: string): string => (family.includes(',') ? family : groupAuthor(family));
+/**
+ * A family name that came with no given name, as an author: one of several words has a comma after it, "Last, First" with
+ * no first name, so it is cited whole and stays a person's ("van der Example,", or a group that Mendeley keeps as a
+ * family name). One with initials ("Doe J", "J. Doe") is a person's whole name, and is read as one.
+ */
+export function familyAlone(family: string): string {
+  if (family.includes(',')) return family;
+  const n = family.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim(), last = surname(n);
+  const withInitials = /^\p{Lu}\./u.test(n) || (n.startsWith(`${last} `) && !n.endsWith(` ${last}`));
+  return last === n || withInitials ? n : `${n},`;
+}
 
-/** An author's name to show: a group's without its braces. */
-export const authorShown = (author: string): string => groupName(author) ?? author;
+/** An author's name to show: a group's without its braces, a family name alone without the comma after it. */
+export const authorShown = (author: string): string => groupName(author) ?? author.replace(/,$/, '');
 
 /** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Bell and Howell} is one name). */
 export function splitAuthors(text: string): string[] {

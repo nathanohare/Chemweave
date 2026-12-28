@@ -4,7 +4,7 @@
 // EndNote writes a group's name with a comma at its end. Names are made up or placeholders.
 
 import { describe, expect, it } from 'vitest';
-import { blankRef, cleanRef, findDuplicate, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
+import { authorShown, blankRef, cleanRef, findDuplicate, formatReference, fromCrossref, parseBibtex, piecesText, shortLabel, type Reference } from '../src/document/references';
 import { cslFromRef, endNoteRecord, fromBase64, fromEndNote, refFromCsl, withPeople, writeCite } from '../src/document/live-cites';
 import { fromPubmed, fromZotero } from '../src/library/online';
 
@@ -16,7 +16,7 @@ const recordAuthors = (r: Reference) => [...endNoteRecord(r).matchAll(/<author>(
 
 describe('a group author from EndNote', () => {
   it('is named and cited whole', () => {
-    for (const name of ['Bell and Howell', 'Smith and Nephew', 'Example Chemicals', 'University of York', 'IUPAC', 'Example']) {
+    for (const name of ['Bell and Howell', 'Example and Sons', 'Example Chemicals', 'University of Example', 'IUPAC', 'Example']) {
       const r = read(`${name},`);
       expect(shortLabel(r), name).toBe(`${name} 2020`);
       expect(written(r), name).toContain(`<Author>${name}</Author>`);
@@ -79,6 +79,41 @@ describe('a group author from elsewhere', () => {
       expect(cslFromRef(withPeople(r, { ...r, title: 'Another' })).author).toEqual(author);
       expect(cslFromRef({ ...r, authors: ['Doe, Jane'] }).author).toEqual([{ family: 'Doe', given: 'Jane' }]);
     }
+  });
+  it('goes back as it came where only some names were kept without braces', () => {
+    const inc = { literal: 'Example, Inc.' }, people = { family: 'Example', 'non-dropping-particle': 'van', given: 'V.', 'parse-names': false };
+    const linked = (author: object[], authors: string[]): Reference => {
+      const item = { type: 'article-journal', title: 'T', author };
+      return { ...refFromCsl(item), authors, live: { app: 'zotero', id: '1', item } };
+    };
+    for (const group of [{ literal: NAME, id: 1 }, { family: NAME, given: '', id: 1 }]) {
+      const author = [group, inc, people], saved = linked(author, [NAME, '{Example, Inc.}', 'van Example, V.']);
+      expect(cslFromRef(saved).author).toEqual(author);
+      // (another author changed is a change)
+      expect(cslFromRef({ ...saved, authors: [NAME, '{Example, Inc.}', 'Doe, Jane'] }).author).not.toEqual(author);
+      expect(cslFromRef({ ...saved, authors: saved.authors.slice(0, 2) }).author).toHaveLength(2);
+      // (a group made a person by hand leaves the others as they came)
+      const person = withPeople(saved, { ...saved, authors: [NAME, 'Example, Inc.', 'van Example, V.'] });
+      expect(cslFromRef(person).author).toEqual([group, { family: 'Example', given: 'Inc.' }, people]);
+    }
+  });
+  it('a family name with initials in it is named without them', () => {
+    const all = (family: string) => [fromCrossref({ author: [{ family }] }).authors, refFromCsl({ author: [{ family }] }).authors,
+      fromZotero({ key: 'A', data: { itemType: 'journalArticle', title: 'T', creators: [{ creatorType: 'author', lastName: family, firstName: '' }] } }, new Map()).authors];
+    for (const name of ['Doe J', 'Doe JA', 'Doe J. A.', 'J. Doe']) for (const a of all(name)) expect([a, label(a)]).toEqual([[name], 'Doe 2020']);
+    for (const a of all('van der Example J')) expect(label(a)).toBe('van der Example 2020');
+    for (const a of all('Example Example')) expect(label(a)).toBe('Example Example 2020');
+  });
+  it('a family name of several words is a person\'s still, not a group in braces', () => {
+    const r: Reference = { ...blankRef(), title: 'T', authors: fromCrossref({ author: [{ family: 'Example Roe' }, { family: 'Doe', given: 'Jane' }] }).authors };
+    expect(r.authors).toEqual(['Example Roe,', 'Doe, Jane']);
+    expect(authorShown(r.authors[0])).toBe('Example Roe');
+    expect(cleanRef({ ...r, authors: r.authors.join('\n') }).authors).toEqual(r.authors);
+    for (const style of ['acs', 'nature', 'rsc'] as const) expect(piecesText(formatReference(r, style)), style).toMatch(/Example Roe(?:[;,] | and | & )(?:Doe|J)/);
+    expect(cslFromRef(r).author).toEqual([{ family: 'Example Roe', given: '' }, { family: 'Doe', given: 'Jane' }]);
+    // (EndNote has a comma after a last name of several words with no first name, as after a group's)
+    expect(recordAuthors(r)).toEqual(['Example Roe,', 'Doe, Jane']);
+    expect(findDuplicate([{ ...r, authors: ['Example Roe', 'Doe, Jane'] }], { ...r, id: 'other' })).not.toBeNull();
   });
   it('reads and writes thousands of them in step', () => {
     const names = Array.from({ length: 2000 }, (_, i) => `Example and Partner${i}`);
