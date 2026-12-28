@@ -183,7 +183,8 @@ describe('F306, F307: the 3-D Model\'s Place on Page', () => {
     const atoms = new Map([[1, { z: 6, label: null, charge: 0, isotope: 0 }], [2, { z: 8, label: null, charge: 0, isotope: 0 }]]);
     const bonds = new Map([[5, { a1: 1, a2: 2, order: 1, display: 'plain' }]]);
     const doc = { atoms, bonds, adj: new Map([[1, [5]], [2, [5]]]) };
-    const key = runnable<(ids: Iterable<number>) => string>(body('compoundKey'), 'compoundKey', { doc });
+    // (the numbered repeat groups over those atoms are part of the key too: #2590)
+    const key = runnable<(ids: Iterable<number>) => string>(body('compoundKey'), 'compoundKey', { doc, repeatGroups: () => [] });
     const before = key([1, 2]);
     bonds.get(5)!.display = 'wedge';
     expect(key([1, 2])).toBe(before);

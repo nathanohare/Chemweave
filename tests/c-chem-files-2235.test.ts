@@ -201,7 +201,9 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     expect(loneStructure(doc, sel)?.size).toBe(3);
     // (one bond is left selected: it no longer stands for the whole structure)
     expect((new Function(...Object.keys(deps), `${js}; return chosenLeft();`)(...Object.values(deps)) as Set<number>[]).map((x) => [...x])).toEqual([ids.slice(0, 2)]);
-    expect([part('async function applyAssistantAction(', '\n}\n').match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([3, true]);
+    // (the two guard calls are one replaceTargetNow now, which applyAssistantAction asks before and after the wait: #2590)
+    const assistant = part('function replaceTargetNow(', '\n}\n') + part('async function applyAssistantAction(', '\n}\n');
+    expect([assistant.match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([2, true]);
   });
   it('and a molecule nothing is selected of any more is whole', () => {
     const { doc, ids, ed, click } = chloride();
