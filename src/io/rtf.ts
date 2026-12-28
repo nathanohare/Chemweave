@@ -2318,8 +2318,8 @@ class RtfReader {
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
     const o: Extract<DocObject, { kind: 'picture' }> = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(px ? { px } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
     const sh = this.shape;
-    // (as large as its shape, up to the most a picture is read as; a turned one keeps its own size, as its shape's box is the turned one's)
-    if (ofShape && sh && !sh.rot && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    // (as large as its shape, up to the most a picture is read as; half a turn leaves the box as it is; one turned by another angle keeps its own size, as its shape's box is the turned one's)
+    if (ofShape && sh && !(((sh.rot ?? 0) / 65536) % 180) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
     // (a quarter turn: the shape's box is that of the picture turned)
     if (ofShape && sh?.rot && (sh.rot / 65536) % 180 && !((sh.rot / 65536) % 90) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; }
     // (its shape's turn, in 65536ths of a degree, and flips: the picture its properties hold is as it was before them, one read as the shape's result is not)

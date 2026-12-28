@@ -711,7 +711,7 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
  * Whether a description is one made for a structure (structureAltText), not a person's alt text: the whole of it, as one with words
  * added in Word or PowerPoint is a person's. (Files of before the stereo groups were said in words can have them as a CXSMILES does.)
  */
-export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): \S*[^\s.,;](?: \|[^|]*\|)?(?:, (?:with some stereocenters racemic or relative|racemic|relative configuration))?(?:, (?:with )?a polymer with each repeat unit written once)?|or scheme)\s*$)/.test(t);
+export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): [^\s;,]*[^\s.,;](?: \|[^|]*\|)?(?:, (?:with some stereocenters racemic or relative|racemic|relative configuration))?(?:, (?:with )?a polymer with each repeat unit written once)?|or scheme)\s*$)/.test(t);
 /**
  * Alt text for a picture of structures: their SMILES, so screen readers, search and other
  * programs can get the chemistry back. A CXSMILES's and/or stereo groups (|&1:1|, a racemate) are

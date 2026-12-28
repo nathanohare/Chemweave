@@ -4,6 +4,7 @@
 // is built here (simulated, not made by Word or PowerPoint): WordprocessingML, PresentationML and DrawingML as ECMA-376
 // part 1, control words as Rich Text Format 1.9.1 (Drawing Object Properties) and [MS-ODRAW] 2.3 describe them.
 
+import { checkedOwn } from '../src/document/own-clip';
 import { describe, it, expect, vi } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -89,7 +90,7 @@ describe('alt text of drawings in Word and PowerPoint files', () => {
     for (const s of [null, 'CC', 'C[C@H](O)F |&1:1|', 'C[C@H](O)F |o1:1|', 'C[C@H](O)[C@H](O)F |&1:1,o2:3|', 'CC |Sg:n:0,1:n:ht|', 'CC.O |Sg:n:0,1:n:ht|', 'C[C@H](O)F |&1:1,Sg:n:0,1:n:ht|']) expect(isMadeAlt(structureAltText(s)), String(s)).toBe(true);
     // (a file of before those were said in words)
     expect(isMadeAlt('Chemical structure (SMILES): C[C@H](O)F |&1:1|')).toBe(true);
-    for (const s of ['Chemical structure (SMILES): CC.', 'Chemical structure (SMILES): CC used in step 2', 'Chemical structure (SMILES): CC, racemic sample']) expect(isMadeAlt(s), s).toBe(false);
+    for (const s of ['Chemical structure (SMILES): CC.', 'Chemical structure (SMILES): CC used in step 2', 'Chemical structure (SMILES): CC, racemic sample', 'Chemical structure (SMILES): CCO;batch-7']) expect(isMadeAlt(s), s).toBe(false);
   });
   it('a drawing pasted into PowerPoint as a metafile keeps the one its structure has', async () => {
     const files = unzipSync(await saveDeck(new Doc())), E = 12700;
@@ -214,6 +215,15 @@ describe('the Document', () => {
     expect(rt.plainText(runs)).toBe('N P=1 C=\ufffc');
     expect(runs.flatMap((r) => (r.obj === undefined ? [] : [two.f.t.objects[r.obj].kind]))).toEqual(['cite']);
   }, 60000);
+  it('what a field shows is repeated for its copies only as far as a copy may repeat anything', () => {
+    const runs = Array.from({ length: 900 }, () => objectRun(1, {}));
+    const own = checkedOwn({ runs, paras: [{}], objects: { 1: { kind: 'field', code: 'page' } }, shown: { 1: 'x'.repeat(100_000) } });
+    const shown = Object.values(own!.shown!).reduce((n, t) => n + t.length, 0);
+    expect(own!.runs.length).toBe(900);
+    expect(shown).toBeLessThanOrEqual(1_100_000);
+    const few = checkedOwn({ runs: runs.slice(0, 3), paras: [{}], objects: { 1: { kind: 'field', code: 'page' } }, shown: { 1: '7' } });
+    expect(Object.values(few!.shown!)).toEqual(['7', '7', '7']);
+  });
   it('a drawing pasted into another document\'s header is asked about for its compound label, and stays out when that is refused', async () => {
     const hf = { bodies: { header: { runs: [{ text: 'H ' }, objectRun(1, {})], paras: [{}] } } };
     const one = await docMode({ runs: [{ text: 'Body' }], paras: [{}], objects: { 1: { kind: 'drawing', contents: ethane().contents() } }, hf } as never);
@@ -257,6 +267,8 @@ describe('a complex\'s charge', () => {
     expect([dimerUnit('[RuCl2(TFA)]2'), dimerUnit('[RuCl2(O2CCF3)]2')]).toEqual([true, true]);
     // (four charges on palladium(II), three on copper(I): ions)
     expect(['[Pd(OMe)(TFA)3]2-', '[Pd(SPh)(TFA)3]2-', '[CuCl(TFA)2]2-', '[CuCl2(TFA)]2-'].map(dimerUnit)).toEqual([false, false, false, false]);
+    // (a hydride or another alkoxide beside it has a charge too, and Cp2 with two of any is a dianion)
+    expect(['[PtHCl2(TFA)]2', '[PdCl(TFA)2(OBn)]2', '[Cp2Ti(TFA)2]2', '[RuCl(SPh)(TFA)]2'].map(dimerUnit)).toEqual([false, false, false, dimerUnit('[RuCl(SPh)(O2CCF3)]2')]);
     expect(dimerUnit('[PdCl2(TFA)2]2')).toBe(dimerUnit('[PdCl2(O2CCF3)2]2'));
   });
 });

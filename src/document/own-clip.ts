@@ -376,9 +376,14 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
+  // (what an object shows goes to each of its copies too, as long as all of that is no more than a copy may repeat)
+  let room = MAX_REPEATED;
+  const again = (t: string): boolean => (room -= t.length) >= 0;
   const shown = isObj(v.shown) ? Object.fromEntries(Object.entries(v.shown).slice(0, MAX_OBJECTS).flatMap(([k, t]) => {
     const id = Number(k);
-    return typeof t === 'string' && t && objects[id] ? [id, ...copies.get(id) ?? []].map((x) => [x, t.slice(0, MAX_STR).split(OBJECT_CHAR).join('')]) : [];
+    if (typeof t !== 'string' || !t || !objects[id]) return [];
+    const words = t.slice(0, MAX_STR).split(OBJECT_CHAR).join('');
+    return [id, ...copies.get(id) ?? []].flatMap((x, i) => (!i || again(words) ? [[x, words]] : []));
   })) as Record<number, string> : undefined;
   return { ...text, objects, ...(references.length ? { references } : {}), ...(shown ? { shown } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

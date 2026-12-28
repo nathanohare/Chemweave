@@ -169,7 +169,7 @@ const MOST_KEPT_AGAIN = 100_000;
 export function treeFits(room: RepeatRoom, tree: Pick<KeptTree, 'parts' | 'rels'>): boolean {
   const sizes = new Map(tree.parts.map((p) => [partKey(p.path), (p.xml ?? p.data ?? '').length / 50]));
   // (each a record of its own in every copy, however short)
-  for (const r of tree.rels) { const from = partKey(r.from); sizes.set(from, (sizes.get(from) ?? 0) + 10 + r.target.length / 50); }
+  for (const r of tree.rels) { const from = partKey(r.from); sizes.set(from, (sizes.get(from) ?? 0) + 10 + (r.target.length + r.type.length + (r.id?.length ?? 0)) / 50); }
   return room.mayAll([...sizes.keys()], (k) => sizes.get(k)!);
 }
 

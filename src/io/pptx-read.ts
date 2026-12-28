@@ -2717,7 +2717,7 @@ class Reader {
     const alt = c.getAttribute('descr')?.trim() || undefined;
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
     // (one another program put there: its drawing has none of its own)
-    const others = el.localName === 'graphicFrame' && !chemdraw && !!alt && isChemDraw(el.getElementsByTagNameNS('*', 'oleObj')[0]?.getAttribute('progId') ?? '');
+    const others = el.localName === 'graphicFrame' && !chemdraw && !!alt && !shapes[0]?.math && el.getElementsByTagNameNS('*', 'oleObj').length > 0;
     const savedHere = chemdraw || (el.localName === 'pic' && !!this.tagsOf(this.curPath, kid(el, 'nvPicPr', 'nvPr'))[TAG.cdxml]);
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
