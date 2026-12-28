@@ -65,8 +65,8 @@ describe('a group author with a comma in its name', () => {
     expect(back.authors).toEqual([`{${NAME}}`]);
     expect(live.endNoteRecord({ ...back, authors: ['Example Chemicals,, Inc.'] })).toBe(back.live!.record);
     const whole = live.endNoteRecord({ ...r, authors: ['{Bell and Howell}'] });
-    expect(live.fromEndNote(`<EndNote><Cite>${whole}</Cite></EndNote>`)!.items[0].ref.authors).toEqual(['Bell and Howell']);
-    // (a group with no comma of its own shows as a person would, and stays EndNote's group when the reference is edited)
+    expect(live.fromEndNote(`<EndNote><Cite>${whole}</Cite></EndNote>`)!.items[0].ref.authors).toEqual(['{Bell and Howell}']);
+    // (a group's name of one word shows as a person would, and stays EndNote's group when the reference is edited)
     const iupac = live.fromEndNote('<EndNote><Cite><record><contributors><authors><author>IUPAC,</author><author>Doe, Jane</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0].ref;
     expect(iupac.authors).toEqual(['IUPAC', 'Doe, Jane']);
     expect(live.endNoteRecord({ ...iupac, title: 'Another' })).toContain('<author>IUPAC,</author><author>Doe, Jane</author>');

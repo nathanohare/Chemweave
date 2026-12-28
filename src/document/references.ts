@@ -30,7 +30,7 @@ export interface Reference {
   /** Never changes (citations point to it): "r-1a2b3c". */
   id: string;
   type: RefType;
-  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma ("{Example Chemicals, Inc.}": see groupName). */
+  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma and is cited whole ("{Example Chemicals, Inc.}", "{Bell and Howell}": see groupName). */
   authors: string[];
   title: string;
   /** The journal (abbreviated, as printed: Org. Lett.), or for a chapter the book's title. */
@@ -131,11 +131,17 @@ export function groupName(author: string): string | null {
   return /^\{([^{}]+)\}$/.exec(author.trim())?.[1].trim() || null;
 }
 
-/** A group's name as an author: in braces where it has a comma, which would otherwise part a person's family name from the given one. */
+/**
+ * A group's name as an author: in braces where it would be read as a person's without them, for a comma (which parts a
+ * family name from the given one) or for its words (Bell and Howell would be cited as Howell).
+ */
 export function groupAuthor(name: string): string {
   const n = name.replace(/[{}]/g, '').trim();
-  return n.includes(',') ? `{${n}}` : n;
+  return n && surname(n) !== n ? `{${n}}` : n;
 }
+
+/** A family name that came with no given name, as an author: whole, as a group's is ("van der Example", or a group that Mendeley keeps as a family name). */
+export const familyAlone = (family: string): string => (family.includes(',') ? family : groupAuthor(family));
 
 /** An author's name to show: a group's without its braces. */
 export const authorShown = (author: string): string => groupName(author) ?? author;
@@ -617,8 +623,8 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    const family = untaggedAll(str(a?.family)), group = untaggedAll(str(a?.name));
-    if (family) authors.push(`${family}, ${untaggedAll(str(a.given))}`.trim().replace(/,$/, ''));
+    const family = untaggedAll(str(a?.family)), given = untaggedAll(str(a?.given)), group = untaggedAll(str(a?.name));
+    if (family) authors.push(given.trim() ? `${family}, ${given}`.trim() : familyAlone(family));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -847,7 +853,7 @@ function bibtexFields(body: string): Record<string, string> {
 /**
  * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
  * name), as "Last, First". A name wholly in braces is a group's, kept as it is (in its braces
- * where it has a comma: groupAuthor), and "others" at the end is et al.
+ * where it would be read as a person's without them: groupAuthor), and "others" at the end is et al.
  */
 function bibtexNames(field: string): string[] {
   const names: string[] = [];

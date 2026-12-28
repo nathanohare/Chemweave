@@ -1,0 +1,1 @@
+Fixed: References: a group author with no comma in its name, such as "Bell and Howell", is cited by its whole name instead of as a person named "Howell", from EndNote, Zotero, Mendeley, PubMed, Crossref and BibTeX. So is a family name of several words that comes with no given name.

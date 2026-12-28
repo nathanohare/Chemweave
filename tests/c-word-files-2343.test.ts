@@ -150,7 +150,7 @@ describe('Titles and names of references with a publisher\'s own tags', () => {
 
   it('are without them in the authors, volume, issue and pages Crossref sends', () => {
     expect(fromCrossref({ type: 'journal-article', title: ['A'], author: [{ family: '<b>Doe</b>', given: '<i>J.</i>' }, { name: '<x-group>Example Lab</x-group>' }], volume: '<b>12</b>', issue: '<i>3</i>', page: '<x-p>4</x-p>-9' }))
-      .toMatchObject({ authors: ['Doe, J.', 'Example Lab'], volume: '12', issue: '3', pages: expect.stringMatching(/^4.9$/) });
+      .toMatchObject({ authors: ['Doe, J.', '{Example Lab}'], volume: '12', issue: '3', pages: expect.stringMatching(/^4.9$/) });
   });
 
   it('are without a tag that another one cuts in two', () => {

@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, familyAlone, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -124,7 +124,8 @@ function cslAuthors(item: Json, suffixes = true): string[] {
   for (const a of Array.isArray(item.author) ? (item.author as Json[]) : []) {
     if (!a || typeof a !== 'object') continue;
     const family = [str(a['non-dropping-particle']), str(a.family)].filter(Boolean).join(' ');
-    if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
+    if (family && !str(a.given).trim() && !(suffixes && str(a.suffix))) authors.push(familyAlone(family));
+    else if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
     else if (str(a.literal)) authors.push(groupAuthor(str(a.literal)));
   }
   return authors;
@@ -182,7 +183,7 @@ function cslName(a: string): Json {
 /**
  * A reference as edited here from `was`. A group whose braces were taken off is a person now: the authors go into
  * its manager's item, or the name would be taken for one a file saved before braces were read holds without them
- * (cslFromRef). EndNote's record is read against the names as they are (endNoteRecord).
+ * (cslFromRef). One with no comma has nothing to part it into a person's names, and stays the group. EndNote's record is read against the names as they are (endNoteRecord).
  */
 export function withPeople(was: Reference, now: Reference): Reference {
   if (!now.live?.item || now.live.app === 'endnote') return now;
@@ -345,14 +346,20 @@ const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
-  // (a group's name with no comma of its own, IUPAC, shows as a person's would: EndNote's record says which it is)
+  // (a group's name of one word, IUPAC, has no braces and shows as a person's would: EndNote's record says which it is)
   const groups = new Map<string, string>();
   /** Whether an author with no comma, which has nothing of its own to say so, is a new name for one of EndNote's groups. */
   let renamed = (_a: string): boolean => false;
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
     const had = endNoteAuthors(rec);
-    for (const a of had) if (isGroupInEndNote(a)) groups.set(authorOfEndNote(a), a);
+    // (one with no comma is that group without its braces too, as a file saved before it was read with them has it)
+    const plain = new Map<string, string>();
+    for (const a of had) if (isGroupInEndNote(a)) {
+      const group = authorOfEndNote(a), shown = authorShown(group);
+      groups.set(group, a);
+      if (!shown.includes(',')) { groups.set(shown, a); plain.set(shown, group); }
+    }
     const names = new Set(had.map(authorOfEndNote)), words = (a: string) => (a.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((w) => !SMALL_WORDS.has(w));
     // (one of them is gone, and the name reads as a group's or shares a word with the one gone: a person can be put in its place)
     // (one whose braces are taken off is still there, as a person)
@@ -372,7 +379,7 @@ export function endNoteRecord(r: Reference): string {
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
     // (one without its braces is a person's now: taken off here)
-    const now = { ...withoutKeptTags(r, endNoteMarked(rec)), authors: r.authors.map(authorOfEndNote) };
+    const now = { ...withoutKeptTags(r, endNoteMarked(rec)), authors: r.authors.map((a) => plain.get(a) ?? authorOfEndNote(a)) };
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || [now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
     if (same) return link.record;
   }
