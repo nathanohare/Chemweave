@@ -879,9 +879,22 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const valAxes = kids(plot, 'valAx'), catAxes = kids(plot, 'catAx').concat(kids(plot, 'dateAx'));
   const axPos = (a: Element) => val(a, 'axPos');
   // columns and lines together, or on two value axes: a combo chart
-  const groupAxis = (g: Element) => valAxes.find((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId'))) ?? null;
+  // (each axis and each group's list is read once: a file can hold thousands of both)
+  const axisAt = new Map<string | null, number>();
+  valAxes.forEach((a, i) => { const id = val(a, 'axId'); if (!axisAt.has(id)) axisAt.set(id, i); });
+  const axes = new Map<Element, Element | null>();
+  const groupAxis = (g: Element) => {
+    let a = axes.get(g);
+    if (a === undefined) {
+      let first = valAxes.length;
+      for (const x of kids(g, 'axId')) first = Math.min(first, axisAt.get(x.getAttribute('val')) ?? first);
+      axes.set(g, (a = valAxes[first] ?? null));
+    }
+    return a;
+  };
   // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
-  const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
+  const reversed = new Set(catAxes.filter((a) => val(kid(a, 'scaling'), 'orientation') === 'maxMin').map((a) => val(a, 'axId')));
+  const turned = (g: Element) => kids(g, 'axId').some((x) => reversed.has(x.getAttribute('val')));
   const atRight = new Map<Element, boolean>();
   for (const g of found) {
     const a = groupAxis(g);
@@ -924,9 +937,9 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (kind === 'scatter' || kind === 'bubble') { xAx = valAxes.find((a) => axPos(a) === 'b' || axPos(a) === 't') ?? valAxes[0] ?? null; yAx = valAxes.find((a) => a !== xAx) ?? null; }
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
-    const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
+    const rights = new Set(found.filter(isRight).map(groupAxis)), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
     xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
-    yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
+    yAx = lefts[0] ?? valAxes.find((a) => !rights.has(a)) ?? null;
     y2Ax = rights[0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
   const legendEl = kid(ch, 'legend');
