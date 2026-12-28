@@ -151,16 +151,16 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { repeatGroups } from '../chem/polymer';
+import { repeatGroups, repeatLoss } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
-import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, leadingMetal, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, isReservedNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, isElementName, sameNicknameSmiles, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE, isReservedNickname } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -484,6 +484,9 @@ function plainFormula(text: string): string {
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
   return g && (!said || netCharge(g) === charge) ? plain : text;
 }
+
+/** Whether a name typed as a label is an element, alone or with its hydrogens, as applyLabel reads it: NH₂ and ¹³C too. */
+export const typedElement = (name: string): boolean => isElementName(plainFormula(massAndLabel(name)?.label ?? name));
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
@@ -9079,7 +9082,7 @@ export class Editor {
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
     // (its SMILES has no stereo marks and its drawn atoms go: refused rather than lost)
-    const lost = groupStereoLoss(doc, this.sel.atoms);
+    const lost = groupStereoLoss(doc, this.sel.atoms) ?? repeatLoss(doc, this.sel.atoms);
     if (lost) return lost;
     const label = name.trim();
     if (!label) return 'Type a name for the label.';
@@ -9088,10 +9091,19 @@ export class Editor {
     // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
+    // (an element's symbol, with its hydrogens or not, is that element wherever it is typed: O, NH2)
+    if (!same && typedElement(label)) return `“${label}” is read as an element, alone or with its hydrogens. Choose another name.`;
     // (NC is the isocyano group's own formula: that group may be written so, no other)
     if (isReservedNickname(label) && !same && !g.smiles.includes('[C-]')) return `“${label}” is a formula. Choose another name.`;
-    if (!same) addNicknames({ [label]: g.smiles });
-    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
+    // (a name of the person's own or a file's, for another group: labels with it would change, here, in another drawing or on a slide)
+    const taken = !same && Object.hasOwn(NICKNAMES, label) ? NICKNAMES[label] : undefined;
+    if (taken !== undefined && !sameNicknameSmiles(taken, g.smiles)) {
+      return `“${label}” is already an abbreviation for a different group. Choose another name, or change it with Define Abbreviation first.`;
+    }
+    // (one a file brought is the person's own from now on: another file's group of that name doesn't take its place)
+    if (!same) addNicknames({ [label]: taken ?? g.smiles });
+    // (an attachment point selected with it stays, the group's own as well as another structure's)
+    const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
     doc.edit('Contract Label', () => {
       // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
       // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
@@ -10517,6 +10529,8 @@ export class Editor {
         }
       }
     }
+    // (one that can't be read at all, ZnTPPS4: a label as it is typed, on its metal)
+    if (!toks.length) { doc.updateAtom(id, { label: t, z: leadingMetal(t) ?? 6, fileLabel: false, hByRule: undefined }); return; }
     const head = toks[0];
     // (an element with its hydrogens typed first, H3Sn, D3Sn or the H3Sn of H3SnCH2, is that element, as
     // SnH3 is, so the atom keeps its mass number: a hydrogen's would not be the tin's)
