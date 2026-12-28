@@ -3,11 +3,11 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, pieShareFormat, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, textRuns, type MarkupRun, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
-import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitPoints, fitAt, polyTurns, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
 import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
@@ -84,36 +84,8 @@ export const CHART_FONT = 'Arial';
 
 // ---------------------------------------------------------------- text with sub- and superscripts
 
-interface Run { t: string; pos: 'base' | 'sub' | 'sup' }
-
-/** Split "k_{obs} (s^{-1})" into runs; a single character may follow _ or ^ without braces; \_, \^ and \\ are a plain _, ^ and \. */
-export function textRuns(text: string): Run[] {
-  const out: Run[] = [];
-  let buf = '';
-  const flush = () => { if (buf) { out.push({ t: buf, pos: 'base' }); buf = ''; } };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '\\' && (text[i + 1] === '_' || text[i + 1] === '^' || text[i + 1] === '\\')) { buf += text[++i]; continue; }
-    if ((ch === '_' || ch === '^') && i + 1 < text.length) {
-      let t: string;
-      if (text[i + 1] === '{') {
-        const end = text.indexOf('}', i + 2);
-        if (end < 0) { buf += ch; continue; }
-        t = text.slice(i + 2, end);
-        i = end;
-      } else {
-        t = text[i + 1];
-        i++;
-      }
-      flush();
-      if (t) out.push({ t, pos: ch === '_' ? 'sub' : 'sup' });
-      continue;
-    }
-    buf += ch;
-  }
-  flush();
-  return out;
-}
+type Run = MarkupRun;
+export { textRuns };
 
 /**
  * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
@@ -158,6 +130,8 @@ interface TextOpts {
   looks?: LabelLooks;
   /** The whole label a text cut short is of: it is drawn as that one is, not as another that starts the same. */
   of?: string;
+  /** What is written after that label, its number: ' (42)'. */
+  tail?: string;
 }
 
 /** How the cells show a drawing's labels, and what labels in brackets were found to be. */
@@ -207,11 +181,23 @@ function labelLook(s: string, { cells, inBrackets }: LabelLooks): Piece[] | null
   return got;
 }
 
+/** How plain text is drawn, as its cell shows it: a label, one cut short, or either with its number after it. */
+function plainLook(text: string, { looks, of, tail = '' }: TextOpts): Piece[] | null {
+  if (!looks?.cells.size) return null;
+  const cut = text.endsWith('…'), after = tail !== '' && text.endsWith(tail);
+  if (of === undefined || of === text || (!cut && !after)) return labelLook(text, looks);
+  const whole = labelLook(of, looks);
+  if (!whole) return null;
+  const end: Piece = { text: tail, pos: 'base' };
+  if (text === tail) return [end];
+  if (!after) return cutLook(tail ? [...whole, end] : whole, text.length - 1);
+  return [...(text === of + tail ? whole : cutLook(whole, text.length - tail.length - 1)!), end];
+}
+
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
   if (o.plain) {
-    const whole = o.of !== undefined && o.of !== text && text.endsWith('…') ? o.of : null;
-    const look = !o.looks?.cells.size ? null : whole === null ? labelLook(text, o.looks) : cutLook(labelLook(whole, o.looks), text.length - 1);
+    const look = plainLook(text, o);
     return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
   }
   if (!o.rich) return textRuns(text);
@@ -409,15 +395,43 @@ function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, nu
 
 /** The points kept of a run under an area's edge. */
 const EDGE_POINTS = 16;
+/** The heights read along the line from one point to the next, for an edge that is cut off. */
+const ALONG = 8;
 /**
  * The same for the edge of an area: how much of a column of pixels it fills at each height is what shows, and that is told by
  * the run's heights in order of size, evenly spread over the column (a line's lowest and highest alone would fill it too far).
+ * With the `plot` it is cut off at, by the heights along the line there, not only at its points: a high peak is over the edge for most of its width, a low one hardly.
  */
-function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
+function thinnedEdge(ctx: Ctx, pts: [number, number][], plot?: Box): [number, number][] {
   return byColumn(ctx, pts, EDGE_POINTS, (i, end) => {
-    const ys = pts.slice(i, end + 1).map((p) => p[1]).sort((a, b) => a - b), x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
+    let ys = pts.slice(i, end + 1).map((p) => p[1]);
+    if (plot && ys.some((y) => y !== clampY(y, plot))) {
+      const along: number[] = [];
+      // budget: ALONG heights for each point of the run
+      for (let j = 1; j < ys.length; j++) for (let k = 0; k < ALONG; k++) along.push(clampY(ys[j - 1] + ((ys[j] - ys[j - 1]) * (k + 0.5)) / ALONG, plot));
+      ys = along;
+    }
+    ys.sort((a, b) => a - b);
+    const x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
     return Array.from({ length: EDGE_POINTS }, (_, j) => [x + dx * j, ys[Math.round((j * (ys.length - 1)) / (EDGE_POINTS - 1))]] as [number, number]);
   });
+}
+
+/** Further off a plot than any slope can be told by: a value too large for its place to be a number is taken as there. */
+const FAR = 1e9;
+
+/** An area's edge cut off at the plot's top and bottom: it leaves the plot where it crosses them, not at its next point. */
+function cutToPlot(pts: [number, number][], plot: Box): [number, number][] {
+  const out: [number, number][] = [];
+  pts.forEach(([x, y], j) => {
+    const [x0, y0] = j ? pts[j - 1] : [x, y];
+    if (Number.isFinite(y0) && Number.isFinite(y)) {
+      const at = [plot.y, plot.y + plot.h].filter((edge) => (y0 - edge) * (y - edge) < 0).sort((a, b) => (y > y0 ? a - b : b - a));
+      for (const edge of at) out.push([x0 + (x - x0) * ((edge - y0) / (y - y0)), edge]);
+    }
+    out.push([x, clampY(y, plot)]);
+  });
+  return out;
 }
 
 /** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
@@ -764,7 +778,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       legend.push({ name: d.name, color: d.color, kind: lineLike ? 'line' : 'box', marker: lineLike ? kind === 'bubble' ? 'circle' : s.marker ?? (kind === 'scatter' && !sticks ? 'circle' : 'none') : undefined, dash: dashOf(s.dash), line: kind === 'bubble' ? false : joined ? s.line !== false : !!s.line || sticks });
     });
     chart.series.forEach((s, i) => {
-      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? data[i].color, kind: 'fit' });
+      if (s.fit && fits[i] && s.fit.legend !== false) legend.push({ name: `${SHORT_FIT[s.fit.kind]} (${data[i].name})`, color: s.fit.color ?? s.fit.themeColor ?? data[i].color, kind: 'fit' });
     });
   }
   const sw = 22; // legend key width
@@ -840,6 +854,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
+  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
@@ -865,15 +881,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
-      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+      d.ys.forEach((v, j) => { if (!placed(d, j)) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
     });
     // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
     // bins and a combo chart's columns, on whichever value axis they are measured)
     if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
     else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
-  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
+  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (placed(d, j)) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
@@ -895,17 +910,24 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     }
   }
   // fitted lines reach beyond the data when asked
+  // (where no number has a place on a log axis, the curves are all there is)
+  const none = { l: lim.l[0] === Infinity, r: lim.r[0] === Infinity };
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    // (a polynomial can turn between two points: the axis reaches its peak, unless it runs far away from the data there)
-    const side = onRight(i) ? 'r' : 'l', [low, high] = lim[side], from = least(xs), to = most(xs);
-    const peaks = !f.kind.startsWith('poly') || logSide[side] ? [] : Array.from({ length: 79 }, (_, k) => lift(i, from + ((to - from) * (k + 1)) / 80, fitAt(f, from + ((to - from) * (k + 1)) / 80))).filter((v) => Number.isFinite(v));
-    for (const v of [least(peaks), most(peaks)]) if (v >= low - (high - low) && v <= high + (high - low)) grow(v, side);
-    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
+    const side = onRight(i) ? 'r' : 'l';
+    // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
+    // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
+    // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
+    const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
+    let peak = 0;
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak && Number.isFinite(v)) peak = v; }
+    if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -1078,10 +1100,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     });
     // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
     // the top of the plot when the axis is reversed, not always the bottom)
-    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
+    const edgeY = (v: number) => (vAxis.log && !(v > 0) ? base : valAt(v));
     for (const f of fills) {
       ctx.beginPath();
-      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      const edge = (vs: number[]) => cutToPlot(thinnedEdge(ctx, vs.map((v, j) => [catAt(j), Math.max(-FAR, Math.min(FAR, edgeY(v)))] as [number, number]), plot), plot);
       edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
       if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
@@ -1304,12 +1326,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
     const steps = Array.from({ length: n + 1 }, (_, k) => (along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n));
-    const more = turns(i, a, b);
+    const more = [...turns(i, a, b), ...polyTurns(f, a, b)];
     for (const x of more.length ? [...new Set([...steps, ...more])].sort((p, q) => p - q) : steps) {
       const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
-    const color = s.fit.color ?? d.color;
+    const color = s.fit.color ?? s.fit.themeColor ?? d.color;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineCap = 'butt';
     ctx.setLineDash([5, 3]);
     polyline(ctx, pts, plot);
@@ -1415,18 +1437,18 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   return { plot, fitLabels, fits, parts: clickable };
 }
 
-/** Each category's outer groups' labels and its own, the outermost first. A group's label, given where the group starts, is carried over the categories it covers; a level with no label there adds nothing. */
+/** Each category's outer groups' labels and its own, the outermost first. A group's label, given where the group starts, is carried over the categories it covers; a level with no label there has ''. */
 function labelPaths(cats: string[], levels: string[][] | undefined): string[][] {
   const carried = (levels ?? []).map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
-  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean));
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c]);
 }
 
-/** What tells a box and whisker chart's group from the others: all its labels, each by itself ('Run', 'A 1' is not 'Run A', '1'). */
-const pathKey = (path: string[]): string => path.join('\u0001');
+/** What tells a box and whisker chart's group from the others: all its labels, each by itself ('Run', 'A 1' is not 'Run A', '1', nor is 'Run A', '' the '', 'Run A' that a series with one level has as 'Run A'). */
+const pathKey = (path: string[]): string => path.slice(path.findIndex((t) => t)).join('\u0001');
 
 /** Labels one after another on one line, drawn as their cells show them (a formula's numbers lowered) where one has something to lower or raise. */
-function oneLine(path: string[], looks: LabelLooks): string {
-  const line = path.join(' ');
+function oneLine(labels: string[], looks: LabelLooks): string {
+  const path = labels.filter(Boolean), line = path.join(' ');
   if (path.length > 1 && !looks.cells.has(line) && path.some((t) => looks.cells.has(t))) {
     looks.cells.set(line, path.flatMap((t, i): Piece[] => [...(i ? [{ text: ' ', pos: 'base' as const }] : []), ...(looks.cells.get(t) ?? [{ text: t, pos: 'base' as const }])]));
   }
@@ -1489,7 +1511,7 @@ function clipBox(r: Box, b: Box): Box | null {
   return x2 > x1 && y2 > y1 ? { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : null;
 }
 
-const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isFinite(y) ? y : b.y + b.h));
+const clampY = (y: number, b: Box) => Math.min(b.y + b.h, Math.max(b.y, Number.isNaN(y) ? b.y + b.h : y));
 
 function withAlpha(hex: string, a: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
@@ -1618,7 +1640,8 @@ function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
   const shareFmt = !s.pieLabels ? pieShareFormat(s.labelFmt) : undefined;
   if (shareFmt) return formatValue(share, shareFmt).text;
   const pct = `${Math.round(share * 1000) / 10}%`;
-  return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
+  // (a number its format hides leaves nothing to set apart)
+  return s.pieLabels === 'both' && value().trim() ? `${value()}; ${pct}` : pct;
 }
 
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {

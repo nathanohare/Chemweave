@@ -135,7 +135,8 @@ type Marked = Pick<Reference, 'title' | 'journal' | 'publisher'>;
 const cslMarked = (item: Json): Marked => ({
   title: str(item.title),
   journal: str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title']),
-  publisher: str(item.publisher),
+  // (a thesis's university can be its authority)
+  publisher: untagged(str(item.publisher)) ? str(item.publisher) : (CSL_TYPES[str(item.type)] === 'thesis' ? str(item.authority) : ''),
 });
 
 /**
@@ -143,7 +144,9 @@ const cslMarked = (item: Json): Marked => ({
  * keeps them. Where the manager's have none, tags in a text were typed here, and are a change.
  */
 function withoutKeptTags(r: Reference, had: Marked): Reference {
-  const bare = (k: keyof Marked) => (untagged(had[k]) === had[k] ? r[k] : untagged(r[k]));
+  // (spaces at its ends or two together are no tags, nor is a character's code, as &amp;, in a text that was changed here)
+  const plain = (s: string) => untagged(s) === s.replace(/\s+/g, ' ').trim();
+  const bare = (k: keyof Marked) => (plain(had[k]) || (r[k] !== had[k] && plain(had[k].replace(/&(?:amp|quot|apos|nbsp);/g, ' '))) ? r[k] : untagged(r[k]));
   return { ...r, title: bare('title'), journal: bare('journal'), publisher: bare('publisher') };
 }
 
@@ -160,7 +163,7 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
     title: untagged(had.title),
     journal: untagged(had.journal),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
-    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher) || (type === 'thesis' ? untagged(str(item.authority)) : ''),
+    doi: str(item.DOI), url: str(item.URL), publisher: untagged(had.publisher),
     note: str(item.note),
   });
 }
@@ -327,15 +330,17 @@ function endNoteName(a: string): string {
   const group = groupName(a);
   // (a group's name ends with a comma, or has two for its first: how EndNote tells it from a person's)
   if (group !== null) return group.includes(',') ? group.replace(',', ',,') : `${group},`;
+  // (one typed or imported with no braces, by its words: Institut d'Example, Example Chemical Society; a single one in capitals can be a person's, LEE)
+  if (/^[^,]*\S\s[^,]*$/.test(a.trim()) && groupLike(a) && surname(a) === a.trim()) return `${a.trim()},`;
   const n = nameParts(a);
   return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
 }
 
 /** Words of a group's name that say nothing of which group it is. */
-const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die', 'den', 'das', 'dei', 'dal', 'dos', 'degli', 'della']);
 
 /** The small words of a family name (van, de la): a person's name may have them among its capitals. */
-const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'dos', 'du', 'la', 'le', 'ten', 'ter', 'zu', 'zur', 'al', 'el', 'bin', 'ibn']);
+const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'dos', 'du', 'la', 'le', 'ten', 'ter', 'zu', 'zur', 'al', 'el', 'bin', 'ibn', 'das', 'do', 'dei', 'degli', 'dal', 'des', 'y', "'t", '’t', 'af', 'av']);
 
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
@@ -358,10 +363,10 @@ export function endNoteRecord(r: Reference): string {
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
     /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
-    const institution = /^(?:Instit|Univers|Ban(?:co|ca|k|que)$|Mus[eé](?:um|o|e|u)$|Hospital|H[oô]pital|Soci(?:et|ét|ed)|Laborat|Fund(?:a|ação)|Fondation$|Fondazione$|Cent(?:er|re|ro|rum)$|Gesellschaft|Asso[cz]ia|Stichting|Ord(?:re|en)$|A[ck]ad[eé]mi|Coll(?:ege|[eè]ge|egio|egium)$|Comi(?:t|ssi)|Commi(?:ttee|ssion)|Conse(?:jo|il|lho)$|Consor|Consiglio$|Minist|Agen(?:cy|ce|zia|cia|cija|tur)$|Escuela$|[EÉ]cole$|Verein|Verband|Casa$|Club$|Depart|Team$|Groupe?$|Bureau$|Office$)/i;
+    const institution = /^(?:Instit|Univers|Ban(?:co|ca|k|que)$|Mus[eé](?:um|o|e|u)$|Hospital|H[oô]pital|Soci(?:et|ét|ed)|Laborat|Fund(?:a|ação)|Fondation$|Fondazione$|Cent(?:er|re|ro|rum)$|Gesellschaft|Asso[cz]ia|Stichting|Ord(?:re|en)$|A[ck]ad[eé]mi|Coll(?:ege|[eè]ge|egio|egium)$|Comi(?:t|ssi)|Commi(?:ttee|ssion)|Conse(?:jo|il|lho)$|Consor|Consiglio$|Minist|Agen(?:cy|ce|zia|cia|cija|tur)$|Escuela$|[EÉ]cole$|Verein|Verband|Casa$|Club$|Depart|Team$|Grup+o$|Facul|Comiss|Clube$|[EÉ]quip|Escola$|Groupe?$|Bureau$|Office$)/i;
     /** A name's words without a family name's small ones, which aren't first or last: Jane van Example → Jane Example. */
-    const capitals = (all: string[]) => (institution.test(all[0]) ? all : all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x)));
-    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (/^\p{Lu}\.$/u.test(all[0]) || (capitals(all).length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && capitals(all).every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
+    const capitals = (all: string[]) => (institution.test(all[0]) ? all : all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x.toLowerCase())));
+    const personal = (a: string) => { const w = words(a), all = a.trim().replace(/^[Ll]['’](?=\p{Lu}\p{Ll}+\s)/u, (l) => (institution.test(a.trim().slice(2).split(/\s+/)[0]) ? '' : l)).split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (!institution.test(all[0]) || (!groupLike(a) && /^(?:\p{Lu}\.?[ -]?){1,4}$/u.test(all.slice(1).join(' ')))) && (/^\p{Lu}\.$/u.test(all[0]) || (capitals(all).length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && capitals(all).every((x) => /^(?:[dDlL]['’])?\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
     renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)

@@ -7,6 +7,7 @@
 
 import { chemRuns } from '../text/chemtext';
 import type { TextPart } from '../chem/smart-scheme';
+import { raisedBy } from './si-formula';
 
 export type Pos = '' | 'sub' | 'sup';
 /** Bold, italic and underline, as bits. */
@@ -381,7 +382,7 @@ export class RichField {
       if (n.nodeType === Node.TEXT_NODE) { for (const c of (n.textContent ?? '').split('')) out.push({ c, pos, set: false, ...(look ? { look } : {}) }); return; }
       const el = n as HTMLElement;
       const tag = el.tagName;
-      const p: Pos = tag === 'SUB' ? 'sub' : tag === 'SUP' ? 'sup' : pos;
+      const p: Pos = raisedBy(el) ?? pos;
       const st = el.style;
       const l = !this.o.looks ? 0 : look | (tag === 'B' || tag === 'STRONG' || st?.fontWeight === 'bold' ? BOLD : 0) | (tag === 'I' || tag === 'EM' || st?.fontStyle === 'italic' ? ITALIC : 0) | (tag === 'U' || st?.textDecoration === 'underline' ? UNDER : 0);
       for (const k of n.childNodes) walk(k, p, l);

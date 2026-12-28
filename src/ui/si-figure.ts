@@ -6,7 +6,7 @@
 
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
-import { SiPictures, type SiPictureHost } from './si-picture';
+import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
 import { SiRichBox } from './si-rich';
 import { CAPTION_KEY } from '../si/object-captions';
@@ -18,6 +18,8 @@ export interface SiFigureHost extends SiPictureHost {
   chosen(f: SiFigureEditor): void;
   /** Whether this figure is still the one the ribbon is for (another figure or a table may have been clicked since). */
   isChosen?(f: SiFigureEditor): boolean;
+  /** Run `f` as one named step of Undo, in the project's queue with every other change. */
+  step?(label: string, f: () => Promise<void>): Promise<void>;
   /** Take the figure out of the text (its picture stays in images/). */
   remove(f: SiFigureEditor): Promise<void>;
   /** How a mention shows, and what can be mentioned, in the Caption box. */
@@ -59,7 +61,8 @@ export class SiFigureEditor {
   private pics: SiPictures;
 
   constructor(private host: SiFigureHost, readonly id: string, title: string) {
-    this.pics = new SiPictures(host);
+    // (a picture chosen is written with the figure's change, in one step of Undo)
+    this.pics = new SiPictures(host, true);
     this.el = el('div', 'si-card si-figure-card');
     this.el.tabIndex = 0;
     this.el.dataset.figure = id;
@@ -122,8 +125,11 @@ export class SiFigureEditor {
     this.labelBox.placeholder = auto ? `${auto} (automatic)` : 'Automatic';
   }
 
-  /** Done when every save of this figure so far has been written. */
-  settled(): Promise<void> {
+  /** Done when every save of this figure so far has been written (what is still being typed is left in its box). */
+  settled(): Promise<void> { return this.pending; }
+
+  /** Save what is being typed; done when every save of this figure has been written. */
+  commit(): Promise<void> {
     this.captionBox?.commit();
     // (a label typed and not left yet)
     if (!this.gone && this.labelBox.value.trim() !== String(this.entry.label ?? '')) void this.save({ label: this.labelBox.value.trim() });
@@ -168,10 +174,12 @@ export class SiFigureEditor {
     return done.catch(() => false);
   }
 
-  private async saveNow(change: Json): Promise<boolean> {
+  /** `picture`: one chosen, to be written first, in the same step of Undo (called `label`), as the entry's file. */
+  private async saveNow(change: Json, picture = '', label = ''): Promise<boolean> {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
-    try {
+    const write = async (): Promise<void> => {
+      if (picture) change = { ...change, file: await this.pics.writePending(picture) };
       await this.host.project.setFigureEntry(s, this.id, (current) => {
         const entry = current ?? {};
         const file = entry.file;
@@ -183,6 +191,10 @@ export class SiFigureEditor {
         if (!entry.file && typeof file === 'string') entry.file = file;
         return entry;
       });
+    };
+    try {
+      if (picture) await pictureStep(this.host.project.folder, (f) => (this.host.step ? this.host.step(label, f) : f()), write);
+      else await write();
     } catch (err) {
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
@@ -197,9 +209,23 @@ export class SiFigureEditor {
   }
 
   /** A width typed in cm; 0 clears it (the picture's own size), also an older project's "width_cm", which the figure falls back to. */
-  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }).then(() => {}); }
+  setWidth(cm: number): Promise<void> {
+    if (this.isLocked()) return Promise.resolve();
+    return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }).then(() => {});
+  }
+
+  /** Whether the project is open read-only (said): nothing of the figure changes then, and no window opens to change it in. */
+  private isLocked(): boolean {
+    if (this.host.project.readOnly) this.host.flash('This SI project is open read-only.');
+    return this.host.project.readOnly;
+  }
 
   async command(cmd: string): Promise<void> {
+    if (this.isLocked()) return;
+    try { await this.commandNow(cmd); } catch (e) { this.host.flash(`The figure could not be changed: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+
+  private async commandNow(cmd: string): Promise<void> {
     let rel: string | null = null;
     if (cmd === 'picture') rel = await this.pics.fromFile('Picture for the figure');
     else if (cmd === 'paste-picture') rel = await this.pics.fromClipboard();
@@ -211,8 +237,11 @@ export class SiFigureEditor {
     if (!rel) return;
     const was = pictureEditOf(this.entry);
     // (only once the new picture is saved: a failed save leaves the entry pointing at that copy)
-    const saved = await this.save({ file: rel, [EDIT_KEY]: undefined });
-    if (saved && was?.copy && rel !== was.copy) {
+    // (its turn in the project's queue comes with the step: not one of `pending`, which the queue may be waiting for)
+    const picture = rel;
+    await this.pending;
+    const saved = await this.saveNow({ [EDIT_KEY]: undefined }, picture, cmd === 'draw-structure' ? 'Draw Structure' : cmd === 'compound' ? 'Insert Compound' : cmd === 'paste-picture' ? 'Paste' : 'Change Picture');
+    if (saved && was?.copy && this.state.file !== was.copy) {
       try { await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original); } catch { /* left where it is */ }
     }
   }

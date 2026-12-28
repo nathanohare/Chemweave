@@ -6,7 +6,7 @@
 // and bond and only recomputed near what changed.
 
 import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, isWedge, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
@@ -547,8 +547,9 @@ export class Renderer {
       if (weight) layout.bold = true;
       const m = margin;
       const sign = layout.charge ?? layout.typedCharge;
-      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
-      for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
+      const inks = labelInk(layout);
+      inks.forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
+      for (const r of ownInk(layout, m, inks)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
     // a star point of attachment: the bond stops short of its asterisk, as at a label
@@ -1513,7 +1514,10 @@ export class Renderer {
     c.multi!.forEach((id, k) => {
       const m = doc.atoms.get(id);
       // (each line is a bond of its own for the gaps where other bonds cross it)
-      if (m) this.bondPaths(doc, { ...b, id: -(b.id * 64 + k + 1), a1: metal.id, a2: m.id, order: 1 }, metal, m, bb);
+      if (!m) return;
+      // (a wedge's narrow end is its first atom's: the metal's, or the ligand's where the bond was drawn from there)
+      const [from, to] = isWedge(b.display) && c === p ? [m, metal] : [metal, m];
+      this.bondPaths(doc, { ...b, id: -(b.id * 64 + k + 1), a1: from.id, a2: to.id, order: 1 }, from, to, bb);
     });
   }
 
@@ -1523,7 +1527,8 @@ export class Renderer {
    * where other bonds cross it (that one is stroked, piece by piece).
    */
   private band(doc: Doc, b: Bond, p: Atom, q: Atom): { s: Vec; e: Vec; hs: number; he: number } | null {
-    if (b.spokes || b.display === 'dative') return null;
+    // (a hapto bond's own band is none: each of its lines, whose ids are below 0, is a wedge)
+    if ((b.spokes && !(b.id < 0 && b.display === 'wedge')) || b.display === 'dative') return null;
     b = asDrawn(b);
     const single = b.order === 1 || b.order === PARTIAL;
     const ds = doc.style, w = bondWidths(ds, b);
@@ -3496,8 +3501,16 @@ export class Renderer {
     return c.ph ? this.textStyles?.[c.ph] : this.capBase;
   }
 
+  /** The drawing the labels and bonds kept are of. */
+  private laidOut: Doc | null = null;
+
   /** Take the caption size and placeholder formatting from the document being drawn. */
   useStyle(doc: Doc): void {
+    // (labels are kept by their atoms' numbers, which another drawing, or a copy made after an edit, has too)
+    if (doc !== this.laidOut) {
+      this.atomCache.clear(); this.bondCache.clear();
+      this.laidOut = doc;
+    }
     if (doc.style.labelFont !== this.labelFont) {
       this.labelFont = doc.style.labelFont;
       this.labelStack = /^arial$/i.test(this.labelFont.trim()) || !this.labelFont.trim() ? FONT_STACK : withStack(this.labelFont);

@@ -32,6 +32,8 @@ export interface FlagFile {
   threads: Record<string, FlagThread>;
   /** Flags and comments kept here only (anchors "s:" and "n:"). */
   notes: Record<string, FlagRecord>;
+  /** What else the file holds (places of a newer Chemweave or of a file changed by hand): not shown, and written back as it is. */
+  other?: { top: Json; threads: Json; notes: Json };
 }
 
 /** Where a flag is: a compound's field, or a flag on a section's heading. */
@@ -61,6 +63,9 @@ function note(v: unknown): FlagNote | null {
   return { text: str(v.text), by: str(v.by), at: str(v.at) };
 }
 
+/** Set `o[k]`, also for a key such as "__proto__" (from the file). */
+const put = (o: Json, k: string, v: unknown): void => { Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true }); };
+
 /** The file as read; null when it is there but can't be read (it is then never written over). */
 export function parseFlagFile(raw: string | null | undefined): FlagFile | null {
   if (raw === null || raw === undefined || !raw.trim()) return emptyFlagFile();
@@ -70,9 +75,11 @@ export function parseFlagFile(raw: string | null | undefined): FlagFile | null {
   // (written by a newer Chemweave: shown as far as it goes, never written over)
   if (typeof j.version === 'number' && j.version > VERSION) return null;
   const out = emptyFlagFile();
+  const { version: _version, threads: _threads, notes: _notes, ...top } = j;
+  const other = { top, threads: {} as Json, notes: {} as Json };
   if (isObj(j.threads)) {
     for (const [a, t] of Object.entries(j.threads)) {
-      if (!parseAnchor(a) || !isObj(t)) continue;
+      if (!parseAnchor(a) || !isObj(t)) { put(other.threads, a, t); continue; }
       const replies = Array.isArray(t.replies) ? t.replies.map(note).filter((n): n is FlagNote => !!n) : [];
       const r = isObj(t.resolved) ? t.resolved : null;
       const flag = r ? flagRecord(r.flag) : null;
@@ -85,16 +92,18 @@ export function parseFlagFile(raw: string | null | undefined): FlagFile | null {
     for (const [a, v] of Object.entries(j.notes)) {
       const at = parseAnchor(a);
       const r = flagRecord(v);
-      if (at && at.kind !== 'compound' && r) out.notes[a] = r;
+      if (at && at.kind !== 'compound' && r) out.notes[a] = r; else put(other.notes, a, v);
     }
   }
+  if ([other.top, other.threads, other.notes].some((x) => Object.keys(x).length)) out.other = other;
   return out;
 }
 
 export function flagFileJson(f: FlagFile): string {
   // (empty threads aren't kept)
   const threads = Object.fromEntries(Object.entries(f.threads).filter(([, t]) => t.replies.length || t.resolved));
-  return JSON.stringify({ version: VERSION, threads, notes: f.notes }, null, 2) + '\n';
+  const o = f.other;
+  return JSON.stringify({ ...o?.top, version: VERSION, threads: { ...o?.threads, ...threads }, notes: { ...o?.notes, ...f.notes } }, null, 2) + '\n';
 }
 
 let counter = 0;
@@ -119,17 +128,32 @@ export function mentionsIn(text: string, people: readonly string[]): string[] {
   return out;
 }
 
+/** How much of a text's start is `name`, in any capitals; 0 when it does not start with it. (Small letters can be longer than the capital: İ, also typed as i and a dot.) */
+function nameEnd(text: string, name: string): number {
+  const want = name.toLowerCase();
+  if (text.slice(0, name.length).toLowerCase() === want) return Math.min(name.length, text.length);
+  let at = 0, k = 0;
+  // bounded: by the name's length (one letter at a time, to the first that differs)
+  while (at < want.length && k < text.length) {
+    const letter = String.fromCodePoint(text.codePointAt(k)!), small = letter.toLowerCase();
+    if (!want.startsWith(small, at)) return 0;
+    at += small.length; k += letter.length;
+  }
+  return at === want.length ? k : 0;
+}
+
 /** Where the mentions are in a text: [start, end) of each "@Name", for showing them. */
 export function mentionRanges(text: string, people: readonly string[]): [number, number][] {
-  const names = [...new Set(people.map((p) => p.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const names = [...new Set(people.map((p) => p.trim()).filter(Boolean))];
   const out: [number, number][] = [];
   let last = 0;
   for (let i = text.indexOf('@'); i >= 0; i = text.indexOf('@', i + 1)) {
     // (not an e-mail address, nor inside a mention already found)
     if (i < last || (i > 0 && /[\p{L}\p{N}_.]/u.test(text[i - 1]))) continue;
-    const rest = text.slice(i + 1).toLowerCase();
-    const who = names.find((n) => rest.startsWith(n.toLowerCase()) && !/[\p{L}\p{N}]/u.test(rest[n.length] ?? ''));
-    if (who) { out.push([i, i + 1 + who.length]); last = i + 1 + who.length; }
+    const rest = text.slice(i + 1);
+    let end = 0;
+    for (const n of names) { const e = nameEnd(rest, n); if (e > end && !/[\p{L}\p{N}\u0300-\u036f]/u.test(rest[e] ?? '')) end = e; }
+    if (end) { out.push([i, i + 1 + end]); last = i + 1 + end; }
   }
   return out;
 }

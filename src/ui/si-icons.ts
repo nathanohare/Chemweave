@@ -43,6 +43,7 @@ export const SI_ICONS: Record<string, string> = {
   // Compile ▸ Save Word Snapshot: the compiled SI's page, kept by the clock
   // a page with a speech bubble: the flags as comments
   'si:save-snapshot-docx': page + '<path d="M7.75 9.25h7M7.75 12.25h4.5"/><circle class="f a" cx="16.5" cy="16.75" r="4.5"/><path class="a" d="M16.5 14.25v2.5l1.75 1.25"/>',
+  'si:save-no-history': page + '<path d="M7.75 9.25h7M7.75 12.25h3"/><circle class="a" cx="16.5" cy="16.75" r="4.5"/><path class="a" d="M16.5 14.25v2.5l1.75 1.25M12.5 20.75l8-8"/>',
   'si:snapshot': '<rect class="p" x="2.75" y="6.75" width="18.5" height="13" rx="2"/><path d="M8.25 6.75l1.5-2.5h4.5l1.5 2.5"/><circle class="a" cx="12" cy="13.25" r="3.5"/>',
   'si:project-settings': page + '<circle class="a" cx="12" cy="13.5" r="2.25"/><path class="a" d="M12 8.75v1.5M12 16.75v1.5M7.25 13.5h1.5M15.25 13.5h1.5M8.65 10.15l1.05 1.05M14.3 15.8l1.05 1.05M8.65 16.85l1.05-1.05M14.3 11.2l1.05-1.05"/>',
   'si:apply-fields': '<path d="M4 4.75h9M4 8.25h9M4 11.75h6"/><path class="a" d="M17.5 3.5v9M14.75 9.75l2.75 2.75 2.75-2.75"/><rect class="p" x="3.75" y="15.25" width="16.5" height="5.5" rx="1.25"/>',

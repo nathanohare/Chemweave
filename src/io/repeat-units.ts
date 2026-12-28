@@ -75,12 +75,21 @@ type Placed = { mol: FMol; atoms: Set<number>; label: string; /** How many group
  * none, that partly overlaps another or repeats its atoms, or that no pair of
  * brackets can enclose without other atoms gets none and is counted (FMol.unitsLeft), for the note.
  */
-export function placeRepeatUnits(scene: FScene): FScene {
+export function placeRepeatUnits(scene: FScene, /** How many groups may still be drawn, in all its molecules together. */ room = { left: MAX_REPEAT_UNITS }): FScene {
   if (!scene.mols.some((m) => m.units?.length)) return scene;
+  // (a file whose y goes down, Chem4Word's: placed as one whose y goes up, or the brackets' lips would face out)
+  if (scene.yDown) {
+    const turnAtoms = () => { for (const m of scene.mols) for (const a of m.atoms) a.y = -a.y; };
+    turnAtoms();
+    placeRepeatUnits({ ...scene, yDown: false }, room);
+    turnAtoms();
+    for (const m of scene.mols) for (const r of m.repeats ?? []) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1, -y1, x2, -y2]);
+    return scene;
+  }
   // (a reaction with no arrow of its own is laid out afresh by sceneToDoc, its molecules side by
   // side: each is looked at alone, as they can lie on top of one another in the file)
   if (scene.mols.length > 1 && !scene.arrows.length && scene.mols.some((m) => m.role)) {
-    for (const m of scene.mols) placeRepeatUnits({ ...scene, mols: [m] });
+    for (const m of scene.mols) placeRepeatUnits({ ...scene, mols: [m] }, room);
     return scene;
   }
   const groups: Placed[] = [];
@@ -94,7 +103,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
     for (const u of [...units].sort((p, q) => p.atoms.length - q.atoms.length)) {
       const atoms = new Set(u.atoms);
       const label = unitLabel(u);
-      if (label === null || !twoOrNone(u, joins.get(u)!) || !atoms.size || groups.length >= MAX_REPEAT_UNITS || [...atoms].some((k) => !m.atoms[k])) { left(m); continue; }
+      if (label === null || !twoOrNone(u, joins.get(u)!) || !atoms.size || room.left <= 0 || [...atoms].some((k) => !m.atoms[k])) { left(m); continue; }
       const shared = new Map<Placed, number>();
       for (const k of atoms) for (const g of holds.get(k) ?? []) shared.set(g, (shared.get(g) ?? 0) + 1);
       if ([...shared].some(([g, n]) => n !== g.atoms.size || n === atoms.size)) { left(m); continue; }
@@ -102,6 +111,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
       const it: Placed = { mol: m, atoms, label, under: inner.reduce((t, g) => Math.max(t, g.under + 1), 0), over: 0, within: inner, ...(u.otherWay ? { otherWay: true } : {}) };
       for (const k of atoms) { const l = holds.get(k); if (l) l.push(it); else holds.set(k, [it]); }
       groups.push(it);
+      room.left--;
     }
   }
   // (from the outermost in: how many groups lie round each)
@@ -148,6 +158,13 @@ function bracketsRound(scene: FScene, g: Placed, L: number): [number, number, nu
   }
   // (a nested group's brackets stand inside those round it: the gap from the atoms to the next ones shared out)
   const out = 0.7 * L * (g.under + 1) / (g.under + g.over + 2), up = L * (0.5 + 0.12 * Math.min(g.under, 4));
+  // (the atoms near enough to be in the way at any slant, looked for once and not again for each)
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of inner) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+  const mid = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, reach = 1.5 * Math.hypot(x2 - x1, y2 - y1) + 2 * (out + up + L);
+  const others: { x: number; y: number }[] = [];
+  for (const o of scene.mols) o.atoms.forEach((p, k) => { if ((o !== m || !g.atoms.has(k)) && Math.abs(p.x - mid.x) < reach && Math.abs(p.y - mid.y) < reach) others.push(p); });
   let best: { score: number; at: [number, number, number, number][] } | null = null;
   // (the chain's own direction too, for one drawn at another slant)
   const slants = [...SLANTS];
@@ -160,14 +177,12 @@ function bracketsRound(scene: FScene, g: Placed, L: number): [number, number, nu
     const U = (p: { x: number; y: number }) => p.x * ux + p.y * uy, V = (p: { x: number; y: number }) => p.y * ux - p.x * uy;
     let u1 = Infinity, u2 = -Infinity, v1 = Infinity, v2 = -Infinity;
     for (const p of inner) { const u = U(p), v = V(p); u1 = Math.min(u1, u); u2 = Math.max(u2, u); v1 = Math.min(v1, v); v2 = Math.max(v2, v); }
-    if (![u1, u2, v1, v2].every(Number.isFinite)) return null;
     const near: { u: number; v: number }[] = [];
     const gap = 0.05 * L;
-    for (const o of scene.mols) o.atoms.forEach((p, k) => {
-      if (o === m && g.atoms.has(k)) return;
+    for (const p of others) {
       const u = U(p), v = V(p);
       if (u > u1 - out - gap && u < u2 + out + gap && v > v1 - up - gap && v < v2 + up + gap) near.push({ u, v });
-    });
+    }
     for (const [s, t] of [[1, 1], [0.7, 1], [1, 0.6], [0.7, 0.6], [0.4, 0.6], [0.4, 0.3]]) {
       const a = u1 - out * s, b = u2 + out * s, c = v1 - up * t, d = v2 + up * t;
       if (near.some((p) => p.u > a - gap && p.u < b + gap && p.v > c - gap && p.v < d + gap)) continue;

@@ -261,6 +261,36 @@ export function fitAt(f: Fit, x: number): number {
   }
 }
 
+/** Where a polynomial fit turns between x = a and x = b, in order. */
+export function polyTurns(f: Fit, a: number, b: number): number[] {
+  if (!f.kind.startsWith('poly')) return [];
+  const { m, s, d: own } = f.centred ?? { m: 0, s: 1, d: f.coef };
+  // (numbers near the largest there is would grow past it in the slopes: divided by the largest of them, the curve turns at the same places)
+  const largest = own.reduce((v, c) => Math.max(v, Math.abs(c)), 0), d = largest > 1e250 ? own.map((c) => c / largest) : own;
+  const within = (t: number) => Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, t));
+  const slope = (p: number[]) => p.slice(1).map((v, k) => v * (k + 1)), at = (p: number[], t: number) => p.reduceRight((v, c) => v * t + c, 0);
+  // (between two places where its slope is 0 a polynomial only rises or only falls: at most one 0 there, found by halving)
+  const zeros = (p: number[], lo: number, hi: number): number[] => {
+    if (p.length < 2) return [];
+    const ends = [lo, ...zeros(slope(p), lo, hi), hi], out: number[] = [];
+    for (let k = 1; k < ends.length; k++) {
+      let l = ends[k - 1], h = ends[k];
+      const up = at(p, h) > 0;
+      if (at(p, h) === 0 && h < hi) { out.push(h); continue; }
+      if (at(p, l) === 0 || at(p, l) > 0 === up) continue;
+      // (until no number lies between the two, at most about 1,100 halvings from the largest number there is: a line carried on very far)
+      for (let n = 0; n < 2200; n++) {
+        const mid = l / 2 + h / 2;
+        if (mid <= l || mid >= h || !Number.isFinite(mid)) break;
+        if (at(p, mid) > 0 === up) h = mid; else l = mid;
+      }
+      out.push(l / 2 + h / 2);
+    }
+    return out;
+  };
+  return zeros(slope(d), within((a - m) / s), within((b - m) / s)).map((t) => m + s * t).filter((x) => x > a && x < b);
+}
+
 /** A number for an equation: 4 significant figures, as Excel shows them, with E notation for very big or small. */
 export function fitNumber(v: number, digits = 4): string {
   if (v === 0 || !Number.isFinite(v)) return '0';

@@ -27,6 +27,7 @@ import { fillLeftOut } from '../render/fx-ready';
 import { drawBoxShading, drawParaBorders, drawParaShading } from './para-borders';
 import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
+import { flippedAsDrawn } from './shown-figure';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
@@ -494,14 +495,18 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (!src && obj.src) leftOut(o.id, 1);
         if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px, ...(crop ? { crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
-        const drawn = drawing(obj.contents, t.drawingStyle);
+        const kept = drawing(obj.contents, t.drawingStyle);
+        // (flipped one way: turned over with its labels the right way round, and then only turned)
+        const over = kept && flippedAsDrawn(obj, t.drawingStyle, () => ({ x: kept.box.x1, y: kept.box.y1, w: kept.box.x2 - kept.box.x1, h: kept.box.y2 - kept.box.y1 }));
+        const drawn = over ? drawing(over.contents, t.drawingStyle) : kept;
+        const by = !over ? turn : obj.rot ? { rot: obj.rot, flipH: false, flipV: false } : null;
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
-        const fr = obj.frame;
+        const fr = over?.frame ?? obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
         // (a figure of nothing but pictures left out has no picture at all: they are counted from the figure)
         const gone = drawn ? drawn.missed ?? 0 : obj.contents.shapes.filter((s) => (s.kind === 'picture' ? !s.hidden && !!s.src && showsFx(s) && hidesPart(s.fx) : fillLeftOut(s))).length;
         if (gone) leftOut(o.id, gone);
-        if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
+        if (pic) pushAll(ctx.items, by ? turnItems(placeItems(pic, o), o, by) : placeItems(pic, o));
       }
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';

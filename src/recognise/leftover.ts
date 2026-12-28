@@ -5,7 +5,7 @@
 // the structures came from is rubbed out of that picture: each stroke and letter that lies on a
 // bond read, or by an atom label read (and the letters written on from it, CO2Et), goes.
 
-import { grayLevels, paperTones, whitePaper, type Pixels } from './picture';
+import { cardPixels, whitePaper, type Pixels } from './picture';
 import { findDrawings, type Box } from './find';
 import { rgbaToPng } from '../render/emf-read';
 import { paperRound } from './scheme-extras';
@@ -27,8 +27,8 @@ const MARK = 0.04;
  */
 export function pageInkOf(p: Pixels, gap: number): Uint8Array {
   const n = p.width * p.height, d = p.data, ink = new Uint8Array(n);
-  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, 3 * gap);
-  for (let i = 0; i < n; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 600 && !tones[gray[i]]) ink[i] = 1;
+  const card = cardPixels(p, 3 * gap);
+  for (let i = 0; i < n; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 600 && !card[i]) ink[i] = 1;
   return ink;
 }
 
@@ -46,9 +46,9 @@ export function schemeParts(p: Pixels, gap: number): Box[] | null {
   const ink = new Uint8Array(n);
   let total = 0;
   // (a gray card or panel behind a structure is paper: as ink it would join all that is drawn on it into one solid mark)
-  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, 3 * gap);
+  const cards = cardPixels(p, 3 * gap);
   let card = false;
-  for (let i = 0; i < n; i++) if (dark(p, i) > INK) { if (tones[gray[i]]) card = true; else { ink[i] = 1; total++; } }
+  for (let i = 0; i < n; i++) if (dark(p, i) > INK) { if (cards[i]) card = true; else { ink[i] = 1; total++; } }
   if (!total) return null;
   const found = findDrawings(ink, p.width, p.height, [], gap, [], true);
   if (!found.length) return null;
@@ -113,8 +113,8 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
   // (a gray card darker than the palest ink is a panel too, told by its solid squares: wider than any bond is thick, a bold one too, and
   // much smaller than a ring, so that a card with little room round its structure still has some)
   const side = read.reduce((most, r) => Math.max(most, 0.25 * r.bondPx, 3 * (r.lineWidthPx ?? 0)), 12);
-  const gray = grayLevels(p), tones = paperTones(gray, W, H, side);
-  const inked = (k: number) => dark(p, k) > INK && !tones[gray[k]];
+  const card = cardPixels(p, side);
+  const inked = (k: number) => dark(p, k) > INK && !card[k];
   /** The pixels joined to `s` that are marks by `is` and not yet in one. */
   const markAt = (s: number, is: (k: number) => boolean, free: number, id: number): Mark => {
     const m: Mark = { pixels: [], x1: W, y1: H, x2: -1, y2: -1, on: 0, byLabel: false };

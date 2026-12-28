@@ -52,7 +52,8 @@ function boxOf(el: Element): Box | null {
   if (v.length === 4) return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
   const pts = kids(el).filter((c) => c.tagName === 'n').map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
   if (!pts.length) return null;
-  return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+  // (one after another: a very large drawing has more points than a call takes arguments)
+  return pts.reduce<Box>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
 }
 
 const textOf = (t: Element): string => Array.from(t.getElementsByTagName('s')).map((s) => s.textContent ?? '').join('').trim() || (t.textContent ?? '').trim();
@@ -107,8 +108,8 @@ function hasElementList(frag: Element): boolean {
   return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
 }
 
-/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. */
-const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => b.getAttribute('Order') === '4');
+/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. (One of 4.5 or above is told of with those of an order from 2.5 to 6.) */
+const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => { const n = Number(b.getAttribute('Order')); return n >= 4 && n < 4.5; });
 export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */

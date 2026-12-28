@@ -18,7 +18,7 @@ import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
 import type { RowExport, RowMass } from '../chem/rgroup';
 import type { Doc } from '../model';
-import { weighLeftUnits, withoutStates, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
+import { weighLeftUnits, withoutIons, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -181,7 +181,7 @@ const ligandHtml = (name: string) => esc(name).replace(after(/(\d+)/g, /[A-Za-z)
  */
 export function electronsHtml(counts: MetalCount[], notes: string[] = []): string {
   // (a generic metal's label, MCl2, isn't counted: the note saying so, genericMetalNotes, after any count)
-  const left = notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
+  const left = notes.filter((n) => !counts.some((c) => c.notes.includes(n))).map((n) => `<p class="muted small">${esc(n)}</p>`).join('');
   if (!counts.length) return left ? `<details class="electrons" open><summary>Electron count</summary>${left}</details>` : '';
   const neutralOn = electronPrefs.method !== 'ionic', ionicOn = electronPrefs.method !== 'neutral';
   const metal = (c: MetalCount) => {
@@ -827,9 +827,10 @@ export async function withLeftUnits(
   // * in one makes that unit partial), so they keep their masses; its end groups have none.
   if (r.error) return { r };
   const wild = hasWildcard(r);
-  // (brackets marked ‡ or • hold a transition state or a radical, which repeats nothing)
-  ex = { ...ex, left: withoutStates(ex.left) };
-  groups = withoutStates(groups);
+  // (brackets marked ‡ or •, or with a charge, hold a transition state, a radical or an ion, which
+  // repeats nothing: the file writers leave all of them out, so the numbers here say the same)
+  ex = { ...ex, left: withoutIons(ex.left) };
+  groups = withoutIons(groups);
   if (!ex.left.length) return { r: wild ? { ...r, partial: true } : r };
   const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };

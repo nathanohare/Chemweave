@@ -550,7 +550,7 @@ export function sameDr(a: string, b: string): boolean {
 }
 
 type Col = 'yield' | 'ee' | 'dr';
-const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.r\./i]];
+const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.\s?r\./i]];
 
 /**
  * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
@@ -694,6 +694,11 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
   return out;
 }
 
+/** What right after a yield says that it is one of the reaction mixture: " NMR yield", " 1H NMR yield", " 13C NMR yield", " (NMR)" or " yield by GC". */
+const BY_NMR = /^\s?(?:\(|by\s|yield\s?\(|yield\sby\s)?(?:(?:[¹³⁹]{1,2}|\d{1,2})[HCFP][\s-]?)?q?(?:NMR|GC|HPLC)(?:\s?yield)?\)?/i;
+/** The isolated yield given right after that one: ", 85% isolated", " and was isolated in 85% yield", "; isolated yield 85%"; after a note in brackets too, " (CH2Br2 as standard) (85% isolated)"; not a byproduct's or another compound's, "10% isolated 3a", "isolated 10% byproduct", "isolated 10% of the dimer". */
+const ISOLATED_AFTER = /^(?:\s?\([^()%\n]{0,40}\b(?:standard|reference|std|by|vs\.?|from|determined)(?![a-z]|-)[^()%\n]{0,40}\))?[\s,;(]{0,3}(?:(?:and|or|but)[\s,]{1,2})?(?:after\s[^.;%\d]{1,40}[\s,]{1,2})?(?:(?:was|were)\s)?(?:in\s)?(?:(\d+(?:\.\d+)?)\s?%\s?\(?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))|(?:an\s)?isolated(?:\sin|\syield(?:\sof)?)?[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%(?!\s?of\b(?!\s(?:the\s)?(?:(?:desired|title|target|pure)\s)?(?:product|compound|theor))|\s?(?:(?!(?:after|from|over|by|with|and|in|as|on)\b)[a-z]{1,20}[\s-]){0,3}(?:(?:by-?|side[\s-]?)products?|dimers?|starting\smaterial|isomers?)\b(?!-free)))/i;
+
 /**
  * The yields a sentence gives its compounds: "2a in 94% yield", "(2c, 92%)", "2b (91%)", or the
  * one yield of a sentence about one compound ("… gave 2a. The yield was 94%" is not caught). A
@@ -717,8 +722,12 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
     // (of "in 95% NMR yield (85% isolated)" the second is)
     if (!near) return;
-    if (!nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
-    else { const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (own) out.push({ m, value: own[1] }); }
+    // (the one that is said to be isolated right after it: "95% ¹H NMR yield and, after a column, 85% isolated yield")
+    const rest = text.slice(a.end + near[0].length, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + near[0].length + 120));
+    const byNmr = BY_NMR.exec(rest), own = (byNmr && ISOLATED_AFTER.exec(rest.slice(byNmr[0].length))) ?? null;
+    if (own) out.push({ m, value: own[1] ?? own[2] });
+    else if (!byNmr && !nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    else { const later = /(\d+(?:\.\d+)?)\s?%\s?isolated(?=\s?(?:yields?\b|after\b|over\b|from\b|by\b(?!-)|and\b|as\b|[)\],.;:]|$))/i.exec(after); if (later) out.push({ m, value: later[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);

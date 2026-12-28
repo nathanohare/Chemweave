@@ -48,10 +48,12 @@ export const SCHEME_BRACKETS_WHY = 'The scheme was left as drawn: tidying it wou
 
 /**
  * What a pasted reaction says once it is on the page, in one message so neither part replaces the other: what was left
- * out or narrowed (`told`), and, under Lock Structures, that Clean Up Reaction was not applied. Null: nothing to say.
+ * out or narrowed (`told`), and, under Lock Structures or where it would put a structure inside repeat brackets (`held`), that
+ * Clean Up Reaction was not applied. Null: nothing to say.
  */
-export function pastedReactionNote(told: readonly string[], locked: boolean): string | null {
-  const lock = 'Lock Structures is on, so Clean Up Reaction was not applied.';
+export function pastedReactionNote(told: readonly string[], locked: boolean, held = false): string | null {
+  const lock = locked ? 'Lock Structures is on, so Clean Up Reaction was not applied.' : 'Clean Up Reaction was not applied: it would put a structure inside repeat brackets that are not its own.';
+  locked ||= held;
   if (told.length) return `Pasted the reaction; ${told.join('; ')}.${locked ? ' ' + lock : ''}`;
   return locked ? `Pasted the reaction as it came: ${lock}` : null;
 }

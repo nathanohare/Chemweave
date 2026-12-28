@@ -51,8 +51,7 @@ describe('a bookmark on two places', () => {
     expect(names(name, bytes)).toEqual(['head', 'here', 'own', 'twice']);
     const back = (await readDocumentFile(bytes, name)).doc;
     const where = (x: DocText) => bookmarksOf(x).map((b) => `${b.name.toLowerCase()} ${b.para} ${bookmarkInner(x, b.name)?.cell?.c ?? '-'}`).sort();
-    // (bookmarks in OpenDocument headers are not read)
-    expect(where(back)).toEqual([...(name === 'a.odt' ? [] : ['head 0 -']), 'here 1 -', 'own 0 0', 'twice 0 1']);
+    expect(where(back)).toEqual(['head 0 -', 'here 1 -', 'own 0 0', 'twice 0 1']);
   }, SLOW);
   it('of text moved with Track Changes stays at both until the move is decided', async () => {
     setReviewAuthor('Researcher');

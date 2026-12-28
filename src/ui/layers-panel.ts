@@ -211,9 +211,12 @@ export class LayersPanel {
     const rows: HTMLElement[] = [];
     // (a hidden or locked figure's text, arrows and structures go with the figure's own row, not rows of their own,
     // which would pick them for Delete: figureHeld, whose locked parts include the hidden ones)
+    // (but one hidden on its own in a figure that shows has a row, to show it again; in a hidden figure it goes with the figure)
     const fig = figureHeld(doc).locked;
+    const hiddenFigures = [...doc.shapes.values()].filter((s) => isFigureFrame(s) && (s.hidden || s.ole?.hidden));
+    const figuresHidden = { arrows: new Set(hiddenFigures.flatMap((s) => s.frame!.arrows)), captions: new Set(hiddenFigures.flatMap((s) => s.frame!.captions)) };
     for (const c of doc.captions.values()) {
-      if (fig.captions.has(c.id)) continue;
+      if (fig.captions.has(c.id) && (!c.hidden || figuresHidden.captions.has(c.id))) continue;
       const gone = !!c.hidden || !!c.ole?.hidden;
       const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), gone, (add) => this.pick({ captions: [c.id] }, add));
       if (!gone) row.dataset.caption = String(c.id);
@@ -237,13 +240,11 @@ export class LayersPanel {
       if (ole) row.append(this.eye(doc, false, ole, () => {}));
       rows.push(row);
     });
-    const figuresHidden = new Set([...doc.shapes.values()].flatMap((s) => (isFigureFrame(s) && (s.hidden || s.ole?.hidden) ? s.frame!.arrows : [])));
     let n = 0;
     // (by its name, where it has one: a PowerPoint line's or connector's)
     // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
     for (const r of doc.arrows.values()) {
-      // (one hidden on its own in a figure that shows has a row, to show it again; in a hidden figure it goes with the figure)
-      if (fig.arrows.has(r.id) && (!r.hidden || figuresHidden.has(r.id))) continue;
+      if (fig.arrows.has(r.id) && (!r.hidden || figuresHidden.arrows.has(r.id))) continue;
       ++n;
       const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.hidden || !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
       row.append(this.eye(doc, !!r.hidden, r.ole, (hide) => doc.updateArrow(r.id, { hidden: hide || undefined })));

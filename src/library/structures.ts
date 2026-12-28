@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, withoutIons, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -147,7 +147,9 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groups: readonly RepeatGroup[] = repeatGroups(doc)): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = repeatGroups(doc)): string {
+  // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
+  const groups = withoutIons(groupsIn);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
   // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the

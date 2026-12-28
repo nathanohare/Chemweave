@@ -14,6 +14,7 @@ import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageC
 import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
+import { hasFormatting } from './si-paste-html';
 
 /** Render a static rich field/part label containing `<i>`, `<sub>`, or `<sup>` tags as DOM nodes. */
 export function richLabelNodes(html: string): Node[] {
@@ -41,7 +42,7 @@ import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
 import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
-import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
+import { askCrop, editableKind, printedSize, renderEdited, sourceSize } from './si-crop';
 import { popupHost } from './popup-host';
 import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
@@ -70,15 +71,17 @@ import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { ChangedOutsideError, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { putHtml } from './si-insert';
+import { lookAround } from './si-look';
+import { KEEP_TAGS, SiRichBox, htmlFor, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy, type PastedFigures } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -89,7 +92,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { nextMisspelled, setSiDictionary } from './si-spell';
+import { caretPast, changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -103,7 +106,7 @@ import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
 import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
-import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
+import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
@@ -129,10 +132,10 @@ import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, 
 import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
-import { formulaStyleRange } from './si-formula';
-import { allBoxes } from '../si/scheme-edit';
+import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
+import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
-import { dragPress } from './drag-press';
+import { paneEdge } from './pane-edge';
 import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
@@ -182,6 +185,8 @@ export interface SiModeHost {
   newSiProject?: (() => Promise<SiProject | null>) | null;
   /** Project ▸ Reload Project for a project file: open it again from the file. */
   reloadFile?: ((p: SiProject) => Promise<void>) | null;
+  /** Project ▸ Save a Copy Without History… for a project that is shared: what was changed, replaced or deleted before is not in the copy. */
+  saveWithoutHistory?: ((p: SiProject) => Promise<void>) | null;
   /** Why snapshots can't be saved for this project (the web version: they go beside the file), or null. */
   noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
@@ -254,6 +259,14 @@ interface Kept {
 
 /** How long after the last key others' changes to a shared project still wait. */
 const TYPING_REST_MS = 1500;
+
+/** How wide the panes have between them: the pane itself, less the Reviewing Pane standing beside it (0 where nothing is laid out yet). */
+function paneRoomOf(pane: HTMLElement): number {
+  const w = pane.clientWidth;
+  if (!w) return 0;
+  const pad = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(pane).paddingRight) : 0;
+  return Math.max(0, w - (Number.isFinite(pad) ? pad : 0));
+}
 
 /** The most pages of one spectrum file the live preview draws. */
 const SPECTRA_PREVIEW_PAGES = 20;
@@ -654,7 +667,7 @@ const RIBBON = `
     </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
-      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from either, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
+      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
     </div><div class="rb-label">Checks</div></div>
   </div>
   <div class="rb-panel" data-si-panel="view" hidden>
@@ -885,6 +898,9 @@ const RIBBON = `
       <div class="rb-col">
         <button data-si="snapshot" title="Save Snapshot: a zipped copy of the whole project, kept in a “Snapshots” folder beside the project file, for milestones such as the submitted version">Save Snapshot…</button>
         <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project file name) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
+        <button data-si="save-no-history" title="Save a Copy Without History: the project as it is now in another project file, for sending to a journal or someone else. Earlier versions, who changed what, and what was permanently deleted are left out; the project itself keeps them">Save a Copy Without History…</button>
+      </div>
+      <div class="rb-col">
         <button data-si="reload" data-ic="refresh-all" title="Reload the project file as last saved (for example, after cloud sync brought external changes); asks before discarding unsaved changes">Reload Project</button>
       </div>
     </div><div class="rb-label">Manage</div></div>
@@ -899,6 +915,106 @@ const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
 
 /** Whether a section keeps a figure's entry. */
 const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
+
+/** What in a selection is no plain text: a mention, a citation, a structure, a figure's or table's tag. */
+const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, div:not(.si-object, .si-object-line, [data-figure], [data-table], [data-image]))';
+/**
+ * The paragraphs of text taken from a box, the last first (so that changing one leaves the places of those
+ * still to come): its lines, and what stands beside them in none (a box's first line can).
+ */
+function paragraphsIn(copy: HTMLElement): Range[] {
+  const out: Range[] = [];
+  let open: Range | null = null;
+  for (const n of [...copy.childNodes]) {
+    const isLine = n instanceof HTMLElement && n.tagName === 'DIV';
+    if (isLine || !open) { const r = document.createRange(); if (isLine) r.selectNodeContents(n); else r.selectNode(n); out.unshift(r); open = isLine ? null : r; } else open.setEndAfter(n);
+  }
+  return out;
+}
+
+/** The text in a selection, or in a copy of one, in order. */
+function textIn(at: Range | HTMLElement): Text[] {
+  const root = at instanceof Range ? at.commonAncestorContainer : at;
+  if (root instanceof Text) return [root];
+  const out: Text[] = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeValue && (at instanceof HTMLElement || at.intersectsNode(n))) out.push(n as Text);
+  return out;
+}
+/** The line of a text box, or of a copy from one, that a place is in (null: in none of its own, as a box's first line can be). */
+function lineAt(n: Node, top?: HTMLElement): Node | null {
+  for (let x: Node | null = n; x && x !== top && !(x instanceof HTMLElement && x.classList.contains('si-rich')); x = x.parentNode) if (x.nodeName === 'DIV') return x;
+  return null;
+}
+
+/**
+ * The first character of the paragraphs in `r`, with the spaces after it, left where it is: taken out of the changed
+ * copy of them, and out of `r`. A paragraph that is no more than that is left out whole, and the next one's is then
+ * the first. False when that character is itself lowered or raised by the change.
+ */
+function leaveFirst(r: Range, copy: HTMLElement): boolean {
+  const was = textIn(r).map((n) => ({ n, from: n === r.startContainer ? r.startOffset : 0 }));
+  let gone = 0;
+  // (where the text not taken out begins, in the box)
+  const place = (): [Text, number] | null => {
+    let k = gone;
+    for (const { n, from } of was) { if (k < n.length - from) return [n, from + k]; k -= n.length - from; }
+    return null;
+  };
+  for (;;) { // bounded: each turn takes a paragraph out of the copy, or ends
+    const words = textIn(copy), at = place();
+    if (!words.length || !at) return true;
+    const line = lineAt(words[0], copy), other = words.findIndex((n) => lineAt(n, copy) !== line);
+    // (the last one alone: put back in its own paragraph, nothing need stay)
+    if (other < 0) { if (gone && line instanceof HTMLElement) copy.replaceChildren(...line.childNodes); return true; }
+    if (words[0].parentElement?.closest('sub, sup') && !at[0].parentElement?.closest('sub, sup')) return false;
+    let size = [...words[0].data][0].length, end: [Text, number] = at;
+    for (const [i, n] of words.slice(0, other).entries()) {
+      while (size < n.length && !n.data[size].trim()) size++; // bounded: size grows to the end of the text
+      const from = place();
+      if (from) end = [from[0], from[1] + size];
+      gone += size;
+      n.deleteData(0, size);
+      if (n.length) break;
+      // (what is then empty goes, or the browser would put a blank paragraph in for it)
+      let x: Node = n;
+      while (x.parentNode && x.parentNode !== copy && x.parentNode !== line && x.parentNode.childNodes.length === 1) x = x.parentNode; // bounded: up to the paragraph
+      const breaks = breaksBetween(n, words[i + 1], copy).length;
+      x.parentNode?.removeChild(x);
+      size = 0;
+      if (breaks) break;
+    }
+    const left = textIn(copy)[0], to = place();
+    if (!left || !to) return true;
+    if (lineAt(left, copy) === line) {
+      // (a line break right after it stays with it: put back at the start of a paragraph, the browser makes two of it)
+      const [stay] = breaksBetween(end[0], to[0], r.commonAncestorContainer);
+      if (stay) { breaksBetween(null, left, copy)[0]?.remove(); r.setStartAfter(stay); } else r.setStart(to[0], to[1]);
+      return true;
+    }
+    let top: Node = left;
+    while (top.parentNode && top.parentNode !== copy) top = top.parentNode; // bounded: up to the copy
+    while (top.previousSibling) top.previousSibling.remove(); // bounded: each turn takes one away
+    r.setStart(to[0], to[1]);
+  }
+}
+
+/** The line breaks in `root` after `from` (its start when null) and before `to`. */
+function breaksBetween(from: Node | null, to: Node, root: Node): HTMLElement[] {
+  const is = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  if (!(root instanceof HTMLElement)) return [];
+  // (from there on only: a long selection asks this for each of its paragraphs)
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), out: HTMLElement[] = [];
+  if (from && root.contains(from)) walk.currentNode = from;
+  for (let n = walk.nextNode(); n && n !== to && is(n, to); n = walk.nextNode()) if (n instanceof HTMLElement && n.tagName === 'BR') out.push(n); // bounded: each turn goes on in the text
+  return out;
+}
+
+/** Whether what is typed in Go To reads as a page number of the project: with its prefix ("ESI-3", "Siv") or an S, or the number alone. */
+function isPageNumber(typed: string, v: { number_prefix: string; number_style: string }): boolean {
+  const w = typed.toLowerCase(), prefix = v.number_prefix.trim().toLowerCase();
+  const num = prefix && w.startsWith(prefix) ? w.slice(prefix.length).trim() : w.replace(/^s(?=\d)/, '');
+  return /^\d+$/.test(num) || (v.number_style !== '1' && !!num && /^m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/.test(num));
+}
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
 const REPORT_EXTS = ['pdf', 'csv', 'tsv', 'txt', 'tab', 'asc', 'xy', 'dat', 'prn', 'xlsx', 'mzml', 'mzxml', 'mzdata', 'xml', 'mgf', 'jdx', 'dx', 'jcamp', 'jcm', 'cdf', 'nc', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'svg'];
@@ -996,7 +1112,7 @@ export class SiMode {
     this.tree.setAttribute('aria-label', 'Sections and compounds');
     this.page = el('div', 'si-page');
     // (in a narrow window each field's name goes above it, so its boxes get the page's width)
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
+    if (typeof ResizeObserver !== 'undefined') { const o = new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); this.edgesNow(); }); o.observe(this.page); o.observe(this.pane); }
     this.live = this.livePane();
     this.wirePageScroll();
     this.watchTyping();
@@ -1131,11 +1247,14 @@ export class SiMode {
       const target = e.target as HTMLElement;
       const box = target.closest<HTMLElement>('.si-rich');
       if (box) this.typing = box;
+      // (a plain field, on the page or in the preview's Find and comment boxes, takes the ribbon's Clipboard commands and symbols while it is the last place typed in)
+      const plainWas = !!this.plain;
+      this.plain = !box && (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ['text', 'search', 'number', 'email', 'url', 'tel'].includes(target.type))) && target !== this.preview?.input ? target : null;
       // (where the ribbon's Clipboard and Editing commands act: the SI page's boxes, or the Live Preview)
       const was = this.typedIn;
       if (this.preview && target === this.preview.input) this.typedIn = 'preview';
       else if (this.page.contains(target) || this.tree.contains(target)) this.typedIn = 'page';
-      if (this.typedIn !== was) this.fontState();
+      if (this.typedIn !== was || !!this.plain !== plainWas) this.fontState();
       const card = target.closest<HTMLElement>('.si-table-card');
       const t = card ? this.tables.find((x) => x.el === card) ?? null : null;
       if (t) this.tableChosen(t);
@@ -1154,8 +1273,8 @@ export class SiMode {
 
   /** Where the person last typed or clicked to type: a box on the SI page, or the Live Preview. */
   private typedIn: 'page' | 'preview' = 'page';
-  /** The Live Preview when it was the last place typed in and is still shown. */
-  private get previewTyped(): SiPreview | null { return this.typedIn === 'preview' && this.liveOn && !this.pane.classList.contains('si-live-off') && this.preview ? this.preview : null; }
+  /** The Live Preview when it was the last place typed in and is still shown (not while a plain box, such as Find, is typed in). */
+  private get previewTyped(): SiPreview | null { return this.typedIn === 'preview' && !this.plainAt && this.liveOn && !this.pane.classList.contains('si-live-off') && this.preview ? this.preview : null; }
 
   /** The Live Preview, when it is on and shown on this page (it folds itself away on the Dashboard and the lists). */
   private async previewShown(): Promise<SiPreview | null> {
@@ -1429,7 +1548,7 @@ export class SiMode {
         const key = Number(entry.width) > 0 ? 'width' : Number(entry.width_cm) > 0 ? 'width_cm' : '';
         if (!key) return;
         const src = data ?? await p.folder.readBytes(pathOf(folder, rel));
-        const size = src ? await sourceSize(rel, src) : null;
+        const size = src ? await printedSize(rel, src) : null;
         if (!size) return;
         const a = shownWidth(size.w, size.h, from), b = shownWidth(size.w, size.h, to);
         if (a > 0 && b > 0 && Math.abs(a - b) > 1e-9) entry[key] = Math.max(0.01, Math.round(Number(entry[key]) * (b / a) * 100) / 100);
@@ -1699,7 +1818,9 @@ export class SiMode {
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
       // (a scheme page's action as one named step of Undo, after the saves on their way)
       step: (label, f) => this.change(p, label, f),
+      whose: (e, mine) => this.whose(p, e, mine, () => {}, false),
       redraw: () => { for (const c of k.children) this.forgetStructure(c); this.shownKey = ''; this.refresh(); },
+      renamed: () => { if (this.project === p) this.renderTree(); },
       openCompound: (id) => this.go({ kind: 'compound', id }),
     });
     out.append(page.el);
@@ -1836,7 +1957,7 @@ export class SiMode {
     return this.act(async () => {
       // (a save that fails leaves the settings as they were: the preview shows what is saved, and the next save doesn't write this)
       const was = cloneJson(p.settings);
-      try { f(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
+      try { f(); await p.saveSettings(); } catch (e) { if (!(e instanceof ChangedOutsideError)) putBack(p.settings, was); throw e; }
     }, false).then(() => { this.placeState(); this.figurePlaceState(); });
   }
 
@@ -1956,8 +2077,12 @@ export class SiMode {
     return penControlsIn(this.ribbon, (k) => `[data-si-pen="${k}"]`);
   }
 
+  private static PLAIN_BOX = 'This box holds plain text. Click in a text box first (a procedure, a report, a section’s text or a table’s cell).';
+
   /** Bold, italic, underline, subscript or superscript on the text being typed (the ribbon's Font buttons). */
   private format(cmd: string, value?: string): void {
+    // (never the text box, or the preview, typed in before it)
+    if (this.plainTyped()) { this.host.flash(SiMode.PLAIN_BOX); return; }
     // (where the person last typed in the Live Preview: formatted there, kept across compiles)
     const pv = this.previewTyped;
     if (pv) { void this.formatPreview(pv, cmd, value); return; }
@@ -2102,6 +2227,7 @@ export class SiMode {
   private fontBox: FontBox | null = null;
 
   private fontLauncher(at: HTMLElement): void {
+    if (this.plainAt && this.typedIn === 'preview') { this.host.flash(SiMode.PLAIN_BOX); return; }
     if (!this.previewTyped) { this.fontBox?.close(); this.projectSettings('output'); return; }
     this.fontBox ??= new FontBox({
       look: () => this.previewTyped?.fontLook() ?? null,
@@ -2157,12 +2283,28 @@ export class SiMode {
     popupMenu(r.left, r.bottom + 2, wordPasteChoices('si').map((c) => (c ? [c.label, run[c.cmd], c.enabled] : null)));
   }
 
+  /** Whether a plain box takes no changes (said). */
+  private isLocked(field: HTMLInputElement | HTMLTextAreaElement): boolean {
+    if (field.readOnly || field.disabled) this.host.flash('This box can’t be changed.');
+    return field.readOnly || field.disabled;
+  }
+
+  /** The same of the text box typed in (a read-only project's). */
+  private boxLocked(): boolean {
+    // (a box of a page left since is not the one typed in)
+    const locked = !!this.typing?.isConnected && this.typing.contentEditable === 'false';
+    if (locked) this.host.flash('This box can’t be changed.');
+    return locked;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
-    const pv = this.previewTyped;
+    const field = this.plainTyped(), pv = this.previewTyped;
+    if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
+    if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
     if (pv) { pv.pasteText(t); return; }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box on the SI page, or in the Live Preview, first.'); return; }
     typeInto(this.typing!, t, (m) => this.host.flash(m));
@@ -2226,61 +2368,142 @@ export class SiMode {
     pv.startPainting(keep);
   }
 
+  /**
+   * A copy of what is selected, inside copies of the bold, italic, raised and lowered elements the
+   * whole selection is in (a selection within one has the text alone in it, which would pass for
+   * plain). Gives the innermost: its contents are what goes back over the selection (putBack).
+   */
+  private copyInPlace(r: Range): HTMLElement {
+    const copy = document.createElement('div');
+    let inner: HTMLElement = copy;
+    const round: HTMLElement[] = [];
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n) || n.style.fontStyle)) round.unshift(n);
+    for (const x of round) { const c = x.cloneNode(false) as HTMLElement; inner.append(c); inner = c; }
+    inner.append(r.cloneContents());
+    return inner;
+  }
+
+  /** The selected plain text, for a command that lowers or raises some of it; null (and said) when there is none, or a mention or a tag is in it. */
+  private plainSelection(none: string, name: string): Range | null {
+    const sel = getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
+    const r = sel.getRangeAt(0);
+    // (from one box into another: neither is changed)
+    if (r.commonAncestorContainer instanceof Element && !r.commonAncestorContainer.closest('.si-rich') && r.commonAncestorContainer.querySelector('.si-rich')) { this.host.flash(`Select text in one box only: ${name} changes one box at a time.`); return null; }
+    if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions, citations and the tags of figures and tables as they are.`); return null; }
+    // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
+    // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
+    const worded = textIn(r).filter((n) => n.data.slice(n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.length).trim());
+    const from = worded[0], to = worded[worded.length - 1];
+    if (!from || (lineAt(from) === lineAt(to) && lineAt(r.startContainer) === lineAt(r.endContainer))) return r;
+    const got = document.createRange();
+    let i = from === r.startContainer ? r.startOffset : 0, j = to === r.endContainer ? r.endOffset : to.length;
+    while (i < from.length && !from.data[i].trim()) i++; // bounded: i grows to the end of the text
+    while (j > 0 && !to.data[j - 1].trim()) j--; // bounded: j falls to 0
+    got.setStart(from, i);
+    got.setEnd(to, j);
+    return got;
+  }
+
+  /**
+   * The selected text put back changed (`copy`, of `r`), as typing is, so Ctrl+Z takes it back. Over several
+   * paragraphs the first character stays where it is: with all of a heading or an aligned paragraph
+   * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
+   */
+  private putBack(r: Range, copy: HTMLElement): boolean {
+    const sel = getSelection()!, look = lookAround(r.commonAncestorContainer, (n) => n instanceof HTMLElement && n.classList.contains('si-rich'));
+    if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text && !leaveFirst(r, copy)) return false;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    // (a space that ends a paragraph is kept as the browser keeps one typed there)
+    for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
+    // (in the bold, italic and underline round it, which the browser leaves out)
+    const html = ([['u', look.underline], ['i', look.italic], ['b', look.bold]] as const).reduce((x, [tag, on]) => (on ? `<${tag}>${x}</${tag}>` : x), copy.innerHTML);
+    const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
+    const done = box ? changeSelected(box, () => putHtml(box, html)) : document.execCommand('insertHTML', false, html);
+    // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
+    box?.querySelectorAll<HTMLElement>('span[style]').forEach((x) => { x.style.fontSize = ''; });
+    if (box && done) caretPast(box);
+    return true;
+  }
+  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
+
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the formula first (CH2Cl2, PF6-), then Formula style.'); return; }
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
-      this.host.flash('Select plain text only: Formula style leaves compound mentions and citations as they are.');
-      return;
-    }
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula Style.', 'Formula Style');
+    if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
-    const copy = document.createElement('div');
-    copy.append(sel.getRangeAt(0).cloneContents());
-    const all = document.createRange();
-    all.selectNodeContents(copy);
-    if (!formulaStyleRange(all)) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
-    // (put back as typing is, so Ctrl+Z takes it back)
-    document.execCommand('insertHTML', false, copy.innerHTML);
+    const copy = this.copyInPlace(r);
+    const isChanged = paragraphsIn(copy).map((x) => formulaStyleRange(x)).includes(true);
+    if (!isChanged) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
   }
 
   /** Raise Charge Digits on the selected text (text/charge-digits.ts): each ion's charge digits and sign raised, as typing is (Ctrl+Z takes it back). */
   private raiseCharges(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.'); return; }
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
-      this.host.flash('Select plain text only: Raise Charge Digits leaves compound mentions and citations as they are.');
-      return;
+    const r = this.plainSelection('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.', 'Raise Charge Digits');
+    if (!r) return;
+    const copy = this.copyInPlace(r);
+    // (text lowered or raised by hand is left as it is)
+    if (copy.closest('sub, sup')) { this.host.flash('Nothing to change: the selected text is lowered or raised already.', 6000); return; }
+    // (the paragraphs in one text, with a line break between them that is in no node)
+    const at: ([Text, number] | null)[] = [];
+    let text = '', line: Node | null = null;
+    const breaks = [...copy.querySelectorAll('br')];
+    for (const n of textIn(copy)) {
+      const mine = lineAt(n, copy);
+      let broken = false;
+      while (breaks.length && breaks[0].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) { breaks.shift(); broken = true; } // bounded: each turn takes one off
+      if (text && (broken || mine !== line)) { at.push(null); text += '\n'; }
+      line = mine;
+      for (let i = 0; i < n.data.length; i++) at.push([n, i]);
+      text += n.data;
     }
-    const copy = document.createElement('div');
-    copy.append(sel.getRangeAt(0).cloneContents());
-    const nodes: Text[] = [];
-    const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n as Text);
-    const at: [Text, number][] = [];
-    for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
-    const text = nodes.map((n) => n.data).join('');
-    const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
-    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
+    const up = (i: number) => !!at[i] && raisedAt(at[i]![0]) === 'sup';
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i] && raisedAt(at[i]![0]) === 'sub');
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
-      const [node, i] = at[e.start];
+      const [node, i] = at[e.start]!;
       const rest = node.splitText(i);
       rest.splitText(1);
       const sup = document.createElement('sup');
-      const sub = rest.parentElement?.nodeName === 'SUB' ? rest.parentElement : null;
+      // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
+      let sub: HTMLElement | null = null;
+      for (let n = rest.parentElement; n && n !== copy; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
       if (sub) {
-        // (out of a lowered run: the <sub> split round it)
-        const after = sub.cloneNode(false) as HTMLElement;
-        while (rest.nextSibling) after.append(rest.nextSibling);
+        // (out of a lowered run: the <sub> split round it, the bold or italics between them kept on both sides and on it)
+        const cut = document.createRange();
+        cut.setStartAfter(rest);
+        cut.setEndAfter(sub);
+        const after = cut.extractContents();
+        cut.setStartBefore(rest);
+        cut.setEndAfter(sub);
+        sup.append(...cut.extractContents().firstChild!.childNodes);
+        // (nor in a lowered run within that one)
+        for (const x of sup.querySelectorAll<HTMLElement>('*')) if (raisedBy(x) === 'sub') x.replaceWith(...x.childNodes);
         sub.after(sup, after);
-        sup.append(rest);
+        // (and nothing left empty by the cut)
+        for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    document.execCommand('insertHTML', false, copy.innerHTML);
-    if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
+    else if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
+  }
+
+  /** The plain field last typed in, with the keys (null: an SI text box, or the Live Preview, was). Its own selection is where it was. */
+  private plain: HTMLInputElement | HTMLTextAreaElement | null = null;
+  private get plainAt(): HTMLInputElement | HTMLTextAreaElement | null {
+    const at = this.plain;
+    // (nor one in the Live Preview, once that is folded away)
+    return !at?.isConnected || at.closest('[hidden]') || (this.pane.classList.contains('si-live-off') && this.live.el.contains(at)) ? null : at;
+  }
+  /** That field, given the keys again. */
+  private plainTyped(): HTMLInputElement | HTMLTextAreaElement | null {
+    const at = this.plainAt;
+    if (at && document.activeElement !== at) at.focus();
+    return at;
   }
 
   /** Put the typing back where it was in the last SI text box (false when there is none). */
@@ -2293,8 +2516,16 @@ export class SiMode {
     return true;
   }
 
+  /** Text put in a plain field as if typed there (Ctrl+Z takes it back): on one line, unless it holds several. */
+  private typeInPlain(field: HTMLInputElement | HTMLTextAreaElement, text: string): void {
+    if (field.readOnly || field.disabled) { this.host.flash('This box can’t be changed.'); return; }
+    document.execCommand('insertText', false, field instanceof HTMLInputElement && text.includes('\n') ? text.split('\n').map((x) => x.trim()).filter((x) => x).join(' ') : text);
+  }
+
   /** Type text (a symbol) where the person was typing; false when no SI text box was being typed in. */
   insertText(text: string): boolean {
+    const field = this.plainTyped();
+    if (field) { this.typeInPlain(field, text); return true; }
     // (typed in the Live Preview last: at its caret)
     const pv = this.previewTyped;
     if (pv) return pv.pasteText(text);
@@ -2335,6 +2566,8 @@ export class SiMode {
     const p = this.project;
     if (!p) { setSiDictionary(null); return; }
     if (!again && this.dictFor === p) return;
+    // (another project's words are not this one's, and its Add to Dictionary would write there)
+    if (this.dictFor !== p) setSiDictionary(null);
     this.dictFor = p;
     const words = await dictionaryWords(p.folder);
     // (another tab by now: this project's words were not applied, so it is read again when its tab shows)
@@ -2368,8 +2601,8 @@ export class SiMode {
     this.schemePage?.commit();
     // (a spectrum's settings, header and caption still being typed)
     this.spectraPage?.commit();
-    const others: Promise<unknown>[] = [...this.tables.map((t) => t.commit()), ...this.figures.map((f) => f.settled())];
-    if (this.front) others.push(this.front.settled());
+    const others: Promise<unknown>[] = [...this.tables.map((t) => t.commit()), ...this.figures.map((f) => f.commit())];
+    if (this.front) others.push(this.front.commit());
     // (an Attachment section's heading and caption, saved when their box is left: still being typed)
     if (this.attachPage) others.push(this.attachPage.commit());
     if (!p) return Promise.all([...others, typed]).then(() => {}, () => {});
@@ -2388,6 +2621,8 @@ export class SiMode {
 
   /** A project's tab closed: what was kept for it goes. */
   closed(p: SiProject): void {
+    // (nothing of a project that is closed is reviewed any more: a retry that is waiting its turn gives up)
+    this.review?.share(p, null);
     const k = this.keptOf.get(p);
     if (!k) return;
     for (const u of k.urls) URL.revokeObjectURL(u);
@@ -2463,6 +2698,18 @@ export class SiMode {
   private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  /** A warning about sharing was taken off the project (what it told of is over): the page says it no more. */
+  /** What is said about sharing changed: shown on the Project page as it is, without drawing the page again (it may be being typed in). */
+  warningsNow(p: SiProject): void {
+    if (this.project !== p || this.pick.kind !== 'project') return;
+    const sheet = this.page.querySelector('.si-sheet');
+    if (!sheet) return;
+    const had = sheet.querySelector('.si-warnings');
+    if (!p.warnings.length) { had?.remove(); return; }
+    const w = had ?? el('div', 'si-warnings');
+    w.replaceChildren(...p.warnings.map((m) => el('p', '', m)));
+    if (!had) sheet.prepend(w);
+  }
   private paintReview(): void {
     const { pick } = this;
     this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');
@@ -2708,8 +2955,8 @@ export class SiMode {
     }
   }
 
-  /** Put a Canvas structure on an existing compound page (its structure before is replaced). */
-  async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string): Promise<boolean> {
+  /** Put a Canvas structure on an existing compound page (its structure before, `was`, is replaced; one another program saved since is not). */
+  async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string, was?: string): Promise<boolean> {
     const p = tab.si;
     if (!p || !p.compounds.some((x) => x.id === compoundId)) return false;
     try {
@@ -2719,13 +2966,15 @@ export class SiMode {
       const c = await this.change(p, 'Replace Structure', async (): Promise<SiCompound> => {
         const now = p.compounds.find((x) => x.id === compoundId);
         if (!now) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
-        await p.setStructure(now, molfile);
+        await p.setStructure(now, molfile, was);
         return now;
       });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
     } catch (e) {
+      // (its page shows the structure that is there now)
+      if (e instanceof ChangedOutsideError) { this.forgetStructure(p.compounds.find((x) => x.id === compoundId), p); if (this.tab === tab) { this.shownKey = ''; this.refresh(); } }
       this.host.flash(e instanceof SiProjectError ? e.message : `Could not change the structure: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return false;
     }
@@ -2818,9 +3067,17 @@ export class SiMode {
     return (def?.label ?? key).replace(/ \(private, never printed\)$/, '');
   }
 
+  /** Mentions in the boxes of a page that keeps its own (the title page, a scheme, an X-ray structure) as they are now. */
+  private relabelPages(): void {
+    for (const b of [...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? [])]) b.relabel();
+    this.xrayPage?.relabel();
+  }
+
   private relabel(): void {
     for (const b of this.boxes) b.relabel();
     for (const t of this.tables) t.relabel();
+    for (const f of this.figures) f.relabel();
+    this.relabelPages();
     // the header's ID, name and completion count, in place (the fields being typed in stay as they are)
     this.headPaint?.();
   }
@@ -2856,6 +3113,7 @@ export class SiMode {
       this.kindLabels = byKind;
       this.kindAutoLabels = autoByKind;
       for (const b of this.boxes) { b.relabel(); b.refreshObjects(); }
+      this.relabelPages();
       for (const t of this.tables) { t.relabel(); const k = labelKey('table', t.id); t.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
       for (const f of this.figures) { f.relabel(); const k = labelKey('figure', f.id); f.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
     } catch { /* (the kinds' names show instead) */ } finally {
@@ -3168,6 +3426,7 @@ export class SiMode {
     this.attachShown(null);
     this.schemeShown(null);
     this.spectraShown(null);
+    const frontWas = this.front;
     this.front = null;
     this.coverShown(keep === 'cover' && this.pick.kind === 'project');
     // (the reference list's Edit and Delete act on the reference picked on the References page)
@@ -3215,9 +3474,14 @@ export class SiMode {
     const wasKey = was instanceof HTMLElement && this.page.contains(was) && /^(INPUT|SELECT|TEXTAREA)$/.test(was.tagName) ? [...focusKeys(this.page)].find(([, e]) => e === was)?.[0] ?? '' : '';
     const wasText = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { value: was.value, from: was.selectionStart, to: was.selectionEnd } : null;
     this.page.replaceChildren(out);
+    // (another page starts at its top)
+    if (key0 !== JSON.stringify(this.pick)) this.page.scrollTop = 0;
+    // (what is drawn, when the page chosen was gone)
+    this.lastPick = JSON.stringify(this.pick);
     for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
-      const back = focusKeys(this.page).get(wasKey);
+      // (an author's row can be another by now: what is typed in it, and the keys, go with the author)
+      const inRow = was && frontWas && this.front ? frontWas.boxNow(this.front, was) : undefined, back = inRow === undefined ? focusKeys(this.page).get(wasKey) : inRow;
       if (back && !(back as HTMLInputElement).disabled) {
         back.focus({ preventScroll: true });
         if ((back instanceof HTMLInputElement && (back.type === 'text' || back.type === 'search')) || back instanceof HTMLTextAreaElement) {
@@ -3278,6 +3542,7 @@ export class SiMode {
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       whose: (e, box) => this.whoseBox(p, e, box),
+      saved: () => { this.sayLeftUndone(p); if (p.tookOutside()) this.showOutside(p); },
     });
     this.front = front;
     out.append(front.el);
@@ -3758,12 +4023,12 @@ export class SiMode {
     } catch (e) { this.host.flash(`The picture could not be added: ${e instanceof Error ? e.message : String(e)}`); return; }
     if (!rel) return;
     const id = newId('f');
-    await this.act(async () => {
-      const file = await pics.writePending(rel);
+    await this.act(() => p.addObjects(s, [id], async (made) => {
+      const file = await pics.writePending(rel, made);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
-    }, true, undefined, undefined, 'Insert Figure');
+    }), true, undefined, undefined, 'Insert Figure');
     this.focusTable = labelKey('figure', id);
     // (the name reader's notes once the figure is in)
     if (notes.length && (s.data.figures as Json | undefined)?.[id]) this.nameNotes(notes);
@@ -3788,31 +4053,51 @@ export class SiMode {
       if (got.kind === 'text') {
         // (into the box it was given for, also when another has the keys by now)
         if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
-        if (!box.el.contains(document.activeElement)) { box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
+        // (the person may type elsewhere by now: the keys go back there after it)
+        let back = (): void => {};
+        if (!box.el.contains(document.activeElement)) { back = keysNow(); box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
         typeInto(box.el, got.text, (m) => this.host.flash(m));
+        back();
         return;
       }
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
     if (!rel || this.project !== p) return;
+    // (the text it was pasted into has gone from the page: put in that box it would be saved over what the text says now)
+    if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
     const id = newId('f');
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = labelKey('figure', id);
-    const save = (t: string, was: readonly string[]): Promise<void> => this.act(async () => {
-      // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, t, was);
-      if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
-        const file = await pics.writePending(rel!);
-        await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-      }
-      await p.writeSectionText(s, t);
-      if (box.withPasted === save) box.withPasted = null;
-    }, true, undefined, () => box);
-    box.withPasted = save;
-    await save(text, knew);
+    await this.savePasted(s, keepInline, () => box, { ids: [id], add: async (t, made) => {
+      if (!parseMarkup(t).some((x) => x.figure === id) || hasFigure(s, id)) return;
+      const file = await pics.writePending(rel!, made);
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
+    } }, text, knew);
+  }
+
+  /** Save a box's text with the figures just pasted in it, and with those of earlier pastes that could not be saved: the text alone would name figures that aren't there. */
+  private savePasted(s: SiSection, keepInline: ReadonlySet<string>, box: () => SiRichBox, paste: PastedFigures, text: string, knew: readonly string[], label?: string): Promise<void> {
+    const p = this.project!;
+    const save = (t: string, was: readonly string[]): Promise<void> => {
+      const pasted = [...box().pasted];
+      return this.act(async () => {
+        // (the box's text shows an older project's captions as moved: they are moved first)
+        await p.liftSectionCaptions(s, keepInline);
+        await p.checkSectionText(s, t, was);
+        await p.addObjects(s, pasted.flatMap((x) => x.ids), async (made) => {
+          for (const x of pasted) await x.add(t, made);
+          await p.writeSectionText(s, t);
+        });
+        const b = box();
+        b.pasted = b.pasted.filter((x) => !pasted.includes(x));
+        if (!b.pasted.length) b.withPasted = null;
+      }, true, undefined, box, label);
+    };
+    box().pasted.push(paste);
+    box().withPasted = (t, was) => void save(t, was);
+    return save(text, knew);
   }
 
   /** The section that keeps a figure of a text (this one first), if one of the project's still does. */
@@ -3846,23 +4131,16 @@ export class SiMode {
     // (the copy gets the focus when the page is drawn again with it)
     const last = copies[copies.length - 1];
     if (last) this.focusTable = labelKey('figure', last.id);
-    const save = (t: string, was: readonly string[]): void => void this.act(async () => {
-      // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, t, was);
+    void this.savePasted(s, keepInline, box, { ids: copies.map((c) => c.id), add: async (t, made) => {
       const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
         // (taken out of the text again before it was saved, or saved already)
         if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
         const from = this.figureSection(s, c.from);
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
-        await p.copyTextFigure(from, c.from, s, c.id, c.caption);
+        await p.copyTextFigure(from, c.from, s, c.id, c.caption, made);
       }
-      await p.writeSectionText(s, t);
-      if (box().withPasted === save) box().withPasted = null;
-    }, true, undefined, box, 'Paste');
-    box().withPasted = save;
-    save(text, knew);
+    } }, text, knew, 'Paste');
   }
 
   /**
@@ -3976,11 +4254,11 @@ export class SiMode {
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
     const id = newId('t');
-    await this.act(async () => {
-      await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
+    await this.act(() => p.addObjects(s, [id], async (made) => {
+      await p.writeMadeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' }, made);
       const text = (await p.readSectionText(s)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
-    });
+    }));
     this.focusTable = labelKey('table', id);
   }
   /** A table or figure just made, by kind and id (labelKey): its editor is picked once it shows. */
@@ -4217,7 +4495,7 @@ export class SiMode {
     head.append(pic, info, chips, headWarn);
     out.append(head);
     if (p.hasStructure(c)) void this.fillStructure(c, pic, facts);
-    else pic.innerHTML = '<span class="muted">Draw<br>structure</span>';
+    else { this.shownMols.set(c, ''); pic.innerHTML = '<span class="muted">Draw<br>structure</span>'; }
 
     const card = el('div', 'si-card si-fields');
     // (a Spectra field its section requires that the page lacks, as a compound written by an import can: its paste
@@ -4258,9 +4536,13 @@ export class SiMode {
     out.append(card);
   }
 
+  /** The compounds whose page is, or was, shown → the structure it showed: a paste over another one, which another program saved since, is asked about. */
+  private shownMols = new WeakMap<SiCompound, string>();
+
   private async fillStructure(c: SiCompound, pic: HTMLElement, facts: HTMLElement): Promise<void> {
     const p = this.project!;
     const mol = await p.readStructure(c).catch(() => null);
+    if (mol !== null) this.shownMols.set(c, mol);
     if (mol === null) { pic.textContent = 'Structure'; facts.textContent = 'The structure file could not be read.'; return; }
     const shown = this.host.pictureOf(mol);
     if (shown) pic.innerHTML = shown; else pic.textContent = 'Structure';
@@ -4405,12 +4687,10 @@ export class SiMode {
         input.setAttribute('aria-label', `${file} ${short}`);
         const save = (): void => void this.act(async () => {
           if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
-          const all = list();
-          const target = all.find((x) => x.file === file);
+          const target = list().find((x) => x.file === file);
           if (!target) return;
           const v = input.value.trim();
-          if (v) target[part.key] = v; else delete target[part.key];
-          await p.setValue(c, def.key, all);
+          await p.changeCompound(c, [def.key], () => { if (v) target[part.key] = v; else delete target[part.key]; });
           // (spectra are listed in the order they print, by type: drawn again, with the header each gets now)
         }, def.key === 'spectra' && part.key === 'type', c);
         if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
@@ -4527,7 +4807,7 @@ export class SiMode {
     mIs.append(el('span', 'si-plabel', 'M is'));
     const sel = el('select');
     sel.setAttribute('aria-label', 'M is');
-    sel.addEventListener('change', () => void this.act(async () => { await p.setPart(c, 'hrms', 'species', sel.value); if (await this.syncFound(c)) await p.saveCompound(c); }, false, c));
+    sel.addEventListener('change', () => { const typed = sel.value; void this.act(async () => { await p.setPart(c, 'hrms', 'species', typed); await this.saveFound(c, p); }, false, c); });
     mIs.append(sel);
     const fcell = el('label', 'si-part');
     fcell.append(el('span', 'si-plabel', 'M formula'));
@@ -4535,7 +4815,7 @@ export class SiMode {
     formula.value = partText(value().formula);
     formula.setAttribute('aria-label', 'M formula');
     formula.title = 'Type M’s formula to use instead of the structure’s (the adduct is still applied). Leave empty to use the structure.';
-    this.bind(formula, () => void this.act(async () => { await p.setPart(c, 'hrms', 'formula', formula.value.trim()); if (await this.syncFound(c)) await p.saveCompound(c); }, false, c));
+    this.bind(formula, () => { const typed = formula.value.trim(); void this.act(async () => { await p.setPart(c, 'hrms', 'formula', typed); await this.saveFound(c, p); }, false, c); });
     fcell.append(formula);
     // the ion label printed in the SI, when it isn't the adduct (e.g. [M−Br]⁺ for a salt: SI Assistant SPEC §13f.3)
     const pcell = el('label', 'si-part si-ion-label');
@@ -4629,8 +4909,8 @@ export class SiMode {
       use.addEventListener('click', () => void this.act(async () => {
         await p.setPart(c, 'hrms', 'adduct', salt);
         const box = calc.parentElement?.querySelector<HTMLInputElement>('input[aria-label="HRMS Adduct"]');
-        if (box) box.value = salt;
-        if (await this.syncFound(c)) await p.saveCompound(c);
+        if (box) this.showSaved(box, salt);
+        await this.saveFound(c, p);
       }, false, c));
       calc.append(' ', use);
     }
@@ -4659,36 +4939,29 @@ export class SiMode {
     // (on a page with nothing to preview the strip opens it anyway, to say so)
     strip.addEventListener('click', () => this.setLive(true));
     const grip = el('div', 'si-live-grip');
-    grip.title = 'Drag to change the preview’s width';
-    grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', 'Width of the Live Preview');
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      // (the SI page hidden: the preview has all the width, nothing to drag)
-      if (this.pageCollapsed) return;
-      grip.setPointerCapture(e.pointerId);
-      const right = this.pane.getBoundingClientRect().right;
-      const was = this.pane.style.getPropertyValue('--si-live-w');
-      const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (ev: PointerEvent): void => {
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') {
-          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
-          this.live.view?.resize();
-          return;
-        }
-        try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
-        this.live.view?.resize();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
-    });
+    // (the width it was dragged to, before the edge says how wide it is)
     try { const w = localStorage.getItem('si.livePreviewWidth'); if (w) this.pane.style.setProperty('--si-live-w', w); } catch { /* (default) */ }
+    // (what app.css leaves the preview: the SI page keeps 380px beside the list, however wide this was dragged)
+    const liveWidth = (px: number): number => {
+      const pane = paneRoomOf(this.pane), tree = this.pane.querySelector('.si-tree')?.getBoundingClientRect().width ?? 0;
+      const room = pane ? Math.max(240, pane - tree - 380) : 900;
+      return Math.round(Math.max(240, Math.min(Math.min(900, room), px)));
+    };
+    this.liveEdge = paneEdge({
+      // (the preview itself: the pane has the Reviewing Pane's width beside it while that is open)
+      grip, pane: wrap, name: 'Live Preview',
+      width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-live-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      shown: () => wrap.getBoundingClientRect().width || 400,
+      held: liveWidth,
+      set: (px, how) => {
+        if (px === null) this.pane.style.removeProperty('--si-live-w'); else this.pane.style.setProperty('--si-live-w', `${px}px`);
+        if (how === 'moving') return;
+        if (how === 'ended') { try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ } }
+        this.live.view?.resize();
+      },
+      // (the SI page hidden: the preview has all the width, nothing to drag)
+      isFixed: () => this.pageCollapsed,
+    });
     const head = el('div', 'si-live-head');
     const title = el('span', 'si-live-title', 'Live Preview');
     const state = el('span', 'si-live-state muted');
@@ -4741,9 +5014,14 @@ export class SiMode {
     if (persist) try { localStorage.setItem('si.pageCollapsed', on ? 'on' : 'off'); } catch { /* (not kept) */ }
     this.pane.classList.toggle('si-page-off', on);
     if (this.ribbon) this.viewState();
-    // (nothing to drag with the page hidden)
+    // (nothing to move with the page hidden: the edge says why, and takes no key press, paneEdge)
     const grip = this.live.el.querySelector<HTMLElement>('.si-live-grip');
-    if (grip) grip.title = on ? '' : 'Drag to change the preview’s width';
+    if (grip) {
+      grip.title = on ? 'The Live Preview has the whole width while the SI page is hidden' : grip.dataset.tip ?? '';
+      // (a screen reader is told as the edge is fixed, not only when it is pressed)
+      if (on) grip.setAttribute('aria-disabled', 'true'); else grip.removeAttribute('aria-disabled');
+    }
+    this.edgesNow();
     const b = this.live.el.querySelector<HTMLButtonElement>('.si-page-fold');
     if (b) {
       const tip = on ? 'Show the SI page' : 'Hide the SI page so the Live Preview fills the width';
@@ -4954,42 +5232,35 @@ export class SiMode {
     if (pick && JSON.stringify(pick) !== JSON.stringify(this.pick)) { this.liveStay = true; this.go(pick); }
   }
 
-  /** The border between the tree and the page: dragged to make the tree wider or narrower (remembered on this computer). */
+  /** The list's edge, for the widths it reads out when the window or the Live Preview changes what there is room for. */
+  private treeEdge: { refresh(): void } | null = null;
+  /** The Live Preview's edge, for the same reason. */
+  private liveEdge: { refresh(): void } | null = null;
+  /** Say the widths of both edges again: the window, the Reviewing Pane or a fold changed what there is room for. */
+  private edgesNow(): void { this.treeEdge?.refresh(); this.liveEdge?.refresh(); }
+  /** The border between the tree and the page: dragged or moved with the keys to make the tree wider or narrower (remembered on this computer). */
   private treeGrip(): HTMLElement {
     const grip = el('div', 'si-tree-grip');
-    grip.title = 'Drag to change the width of the list';
-    grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', 'Width of the list of sections and compounds');
-    const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
-    const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      grip.classList.add('on');
-      const left = this.pane.getBoundingClientRect().left;
-      const was = this.pane.style.getPropertyValue('--si-tree-w');
-      const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (ev: PointerEvent): void => {
-        grip.classList.remove('on');
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') {
-          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
-          this.live.view?.resize();
-          return;
-        }
-        keep();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
-    });
-    // (double-click: back to the standard width)
-    grip.addEventListener('dblclick', () => { this.pane.style.removeProperty('--si-tree-w'); try { localStorage.removeItem('si.treeWidth'); } catch { /* */ } this.live.view?.resize(); });
+    // (the width it was left at, before the edge says how wide the list is)
     try { const w = localStorage.getItem('si.treeWidth'); if (w) this.pane.style.setProperty('--si-tree-w', w); } catch { /* (standard width) */ }
+    this.treeEdge = paneEdge({
+      grip, pane: this.tree, side: 'left', name: 'list of sections and compounds',
+      width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-tree-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      shown: () => this.tree.getBoundingClientRect().width || 260,
+      // (what app.css leaves the list: the page keeps 380 px beside it, and the preview 240)
+      held: (px) => {
+        const pane = paneRoomOf(this.pane), room = pane ? Math.max(160, pane - (this.liveShut ? 402 : 620)) : 640;
+        return Math.round(Math.max(160, Math.min(Math.min(640, room), px)));
+      },
+      set: (px, how) => {
+        if (px === null) this.pane.style.removeProperty('--si-tree-w'); else this.pane.style.setProperty('--si-tree-w', `${px}px`);
+        grip.classList.toggle('on', how === 'moving');
+        if (how === 'moving') return;
+        // (Home and a double-click give it the usual width again, which is not a width to remember)
+        if (how === 'ended') try { if (px === null) localStorage.removeItem('si.treeWidth'); else localStorage.setItem('si.treeWidth', `${px}px`); } catch { /* (not kept) */ }
+        this.live.view?.resize();
+      },
+    });
     return grip;
   }
 
@@ -5055,6 +5326,8 @@ export class SiMode {
     try { localStorage.setItem('si.livePreview', on ? 'on' : 'off'); } catch { /* (not kept) */ }
     this.live.el.classList.toggle('off', !on);
     this.pane.classList.toggle('si-live-off', !on);
+    // (the list has room for more, or less, with the preview folded away)
+    this.edgesNow();
     // (shown by hand: it stays open on this page, even one it has nothing to show for)
     this.liveAsked = on;
     for (const b of this.ribbon.querySelectorAll('[data-si="live-preview"]')) b.setAttribute('aria-pressed', String(on));
@@ -5591,42 +5864,43 @@ export class SiMode {
   /** Each compound's value for Found from its reports, once worked out (for the "differs" warning). */
   private reportMatches = new Map<string, Match | null>();
 
-  private readReportFile(c: SiCompound, file: string): Promise<ReportData> {
-    const path = [c.folder, HRMS_DIR, file].filter(Boolean).join('/');
-    let got = this.reportData.get(path);
+  // (of the project given, whichever tab shows by then: a save made as a tab is left finishes in the background)
+  private readReportFile(c: SiCompound, file: string, p: SiProject): Promise<ReportData> {
+    const path = [c.folder, HRMS_DIR, file].filter(Boolean).join('/'), kept = this.kept(p).reportData;
+    let got = kept.get(path);
     if (!got) {
       // (read once while it is being read; remembered by readReportFile until the file changes)
       const dir = [c.folder, HRMS_DIR].filter(Boolean).join('/');
-      got = readReportFile(this.project!.folder, dir, file, async (b) => (await import('../render/pdf-page')).pdfText(b));
-      this.reportData.set(path, got);
-      void got.finally(() => { if (this.reportData.get(path) === got) this.reportData.delete(path); });
+      got = readReportFile(p.folder, dir, file, async (b) => (await import('../render/pdf-page')).pdfText(b));
+      kept.set(path, got);
+      void got.finally(() => { if (kept.get(path) === got) kept.delete(path); });
     }
     return got;
   }
 
   /** Whether the compound's structure has been read (or it has none). */
-  private factsReady(c: SiCompound): boolean {
-    if (!this.project!.hasStructure(c)) return true;
-    const mol = this.mols.get(c.id);
+  private factsReady(c: SiCompound, p: SiProject): boolean {
+    if (!p.hasStructure(c)) return true;
+    const mol = this.kept(p).mols.get(c.id);
     return mol !== undefined && this.facts.has(mol);
   }
 
   /** The reports' value for the Found box (null: none close enough, or no expected m/z); undefined while the structure is still being read. */
-  private async reportMatch(c: SiCompound): Promise<Match | null | undefined> {
-    const p = this.project!;
+  private async reportMatch(c: SiCompound, p: SiProject): Promise<Match | null | undefined> {
     const items = reportItems(c);
     if (!items.length) return null;
-    if (!this.factsReady(c)) return undefined;
+    if (!this.factsReady(c, p)) return undefined;
     const v = valuesOf(c).hrms;
     const value = v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
-    let peaks: Peak[] | null = null;
+    let peaks: Peak[] | null = null, charge = 0;
     try {
-      const sp = hrmsSpecies(this.factsOf(c), value);
+      charge = parseAdduct(hrmsAdduct(value) || '[M+H]+').charge;
+      const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
-    const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file))));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings));
+    const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
+    return chooseMatch(reports, peaks, hrmsTolerance(p.settings), charge);
   }
 
   /**
@@ -5634,17 +5908,31 @@ export class SiMode {
    * report before, or clear such a value that no longer fits (in the stored value, not saved). A
    * typed value is never changed. Whether the value changed.
    */
-  private async syncFound(c: SiCompound): Promise<boolean> {
+  private async syncFound(c: SiCompound, p: SiProject): Promise<boolean> {
     const v = valuesOf(c).hrms;
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
-    const m = await this.reportMatch(c);
+    const m = await this.reportMatch(c, p);
     if (m === undefined) return false;
-    this.reportMatches.set(c.id, m);
+    this.kept(p).reportMatches.set(c.id, m);
     const before = JSON.stringify(value);
     updateFound(value, m);
     return JSON.stringify(value) !== before;
+  }
+
+  /** The Found box filled from the reports or cleared (syncFound), and saved; put back as it was when that can't be saved. */
+  private async saveFound(c: SiCompound, p: SiProject): Promise<void> {
+    const keys = ['found', FOUND_FROM_KEY], value = (): Json => (valuesOf(c).hrms ?? {}) as Json;
+    const was = { ...value() };
+    if (!(await this.syncFound(c, p))) return;
+    const filled = { ...value() };
+    try { await p.saveCompound(c); } catch (e) {
+      const now = value();
+      // (not what the other program saved, when that is why, nor what was typed since)
+      if (!(e instanceof ChangedOutsideError)) for (const k of keys) if (JSON.stringify(now[k]) === JSON.stringify(filled[k])) { if (k in was) now[k] = was[k]; else delete now[k]; }
+      throw e;
+    }
   }
 
   /** Under the HRMS boxes: the instrument's report files, what was read from each, and whether they print. */
@@ -5665,7 +5953,7 @@ export class SiMode {
       const name = el('span', 'si-report-name', file);
       name.title = file;
       const what = el('span', 'si-report-what muted', 'Reading…');
-      void this.readReportFile(c, file).then((d) => {
+      void this.readReportFile(c, file, p).then((d) => {
         what.textContent = d.message;
         what.title = d.message;
         what.classList.toggle('si-bad', !d.readable || !d.mz.length);
@@ -5677,7 +5965,7 @@ export class SiMode {
       rm.disabled = p.readOnly;
       rm.addEventListener('click', () => {
         this.reportData.delete([c.folder, HRMS_DIR, file].filter(Boolean).join('/'));
-        void this.act(() => p.removeHrmsReport(c, file, async () => { await this.syncFound(c); }));
+        void this.act(() => p.removeHrmsReport(c, file, async () => { await this.syncFound(c, p); }));
       });
       row.append(name, what, rm);
       box.append(row);
@@ -5810,7 +6098,7 @@ export class SiMode {
       for (const f of todo) {
         let bytes: Uint8Array;
         try { bytes = f instanceof File ? new Uint8Array(await f.arrayBuffer()) : f.bytes; } catch (e) { failed.push(`${f.name} (${dropFailureReason(e)})`); continue; }
-        await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c); });
+        await p.addHrmsReport(c, f.name, bytes, async () => { await this.syncFound(c, p); });
       }
       done = true;
     });
@@ -5825,6 +6113,9 @@ export class SiMode {
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
 
+  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), not tried again until one of them changes. */
+  private readonly fillFailed = new WeakMap<SiCompound, string>();
+
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
     const p = this.project!;
@@ -5832,8 +6123,8 @@ export class SiMode {
     if (!note) return;
     if (!reportItems(c).length) { note.hidden = true; this.reportMatches.delete(c.id); return; }
     const shownFor = this.pick;
-    void this.reportMatch(c).then(async (m) => {
-      if (m === undefined || this.pick !== shownFor) return;
+    void this.reportMatch(c, p).then(async (m) => {
+      if (m === undefined || this.project !== p || this.pick !== shownFor) return;
       const before = this.reportMatches.get(c.id);
       this.reportMatches.set(c.id, m);
       const value = (valuesOf(c).hrms ?? {}) as Json;
@@ -5841,14 +6132,21 @@ export class SiMode {
       // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
       const j = journalOf(p.folder);
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
-      if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
+      // (nor one that could not be saved: the save's end draws this again, and the same fill would be tried without end)
+      const fill = JSON.stringify([value, m]);
+      if (!p.readOnly && !undone && this.fillFailed.get(c) !== fill && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
-        await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c, undefined, 'Edit', c.folder);
+        await this.act(async () => {
+          this.fillFailed.set(c, fill);
+          await this.saveFound(c, p);
+          this.fillFailed.delete(c);
+        }, false, c, undefined, 'Edit', c.folder);
         return;
       }
       if ((before?.file ?? null) !== (m?.file ?? null) || before?.mz !== m?.mz || before === undefined) { this.check(); this.paintWarnings(); return; }
       const fin = this.page.querySelector<HTMLInputElement>('input[aria-label="HRMS Found m/z"]');
-      if (fin && document.activeElement !== fin) fin.value = partText(value.found);
+      // (shown as saved: cleared or typed over after it, that is a change again)
+      if (fin && document.activeElement !== fin) this.showSaved(fin, partText(value.found));
       const tol = hrmsTolerance(p.settings);
       let text = '';
       if (foundIsFromReport(value)) text = `Found m/z from the report ${String((value[FOUND_FROM_KEY] as Json).file)}; type over it to use a different value.`;
@@ -5922,7 +6220,11 @@ export class SiMode {
   /** Change `o` and save it; a save that fails leaves it as it was, so the page shows what is saved and the next save doesn't write this. */
   private async savedOr(o: Json, change: () => void, save: () => Promise<void>): Promise<void> {
     const was = cloneJson(o);
-    try { change(); await save(); } catch (e) { putBack(o, was); throw e; }
+    try { change(); await save(); } catch (e) {
+      // (refused over another program's change: what is in memory is that program's now)
+      if (!(e instanceof ChangedOutsideError)) putBack(o, was);
+      throw e;
+    }
   }
 
   /** A change to the view of the dashboard shown (saved as one step of Undo); `redraw`: its grid is drawn again. */
@@ -6224,10 +6526,11 @@ export class SiMode {
     this.go({ kind: 'compound', id: c.id });
     if (!key) return;
     requestAnimationFrame(() => {
-      const row = this.page.querySelector<HTMLElement>(`.si-field[data-key="${CSS.escape(key)}"]`);
+      // (the structure is in the page's header, not in a field of its own)
+      const row = this.page.querySelector<HTMLElement>(key === 'structure' ? '.si-cpd-head .si-struct' : `.si-field[data-key="${CSS.escape(key)}"]`);
       if (!row) return;
       scrollToItem(row, 'center');
-      row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button')?.focus({ preventScroll: true });
+      (row.matches('button') ? row : row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button'))?.focus({ preventScroll: true });
       row.classList.remove('si-flash');
       void row.offsetWidth;
       row.classList.add('si-flash');
@@ -6408,10 +6711,14 @@ export class SiMode {
         input = inp;
       }
       input.setAttribute('aria-label', `${def.label}${part.label ? ' ' + part.label : ''}`);
-      const save = (): void => void this.act(async () => {
-        await p.setPart(c, def.key, part.key, input.value);
-        if (def.key === 'hrms' && await this.syncFound(c)) await p.saveCompound(c);
-      }, false, c);
+      const save = (): void => {
+        // (what the box holds now: a save before this one may show it as saved then, before this one's turn)
+        const typed = input.value;
+        void this.act(async () => {
+          await p.setPart(c, def.key, part.key, typed);
+          if (def.key === 'hrms') await this.saveFound(c, p);
+        }, false, c);
+      };
       if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
       cell.append(input);
       if (part.suffix) cell.append(el('span', 'si-suffix', part.suffix));
@@ -6539,9 +6846,53 @@ export class SiMode {
 
   private nmrEditor(body: HTMLElement, c: SiCompound): void {
     const p = this.project!;
-    const reports = (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
-    const save = (): Promise<void> => p.setValue(c, 'nmr', reports);
-    for (const r of reports) {
+    const reports = (): Json[] => (Array.isArray(valuesOf(c).nmr) ? valuesOf(c).nmr : []) as Json[];
+    /**
+     * Change one report as the compound has them when its turn comes (another program, or the Live
+     * Preview, may have changed the others since the page was drawn), and save it. `was`: what the
+     * line shows, to find its report by when others were put in or taken out before it.
+     */
+    const change = (at: number, was: { now: string }, f: (list: Json[], i: number) => void): Promise<void> => {
+      const list = cloneJson(reports()) as Json[];
+      // (one that had no id can have got one since, from another program or as it was read again, with a label from the live
+      // link and its parts in another order: it is known by the rest of it)
+      const then = JSON.parse(was.now) as Json;
+      const isIt = (x: Json): boolean => JSON.stringify(x) === was.now;
+      const bare = (x: Json, isNamed = !!partText(then.label)): string => JSON.stringify(Object.keys(x).filter((k) => k !== 'id' && (k !== 'label' || isNamed)).sort().map((k) => [k, x[k]]));
+      // (not one that another line shows, and of several only the one in its place)
+      const others = new Set(lines.flatMap((x) => (x === was ? [] : [partText((JSON.parse(x.now) as Json).id)])));
+      // (nor the one of a line that has its label)
+      const labeled = new Set(partText(then.label) ? [] : lines.flatMap((x) => { const o = JSON.parse(x.now) as Json; return x === was || !partText(o.label) ? [] : [bare(o, true)]; }));
+      const named = partText(then.id) ? [] : list.flatMap((x, k) => (partText(x.id) && !others.has(partText(x.id)) && !labeled.has(bare(x, true)) && bare(x) === bare(then) ? [k] : []));
+      // (another line with the same text and nothing to tell it by, a label or an ID: a report labeled since is this one's only in its place)
+      const hasTwin = !partText(then.label) && lines.some((x) => { const o = JSON.parse(x.now) as Json; return x !== was && !x.isGone && !partText(o.id) && !partText(o.label) && bare(o) === bare(then); });
+      // (nor in its place once reports were taken out or put in: that can be the other one's)
+      const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
+      const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
+      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      f(list, i);
+      return p.setValue(c, 'nmr', list);
+    };
+    // (what each line of the page shows, to tell a report another line shows from one changed elsewhere)
+    const lines: { now: string; isGone: boolean }[] = [];
+    reports().forEach((r, at) => {
+      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '', isGone: false };
+      lines.push(shown);
+      const nucleus = (json: string): string => partText((JSON.parse(json) as Json).nucleus);
+      // (typed in a line and the line then removed: its box, saved as the page goes, has no report to change)
+      const edit = (part: Json): Promise<void> => (shown.isGone ? Promise.resolve() : change(at, shown, (list, i) => {
+        // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
+        // none there, one another line shows, or as many as were taken out or put in that its place is not known, it is a new one)
+        const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
+        const there = list.length === lines.filter((x) => !x.isGone).length && !id && !partText(list[at]?.id) && partText(list[at]?.nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
+        const { id: _id, label, ...rest } = JSON.parse(shown.now) as Json;
+        // (its label too, unless a report of the nucleus it has now has it: a label names one)
+        const nuc = partText(part.nucleus) || nucleus(shown.now);
+        const next = Object.assign(to ?? { ...rest, ...(partText(label) && !list.some((x) => partText(x.label).trim() === partText(label).trim() && reportNucleus(partText(x.nucleus)) === reportNucleus(nuc)) ? { label } : {}) }, part);
+        if (!to) list.push(next);
+        shown.next = JSON.stringify(next);
+      }).then(() => { shown.now = shown.next; }));
       const line = el('div', 'si-nmr');
       const sel = el('select');
       for (const n of NUCLEI) sel.add(new Option(nucleusLabel(n), n));
@@ -6549,17 +6900,17 @@ export class SiMode {
       if (nuc && !(NUCLEI as readonly string[]).includes(nuc)) sel.add(new Option(nuc, nuc));
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
-      sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      sel.addEventListener('change', () => void this.act(() => edit({ nucleus: sel.value }), false, c));
+      const box = new SiRichBox(partText(r.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => edit({ text: t }), false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
       rm.title = 'Remove this report';
       // (a second click before the page is drawn again finds the report gone: it removes nothing, not the last one)
-      rm.addEventListener('click', () => void this.act(() => { const at = reports.indexOf(r); if (!p.readOnly && at >= 0) reports.splice(at, 1); return save(); }));
+      rm.addEventListener('click', () => void this.act(() => { if (shown.isGone) return Promise.resolve(); return change(at, shown, (list, i) => { if (i < 0) throw new SiProjectError('This report has changed since the page was drawn, so it was not removed. Try again.'); list.splice(i, 1); }).then(() => { shown.isGone = true; }); }));
       line.append(sel, box.el, rm);
       body.append(line);
-    }
+    });
   }
 
   private citationsEditor(body: HTMLElement, c: SiCompound): void {
@@ -6618,8 +6969,10 @@ export class SiMode {
         failed = true;
         p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
-        if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from)) {
+        if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
           k.stale = true;
+          // (the page shows the other structure now, and its formula and warnings go by it)
+          if (isStructureFile(e.path)) this.forgetStructure(p.compounds.find((c) => e.path.startsWith(`${c.folder}/`)), p);
           if (typed) this.whoseBox(p, e, typed());
           else {
             this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {}, false);
@@ -6703,7 +7056,7 @@ export class SiMode {
       ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
       : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops what you typed. ${cancel}`)).then((pick) => {
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
       this.isAsking = false;
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
@@ -6807,7 +7160,7 @@ export class SiMode {
         try {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
-          if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+          if (planned.hrms) await this.saveFound(planned.hrms, p);
         } catch (e) {
           // (what is in memory may now differ from the files until they are read again below: a change
           // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
@@ -6978,7 +7331,7 @@ export class SiMode {
    * a plain box's own.)
    */
   private holdPlace(): (isDrawn: boolean) => Promise<void> {
-    const top = this.page.scrollTop, typed: (() => void)[] = [], p = this.project;
+    const top = this.page.scrollTop, typed: { again: () => void; el: Element | null; key?: string }[] = [], p = this.project;
     const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
     const boxes = (): [string, HTMLElement][] => {
       const seen = new Map<string, number>();
@@ -6989,10 +7342,13 @@ export class SiMode {
       });
     };
     const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
+    // (what a box is known by once the page is drawn again)
+    const boxOf = (e: Element | null): Element | null => e?.closest('.si-rich, input, textarea') ?? null;
+    const nameOf = (e: Element): string | undefined => [...boxes(), ...focusKeys(this.pane)].find(([, x]) => x === e)?.[0];
     const hold = (e: InputEvent): void => {
       if (!e.cancelable) return;
-      const again = typedAgain(e);
-      if (again) { e.preventDefault(); typed.push(again); }
+      const again = typedAgain(e), el = boxOf(e.target instanceof Element ? e.target : null);
+      if (again) { e.preventDefault(); typed.push({ again, el, key: el ? nameOf(el) : undefined }); }
     };
     this.pane.addEventListener('beforeinput', hold, true);
     return async (isDrawn) => {
@@ -7017,8 +7373,11 @@ export class SiMode {
       } finally {
         this.pane.removeEventListener('beforeinput', hold, true);
         const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
-        if (isBox && this.project === p) for (const f of typed) f();
-        else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
+        // (only in the box they were for: the person may have gone on to another one)
+        const into = isBox && this.project === p ? boxOf(at) : null, name = into && typed.length ? nameOf(into) : undefined;
+        let lost = false;
+        for (const t of typed) if (into && (t.el === into || (t.key !== undefined && t.key === name))) t.again(); else lost = true;
+        if (lost) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone or another one is in use, so the last keys were not put in. Type them again.', 7000);
       }
     };
   }
@@ -7101,7 +7460,16 @@ export class SiMode {
     if (live) input.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(flush, 700); });
     input.addEventListener('change', flush);
     this.flushers.push(flush);
-    return (saved) => { last = saved; input.value = saved; };
+    const show = (saved: string): void => { last = saved; input.value = saved; };
+    this.bound.set(input, show);
+    return show;
+  }
+  /** How each box saved as it is typed in (bind) shows a value saved some other way. */
+  private bound = new WeakMap<HTMLInputElement, (saved: string) => void>();
+  /** A box shows a value that is saved already (filled in from a report, or by a button beside it). */
+  private showSaved(input: HTMLInputElement, saved: string): void {
+    const show = this.bound.get(input);
+    if (show) show(saved); else input.value = saved;
   }
 
   /** A read-only project's fields can be read and copied, not changed. */
@@ -7256,7 +7624,7 @@ export class SiMode {
     const got = await ask(k ? 'Rename Scheme Page' : 'Rename Section', [{ name: 'name', label: 'Name', value: now }], { ok: 'Rename' });
     if (!got || !got.name.trim() || got.name.trim() === now) return;
     await this.act(async () => {
-      if (k) { k.data.name = got.name.trim(); await p.saveScheme(k); } else await p.renameSection(sec!.id, got.name);
+      if (k) await renameScheme(p, k, got.name); else await p.renameSection(sec!.id, got.name);
     });
     this.shownKey = '';
     this.refresh();
@@ -7668,7 +8036,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
-  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
+  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
@@ -7777,7 +8145,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
+  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -7862,7 +8230,7 @@ export class SiMode {
         await this.act(async () => {
           const made = await p.addSection(got.type as 'data' | 'text' | 'file' | 'xray', got.name.trim(), at, inside ? s!.id : null);
           // (an X-ray structure made with a compound picked shows that compound)
-          if (made.type === 'xray' && c) { made.data.compound = c.id; await p.saveSection(made); }
+          if (made.type === 'xray' && c) await p.changeSection(made, ['compound'], () => { made.data.compound = c.id; });
           this.pick = { kind: 'section', id: made.id };
         });
         return;
@@ -8084,7 +8452,11 @@ export class SiMode {
         this.go({ kind: 'warnings' });
         return;
       case 'spelling':
-        if (!nextMisspelled(this.page)) this.host.flash(typingPrefs.spelling ? 'No misspelled words on this page.' : 'The spelling check is off (Edit ▸ Typing and Spelling).');
+        // (the words are gone to on the SI page: shown again if it was hidden)
+        if (this.pageCollapsed) this.setPageCollapsed(false);
+        if (typingPrefs.spelling) await spellerReady();
+        if (this.project !== p || nextMisspelled(this.page)) return;
+        this.host.flash(!typingPrefs.spelling ? 'The spelling check is off (Edit ▸ Typing and Spelling).' : siSpellingProblem() || 'No misspelled words on this page.', siSpellingProblem() ? 8000 : undefined);
         return;
       case 'save-snapshot-docx':
         if (this.host.saveSnapshotDocx) await this.host.saveSnapshotDocx(p);
@@ -8107,6 +8479,7 @@ export class SiMode {
           if (read) this.host.flash('Read the project folder again.');
         }
         return;
+      case 'save-no-history': await this.host.saveWithoutHistory?.(p); return;
       case 'project-settings':
         this.projectSettings();
         return;
@@ -8153,6 +8526,7 @@ export class SiMode {
       case 'nav-pane':
         this.pane.classList.toggle('si-tree-off');
         try { localStorage.setItem('si.navPane', this.pane.classList.contains('si-tree-off') ? 'off' : 'on'); } catch { /* (not kept) */ }
+        this.edgesNow();
         requestAnimationFrame(() => this.live.view?.resize());
         this.viewState();
         return;
@@ -8177,6 +8551,16 @@ export class SiMode {
 
   /** Paste, Cut, Copy and Select All: where the person was typing, on the SI page or in the Live Preview. */
   private async clipboardCommand(cmd: string): Promise<void> {
+    const field = this.plainTyped();
+    if (field) {
+      if (cmd === 'select-all') { field.select(); return; }
+      // (before the clipboard is read, which some browsers ask about)
+      if (cmd !== 'copy' && this.isLocked(field)) return;
+      if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
+      const text = await this.clipboardText();
+      if (text !== null && this.plain === field && this.plainTyped()) this.typeInPlain(field, text);
+      return;
+    }
     const pv = this.previewTyped;
     if (pv) {
       if (cmd === 'select-all') { pv.selectAll(); return; }
@@ -8197,6 +8581,7 @@ export class SiMode {
     // (a cut from a button reaches the box with no beforeinput to refuse it)
     if (cmd === 'cut' && this.typing && selectionHasTag(this.typing)) { this.host.flash(KEEP_TAGS); return; }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
+    if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
     if (!got || !this.restoreTyping()) return;
@@ -8261,7 +8646,7 @@ export class SiMode {
     }
     if (c) { this.go({ kind: 'compound', id: c.id }); return; }
     if (pv && page >= 0) { pv.goToPage(page); return; }
-    if (!pv && /^S?\d+$/i.test(w)) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
+    if (!pv && isPageNumber(w, pageSettings(p.settings))) { this.host.flash(this.noPreviewWhy('Pages are counted in the Live Preview')); return; }
     this.host.flash(`No compound has the ID “${w}”${pv ? ', and no page is numbered that' : ''}.`);
   }
 
@@ -8274,7 +8659,7 @@ export class SiMode {
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
         // (a save that fails leaves the settings as they were)
         const was = cloneJson(p.settings);
-        try { await change(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
+        try { await change(); await p.saveSettings(); } catch (e) { if (!(e instanceof ChangedOutsideError)) putBack(p.settings, was); throw e; }
         // (structures and schemes are drawn again in the style chosen)
         this.forgetStructure();
         this.host.changed();
@@ -8318,6 +8703,23 @@ export class SiMode {
     return { key, custom: { label, type: own.type } };
   }
 
+  /** Save a compound's structure drawn or pasted here over `was`, the one the person had before them (another program's by now: whose stays is asked, act), then say the `notes` on it. */
+  private async putStructure(p: SiProject, c: SiCompound, mol: string, was: string | undefined, notes: string[], label?: string): Promise<void> {
+    let isSaved = false, isLate = false;
+    const say = (): void => { if (notes.length) this.host.flash(notes.join(' '), 8000); };
+    await this.act(async () => {
+      this.stillIn(p, c);
+      await p.setStructure(c, mol, was);
+      this.forgetStructure(c);
+      this.shownMols.set(c, mol);
+      isSaved = true;
+      // (saved after the question whose stays: said by this run, as the first is over)
+      if (isLate) setTimeout(say);
+    }, true, undefined, undefined, label);
+    isLate = true;
+    if (isSaved) say();
+  }
+
   private editStructure(c: SiCompound): void {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
@@ -8329,8 +8731,7 @@ export class SiMode {
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        let saved = false;
-        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); saved = true; }).then(() => { if (saved && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
+        void this.putStructure(p, c, m.molblock, mol, m.notes ?? []);
       });
     });
   }
@@ -8446,7 +8847,6 @@ export class SiMode {
       // any field brings back its value (addField), and they print again; they are said in the message, so none is a surprise)
       if (!fieldKeys(c).includes('spectra')) {
         back = (Array.isArray(valuesOf(c).spectra) ? (valuesOf(c).spectra as unknown[]) : []).filter((x) => x && typeof x === 'object' && !Array.isArray(x)).length;
-        await p.addField(c, { key: 'spectra' });
       }
       const subdir = def.subdir || 'spectra';
       const stem = pastedStem(type);
@@ -8459,12 +8859,7 @@ export class SiMode {
       let base = stem;
       for (let n = 2; await taken(base); n++) base = `${stem} (${n})`;
       const name = `${base}.${m.ext}`;
-      const file = await p.addAttachment(c, subdir, name, m.bytes);
-      const item: Json = { file, type, title: '', struct_caption: '' };
-      if (original) item.original = await p.addAttachment(c, subdir, file.replace(/\.[^.]+$/, '.emf'), original);
-      const list = (Array.isArray(valuesOf(c).spectra) ? valuesOf(c).spectra : (valuesOf(c).spectra = [])) as Json[];
-      list.push(item);
-      await p.saveCompound(c);
+      await p.attachListed(c, { key: 'spectra' }, subdir, [{ name, bytes: m.bytes, ...(original ? { original: { ext: 'emf', bytes: original } } : {}), item: (file) => ({ file, type, title: '', struct_caption: '' }) }]);
       this.forgetThumbs(p);
       saved = true;
     });
@@ -8507,10 +8902,8 @@ export class SiMode {
       if (go !== 'go') return;
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
-    const mol = molblock;
-    let saved = false;
-    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); saved = true; });
-    if (saved && molNotes.length) this.host.flash(molNotes.join(' '), 8000);
+    // (a page whose structure could not be read, or isn't shown yet: one in the file is asked about)
+    await this.putStructure(p, c, molblock, this.shownMols.get(c) ?? '', molNotes);
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -8540,11 +8933,8 @@ export class SiMode {
       if (go !== 'go' || this.project !== p) return;
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
-    const mol = m.molblock;
-    let done = false;
-    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
-    if (done) this.nameNotes([...got.notes, ...(m.notes ?? [])]);
+    await this.putStructure(p, c, m.molblock, this.shownMols.get(c) ?? '', [...got.notes, ...(m.notes ?? [])], 'Structure from Name');
   }
 
   private async addFiles(c: SiCompound, def: FieldDef): Promise<void> {
@@ -8552,14 +8942,10 @@ export class SiMode {
     const files = await this.host.pickFiles(def.key === 'spectra' ? 'Spectra (PDF or pictures)' : 'Files (PDF or pictures)', ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'svg']);
     if (!files.length) return;
     await this.act(async () => {
-      if (!fieldKeys(c).includes(def.key)) await p.addField(c, { key: def.key });
-      const list = (Array.isArray(valuesOf(c)[def.key]) ? valuesOf(c)[def.key] : (valuesOf(c)[def.key] = [])) as Json[];
-      for (const f of files) {
-        const name = await p.addAttachment(c, def.subdir || 'files', f.name, f.bytes);
-        const item: Json = def.key === 'spectra' ? { file: name, type: guessSpectrum(name), title: '', struct_caption: '' } : { file: name, caption: '', placement: 'inline', label: '' };
-        list.push(item);
-      }
-      await p.saveCompound(c);
+      await p.attachListed(c, { key: def.key }, def.subdir || 'files', files.map((f) => ({
+        name: f.name, bytes: f.bytes,
+        item: (file: string): Json => (def.key === 'spectra' ? { file, type: guessSpectrum(file), title: '', struct_caption: '' } : { file, caption: '', placement: 'inline', label: '' }),
+      })));
       this.forgetThumbs(p);
     });
   }
@@ -8699,8 +9085,11 @@ export function guessSpectrum(name: string): string {
   return '1H';
 }
 
+/** The text box the caret is in now: the page may have been drawn again since. */
+const boxOfCaret = (): HTMLElement | null => { const n = getSelection()?.anchorNode; return (n instanceof HTMLElement ? n : n?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null; };
+
 /** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
-function typedAgain(e: InputEvent): (() => void) | null {
+export function typedAgain(e: InputEvent): (() => void) | null {
   const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
   const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
   if (simple) return run(simple);
@@ -8708,7 +9097,14 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
+  const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
+  // (cleaned as a paste is: a page's own pictures, links and scripts are not put in)
+  const clean = html && (e.target as HTMLElement).isContentEditable ? htmlFor(box ?? (e.target as HTMLElement), html) : null;
+  // (words alone go in as the copied text has them, its lines too, as when pasted)
+  if (clean?.html && (clean.out || !text || hasFormatting(clean.html))) return () => { const to = boxOfCaret(); if (to) putHtml(to, clean.html); else document.execCommand('insertHTML', false, clean.html); };
+  // (nothing left of it, a picture of a page alone: not the browser's own drop either, which would put it in as it is)
+  if (clean && (clean.out || !text)) return () => {};
+  return text ? run('insertText', text) : null;
 }
 
 /**

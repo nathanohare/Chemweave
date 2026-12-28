@@ -5,15 +5,17 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import { Workbook, mergesApart, MERGES_OVER, CellStyle, type Sheet } from '../sheet/workbook';
 import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
 import { keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
+import { nameProblem } from '../sheet/names';
+import { linkOfRecord } from './xls-links';
 
 export { isXls } from './sheet-sniff';
 
@@ -25,7 +27,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
-  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225,
+  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225, HLINK: 0x01b8,
 } as const;
 
 /** The parts of a stream read so far for its sheets. Each sheet has its own, so only a damaged file has several name the same. */
@@ -289,6 +291,9 @@ interface FormulaWorld {
   /** EXTERNSHEET's entries: the first and last sheet of each (-1 for another workbook). */
   xti: { first: number; last: number }[];
   names: string[];
+  /** The sheet each name belongs to (undefined: the whole workbook), and the one whose formula is being read. */
+  scopes?: (number | undefined)[];
+  here?: number;
   /** Functions newer than the format, by the number of the name that stands for each (_xlfn.STDEV.S). */
   newer?: ReadonlyMap<number, string>;
   /** Filled in with the numbers of the names a formula uses, when given. */
@@ -345,10 +350,12 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
   const area = (r1: number, r2: number, c1: number, c2: number, rel: boolean) => {
     const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
     const bare = (t: string) => t.replace('$', '');
+    // (a name's block with one end that moves with the cell using it is not whole rows or columns: $A1:IV1 is not, from another column)
+    const alike = (x: string, y: string) => row !== null || x.startsWith('$') === y.startsWith('$');
     // (only from row 1: 65536:65536 is that one row)
-    const last = (t: string) => (p && bare(p[2]) === '1' ? t.replace('65536', String(MAX_ROWS)) : t);
-    if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
-    if (p && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
+    const last = (t: string) => (p && alike(p[2], p[4]) && bare(p[2]) === '1' ? t.replace('65536', String(MAX_ROWS)) : t);
+    if (p && alike(p[1], p[3]) && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
+    if (p && alike(p[2], p[4]) && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
     return `${a}:${b}`;
   };
   const sheetPrefix = (ixti: number) => {
@@ -412,6 +419,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
       case 0x22: {
         const n = d[i] & 0x7f, code = u16(d, i + 1), tab = code & 0x7fff;
         i += 3;
+        // (fCeFunc: a command of the old macro language by its own numbers, not a function: [MS-XLS] 2.5.198.63)
+        if (code & 0x8000) throw new Unreadable('function');
         // (a function by name: the first of its arguments is the name)
         if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
@@ -427,10 +436,11 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
       case 0x23: {
         const fn = world.newer?.get(u16(d, i) - 1);
         if (fn) { st.push(NEWER + fn); i += 4; break; }
-        const name = world.names[u16(d, i) - 1];
-        world.used?.add(u16(d, i) - 1);
+        const at = u16(d, i) - 1, name = world.names[at], home = world.scopes?.[at];
+        world.used?.add(at);
         if (!name) throw new Unreadable('name');
-        st.push(name);
+        // (another sheet's own name, said with its sheet: by itself it would be this sheet's or the workbook's)
+        st.push(home === undefined || home === world.here ? name : `${quoteSheets(world.sheetNames[home], world.sheetNames[home])}!${name}`);
         i += 4;
         break;
       }
@@ -545,11 +555,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!bof || bof.id !== R.BOF) throw new Error('This Excel file is too old to read (before Excel 5). Save it as .xlsx in Excel first.');
   const biff8 = u16(bof.data, 0) === 0x0600;
   const warnings: string[] = [];
+  let overMerges = 0;
 
   let date1904 = false;
-  let ansi = WIN1252;
+  let ansi = WIN1252, linkText = WIN1252;
   const sst: string[] = [];
-  const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
+  const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
   const sheets: { name: string; at: number; hidden: boolean }[] = [];
@@ -568,7 +579,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       case R.FILEPASS: throw new Error('This workbook is protected with a password. Open it in Excel, take the password off, and save it again.');
       case R.DATEMODE: date1904 = u16(d, 0) === 1; break;
       // (BIFF8 keeps its 8-bit text as Latin-1 whatever the code page says, [MS-XLS] 2.5.293)
-      case R.CODEPAGE: if (!biff8 && d.length >= 2) ansi = decoderForCodePage(u16(d, 0)); break;
+      // (a link's file name in its short form is in the code page all the same, [MS-OSHARED] 2.3.7.8)
+      case R.CODEPAGE: if (d.length >= 2) { linkText = decoderForCodePage(u16(d, 0)); if (!biff8) ansi = linkText; } break;
       case R.SST: {
         if (!biff8) break;
         const n = u32(d, 4);
@@ -642,7 +654,23 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     return a === undefined || b === undefined ? { first: -1, last: -1 } : { first: a, last: b };
   });
   const newer = new Map(nameRecs.flatMap((n, i) => { const fn = n.builtin ? undefined : newerFunction(n.name); return fn ? [[i, fn] as const] : []; }));
-  const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name), newer };
+  // names that are cells in a sheet of today's size (RUN1, TAX2024), which had no such column when the file was made: with a _ before them, as Excel gives them
+  const taken = new Set(nameRecs.map((n) => n.name.toLowerCase())), renamed: { all: number[]; says: string }[] = [];
+  // (one of two sheets, or of a sheet and the workbook, has one new name too: which of them a formula means stays as it was)
+  const given = new Map<string, { to: string; all: number[] }>();
+  const usable = nameRecs.map((n, i) => {
+    if (n.builtin || newer.has(i) || !nameProblem(n.name) || nameProblem(`_${n.name}`)) return n.name;
+    const had = given.get(n.name.toLowerCase());
+    if (had) { had.all.push(i); return had.to; }
+    let to = `_${n.name}`;
+    while (taken.has(to.toLowerCase())) to = `_${to}`; // bounded: by the file's names
+    taken.add(to.toLowerCase());
+    const all = [i];
+    given.set(n.name.toLowerCase(), { to, all });
+    renamed.push({ all, says: `${n.name} is ${to}` });
+    return to;
+  });
+  const world: FormulaWorld = { sheetNames: names, xti, names: usable, scopes: nameRecs.map((n) => (n.itab ? tabs[n.itab - 1] : undefined)), newer };
   const relativeNames = biff8 ? blankUnreadNames(nameRecs, world, tabs) : 0;
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
@@ -654,6 +682,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
+  // (as many linked cells as an .xlsx file's: 250,000 in a sheet and a million in the workbook)
+  let linksLeft = 1_000_000, linksCut = false, linksPast = false;
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0, longNames = 0;
   /** Comments, which aren't read, and the sheets whose filter (not read either) hides rows. */
   let comments = 0;
@@ -681,12 +711,14 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
-  const defined: DefinedName[] = [];
+  const defined: DefinedName[] = [], definedAt = new Set<number>();
   book.build(() => {
     sheets.forEach((sh, si) => {
+      world.here = si;
       const s = book.sheets[si];
       const recs = records(stream, sh.at, parts);
       const merges: Range[] = [];
+      const links = new Map<string, { R: Range; link: string }>();
       let filtering = false, active = false;
       const listed = new Set<number>();
       // (Excel's column records don't overlap: a damaged file's are read only so far)
@@ -823,6 +855,17 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
               merges.push(m);
             }
             break;
+          case R.HLINK: {
+            const R8 = { r1: u16(d, 0), r2: u16(d, 2), c1: u16(d, 4), c2: u16(d, 6) };
+            if (!biff8 || d.length < 32 || R8.r2 < R8.r1 || R8.c2 < R8.c1 || R8.c2 >= XLS_COLS) break;
+            // (the last sound one of the same cells)
+            const at = `${R8.r1},${R8.c1},${R8.r2},${R8.c2}`;
+            const link = linkOfRecord(d, (bytes) => linkText.decode(bytes));
+            if (!link) break;
+            links.delete(at);
+            links.set(at, { R: R8, link });
+            break;
+          }
           case R.COLINFO: {
             // (one that ends before its width is from a damaged file)
             if (d.length < 6) break;
@@ -876,7 +919,25 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
-      if (merges.length) s.setMerges(merges);
+      const apart = mergesApart(merges);
+      overMerges += merges.length - apart.length;
+      if (apart.length) s.setMerges(apart);
+      // (once every cell is in: a cell put in again would lose its link)
+      let sheetLinks = Math.min(250_000, linksLeft);
+      for (const { R: b, link } of links.values()) {
+        // (one on a very big block, such as the whole sheet, stops past the last cell in use, as in an .xlsx)
+        if ((b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) > 250_000) {
+          const r2 = Math.min(b.r2, Math.max(b.r1 + 999, s.lastRow)), c2 = Math.min(b.c2, Math.max(b.c1 + 99, s.lastCol));
+          if (r2 < b.r2 || c2 < b.c2) linksPast = true;
+          Object.assign(b, { r2, c2 });
+        }
+        const width = Math.min(b.c2 - b.c1 + 1, sheetLinks), rows = width > 0 ? Math.min(b.r2 - b.r1 + 1, Math.floor(sheetLinks / width)) : 0;
+        if (rows <= b.r2 - b.r1 || width <= b.c2 - b.c1) linksCut = true;
+        sheetLinks -= rows * width;
+        linksLeft -= rows * width;
+        // budget: 250,000 linked cells at most (sheetLinks, above)
+        for (let r = b.r1; r < b.r1 + rows; r++) for (let c = b.c1; c < b.c1 + width; c++) s.setLink(r, c, link);
+      }
       // (rows hidden unless listed: up to the last listed here, the rest by the sheet's own setting, as for an .xlsx)
       if (s.fileRowHeight?.zero) {
         let last = -1;
@@ -901,24 +962,31 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (!world.names[i]) continue;
       try {
         const local = n.itab ? tabs[n.itab - 1] : undefined;
-        defined.push({ name: n.name, formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
+        world.here = local;
+        defined.push({ name: world.names[i], formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
+        definedAt.add(i);
       } catch (e) {
         // a name this program can't read is left out
         if (e instanceof Unreadable && e.message === NO_ROOM) longNames++;
       }
     }
     if (defined.length) book.setNames(defined);
+    const kept = renamed.filter((x) => x.all.some((i) => definedAt.has(i)));
+    if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
   keepFileValues(book, fileVals);
   const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references to cells far away ${relativeNames > 1 ? 'were' : 'was'} left out.`);
+  if (overMerges) warnings.push(MERGES_OVER);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cell${blanksLeft > 1 ? 's' : ''} was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (longNames) warnings.push(`${longNames.toLocaleString('en-US')} defined name${longNames > 1 ? 's' : ''} with a long formula ${longNames > 1 ? 'were' : 'was'} left out: the workbook has more long formulas than can be read here.`);
   if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
   if (parts.cut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${parts.cut.toLocaleString('en-US')} of them ${parts.cut > 1 ? 'are' : 'is'} empty or cut short here.`);
+  if (linksPast) warnings.push('Links on cells past the last one in use were left out.');
+  if (linksCut) warnings.push('Links past the first 250,000 linked cells of a sheet, or the first million of the workbook, were left out.');
   if (comments) warnings.push(`${comments.toLocaleString('en-US')} comment${comments > 1 ? 's were' : ' was'} left out.`);
   if (filteredSheets.length) warnings.push(`Rows hidden by a filter on ${filteredSheets.join(', ')} stay hidden, but the filter was left out: show them with Show Hidden Rows.`);
   if (filterOnly.length) warnings.push(`The filter on ${filterOnly.join(', ')} was left out.`);

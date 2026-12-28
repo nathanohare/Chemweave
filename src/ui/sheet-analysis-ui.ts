@@ -9,7 +9,7 @@ import { pickedCells } from './picked-cells';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, contentsIn } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, inRange, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -586,14 +586,20 @@ export class SheetAnalysis {
 
   /** Write results on `R` (`go`), asking first when its cells hold something (`kept`: what the window says after Cancel). `blocked` says what stops them, looked at again after the question. */
   private overwrite(s: Sheet, R: Range, what: string, kept: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
-    const busy = calculatedIn(s, R) || s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
-    if (!busy) { go(); return null; }
+    // (typing still open goes in first: what the question is about is judged with it)
+    this.view.commitEdit();
+    const held = contentsIn(s, R);
+    if (!held && !calculatedIn(s, R)) { go(); return null; }
     return ask('Overwrite?', [], { ok: 'Overwrite', note: `${what} ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
       .then((ok) => {
         if (!ok) return kept;
+        this.view.commitEdit();
         const now = blocked();
-        if (!now) go();
-        return now;
+        if (now) return now;
+        // (asked again when the cells were changed meanwhile: what was agreed to is what they held then)
+        if (contentsIn(s, R) !== held) return this.overwrite(s, R, what, kept, blocked, go);
+        go();
+        return null;
       });
   }
 

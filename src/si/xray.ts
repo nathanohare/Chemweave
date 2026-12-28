@@ -16,11 +16,12 @@ export const XRAY_WIDTH = 340;
 const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-/** The section's data block: the one it names, else the first with atoms; null when the CIF has none. */
+/** The section's data block: the one it names, or the first with atoms when it names none; null when the CIF has none, or not the one named (another would be another structure). */
 export function xrayBlock(cif: string, wanted: string): { block: CifBlock | null; error: string } {
   const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
   if (!blocks.length) return { block: null, error: 'its CIF holds no structure (no _atom_site_ table)' };
-  return { block: blocks.find((b) => b.name === wanted) ?? blocks[0], error: '' };
+  const block = wanted ? blocks.find((b) => b.name === wanted) ?? blocks.find((b) => b.name.toLowerCase() === wanted.toLowerCase()) : blocks[0];
+  return block ? { block, error: '' } : { block: null, error: `its CIF has no data block “${wanted}” with a structure any more. Choose one of its data blocks` };
 }
 
 /** SI Assistant's stored view (ViewSettings JSON) as this program's; nothing stored: the best view. */
@@ -49,8 +50,10 @@ function viewOf(stored: Json, atoms: CrystalSpec['atoms']): { view: XView; zoom:
   // what Chemweave's viewer adds (SI Assistant reads past these keys)
   const places = ['auto', 'open', 'right', 'left', 'above', 'below', 'center'];
   if (places.includes(str(stored.label_place))) v.labelPlace = stored.label_place as LabelPlace;
-  const gap = Number(stored.label_gap);
-  if (stored.label_gap !== undefined && Number.isFinite(gap) && gap >= 0 && gap <= 20) v.labelGap = gap;
+  // (null, '' or false in a file edited by hand is no 0)
+  const num = (x: unknown): number => (typeof x === 'number' || (typeof x === 'string' && x.trim()) ? Number(x) : NaN);
+  const gap = num(stored.label_gap);
+  if (Number.isFinite(gap) && gap >= 0 && gap <= 20) v.labelGap = gap;
   if (typeof stored.leaders === 'boolean') v.leaders = stored.leaders;
   if (stored.label_style === 'paren' || stored.label_style === 'plain') v.labelStyle = stored.label_style;
   const sides = Object.entries(dict(stored.label_sides)).filter(([, x]) => places.includes(str(x)));
@@ -60,8 +63,8 @@ function viewOf(stored: Json, atoms: CrystalSpec['atoms']): { view: XView; zoom:
   const nums = (x: unknown): number[] => (Array.isArray(x) ? x.filter((n): n is number => typeof n === 'number' && Number.isInteger(n)) : []);
   if (nums(stored.hidden_atoms).length) v.hiddenAtoms = nums(stored.hidden_atoms);
   if (nums(stored.faded_atoms).length) v.fadedAtoms = nums(stored.faded_atoms);
-  const fade = Number(stored.fade);
-  if (stored.fade !== undefined && Number.isFinite(fade) && fade >= 0 && fade <= 1) v.fade = fade;
+  const fade = num(stored.fade);
+  if (Number.isFinite(fade) && fade >= 0 && fade <= 1) v.fade = fade;
   const zoom = Number(stored.zoom);
   return { view: v, zoom: rot && Number.isFinite(zoom) && zoom > 0 ? zoom : null };
 }

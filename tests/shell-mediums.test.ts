@@ -220,7 +220,7 @@ describe('a recovery note that could not be written is tried again', () => {
     [body('async function noteSiSource('), body('function stopNoteRetry('), body('async function closeSiProject(')].join('\n'), '{ noteSiSource, closeSiProject }', {
       siFiles: async () => ({ note: async (_w: unknown, n: { unsaved: boolean }) => note(n.unsaved), discard: async () => {} }),
       siFileStates: new Map(open ? [open] : []), siWebStates: new Map(), SI_NOTE_RETRY_MS: 2000, SI_NOTE_RETRY_MOST_MS: 60000,
-      siSavesDone: async () => {}, journalOf: () => null, siWebKept: async () => ({}),
+      siSavesDone: async () => {}, siSettled: async () => {}, journalOf: () => null, siWebKept: async () => ({}),
     });
   const full = () => { throw new Error('The disk is full'); };
   const st = (): St => ({ notedDirty: true, counter: { dirty: true }, discarded: false, working: { root: 'work' }, stamp: null } as St);
@@ -633,7 +633,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-    chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
+    chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
@@ -652,7 +652,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);

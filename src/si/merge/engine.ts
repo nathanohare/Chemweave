@@ -72,8 +72,11 @@ export interface Entry {
   restored?: string;
   /** The entry (its ID) that it takes back, or some of it. */
   undid?: string;
-  /** What its author says about it, or about someone else's change (`about`: the registers it is of). */
-  note?: { text: string; about: string[] };
+  /**
+   * What its author says about it, or about someone else's change (`about`: the registers it is of;
+   * `on`: the card under Reviewed it was written on, so that everyone sees it there and nowhere else).
+   */
+  note?: { text: string; about: string[]; on?: string };
 }
 
 export interface Conflict {
@@ -132,7 +135,10 @@ export function replaces(a: Ver, b: Ver): boolean {
 const add = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
 /** The data of a compound that goes with its structure. */
-const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield'];
+// duplicate-ok: the results a new structure puts in doubt, not the fields of an imported page in their printing order (FIELD_ORDER)
+const TOLD = ['name', 'hrms', 'nmr', 'ea', 'yield', 'rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
+/** Those a history written before 2026-12-26 says nothing of: which structure each went with was not noted. */
+const TOLD_LATER = ['rotation', 'ee', 'dr', 'ir', 'mp', 'rf', 'xray'];
 const REFS = ':references.json#';
 const structureOf = (id: string): string => `${id}:structure.*@file`;
 
@@ -522,7 +528,9 @@ export class State {
       // (or by taking back that it was taken out)
       const text = v.undo ? (v.undo.value === null ? v.undo.over.find((o) => o.value?.startsWith('{'))?.value : null) : v.over.every((o) => isOut(o, v)) ? v.value : null;
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
-      if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
+      // (one with only "doi:" or a space has none)
+      const own = typeof doi === 'string' ? normaliseDoi(doi).toLowerCase() : '';
+      if (own) add(byDoi, own, v);
     }
     // (one whose DOI was put right before its people knew of the other is another paper, unless someone made them one)
     const idIn = (v: Ver): string => dec(v.key.slice(REFS.length + 1)), points = (v: Ver, to: Ver): boolean => this.versions(v.key).some((u) => u.value === `=${idIn(to)}`);
@@ -1240,6 +1248,8 @@ export function toldBy(s: State, id: string): string[] {
 /** Whether data was entered with this structure there, or the structure drawn with that data there. */
 function matches(s: State, m: Ver, d: Ver): boolean {
   if (m.entry === d.entry) return true;
+  // (but not one entered apart from the structure, by an older version of Chemweave that doesn't note it)
+  if (!d.on && TOLD_LATER.includes(pathOf(d.key)[1]) && !apart(m.entry, d.entry)) return true;
   const same = (id: string, key: string, v: Ver): boolean => { const x = s.version(key, id); return x === v || (!!x && x.value === v.value); };
   if (d.on ? d.on.some((id) => same(id, m.key, m)) : !d.entry && !m.entry) return true;
   return (m.on ?? []).some((x) => { const i = x.lastIndexOf(' '); return x.slice(0, i) === d.key && same(x.slice(i + 1), d.key, d); });

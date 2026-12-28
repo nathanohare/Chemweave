@@ -652,14 +652,14 @@ export function exportText(s: Settings, date = new Date()): string {
  * use now: what the file leaves out stays as it is, and so does what belongs to this computer.
  * A file saved from the Hotkeys window changes the keys only. Null when the file is neither.
  */
-export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
+export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** The settings the file gives. */ keys: string[]; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return null; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r.kind === 'hotkeys') {
     if (!r.hotkeys || typeof r.hotkeys !== 'object' || Array.isArray(r.hotkeys)) return null;
-    return { settings: { ...now, hotkeys: r.hotkeys as KeyOverrides }, only: 'hotkeys' };
+    return { settings: { ...now, hotkeys: r.hotkeys as KeyOverrides }, only: 'hotkeys', keys: ['hotkeys'] };
   }
   if (r.app !== 'Chem Illustrator' || (r.kind !== undefined && r.kind !== 'settings')) return null;
   const merged: Record<string, unknown> = { ...JSON.parse(settingsText(now)), ...r };
@@ -673,7 +673,9 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   delete kept.assistantLook;
   merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
   const cut = [palettesCut(r.palettes), templatesUnreadText(r.templates)].filter(Boolean).join(' ');
-  return { settings: parseSettings(JSON.stringify(merged)), ...(cut ? { cut } : {}) };
+  // (not the AI settings, which are this computer's but for one)
+  const keys = Object.keys(r).filter((k) => k !== 'ai' && !(THIS_COMPUTER as readonly string[]).includes(k));
+  return { settings: parseSettings(JSON.stringify(merged)), keys, ...(cut ? { cut } : {}) };
 }
 
 /** What to say of the templates in saved settings that can't be read: once, as they are then kept apart (Settings.templatesUnread). Null when all can. */
@@ -790,6 +792,140 @@ async function readSettings(notice: (msg: string) => void, store: SettingsStore)
   return parseSettings(null);
 }
 
+/** Settings by name, each as text to compare. */
+type Texts = Map<string, string>;
+const textsOf = (text: string): Texts => new Map(Object.entries(JSON.parse(text) as Record<string, unknown>).map(([k, v]) => [k, JSON.stringify(v)]));
+/** This window's settings as it last read or saved them, and as they stood in the browser's storage then: another tab of the page saves there too. */
+let mine: Texts | null = null, seen: Texts = new Map();
+/** Those set on purpose since (settingsSet): whole, or only the fields named. */
+const forced = new Map<string, ReadonlySet<string> | null>();
+
+/** The settings this window starts with (loadSettings', once they are in use): from here on it saves over another tab's only what is changed here. */
+export function settingsInUse(s: Settings): void {
+  mine = textsOf(settingsText(s));
+  forced.clear();
+  if (isTauri()) return;
+  try { seen = textsOf(localStorage.getItem(STORAGE_KEY) ?? '{}'); } catch { seen = new Map(); }
+}
+
+/**
+ * Settings set on purpose, though they may be what this window has already (an import, a reset): the next save
+ * writes them over another tab's. `parts` names the fields set in a group of choices, where only some are (a page
+ * that resets a few of them): the rest of the group stays as another tab left it.
+ */
+export function settingsSet(keys: readonly string[], parts: Readonly<Record<string, readonly string[]>> = {}): void {
+  for (const k of keys) forced.set(k, null);
+  for (const [k, fields] of Object.entries(parts)) {
+    if (forced.get(k) === null) continue;
+    forced.set(k, new Set([...(forced.get(k) ?? []), ...fields]));
+  }
+}
+
+/** Settings of separate choices by name, and lists of things with a name each: what two tabs changed in one of them is put together. (Any other is one choice: the last one made.) */
+const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes', 'ai', 'focal', 'depthShade', 'siPreview']);
+const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palettes', 'myStyles', 'darkPalettes', 'highlightLooks', 'formatFavorites', 'quickParts', 'dictionary', 'replacements']);
+/** Settings that say something only together: a style, and what is changed in it. */
+const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
+/**
+ * Fields of a group that say something only together, so that two tabs never make a pair that neither of them chose:
+ * a service with the model and address it is reached by, and the two flags that stand for one choice of three
+ * (whether the whole document is sent once, from then on, or always).
+ */
+const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base'], ['sendDocument', 'keepDocument']] };
+
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** `theirs` with what was changed from `was` to `now`, field by field. */
+function withFields(theirs: unknown, was: unknown, now: unknown, together: readonly (readonly string[])[] = []): unknown {
+  // (a group of choices this window or the other has none of yet, a shortcut context nobody has
+  // changed here, stands for an empty one: what the other tab put in it is kept)
+  if (!isMap(now) && !isMap(was)) return now;
+  if (!isMap(theirs) && !isMap(now)) return now;
+  const they = isMap(theirs) ? theirs : {}, had = isMap(was) ? was : {}, has = isMap(now) ? now : {};
+  const out = new Map(Object.entries(they));
+  // (a set of fields that say something only together: changed here, they are all taken from here, so that the
+  // other tab's service is never left with this tab's model, or one choice of three with neither tab's answer)
+  for (const unit of together) {
+    if (!unit.some((f) => JSON.stringify(had[f]) !== JSON.stringify(has[f]))) continue;
+    for (const f of unit) { if (Object.hasOwn(has, f)) out.set(f, has[f]); else out.delete(f); }
+  }
+  const asOne = new Set(together.flat());
+  for (const f of new Set([...Object.keys(had), ...Object.keys(has)])) {
+    if (asOne.has(f)) continue;
+    const a = Object.hasOwn(had, f) ? had[f] : undefined, b = Object.hasOwn(has, f) ? has[f] : undefined;
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    // (emptied here: the fields this window had go, and what the other tab put there stays; the group goes only when nothing is left)
+    if (b === undefined && isMap(a) && isMap(out.get(f))) {
+      const left = withFields(out.get(f), a, {});
+      if (isMap(left) && Object.keys(left).length) out.set(f, left); else out.delete(f);
+    } else if (b === undefined) out.delete(f);
+    else out.set(f, withFields(out.get(f), a, b));
+  }
+  if (!isMap(now) && !out.size) return now;
+  return Object.fromEntries(out);
+}
+/** `merged` with the fields this window set on purpose as they stand here: the rest stays as the other tab left it. */
+function withForced(merged: unknown, now: unknown, fields: ReadonlySet<string> | null | undefined): unknown {
+  if (!fields || !isMap(merged)) return merged;
+  const has = isMap(now) ? now : {}, out = { ...merged };
+  for (const f of fields) { if (Object.hasOwn(has, f)) out[f] = has[f]; else delete out[f]; }
+  return out;
+}
+/** A list's things by what names each (its id where it has one, else its name: a word is its own, a replacement's the text typed); null when one has neither, or two have the same. */
+function byName(list: unknown): Map<string, unknown> | null {
+  if (!Array.isArray(list)) return null;
+  const out = new Map<string, unknown>();
+  for (const x of list) {
+    // (a template or a slide theme is told by its id, which stays as its name is typed over)
+    const id: unknown = isMap(x) && (typeof x.id === 'string' || typeof x.id === 'number') ? `id:${String(x.id)}` : null;
+    const name: unknown = id ?? (typeof x === 'string' ? x : Array.isArray(x) ? x[0] : isMap(x) ? x.name : null);
+    if (typeof name !== 'string') return null;
+    // (two of one name, as two palettes or one word typed twice may be: each is told by which of them it is)
+    let key = name;
+    // bounded: at most once around for each thing already in the list
+    for (let n = 2; out.has(key); n++) key = `${name}#${n}`;
+    out.set(key, x);
+  }
+  return out;
+}
+/** `theirs` with the things added, changed and deleted from `was` to `now`. */
+function withThings(theirs: unknown, was: unknown, now: unknown): unknown {
+  const out = byName(theirs), a = byName(was), b = byName(now);
+  if (!out || !a || !b) return now;
+  for (const name of a.keys()) if (!b.has(name)) out.delete(name);
+  for (const [name, x] of b) if (JSON.stringify(x) !== JSON.stringify(a.get(name))) out.set(name, x);
+  return [...out.values()];
+}
+
+/** Save this window's settings in the browser: with those another tab changed since, where this window left them alone. */
+function saveBesideOtherTabs(text: string): void {
+  const now = textsOf(text), was = mine, stored = localStorage.getItem(STORAGE_KEY);
+  const out = JSON.parse(text) as Record<string, unknown>, theirs = new Set<string>();
+  // (nothing there, or damaged: written whole)
+  if (was && stored !== null && settingsReadable(stored)) {
+    const there = textsOf(stored);
+    const changed = (k: string) => forced.has(k) || now.get(k) !== was.get(k);
+    for (const k of new Set([...now.keys(), ...seen.keys(), ...there.keys()])) {
+      const t = there.get(k), fields = forced.get(k);
+      // (set on purpose whole, or in a group that is not put together field by field: written over the other tab's)
+      if (k === 'app' || k === 'version' || (forced.has(k) && !(fields && BY_FIELD.has(k))) || t === seen.get(k)) continue;
+      const read = (x: string | undefined): unknown => (x === undefined ? undefined : JSON.parse(x));
+      if (!changed(k)) {
+        if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
+        if (t === undefined) delete out[k]; else out[k] = read(t);
+      } else if (BY_FIELD.has(k)) out[k] = withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields);
+      else if (BY_NAME.has(k)) out[k] = withThings(read(t), read(was.get(k)), read(now.get(k)));
+      else continue;
+      theirs.add(k);
+    }
+  }
+  localStorage.setItem(STORAGE_KEY, theirs.size ? JSON.stringify(out, null, 2) + '\n' : text);
+  // (only once saved: a full storage leaves them to be written next time)
+  mine = now;
+  forced.clear();
+  // (what another tab changed is still that, next time)
+  for (const k of new Set([...now.keys(), ...seen.keys()])) if (!theirs.has(k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
+}
+
 let pending: { timer: ReturnType<typeof setTimeout>; write: () => Promise<void> } | null = null;
 
 /** Save settings shortly (several quick changes make one write). Failures are reported, never fatal. */
@@ -801,7 +937,7 @@ export function saveSettings(s: Settings, onError: (msg: string) => void = () =>
     try {
       // (in a browser this happens at once, before anything is awaited, so a page being left still gets it)
       if (isTauri()) await desktopSettings.write(text);
-      else localStorage.setItem(STORAGE_KEY, text);
+      else saveBesideOtherTabs(text);
     } catch (e) {
       onError(`Settings were not saved: ${e}`);
     }

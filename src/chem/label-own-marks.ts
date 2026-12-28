@@ -12,9 +12,9 @@
 // is its heaviest natural isotope: IUPAC Red Book 2005, IR-3.3.2), nor is an unpaired electron on an
 // atom with a label of its own.
 
-import { elementNumber, implicitHydrogens, negativeChargeSite } from './elements';
+import { elementNumber, implicitHydrogens, isMetal, negativeChargeSite, negativeChargeSites } from './elements';
 import { labelCharge } from '../label-charge';
-import { atomLabelGraph, kekulize, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, kekulize, labelGraph, type MiniGraph } from './labels';
 
 /** The masses set on the atoms of a label with several heavy atoms, by element: the natural isotopes (IUPAC, Isotopic
  *  compositions of the elements 2009, Pure Appl. Chem. 2011, 83, 397) and the usual tracers ¹¹C, ¹⁴C, ¹⁸F, ³²P, ³³P, ³⁵S, ¹²³I to ¹²⁵I and ¹³¹I. */
@@ -70,13 +70,18 @@ export function massOwner(label: string, mass: number, possible: (z: number, mas
  * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
  * one of that atom's hydrogens. None when the label writes its charge too (NMe3+): its atoms carry it already.
  * `used` is each atom's bond total, the first's with the label's bond to the rest. `to`: the atom, where the caller knows it.
- * Returns that atom, or -1.
+ * A ligand's charge of two or more, salen's 2−, goes on its donors, one each (negativeChargeSites), as in a molfile. Returns that atom, the first of them, or -1.
  */
 export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to: number | undefined, bonds: readonly { a: number; b: number; order: number }[]): number {
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
   const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0, bonds);
   if (at < 0) return -1;
+  const shared = to === undefined && charge < -1 && NICKNAMES[label] && !atoms.some((x) => isMetal(x.z)) ? negativeChargeSites(atoms, bonds, -charge) : null;
+  if (shared) {
+    for (const k of shared) { atoms[k].charge = -1; if (atoms[k].hCount) atoms[k].hCount! -= 1; }
+    return shared[0];
+  }
   const m = atoms[at];
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
   // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
@@ -129,10 +134,10 @@ export function labelIsotopeAtom(label: string, z: number, zs: readonly number[]
 /**
  * Whether a label written with its charge in the text (`text`, CH2NH3+) is another species than the same label with that
  * charge beside it (`bare`, CH2NH3 and `charge`), which goes on one atom by rule, the CH2: the text then has to keep its
- * sign. `inner` has the charge of each atom as the file gives them, [element, charge]: a file whose charge is
+ * sign. `inner` has the charge of each atom as the file gives them, [element, charge, whether it joins the rest, where the file says]: a file whose charge is
  * where the rule puts it says the second. `ext`: what the label's bonds to the rest use.
  */
-export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number])[]): boolean {
+export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number, boolean?])[]): boolean {
   if (!charge || labelCharge(text) !== charge) return false;
   const typed = labelGraph(text, ext), plain = atomLabelGraph({ label: bare, charge }, ext);
   if (!typed || !plain) return false;
@@ -142,8 +147,10 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   // species either way, and the sign stays in the text, as it was typed)
   const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
   if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
-  const charges = (l: readonly (readonly [number, number])[]) => l.filter(([, q]) => q).map((x) => x.join(':')).sort().join(' ');
-  return charges(inner) === charges(typed.atoms.map((m) => [m.z, m.charge] as const));
+  // (a file that says which atom joins the rest has the charge on that one where the text has it there: NN+ with its + on the first N or on the second)
+  const known = ext > 0 && inner.filter((x) => x[2]).length === 1;
+  const charges = (l: readonly (readonly [number, number, boolean?])[]) => l.filter(([, q]) => q).map(([z, q, joins]) => `${z}:${q}${known && joins ? '*' : ''}`).sort().join(' ');
+  return charges(inner) === charges(typed.atoms.map((m, k) => [m.z, m.charge, !k] as const));
 }
 
 const HALOGENS = new Set([9, 17, 35, 53]);
@@ -157,5 +164,6 @@ function species(g: MiniGraph): string {
     const c = near[k].length === 1 ? near[k][0].to : -1;
     if (m.charge && HALOGENS.has(m.z) && c >= 0 && !HALOGENS.has(g.atoms[c].z)) { charge[c] += charge[k]; charge[k] = 0; }
   });
-  return g.atoms.map((m, k) => `${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
+  // (the first atom, which joins the rest, is told from the others: the N of NHC6H4NH3+ with the + from the one without)
+  return g.atoms.map((m, k) => `${k ? '' : '*'}${m.z}:${charge[k]}(${near[k].map((n) => `${n.order}*${g.atoms[n.to].z}:${charge[n.to]}`).sort().join()})`).sort().join(' ');
 }

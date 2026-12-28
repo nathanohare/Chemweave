@@ -290,6 +290,8 @@ class NameReader {
   private sigs = new Map<DefinedName, number>();
   private words = new Map<DefinedName, Words | null>();
   private got = new Map<Sheet | undefined, Map<DefinedName, (Reads | null | undefined)[]>>();
+  /** The same of names used by a sheet's own name, whose references that name no sheet are on that sheet too. */
+  private gotOwn = new Map<Sheet, Map<DefinedName, (Reads | null | undefined)[]>>();
   private ids = 0;
   /** How many readings `got` keeps. */
   private readings = 0;
@@ -309,13 +311,13 @@ class NameReader {
     return h;
   }
 
-  private named(n: DefinedName, home: Sheet, depth: number): Reads | null {
+  private named(n: DefinedName, home: Sheet, depth: number, by?: Sheet): Reads | null {
     // (a sheet with no names of its own reads every name as the others like it do)
-    const scope = this.byName.has(home) ? home : undefined;
-    let on = this.got.get(scope);
+    const scope = this.byName.has(home) ? home : undefined, own = n.sheet ?? by;
+    let on = own ? this.gotOwn.get(own) : this.got.get(scope);
     // (past the limit a name counts as one whose references can't be read here, as one with too many does)
     if (this.readings >= MAX_NAME_READS && on?.get(n)?.[depth] === undefined) return null;
-    if (!on) this.got.set(scope, (on = new Map()));
+    if (!on) { on = new Map(); if (own) this.gotOwn.set(own, on); else this.got.set(scope, on); }
     let list = on.get(n);
     if (!list) on.set(n, (list = []));
     let r = list[depth];
@@ -323,7 +325,7 @@ class NameReader {
       this.readings++;
       let words = this.words.get(n);
       if (words === undefined) this.words.set(n, (words = isRelativeName(n) ? null : wordsOf(n.formula)));
-      list[depth] = r = words && this.reads(home, words, depth, n.sheet?.name);
+      list[depth] = r = words && this.reads(home, words, depth, own);
     }
     return r;
   }
@@ -334,19 +336,19 @@ class NameReader {
     return words && this.reads(home, words, 0);
   }
 
-  /** `own`: the sheet of a sheet's own name, which its references that name none are on, whichever sheet uses it. */
-  private reads(home: Sheet, { refs: written, words }: Words, depth: number, own?: string): Reads | null {
-    const refs = own === undefined ? written : written.map((r) => (r.sheet === undefined ? { ...r, sheet: own } : r));
+  /** `own`: the sheet of a sheet's own name, which its references that name none are on, and those of the workbook's names it uses, whichever sheet uses it. */
+  private reads(home: Sheet, { refs: written, words }: Words, depth: number, own?: Sheet): Reads | null {
+    const refs = own === undefined ? written : written.map((r) => (r.sheet === undefined ? { ...r, sheet: own.name } : r));
     const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
     for (const [low, times] of words) {
       // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
-      // (Data!Loc: that sheet's own, and no other)
+      // (Data!Loc: that sheet's own, or the workbook's where it has none: Workbook.nameFor)
       const { sheet, name } = nameParts(low), on = sheet === undefined ? undefined : this.book.sheetNamed(sheet);
-      const n = sheet !== undefined ? on && this.byName.get(on)?.get(name) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
+      const n = sheet !== undefined ? on && (this.byName.get(on)?.get(name) ?? this.byName.get(undefined)?.get(name)) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
       out.used = (out.used + Math.imul(n ? this.sigOf(n) : hash(`no|${low}`), times)) >>> 0;
       if (!n) continue;
       // (a sheet's own name uses the names of its sheet)
-      const more = depth < 4 ? this.named(n, n.sheet ?? home, depth + 1) : null;
+      const more = depth < 4 ? this.named(n, n.sheet ?? home, depth + 1, own) : null;
       if (!more) return null;
       out.names.set(more, (out.names.get(more) ?? 0) + times);
       out.used = (out.used + Math.imul(more.used, times)) >>> 0;
@@ -597,6 +599,7 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
   for (let round = 0; round < MAX_OVER_ROUNDS && left.length && steps > 0; round++) {
     const rest: typeof left = [];
     for (const x of left) {
+      if (steps <= 0) return;
       if (!readsKept(x.s, x.reads, new Set())) { rest.push(x); continue; }
       const sum = reader.all(x.s, x.reads);
       if (sum === null) continue;

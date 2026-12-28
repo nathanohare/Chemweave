@@ -16,6 +16,7 @@ import {
   compoundText, compoundTitle, keptIsomers, sameIsomer, newId, formatTags, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
+import { leftOutNotes, type LeftOut } from '../library/left-out';
 import type { Library } from '../library/library-store';
 import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
 import type { ImportProgress } from './si-import-dialog';
@@ -64,10 +65,10 @@ export interface StructureIn {
 
 export interface CompoundLibraryHost {
   flash(msg: string, ms?: number): void;
-  /** The structures selected in the file showing; a string says why there are none. */
-  selected(): Promise<StructureIn[] | string>;
+  /** The structures selected in the file showing; a string says why there are none, and `said` takes how many were left out, and why. */
+  selected(said?: LeftOut): Promise<StructureIn[] | string>;
   /** Every structure with a compound number in the file showing; a string says why there are none. */
-  numbered(): Promise<StructureIn[] | string>;
+  numbered(said?: LeftOut): Promise<StructureIn[] | string>;
   /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
   fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
   /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed), and into `said` what the chemistry engine said when it stopped, and on how many. */
@@ -535,17 +536,17 @@ export class CompoundLibraryWindow {
 
   private async addSelected(): Promise<void> {
     // (the file the structures are read from: another tab may be showing once they are)
-    const from = this.host.fileName();
-    const got = await this.host.selected();
+    const from = this.host.fileName(), said: LeftOut = { stopped: '' };
+    const got = await this.host.selected(said);
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, from);
+    this.keep(got, from, leftOutNotes(said));
   }
 
   private async addNumbered(): Promise<void> {
-    const from = this.host.fileName();
-    const got = await this.host.numbered();
+    const from = this.host.fileName(), said: LeftOut = { stopped: '' };
+    const got = await this.host.numbered(said);
     if (typeof got === 'string') { this.host.flash(got, 7000); return; }
-    this.keep(got, from);
+    this.keep(got, from, leftOutNotes(said));
   }
 
   private async addByText(): Promise<void> {

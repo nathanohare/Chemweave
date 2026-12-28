@@ -458,7 +458,7 @@ describe('Settings that change how labels are drawn', () => {
     const answer: Record<string, string> = {};
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
-      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
       parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
@@ -486,6 +486,20 @@ describe('Settings that change how labels are drawn', () => {
     await run();
     expect(mapLookPrefs.look).toBe('boxed');
     expect(doc.allDirty).toBe(false);
+  });
+
+  it.each([[false], [true]])('Settings that change how labels are drawn ▸ the methyls of a drawing that came up under the Settings window are left as they are (another drawing: %s)', async (another) => {
+    let doc = new Doc();
+    const first = doc, second = new Doc(), chosen: unknown[] = [];
+    const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
+      doc: new Proxy({}, { get: (_t, k) => Reflect.get(doc, k, doc) as unknown, set: (_t, k, v) => Reflect.set(doc, k, v) }), haptoLook: { delocalized: false }, mapLookPrefs: { look: 'plain' }, MAP_LOOKS: looks,
+      ask: async () => { if (another) doc = second; return { methyl: 'CH3', haptoDeloc: 'false', mapLook: 'plain' }; }, chooseMethylStyle: (...a: unknown[]) => { chosen.push(a); },
+      renderer: { invalidate: () => {} }, editor: new Proxy({ options: { methylStyle: 'Me' }, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+    }, PREF_STAND_INS);
+    await run();
+    expect(chosen).toEqual([['CH3', another ? [] : undefined]]);
+    doc = first;
   });
 
   it('Settings that change how labels are drawn ▸ the stand-ins refuse a name of the app that is not listed', () => {
@@ -685,7 +699,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', { polymersInOneUnit,
-      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
+      chem: { ready: true }, chemistryFrom: () => undefined, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
@@ -961,6 +975,10 @@ describe('The Live Preview grip', () => {
     const self = { pane, live: { view: null }, pageCollapsed: false, syncScroll: false, setLive: () => {}, setPageCollapsed: () => {}, setSyncScroll: () => {} };
     const made = (SiMode.prototype as unknown as { livePane: (this: unknown) => { el: HTMLElement } }).livePane.call(self);
     pane.append(made.el);
+    // (the preview itself is the right-hand 400 px of the pane: a drag measures from its right edge, not the pane's,
+    // which the Reviewing Pane's width stands in front of while that pane is open)
+    const wrap = made.el;
+    wrap.getBoundingClientRect = () => ({ left: 600, top: 0, right: 1000, bottom: 700, width: 400, height: 700, x: 600, y: 0, toJSON: () => ({}) }) as DOMRect;
     const grip = made.el.querySelector<HTMLElement>('.si-live-grip')!;
     grip.setPointerCapture = () => {};
     return { pane, grip };
@@ -973,6 +991,14 @@ describe('The Live Preview grip', () => {
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
   });
 
+  it('The Live Preview grip ▸ moves by the arrow keys from the width the preview has, not the whole pane’s', async () => {
+    const { pane, grip } = await gripOf();
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), localStorage.getItem('si.livePreviewWidth')]).toEqual(['416px', '416px']);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
+  });
+
   it('The Live Preview grip ▸ keeps its width, and saves none, when the browser calls the drag off', async () => {
     const { pane, grip } = await gripOf();
     grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
@@ -982,6 +1008,27 @@ describe('The Live Preview grip', () => {
     grip.dispatchEvent(pointer('pointercancel', 500));
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
     expect(localStorage.getItem('si.livePreviewWidth')).toBeNull();
+  });
+
+  it('The Live Preview grip ▸ is dragged from the preview’s own edge while the Reviewing Pane is open', async () => {
+    const { pane, grip } = await gripOf();
+    // (the Reviewing Pane stands between the preview and the right of the pane: 200 px of it)
+    pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 700, width: 1200, height: 700, x: 0, y: 0, toJSON: () => ({}) });
+    grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointermove', 700, { buttons: 1 }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('300px');
+  });
+
+  it('The Live Preview grip ▸ goes no wider than the page leaves it, with End and for a screen reader', async () => {
+    const { pane, grip } = await gripOf();
+    // (a 1280 px window with a 260 px list: app.css leaves the preview 640 px, the page keeping 380)
+    Object.defineProperty(pane, 'clientWidth', { value: 1280, configurable: true });
+    const tree = document.createElement('div');
+    tree.className = 'si-tree';
+    tree.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 700, width: 260, height: 700, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    pane.prepend(tree);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), grip.getAttribute('aria-valuemax')]).toEqual(['640px', '640']);
   });
 
   it('The Live Preview grip ▸ keeps the width it was dragged to', async () => {

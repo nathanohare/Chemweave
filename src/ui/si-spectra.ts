@@ -11,7 +11,8 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import { valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
+import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
+import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
 import {
   attachmentDir, captionText, clean, effective, headerParts, HEADER_PT, idSizeOf, POSITION_KEYS, SCALE_RANGE, sectionDefaults, shownSize, slotSize,
@@ -299,46 +300,70 @@ export class SiSpectraPage {
   }
   private fileOwn(e = this.current): Json { return e ? clean(e.item.layout, false, true) as Json : {}; }
   /** This scope's own settings. */
-  own(): Json { return this.scope === 'file' ? this.fileOwn() : this.pageOwn(); }
+  own(): Json { return this.ownOf(this.scope); }
+  private ownOf(scope: 'file' | 'page', e = this.current): Json { return scope === 'file' ? this.fileOwn(e) : this.pageOwn(e); }
   /** What this scope would have without its own: the section's, and the file's when changing a page. */
-  private inherited(): SpectrumLayout { return this.scope === 'file' ? this.defaults : { ...this.defaults, ...(this.fileOwn() as Partial<SpectrumLayout>) }; }
+  private inherited(scope = this.scope, e = this.current): SpectrumLayout { return scope === 'file' ? this.defaults : { ...this.defaults, ...(this.fileOwn(e) as Partial<SpectrumLayout>) }; }
   /** The structure box was dragged to a place of its own on this page (Place shows Manual). */
   private dragged(e = this.current): boolean { const eff = this.effective(e); return eff.struct_box && eff.x !== undefined && eff.y !== undefined; }
   private effective(e = this.current): SpectrumLayout { return e ? effective(this.defaults, e.item, String(e.page)) : this.defaults; }
 
-  /** Keep a scope's own settings on the spectrum's entry (an empty one taken off), and save the compound. */
-  private async write(own: Json, scope = this.scope): Promise<void> {
+  /**
+   * Change something the compound keeps (`of`: the object it is in, a spectrum's entry or the compound's
+   * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
+   * back: it would show as saved, and go in with the next change of something else.
+   */
+  private save(of: Json, change: () => void): Promise<void> {
+    return this.host.act(async () => {
+      const was = { ...of };
+      copyFloats(of, was);
+      change();
+      try { await this.p.saveCompound(this.host.compound); } catch (err) {
+        // (what another program changed too has the file's values already)
+        if (!(err instanceof ChangedOutsideError)) {
+          for (const k of Object.keys(of)) if (!Object.hasOwn(was, k)) delete of[k];
+          Object.assign(of, was);
+          copyFloats(was, of);
+        }
+        throw err;
+      }
+    });
+  }
+
+  /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
+  private async write(change: (own: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
     const e = this.current;
     if (!e) return;
     this.chosen = true;
     const item = e.item;
-    if (scope === 'file') {
-      if (Object.keys(own).length) item.layout = own; else delete item.layout;
-    } else {
-      const pages: Json = isObj(item.pages) ? { ...item.pages } : {};
-      if (Object.keys(own).length) pages[String(e.page)] = own; else delete pages[String(e.page)];
-      if (Object.keys(pages).length) item.pages = pages; else delete item.pages;
-    }
-    await this.host.act(() => this.p.saveCompound(this.host.compound));
+    await this.save(item, () => {
+      if (everyPage) this.dropDragged(item);
+      const own = { ...this.ownOf(scope, e) };
+      change(own);
+      if (scope === 'file') {
+        if (Object.keys(own).length) item.layout = own; else delete item.layout;
+      } else {
+        const pages: Json = isObj(item.pages) ? { ...item.pages } : {};
+        if (Object.keys(own).length) pages[String(e.page)] = own; else delete pages[String(e.page)];
+        if (Object.keys(pages).length) item.pages = pages; else delete item.pages;
+      }
+    });
     this.render();
   }
 
   /** A setting changed: the scope's own when it differs from what it would follow. */
   private async set(key: keyof SpectrumLayout, value: unknown): Promise<void> {
-    const own = { ...this.own() };
-    if (same((this.inherited() as unknown as Json)[key], value)) delete own[key]; else own[key] = value;
-    // (a place chosen takes the box from where it was dragged: on this page, or on every page of the file)
-    if (key === 'struct_place') {
-      for (const k of ['x', 'y']) delete own[k];
-      if (this.scope === 'file') this.dropDragged();
-    }
-    await this.write(own);
+    const scope = this.scope, e = this.current;
+    await this.write((own) => {
+      if (same((this.inherited(scope, e) as unknown as Json)[key], value)) delete own[key]; else own[key] = value;
+      // (a place chosen takes the box from where it was dragged: on this page, or on every page of the file)
+      if (key === 'struct_place') for (const k of ['x', 'y']) delete own[k];
+    }, scope, key === 'struct_place' && scope === 'file');
   }
 
-  /** Take the dragged place off every page of this spectrum's file (saved with the next write). */
-  private dropDragged(): void {
-    const item = this.current?.item;
-    if (!item || !isObj(item.pages)) return;
+  /** Take the dragged place off every page of a spectrum's file (part of a write). */
+  private dropDragged(item: Json): void {
+    if (!isObj(item.pages)) return;
     const pages: Json = {};
     for (const [n, v] of Object.entries(item.pages)) {
       if (!isObj(v)) { pages[n] = v; continue; }
@@ -351,25 +376,20 @@ export class SiSpectraPage {
 
   /** Follow the section (and the file) again: one setting, or every one of this scope (with a dragged place). */
   async reset(key?: string): Promise<void> {
-    const own = { ...this.own() };
-    if (key) delete own[key];
-    else for (const k of Object.keys(own)) if (!(POSITION_KEYS as readonly string[]).includes(k)) delete own[k];
-    await this.write(own);
+    await this.write((own) => {
+      if (key) delete own[key];
+      else for (const k of Object.keys(own)) if (!(POSITION_KEYS as readonly string[]).includes(k)) delete own[k];
+    });
   }
 
   /** Take the dragged place off (this page, or every page of the file), the box going where its Place puts it. */
   private async undrag(): Promise<void> {
-    const own = { ...this.own() };
-    delete own.x; delete own.y;
-    if (this.scope === 'file') this.dropDragged();
-    await this.write(own);
+    await this.write((own) => { delete own.x; delete own.y; }, this.scope, this.scope === 'file');
   }
 
   /** Put the box back in its corner and the ID and caption under the structure. */
   async resetPlace(): Promise<void> {
-    const page = { ...this.pageOwn() };
-    for (const k of POSITION_KEYS) delete page[k];
-    await this.write(page, 'page');
+    await this.write((page) => { for (const k of POSITION_KEYS) delete page[k]; }, 'page');
   }
 
   // ------------------------------------------------------------------ order
@@ -382,24 +402,28 @@ export class SiSpectraPage {
   }
   private fileIndex(): number { const e = this.current; return e ? this.files().findIndex(([k, f]) => k === e.key && f === e.file) : -1; }
 
-  async move(step: number): Promise<void> {
-    // (an order kept now would leave out the files still being read)
-    if (this.loading) return;
+  /** Moves are made one after another: a second one goes on from the order the first left. */
+  private moves: Promise<void> = Promise.resolve();
+  move(step: number): Promise<void> { return (this.moves = this.moves.then(() => this.moveNow(step), () => this.moveNow(step))); }
+
+  private async moveNow(step: number): Promise<void> {
+    // (an order kept now would leave out the files still being read; a page drawn anew since, after a move that failed, has another order)
+    if (this.loading || !this.el.isConnected) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;
     if (at < 0 || to < 0 || to >= files.length) return;
     [files[at], files[to]] = [files[to], files[at]];
-    this.host.compound.data.spectra_order = files.map(([k, f]) => [k, f]);
     this.remember();
-    await this.host.act(() => this.p.saveCompound(this.host.compound));
+    const data = this.host.compound.data;
+    await this.save(data, () => { data.spectra_order = files.map(([k, f]) => [k, f]); });
     this.reorder();
   }
 
   async automaticOrder(): Promise<void> {
-    delete this.host.compound.data.spectra_order;
     this.remember();
-    await this.host.act(() => this.p.saveCompound(this.host.compound));
+    const data = this.host.compound.data;
+    await this.save(data, () => { delete data.spectra_order; });
     this.reorder();
   }
 
@@ -422,7 +446,7 @@ export class SiSpectraPage {
 
   setScope(file: boolean): void {
     // (what is being typed is saved for the scope it was typed in: the keyboard changes this without leaving the box)
-    this.commit();
+    this.commit(true);
     this.wholeFile = file;
     this.render();
   }
@@ -470,7 +494,8 @@ export class SiSpectraPage {
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }
       b.classList.toggle('on', i === this.index);
       b.setAttribute('aria-pressed', String(i === this.index));
-      b.addEventListener('click', () => { this.index = i; this.chosen = true; this.remember(); this.render(); });
+      // (what is being typed is saved for the spectrum it was typed for: on a Mac a button takes no focus, so the box isn't left before)
+      b.addEventListener('click', () => { this.commit(true); this.index = i; this.chosen = true; this.remember(); this.render(); });
       this.list.append(b);
       this.listed.set(b, e);
       if (e === focused) b.focus({ preventScroll: true });
@@ -609,8 +634,10 @@ export class SiSpectraPage {
       let resizing = false;
       // resizing keeps the box's centre when it was dragged somewhere of its own, else its corner
       const dragged = eff.x !== undefined && eff.y !== undefined;
+      // (that corner's own handle: from the corner across from it, as it can't be dragged away from itself)
+      const [left, top] = corner && corner === `${eff.corner.startsWith('bottom') ? 's' : 'n'}${eff.corner.endsWith('right') ? 'e' : 'w'}` ? [eff.corner.endsWith('right'), eff.corner.startsWith('bottom')] : [!eff.corner.endsWith('right'), !eff.corner.startsWith('bottom')];
       const anchor = dragged ? { x: g.box.x + g.box.w / 2, y: g.box.y + g.box.h / 2 }
-        : { x: eff.corner.endsWith('right') ? g.box.x + g.box.w : g.box.x, y: eff.corner.startsWith('bottom') ? g.box.y + g.box.h : g.box.y };
+        : { x: left ? g.box.x : g.box.x + g.box.w, y: top ? g.box.y : g.box.y + g.box.h };
       const rect = (box.offsetParent as HTMLElement).getBoundingClientRect();
       const ptAt = (cx: number, cy: number) => ({ x: (cx - rect.left) / k, y: (cy - rect.top) / k });
       const startDist = Math.max(4, Math.hypot(ptAt(x0, y0).x - anchor.x, ptAt(x0, y0).y - anchor.y));
@@ -648,8 +675,21 @@ export class SiSpectraPage {
         box.removeEventListener('pointercancel', up);
         if (!moved) return;
         // (a box moved after it was made smaller on blank space keeps that size with its new place: its x and y are written too)
-        if (resizing) void this.resized(Number(result.struct_scale));
-        else void this.write({ ...this.pageOwn(), ...result }, 'page');
+        // (one put on blank space that has none for the new size: it stays where it is, at that size, rather than being made small again)
+        const scale = Number(result.struct_scale), own = this.effective(), e = this.current;
+        const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
+        const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
+        if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
+          const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
+          void this.write((page) => {
+            Object.assign(page, { x: eff.x, y: eff.y });
+            const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
+            this.setScale(own, ofFile ? 'file' : 'page', scale, e);
+            if (ofFile) { if (Object.keys(own).length) item.layout = own; else delete item.layout; }
+          }, 'page');
+        }
+        else if (resizing) void this.resized(scale);
+        else void this.write((page) => { Object.assign(page, result); if (result.struct_scale !== undefined) this.setScale(page, 'page', scale, e); }, 'page');
       };
       box.addEventListener('pointermove', move);
       box.addEventListener('pointerup', up);
@@ -658,20 +698,25 @@ export class SiSpectraPage {
     return box;
   }
 
+  /** The structure's size among a page's or a file's own settings (`own`): the size it has anyway is none of its own, as in set(). */
+  private setScale(own: Json, scope: 'file' | 'page', scale: number, e: SiSpectraPage['current']): void {
+    if (same(this.inherited(scope, e ?? undefined).struct_scale, scale)) delete own.struct_scale; else own.struct_scale = scale;
+  }
+
   /** Resized by a corner: as typing the structure size (a page with a size of its own keeps it there, so the box keeps its new size). */
   private async resized(scale: number): Promise<void> {
-    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) await this.write({ ...this.pageOwn(), struct_scale: scale }, 'page');
+    if (this.scope === 'file' && 'struct_scale' in this.pageOwn()) { const e = this.current; await this.write((page) => { this.setScale(page, 'page', scale, e); }, 'page'); }
     else await this.set('struct_scale', scale);
   }
 
   /** Saves of the settings' boxes typed in and not left yet (commit). */
-  private flushers: (() => void)[] = [];
+  private flushers: ((left: boolean) => void)[] = [];
   /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
   private drawn = 0;
   private drawnFor = '';
 
-  /** Save what is being typed in the settings (Save, Undo, closing, another page chosen): the saves join the project's queue. */
-  commit(): void { for (const f of [...this.flushers]) f(); }
+  /** Save what is being typed in the settings (Save, Undo, closing): the saves join the project's queue. `left`: its boxes go too (another page chosen), so a number cleared is set back. */
+  commit(left = false): void { for (const f of [...this.flushers]) f(left); }
 
   /** A box saved when it is left, and by commit(). */
   private typed(box: HTMLInputElement, save: () => void): void {
@@ -692,7 +737,7 @@ export class SiSpectraPage {
     // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
     // another window chosen leaves the box the keys' own, so it isn't left yet)
     box.addEventListener('blur', () => { if (document.activeElement !== box) flush(true); });
-    this.flushers.push(() => flush());
+    this.flushers.push(flush);
   }
 
   /** The settings, drawn again; the keys stay in the control they were in, with what was typed in it and not saved yet. */
@@ -810,8 +855,7 @@ export class SiSpectraPage {
       box.dataset.key = `text:${key}`;
       this.typed(box, () => void (async () => {
         const v = box.value.trim();
-        if (v) e.item[key] = v; else delete e.item[key];
-        await this.host.act(() => this.p.saveCompound(this.host.compound));
+        await this.save(e.item, () => { if (v) e.item[key] = v; else delete e.item[key]; });
         this.render();
       })());
       cell.append(el('span', 'si-plabel', label), box);

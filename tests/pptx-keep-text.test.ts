@@ -440,3 +440,23 @@ describe('a text box in a group whose child coordinates differ from its place', 
     expect([x + gx, y + gy, cx, cy]).toEqual([1000000, 1000000, 1000000, 250000]);
   });
 });
+
+describe('A placeholder whose box fits its text and does not wrap', () => {
+  it('is as wide as its text at the size of the slide master when its text changes', async () => {
+    const box = textBox(`<a:p>${run('Old', '<a:rPr lang="en-US"/>')}</a:p>`, '<a:bodyPr wrap="none" rtlCol="0"><a:spAutoFit/></a:bodyPr>').replace('<p:cNvSpPr txBox="1"/><p:nvPr/>', '<p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr>');
+    const back = readPptx(deck(box));
+    const doc = new Doc();
+    doc.restoreContents(back.slides[0].contents);
+    const title = [...doc.captions.values()][0];
+    expect(title.ph).toBe('title');
+    const text = 'Results of the study';
+    doc.edit('Type', () => doc.updateCaption(title.id, { runs: [{ text }] }));
+    const width = async (size: number) => {
+      const master = { ...back.master, titleSize: size };
+      const xml = strFromU8(unzipSync(await writePptx({ size: back.size, master, slides: [{ layout: 'title-content', doc, notes: '' }] }, opts))['ppt/slides/slide1.xml']);
+      return Number(/<a:ext cx="(\d+)"/.exec(parasOf(xml, 'Results').sp)![1]) - 2 * 91440;
+    };
+    // (its text twice as big is twice as wide)
+    expect((await width(40)) / (await width(20))).toBeCloseTo(2, 1);
+  });
+});

@@ -137,16 +137,17 @@ export function overlaidText(inst: string): Overlaid | null {
   // its parts, between commas (or semicolons, where the comma is the decimal sign: the first one says which) outside any other
   // brackets; a backslash before a bracket, comma or backslash makes it an ordinary character
   const parts = [''];
-  let depth = 0, closed = false, between = '';
+  let depth = 0, closed = false, between = '', comma = false;
   for (; i < inst.length && !closed; i++) {
     const ch = inst[i];
-    if (ch === '\\' && /[\\(),;]/.test(inst[i + 1] ?? '')) { parts[parts.length - 1] += ch + inst[++i]; continue; }
+    if (ch === '\\' && /[\\(),;]/.test(inst[i + 1] ?? '')) { parts[parts.length - 1] += ch + inst[++i]; comma ||= /[,;]/.test(inst[i]); continue; }
     if (ch === ')' && depth === 0) { closed = true; continue; }
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
     if (depth === 0 && (between ? ch === between : ch === ',' || ch === ';')) { between = ch; parts.push(''); } else parts[parts.length - 1] += ch;
   }
-  if (!closed || parts.length < 2 || pastSwitches(inst, i) < inst.length) return null;
+  // (one part alone is laid over nothing; but with a comma as text it is what shows)
+  if (!closed || (parts.length < 2 && !comma) || pastSwitches(inst, i) < inst.length) return null;
   const read = parts.map(overlaidPart);
   if (read.some((x) => !x)) {
     // (a guide that is more than text costs nothing: it is left out)

@@ -139,7 +139,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   }
   if (badName) throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${badName}". Open it in the desktop app.`);
   if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app, which holds much more.`);
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(bytes, { filter: (f) => entryPath(f.name) !== null });
@@ -284,13 +284,17 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const root = projectRoot([...byPath.keys()]);
   if (root === null) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
   const folder = new MemoryFolder(where);
+  // ("Example" and "example" are one folder where the project is unpacked, as ownFoldersIn has it)
+  const under = (p: string): boolean => p.slice(0, root.length).toLowerCase() === root.toLowerCase();
   for (const [p, v] of byPath) {
-    if (!p.startsWith(root)) continue;
+    if (!under(p)) continue;
     const rel = p.slice(root.length);
+    // (refused as at the top of the zip, above: it could be saved, and not opened again)
+    if (rel === '__proto__') throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${rel}". Open it in the desktop app.`);
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
-  for (const [p, note] of renamed) if (p.startsWith(root)) folder.renamed.push(note);
+  for (const [p, note] of renamed) if (under(p)) folder.renamed.push(note);
   folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
 }
@@ -345,7 +349,7 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
 export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []): string | null {
   const total = packable(folder, skip).reduce((a, [, b]) => a + b.length, 0);
   return total > MAX_UNPACKED
-    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can).`
+    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can). To open it here as well, move the largest raw data files out of the project folder, then save again.`
     : null;
 }
 
@@ -426,7 +430,7 @@ function packPlan(folder: MemoryFolder, skip: readonly string[], limits: PackLim
     count += 1;
     total += bytes.length;
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
-    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
+    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again. Move the largest raw data files out of the project folder, then save again. Nothing in the folder was deleted.`);
     // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
     // (parts as the reader counts them: a backslash is a separator there too, and empty and "." parts are dropped)
     const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');

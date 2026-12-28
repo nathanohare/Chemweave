@@ -9,7 +9,7 @@ import { coveringCell } from '../table';
 import { safeColor } from '../render/css-string';
 import { paraRange } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
-import { objectOffsets } from '../document/document';
+import { objectOffsets, wholeLines } from '../document/document';
 import {
   BORDER_PICKS, BORDER_STYLES, BORDER_WIDTHS, DEFAULT_MARGINS, TABLE_STYLES, applyBorders, cellMargins, clearBorders, lookOfTable, resolveTable, strokeOf,
   type BorderPick, type CellBlock, type TableStyleDef,
@@ -236,7 +236,8 @@ export class DocTablesUI {
     if (!f) return;
     this.host.leaveCell();
     const ed = f.ed;
-    const [a, b] = ed.selectedParas();
+    // (whole paragraphs, however few of their lines are selected)
+    const [a, b] = wholeLines(f.t, ...ed.selectedParas());
     const text = rt.plainText(f.t.runs);
     const lines = rowTexts(f.t, a, b);
     const guess = guessSeparator(lines);

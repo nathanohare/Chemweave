@@ -140,9 +140,11 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
+  // (a file whose name starts with a dot or ~$ is a hidden one, which the list leaves out: ".draft.docx" is kept as "draft.docx", ".docx" and "~$.docx" as "file.docx")
   const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
+  const shown = n.replace(/^(?:[. ]|~\$){1,200}/, ''), bare = shown !== n && /^[a-z]{1,5}$/i.test(shown) && n.endsWith(`.${shown}`);
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
-  return avoidDeviceName(n || 'file');
+  return avoidDeviceName((bare ? 'file.' : '') + shown || 'file');
 };
 
 /**
@@ -154,6 +156,8 @@ const safeName = (name: string): string => {
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
+  // (one with nothing of its own name left, ..docx kept as file.docx, is not the file that has that name already)
+  if (/^file\.[a-z]{1,5}$/i.test(base) && !/^\s{0,200}(?:[. ]|~\$){0,200}file/i.test(name)) replace = false;
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
   const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
   // (a file already there under its whole name, longer than a new file's is made, is the one replaced)
@@ -505,6 +509,19 @@ export function sameYield(a: string, b: string): boolean {
 /** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
 const pct = (value: string): string => percentText(String(value));
 
+const DR = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i;
+/** A value's text without its diastereomers' ratio: the brackets that name it, "(dr ca. 10:1)", the part between commas that does, "10:1:1 dr", or only the ratio. */
+const withoutDr = (text: string): string => {
+  const t = text.replace(/[([][^()[\]]{0,80}(?:\([^()]{0,40}\)[^()[\]]{0,80})?[)\]]/g, (part) => (DR.test(part) && /\d/.test(part) ? ' ' : part));
+  if (!DR.test(t)) return t.trim();
+  const parts = t.split(/[,;](?!\d)/), kept = parts.filter((part) => !DR.test(part));
+  return (kept.length ? kept.join(', ') : t
+    // ("97:3 dr = 10:1", "97:3 dr >20:1": the dr is the one after its sign)
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?\s?(?:[=:]\s?[<>≤≥~≈]?|[<>≤≥~≈]=?)\s?\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')
+    .replace(/\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}\s?\(?d\.?\s?r\.?(?![A-Za-z])\)?/gi, ' ')
+    .replace(/(^|[^A-Za-z])d\.?\s?r\.?[^\d]{0,24}\d{1,4}(?:[.,]\d{1,3})?(?:\s?[:/]\s?\d{1,4}(?:[.,]\d{1,3})?){1,3}/gi, '$1 ')).trim();
+};
+
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -512,15 +529,18 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
-  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
-  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : text)));
+  const named = DR.test(text), beside = named ? P.parseValues(text) : {};
+  // (with neither named, "94 (dr 10:1)", the value is what is there without the dr)
+  const bare = named && !beside.er && !beside.ee ? slashErs(withoutDr(text), true) : text;
+  if (bare !== text && P.isRacemic(bare)) return ['', 0, false];
+  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : bare)));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
   // (the number that is the ee's, with its sign: "ee = −94%")
-  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? text), n = numberOf(ee);
+  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? bare), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
   return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }
@@ -615,8 +635,10 @@ interface PieceKeys {
   formula: string;
   /** Its copies' SMILES, to tell whether two sides' counter-ions are the same. */
   copies: string[];
-  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine. */
-  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean;
+  /** A common counter-ion (chem.COUNTER_ION_SMILES), a charged piece, a neutral Brønsted acid, a solvent of crystallization, a neutral amine, a cation. */
+  listed: boolean; charged: boolean; acid: boolean; solvent: boolean; amine: boolean; cation: boolean;
+  /** Its atoms but the hydrogens. */
+  heavy: number;
 }
 
 /** What the comparison needs of a structure (keysOf). */
@@ -633,6 +655,9 @@ interface Keys {
 export type FactsOf = (mols: string[]) => Promise<(MolFacts | null)[]>;
 
 const formulaOf = (info: { formula: string; charge: number }): string => info.formula + (info.charge ? (Math.abs(info.charge) > 1 ? String(Math.abs(info.charge)) : '') + (info.charge > 0 ? '+' : '-') : '');
+
+/** The atoms of a formula but its hydrogens. */
+const heavyAtoms = (formula: string): number => [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((t, [, el, n]) => t + (el === 'H' || el === 'D' || el === 'T' ? 0 : Number(n || 1)), 0);
 
 const keysMemo = new Map<string, Keys | null>();
 
@@ -692,6 +717,11 @@ export function basicAmine(smiles: string): boolean {
   return g.atoms.some((a, i) => a.z === 7 && !a.charge && !a.aromatic && bondsOf(i).every((b) => b.order === 1 && !oxo(other(b, i))));
 }
 
+/** An ammonium with a hydrogen to give, an amine's salt drawn with its charges. */
+const AMMONIUM = /\[N(?:@{1,2})?H\d?\+\]/;
+/** Whether a charged piece is an acid's anion (a carboxylate, a sulfonate), not one such as tetraphenylborate. */
+const acidAnion = (p: PieceKeys): boolean => p.charged && !p.cation && bronstedAcid(p.smiles.replaceAll('[O-]', 'O'));
+
 /** Facts of a structure for the comparison; null when it can't be read. */
 async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
   if (keysMemo.has(mol)) return keysMemo.get(mol)!;
@@ -701,7 +731,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
     if (f?.info && f.inchikey) {
       if (f.pieces.length < 2) {
         const p = f.pieces[0];
-        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false };
+        const one: PieceKeys = { smiles: p?.smiles ?? '', key: f.inchikey, formula: formulaOf(f.info), copies: [p?.smiles ?? ''], listed: false, charged: false, acid: false, solvent: false, amine: false, cation: f.info.charge > 0, heavy: heavyAtoms(f.info.formula) };
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces: [one] };
       } else {
         const solvents = await solventSmiles(facts);
@@ -710,7 +740,7 @@ async function keysOf(facts: FactsOf, mol: string): Promise<Keys | null> {
           const neutral = p.info.charge === 0;
           return {
             smiles: p.smiles, key: each[j]?.inchikey ?? '', formula: formulaOf(p.info), copies: Array<string>(p.copies ?? 1).fill(p.smiles),
-            listed: p.counterIon, charged: !neutral, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles),
+            listed: p.counterIon, charged: !neutral, cation: p.info.charge > 0, acid: neutral && bronstedAcid(p.smiles), solvent: neutral && solvents.has(p.smiles), amine: neutral && basicAmine(p.smiles), heavy: heavyAtoms(p.info.formula),
           };
         });
         out = { whole: f.inchikey, formula: formulaOf(f.info), pieces };
@@ -774,6 +804,16 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   for (const x of ca) { const y = cb.find((p) => p.key === x.key); if (y) { pair = [x, y]; break; } }
   if (!pair && ca.length && cb.length) pair = [ca[0], cb[0]];
   if (!pair) return ['different', f, a.formula, b.formula];
+  // (two salts of one acid with different amines, or of one anion with different organic cations, each larger than it: these are the
+  // compounds. A smaller one, as the triethylamine or cyclohexylamine of an acid's salts, is a counter-ion like any other. And the
+  // other way round: naproxen's and ibuprofen's salts with triethylamine. An amino acid can be either)
+  const [sa0, sb0] = pair, base = sa0.amine || AMMONIUM.test(sa0.smiles);
+  const larger = (is: (p: PieceKeys) => boolean): void => {
+    const [ba, bb] = [[a, sa0], [b, sb0]].map(([k, shared]) => (k as Keys).pieces.filter((p) => p.key && !p.listed && !p.solvent && is(p) && p.heavy > (shared as PieceKeys).heavy));
+    if (ba.length && bb.length && !ba.some((p) => bb.some((q) => p.key.slice(0, 25) === q.key.slice(0, 25)))) pair = [ba[0], bb[0]];
+  };
+  if (sa0.acid || (!sa0.amine && !sa0.cation)) larger((p) => p.amine || p.cation);
+  if (pair[0] === sa0 && base && sa0.key === sb0.key) larger((p) => p.acid || acidAnion(p));
   const [ma, mb] = pair, ra = besides(a, ma), rb = besides(b, mb);
   const formulas = (whole: boolean): [string, string] => (whole ? [a.formula, b.formula] : [ma.formula, mb.formula]);
   const mixture = ra.mixture || rb.mixture;
@@ -1019,7 +1059,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         const [status, f, aF, bF] = await compareStructures(facts, smiles, molblock);
         const key = `structure:${P.idKey(label)}:${where}`;
         if (status === 'same') add('structure', `${label}: the structure agrees (${bF}).`, OK, aF, bF, where);
-        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
+        else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the piece ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
         else if (status === 'isotope') add('structure', `${label}: ${where} and the SI have the same compound with different isotope labels (such as D for H, or ¹³C).`, PROBLEM, `${aF}, other isotopes`, bF, where, key, f);
@@ -1113,7 +1153,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     if (!missing.length) add('conditions', `${label}: footnote ${marker} (“${text}”) agrees with its SI procedure.`, OK, text, 'found', where, key);
     else {
       const listed = [...new Set(missing.map((q) => q.text))].join(', ');
-      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${missing.length === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
+      add('conditions', `${label}: footnote ${marker} of the manuscript (“${text}”) mentions ${listed}, which ${new Set(missing.map((q) => q.text)).size === 1 ? 'is' : 'are'} not in its SI procedure: its own text and its general procedure.`, PROBLEM, text, `not in the SI: ${listed}`, where, key);
     }
   }
   const gp = p.compoundGp(c);

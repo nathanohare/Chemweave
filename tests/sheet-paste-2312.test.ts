@@ -189,7 +189,7 @@ describe('What windows say', () => {
 
   it('a rule being changed to a formula that can\'t be read wasn\'t changed', async () => {
     const wb = new Workbook(), flashes: string[] = [];
-    const view = { wb, sheet: wb.sheet, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
+    const view = { wb, sheet: wb.sheet, place: () => undefined, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 3, 0) }, areas: () => [R(0, 0, 3, 0)], draw() {}, refresh() {} };
     const fmt = new SheetFormatting({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(wb.sheet)), flash: (m) => { flashes.push(m); } });
     const rule = newCondFormat([R(0, 0, 3, 0)], { kind: 'formula', formula: '=A1>0', look: { bold: true } });
     wb.edit('rule', () => wb.sheet.setCondFormats([rule]));

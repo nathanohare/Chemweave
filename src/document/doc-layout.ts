@@ -21,10 +21,11 @@ import type { Float, PageBorder } from './document';
 import { pictureScale } from './picture-scale';
 import { isInkId } from '../design/geo';
 import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import type { PageText } from './pages-left';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
-import { EMPTY_INDEX, emptyToa, indexItems, indexSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
+import { EMPTY_INDEX, emptyToa, indexItems, indexSep, pageSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
 import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
@@ -481,6 +482,24 @@ function keptClear(fl: Float, x: number, y: number, w: number, h: number): WrapR
   return { x1: x - g.l - fx.l, y1: y - g.t - fx.t, x2: x + w + g.r + fx.r, y2: y + h + g.b + fx.b, wrap: fl.wrap, ...(fl.side ? { side: fl.side } : {}) };
 }
 
+/** The text on each page (PageText): its lines', and the character of each table that has rows there. */
+function pageTextOf(t: DocText, lay: DocLayout): PageText {
+  const lines = lay.text.lines, starts = lay.pages.map((pg) => (pg.end > pg.first ? lines[pg.first].start : -1));
+  // (a page's text goes up to the next page's, the line breaks and paragraph ends between them too)
+  let next = lay.text.length + 1;
+  const out: [number, number][][] = lay.pages.map(() => []);
+  for (let i = starts.length - 1; i >= 0; i--) if (starts[i] >= 0) { out[i].push([starts[i], next]); next = starts[i]; }
+  // (a contents, index or bibliography goes on on the next pages, its lines after the first past its character)
+  lay.pages.forEach((pg, i) => { const l = pg.end > pg.first ? lines[pg.first] : undefined; if (l?.block !== undefined && !l.pieces.some((g) => g.obj === l.block)) out[i].push([l.start - 1, l.start]); });
+  let at = 0;
+  for (const r of t.runs) {
+    const tb = r.obj === undefined ? undefined : lay.tables.get(r.obj);
+    if (tb) for (const page of new Set(tb.rows.map((row) => row.page))) if (starts[page] === -1 || starts[page] > at) out[page]?.push([at, at + 1]);
+    at += r.text.length;
+  }
+  return out;
+}
+
 /** How many pages are left out of the document (ParaStyle.leftOut): counted in its number of pages. */
 const pagesLeftOut = (t: DocText): number => t.paras.reduce((n, p) => n + (p?.leftOut?.pages ?? 0), 0);
 
@@ -676,7 +695,7 @@ export class DocLayouter {
     for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') put(innerPageKey(o.id), o.page);
     // (an endnote is at the end, not where its mark is)
     for (const n of lay.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note' && o.end) put(endnotePageKey(n.id), n.page); }
-    return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page) } });
+    return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page), text: pageTextOf(t, lay) } });
   }
 
   /**
@@ -924,14 +943,14 @@ export class DocLayouter {
     const blockLook = (id: number) => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return [id, o.levels, !!o.noLinks, Array.from({ length: Math.min(9, o.levels) }, (_, i) => tocLevelStyle(t, o, i + 1) ?? null)];
-      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters, o.sep] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
+      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters, o.sep, o.between] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
     };
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks, this.tab);
       if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false, undefined, true, this.tab);
-      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab, indexSep(o));
+      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab, indexSep(o), pageSep(o));
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
       if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;
@@ -1584,6 +1603,8 @@ export class DocLayouter {
       // this column already (from a paragraph above, in the column before), go round it
       const carry = () => {
         if (fr || !rects.some((r) => r.ahead || (r.y2 > cursor && r.x2 > colX[col] && r.x1 < colX[col] + textW))) return;
+        // (a table's rows go under it, not round it: below)
+        if (pl[i].block !== undefined) return;
         const next = [...parts.filter((q) => q.line < i), partAt(i, cursor, rects, colX[col])];
         const wl = wrapped(p, next).lines;
         // (no room above or below it for a line: under it)
@@ -1637,6 +1658,30 @@ export class DocLayouter {
           do nextColumn(); while (over());
           onPage = 0;
           if (rects.length) { carry(); ft = lineFeet(pl[i]); }
+        }
+        // a table's row that a figure on this page is in the way of goes under the figure (with the rows its
+        // merged cell spans), or on to the next column or page where there is no room for it there
+        if (tbk && !fr && !stay && rects.length) {
+          let row = 0;
+          while (row < i && pl[i - row - 1].block === pl[i].block) row++;
+          // (room its line has above it already, to clear a figure)
+          const gap = Math.max(0, hs[i] - (tbk.hs[row] ?? hs[i]));
+          // (of this table: a paragraph can hold two; and at the top of a column too, where the check above has nothing to do)
+          if (tbk.merges && kept?.of !== tbk) kept = { of: tbk, groups: keptGroups(tbk.merges, hs.slice(i - row, i - row + tbk.hs.length), textH) };
+          const to = tbk.merges ? kept?.groups.get(row) : undefined, group = to === undefined ? [pl[i]] : pl.slice(i, i + to - row);
+          const all = group.flatMap(lineFeet), high = sum(hs.slice(i, i + group.length)) - gap;
+          const left = pl[i].x, right = left + (pl[i].width || textW);
+          const inWay = () => rects.filter((r) => r.wrap === 'square' || r.wrap === 'topBottom').sort((q, z) => q.y1 - z.y1);
+          // bounded: a column or two are tried, never more
+          for (let k = 0; k < cs.n + 1; k++) {
+            let y = cursor + gap;
+            for (const r of inWay()) if (r.x2 > colX[col] + left && r.x1 < colX[col] + right && r.y1 < y + high - 0.01 && r.y2 > y + 0.01) y = r.y2;
+            if (y === cursor + gap) break;
+            if (y + high <= textH - footArea(all) + 0.01) { cursor = y - gap; break; }
+            if (high > textH) break;
+            nextColumn();
+            onPage = 0;
+          }
         }
         // (its first line went to the next page after all, for its footnote: the paragraph is there, for
         // the contents, a bookmark's page and links)

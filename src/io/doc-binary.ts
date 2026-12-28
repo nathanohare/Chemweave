@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
@@ -279,7 +279,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -417,8 +417,6 @@ const hasContent = (c: TableCell): boolean => c.runs.some((r) => r.obj !== undef
 /** A section: how it starts (sprmSBkc) and its columns. */
 interface Section { kind: number; page: { cols?: number; colGap?: number } }
 
-/** Fonts whose characters are signs of their own, at their codes there (U+F020 to U+F0FF). */
-const SIGN_FONTS = /^(symbol|wingdings( [23])?|webdings|marlett|mt extra|(itc )?zapf ?dingbats|monotype sorts|ms (outlook|reference (specialty|1|2))|bookshelf symbol.*)$/i;
 
 /** An empty cell. */
 const emptyCell = (): TableCell => ({ runs: [{ text: '' }] });
@@ -725,7 +723,8 @@ class DocReader {
     let text = '';
     for (let k = 0; k < Math.min(cch, 64); k++) {
       const c = this.u16(t, at + body + 2 + 2 * k);
-      text += c < 9 ? `%${c + 1}` : String.fromCharCode(c);
+      // (a non-breaking hyphen and an optional one, as the body text reads them: a label is one line of text)
+      text += c < 9 ? `%${c + 1}` : c === 0x1e ? '\u2011' : c === 0x1f ? '' : String.fromCharCode(c);
     }
     return { lvl: { start, nfc, text }, size: body + 2 + 2 * cch };
   }
@@ -1133,13 +1132,18 @@ class DocReader {
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
-  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt }): void {
+  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt; open?: boolean[] }): void {
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
-    if (sign === null) { field.seen += this.codeChar(c, ch, field); return; }
+    if (sign === null) {
+      const at = field.sw;
+      field.seen += this.codeChar(c, ch, field);
+      if (at === 'switch' || at === 'text') { if (ch === '(') (field.open ??= []).push(false); else if (ch === ')') field.open?.pop(); }
+      return;
+    }
     // (which has no character of its own to show here: it is left out, with a backslash before it)
-    if (/[\ue000-\uf8ff]/.test(sign)) {
-      if (field.sw === 'slash') { field.sw = 'text'; field.seen = field.seen.slice(0, -1); }
+    if (!sign || /[\ue000-\uf8ff]/.test(sign)) {
+      if (field.sw === 'slash' || field.sw === 'escaped') { field.sw = field.sw === 'slash' ? 'text' : 'quotes'; field.seen = field.seen.slice(0, -1); }
       return;
     }
     if (field.sw === 'slash') {
@@ -1148,13 +1152,13 @@ class DocReader {
       if (!/[\\(),;]/.test(sign)) field.seen = field.seen.slice(0, -1);
     }
     // (one that is a bracket itself opens what the switch holds)
-    else if (field.sw === 'switch' && sign === '(') field.sw = 'text';
+    else if (field.sw === 'switch' && sign === '(') { field.sw = 'text'; (field.open ??= []).push(true); }
     // (a quote mark opens and closes as a typed one does)
     else if (field.sw === 'escaped') field.sw = 'quotes';
     else if (sign === '"' && field.sw === 'quotes') field.sw = 'switch';
     else if (sign === '"' && field.sw === 'switch') field.sw = 'quotes';
-    // (a backslash in what a switch holds is text, not the start of another)
-    else if (sign === '\\' && field.sw === 'text') field.seen += sign;
+    // (a backslash, comma or bracket in what a switch holds is text, not the start of another, nor what parts or ends it; but one put in this way ends what one opened)
+    else if (field.sw === 'text' && /[\\(),;]/.test(sign)) { if (sign === ')' && field.open?.at(-1)) field.open.pop(); else field.seen += '\\'; }
     else if (sign === '\\' && field.sw === 'quotes') field.sw = 'escaped';
     field.seen += sign;
   }
@@ -1205,7 +1209,7 @@ class DocReader {
       // (no character at all, or a control one, is none)
       if (code < 0x20) return { text: '', look: this.look(c) };
       // (a character of an ordinary font is itself)
-      const own = !!font && (SIGN_FONTS.test(font.trim()) || this.signFonts.has(sym.font));
+      const own = !!font && (SIGN_FONT.test(font.trim()) || this.signFonts.has(sym.font));
       return { text: String.fromCharCode(own && code <= 0xff ? code + 0xf000 : code), look: font ? { ...this.look(c), font } : this.look(c) };
     }
     let look = this.symbolLooks.get(c);

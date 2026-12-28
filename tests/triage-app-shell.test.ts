@@ -118,7 +118,7 @@ describe('a label that writes a charge counts as that charge when grouping a cou
     // (through ionCharge, which is atomCharge for an atom without a contracted group, and adds the charges a group holds)
     // (the choice of partner moved from main.ts to src/chem/counterion.ts, so it can be tried without the window)
     expect(body('groupCounterion')).toContain('counterionPartner(');
-    expect(readFileSync(join(__dirname, '..', 'src/chem/counterion.ts'), 'utf8')).toContain('q += ionCharge(at)');
+    expect(readFileSync(join(__dirname, '..', 'src/chem/counterion.ts'), 'utf8')).toContain('q += ionCharge(at, doc)');
   });
   it('ionCharge is atomCharge for an atom without a contracted group', async () => {
     const { ionCharge } = await import('../src/chem/species');

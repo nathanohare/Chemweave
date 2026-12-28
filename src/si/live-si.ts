@@ -519,7 +519,9 @@ export function molfileProblems(text: string): string[] {
   if (!v30 && (!c || c.bonds === null)) return ['Structure: the molfile\'s counts line (line 4) has a bond count that isn\'t a whole number.'];
   const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));
   if (!n) return ['Structure: the molfile has no atoms.'];
-  if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => l.slice(0, 20))).size < n) return [SAME_SPOT];
+  if (!v3000 && new Set(lines.slice(4, 4 + n).map((l) => [l.slice(0, 10), l.slice(10, 20)]
+    // (-0.0000 is 0.0000)
+    .map((x) => (x.trim() && Number.isFinite(Number(x)) ? Number(x) + 0 : x)).join())).size < n) return [SAME_SPOT];
   // an atom list ([C,N], NOT [C,N]) is a query, not a compound: the reader would take its first element
   // (V2000 writes one as an M  ALS line, or in the old atom list block its counts line counts: lll, the
   // third field, BIOVIA CTfile Formats 2020, the V2000 counts line)
@@ -717,9 +719,10 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     // (a report of the same text: there already, unless an id names another one or a label is given for it that it
     // hasn't, which is then set on it, as for one of other text; outside review of #1295)
     // (one set earlier in this call, the same report given twice, is there already as before)
-    const sameText = mine.find((r) => partText(r.text).trim() === it.text);
     const sameLabel = (r: Json): boolean => it.label === undefined || partText(r.label).trim() === it.label;
-    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || l.touched.has(sameText))) {
+    // (of two with the same text, the one named, by its id or its label; else one without a label, which can be given it)
+    const same = mine.filter((r) => partText(r.text).trim() === it.text), sameText = (it.id ? same.find((r) => partText(r.id) === it.id) : undefined) ?? (it.label ? same.find(sameLabel) ?? same.find((r) => !partText(r.label).trim()) : undefined) ?? same[0];
+    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || (!it.id && l.touched.has(sameText)))) {
       said.push(`${id}: the ${it.nucleus} report is there already.`);
       // (kept with a field taken off the page, so not printed: the field comes back, said below)
       if (l.aside >= 0) { l.touched.add(sameText); l.changed = true; }
@@ -732,13 +735,15 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     const typedOnes = mine.filter((r) => !l!.touched.has(r) && !empties.includes(r));
     const typedNamed = labeled(typedOnes);
     const typedOne = typedNamed ?? typedOnes[0];
+    // (the label given is another report's, one of other text: that is the one meant, not an unlabeled one of this text)
+    if (!it.id && typedNamed && sameText && typedNamed !== sameText && !replace) { conflicts.push(keepTyped(what, partText(typedNamed.text).trim())); continue; }
     // (with `replace`, the report that has the label is the one meant, not an empty one of another label or of none;
     // else an empty one with no label comes first, and one with another label is only filled when that label may be replaced)
     const bare = empties.filter((r) => !partText(r.label).trim());
     const open = it.label && replace && typedNamed ? [] : it.label && bare.length ? bare : empties;
     const empty = emptyNamed ?? open[0];
-    // (replaced by its label: that report, though another has the new text already)
-    let into = (it.id || (replace && typedNamed) ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
+    // (replaced or filled by its label: that report, though another has the new text already)
+    let into = (it.id || emptyNamed || (replace && typedNamed) ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
     if (it.id) {
       // (the report named by its id, as app_read_si lists it)
       const named = l.reports.find((r) => partText(r.id) === it.id);
@@ -829,8 +834,16 @@ function planNmrList(ctx: LiveSiContext, c: SiCompound, list: unknown[], replace
   const what = fieldOf(ctx, c, { label: 'NMR peak reports' });
   const typedOnes = now.filter((r) => partText(r.text).trim() || partText(r.label).trim());
   const used = new Set<Json>();
+  // (of reports with the same text, each takes the one its id names, then the one with its label, before any takes the first that is left)
+  const own = new Map<NmrItem, Json>();
+  const alike = (it: NmrItem): Json[] => now.filter((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text);
+  const take = (which: (it: NmrItem, r: Json) => boolean) => {
+    for (const it of items) if (!own.has(it)) { const r = alike(it).find((x) => which(it, x)); if (r) { own.set(it, r); used.add(r); } }
+  };
+  take((it, r) => !!it.id && partText(r.id).trim() === it.id);
+  take((it, r) => it.label !== undefined && partText(r.label).trim() === it.label);
   const next = items.map((it) => {
-    const same = now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && partText(r.text).trim() === it.text)
+    const same = own.get(it) ?? alike(it)[0]
       ?? now.find((r) => !used.has(r) && (nucleusOf(r.nucleus) || partText(r.nucleus)) === it.nucleus && !partText(r.text).trim());
     if (same) used.add(same);
     // (a label not given is kept; one given as "" empties it)

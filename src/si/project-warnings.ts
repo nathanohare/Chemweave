@@ -11,15 +11,17 @@
 import { trimEndChars } from '../text/space-runs';
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
+import { printsAsPicture } from './compile-doc';
 import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, textObjects, type SiLabels } from './labels';
 import { ownValue, tableFile } from './tables';
-import { readCif, type CifBlock } from '../chem/cif';
+import type { CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
-import { xrayTableRows } from './xray';
+import { xrayBlock, xrayTableRows } from './xray';
 import { splitAuthors, surname } from '../document/references';
+import type { FolderEntry } from './folder';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 import { pushAll } from '../io/min-max';
 
@@ -168,9 +170,30 @@ const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].sl
 /** Pictures the compile can't place (compile-doc.ts pictureObject). */
 const NOT_PRINTED = /\.(?:tiff?|emf|wmf|eps|heic|heif|avif)$/i;
 
+/** Whether a file with such a name holds a picture the compile places all the same: a PNG named .tif (it goes by the bytes). */
+async function printsAnyway(p: SiProject, path: string, listed: (folder: string) => Promise<FolderEntry[]>): Promise<boolean> {
+  // (the check runs after every change: a large picture is read again only once it is another one)
+  const cut = path.lastIndexOf('/'), file = (await listed(path.slice(0, cut))).find((e) => e.name === path.slice(cut + 1)), as = file && (file.change || file.modified) ? `${file.size} ${file.modified} ${file.change}` : '';
+  let known = PRINTS.get(p.folder);
+  if (!known) PRINTS.set(p.folder, known = new Map());
+  const had = known.get(path);
+  if (as && had?.as === as) return had.is;
+  const bytes = await p.folder.readBytes(path).catch(() => null), is = !!bytes && printsAsPicture(path, bytes);
+  if (bytes) known.set(path, { as, is });
+  return is;
+}
+/** What was found of each such file, by its folder, and which state of the file that was. */
+const PRINTS = new WeakMap<object, Map<string, { as: string; is: boolean }>>();
+
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
+  // (each folder is listed once, however many such pictures are in it)
+  const lists = new Map<string, Promise<FolderEntry[]>>();
+  const listed = (folder: string): Promise<FolderEntry[]> => { let got = lists.get(folder); if (!got) lists.set(folder, got = p.folder.entries(folder).catch(() => [])); return got; };
+  // (a picture placed many times is read once)
+  const read = new Map<string, Promise<boolean>>();
+  const prints = (path: string): Promise<boolean> => { let got = read.get(path); if (!got) read.set(path, got = printsAnyway(p, path, listed)); return got; };
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
     { key: 'general', name: textBlockName(p.settings), folder: 'front', section: null },
     ...p.sections.filter((s) => s.type === 'text').map((s) => ({ key: s.id, name: s.name, folder: s.folder, section: s })),
@@ -191,7 +214,7 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
         const file = obj.kind === 'image' ? obj.id : text(dict(ownValue(figures ?? {}, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
-        } else if (NOT_PRINTED.test(file)) {
+        } else if (NOT_PRINTED.test(file) && !(await prints(join(o.folder, file)))) {
           out.push(pw('object', `${o.name}: ${short(file.slice(file.lastIndexOf('/') + 1))} is a kind of picture that can't be printed, so the SI prints “Picture missing” over its caption. Replace it with a PNG, JPEG, SVG or PDF (right-click it).`, place));
         }
       } else if (!(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
@@ -298,10 +321,10 @@ async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; n
   if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note, block: hit.block };
   let error = '', note = '', block: CifBlock | null = null;
   try {
-    const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
-    if (!blocks.length) error = `${name} holds no structure (no _atom_site_ table).`;
+    const got = xrayBlock(cif, wanted);
+    if (!got.block) error = `${got.error.replace(/^its CIF/, () => name)}.`;
     else {
-      block = blocks.find((b) => b.name === wanted) ?? blocks[0];
+      block = got.block;
       const st = structureFromCif(block);
       grow(st);
       note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps, sharedSites: st.sharedSites }) ?? '';

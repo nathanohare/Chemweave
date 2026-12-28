@@ -11,7 +11,10 @@ import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
+import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 
@@ -22,12 +25,76 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   return out;
 }
 
+/** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
+const taken = new WeakMap<Doc, ReadonlySet<number>>();
+
 /** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
 export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
   // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
-  const leftOut = sel.leftOut?.size ? copiedIds(doc, sel).leftOut : undefined;
-  if (!leftOut?.size) return doc;
-  return extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
+  const ids = sel.leftOut?.size ? copiedIds(doc, sel) : null;
+  // (nor one of a molecule nothing is selected of any more: ethane's only bond clicked out of a reaction)
+  const leftOut = new Set([...(ids?.leftOut ?? [])].filter((id) => { const b = doc.bonds.get(id); return !!b && (ids!.atoms.has(b.a1) || ids!.atoms.has(b.a2)); }));
+  if (!leftOut.size) return doc;
+  const out = extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
+  out.bulk(() => flagEachPart(doc, out));
+  taken.set(out, ids!.atoms);
+  return out;
+}
+
+/**
+ * Structures of `doc` as withoutLeftOut's drawing `from` has them: one that a left-out bond cuts in two is two, and a part
+ * nothing is selected of (the Cl of a C–Cl bond Shift+clicked out, which goes out of the selection with its bond) is none.
+ */
+export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
+  if (from === doc) return [...structures];
+  const out: Set<number>[] = [];
+  for (const whole of structures) {
+    const parts: Set<number>[] = [], seen = new Set<number>();
+    let cut = false;
+    for (const id of whole) {
+      if (seen.has(id)) continue;
+      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(x)));
+      for (const x of part) seen.add(x);
+      // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
+      const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
+      cut ||= isCut;
+      if (!isCut || [...part].some((x) => selected.has(x))) parts.push(part);
+    }
+    pushAll(out, cut ? parts : [whole]);
+  }
+  return out;
+}
+
+/**
+ * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
+ * its structures into are species of their own, after the rest of it (an ion pair stays one, and so do parts of one repeat group). A structure nothing is selected of is
+ * whole, as in `doc`: the step has it, whatever was clicked out of the selection.
+ */
+export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selected: ReadonlySet<number>): { from: Doc; atoms: number[] }[] {
+  if (from === doc) return [{ from: doc, atoms: [...atoms] }];
+  // (what a frame brings counts too, as Copy takes it)
+  const brought = taken.get(from), chosen = brought ? new Set([...selected, ...brought]) : selected;
+  const mine = new Set(atoms), seen = new Set<number>(), rest: number[] = [], whole: number[] = [], cut: number[][] = [];
+  let groups: RepeatGroup[] | undefined;
+  for (const id of atoms) {
+    if (seen.has(id)) continue;
+    const one = new Set([...doc.fragmentOf(id)].filter((x) => mine.has(x)));
+    for (const x of one) seen.add(x);
+    const [first, ...others] = structuresLeft(doc, from, [one], chosen);
+    if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
+    // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
+    let parts = [first, ...others];
+    for (const g of (groups ??= repeatGroups(from))) {
+      const holds = parts.filter((p) => g.inner.some((x) => p.has(x)));
+      if (holds.length < 2) continue;
+      const joined = holds[0];
+      for (const p of holds.slice(1)) for (const x of p) joined.add(x);
+      parts = parts.filter((p) => p === joined || !holds.includes(p));
+    }
+    pushAll(rest, parts[0]);
+    for (const x of parts.slice(1)) cut.push([...x]);
+  }
+  return [...(rest.length || !whole.length ? [{ from, atoms: rest }] : []), ...(whole.length ? [{ from: doc, atoms: whole }] : []), ...cut.map((x) => ({ from, atoms: x }))];
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
@@ -169,7 +236,8 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   let leftOut = sel?.leftOut;
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
-  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
+  // (nor by a frame round them, which brings all it holds)
+  const bonds = new Set<number>(sel ? [...sel.bonds].filter((id) => !leftOut?.has(id)) : doc.bonds.keys());
   // a selected bond brings its atoms, and selected atoms bring the bonds between them
   for (const id of bonds) {
     const b = doc.bonds.get(id);

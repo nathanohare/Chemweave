@@ -414,6 +414,11 @@ class Layout {
     return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? this.newHead, this.bond);
   }
 
+  /** The least length of a link's arrow, straight or along a circle, that its head fits on. */
+  private headRoom(l: Link): number {
+    return (l.arrow?.headLength ?? this.newHead) + spacing(this.bond).headGap;
+  }
+
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
   private reach(l: Link, u: Vec): { above: number; below: number } {
     const across = (it: Item) => Math.abs(u.y) * width(it.box) + Math.abs(u.x) * height(it.box);
@@ -531,7 +536,7 @@ class Layout {
       let low = axis + dn;
       for (const bx of this.whole.values()) low = Math.max(low, bx.y2);
       const dl = link(kDown);
-      const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond);
+      const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond, this.headRoom(dl));
       const tail = { x: (from.x1 + from.x2) / 2, y: from.y2 + g };
       let head = { x: tail.x, y: tail.y + len };
       const want = Math.max(low + 1.6 * bond + e.up, head.y + g + upOf(to));
@@ -640,7 +645,7 @@ class Layout {
         // each arc needs room for its arrowhead, and for its conditions alongside it
         const l = link(k);
         if (!l) continue;
-        const need = Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
+        const need = Math.max(2.8 * bond, this.headRoom(l), ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
         if (sign * (e - s) * R < need) { ok = false; break; }
         // and the step names inside need room clear of the middle (and of the catalyst's name there)
         const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
@@ -714,7 +719,7 @@ class Layout {
   net(net: Net, links: NetLink[], anticlockwise: boolean, reagentArrows: boolean, startAngle?: number): void {
     const nodes = this.sh.nodes, L = this.sh.links, bond = this.bond, sp = spacing(bond);
     const big = (it: Item) => Math.max(width(it.box), height(it.box)), mean = (it: Item) => (width(it.box) + height(it.box)) / 2;
-    const need = L.map((l) => Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * big(it))));
+    const need = L.map((l) => Math.max(2.8 * bond, this.headRoom(l), ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * big(it))));
     // (a step with another loop on its far side has everything written inside it)
     const crowd = crowdedLinks(net.loops, net.joins);
     const block = (l: Link, k: number): { w: number; h: number } | null => {

@@ -33,6 +33,7 @@ function setUp(sheets = ['Sheet1']) {
   const sel = { active: { r: 0, c: 0 }, anchor: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
   const flashes: string[] = [];
   const view = {
+    place: () => undefined,
     wb,
     get sheet() { return wb.sheet; },
     sel,
@@ -224,9 +225,9 @@ describe('F1030: changing a conditional formatting rule', () => {
     expect(rule.look).toEqual({ fill: '#ffc7ce', underline: true });
   });
   it('a custom format can have no text color', async () => {
-    const { host } = setUp();
+    const { host, s } = setUp();
     asked.answer = (_t, fields) => ({ ...Object.fromEntries(fields.map((f) => [f.name, f.value ?? ''])), nocolor: 'true' });
-    const look = await (new SheetFormatting(host) as unknown as { pickLook(v: Record<string, string>): Promise<Record<string, unknown> | null> }).pickLook({ look: 'custom' });
+    const look = await (new SheetFormatting(host) as unknown as { pickLook(v: Record<string, string>, s: Sheet, label: string): Promise<Record<string, unknown> | null> }).pickLook({ look: 'custom' }, s, 'Highlight Cells');
     expect(look).toEqual({ fill: '#ffeb9c' });
   });
 });

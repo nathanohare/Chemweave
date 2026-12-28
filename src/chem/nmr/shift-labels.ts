@@ -46,9 +46,13 @@ function isRange(list: string, w: string, spaced: boolean, n: number, shift: str
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
 }
 
+// A necessary start for the joined labels, group labels and LABELS rewrites below.
+const BRACKETED_SHIFT_START = /[([]\s{0,3}[−-]?\d{1,3}[.,]\d/;
+
 /** A report with a label that has a space before its number and its shift in brackets, "δ C 1 (170.5), C 2 (128,4, CH)", as "C1 (170.5)", which each
  *  reader reads as the shift, and with the first alone of several labels for one shift, "H-2/H-6 (7.26, 2H, d)"; not a whole-number shift with its couplings, "δ C 63 (21.5, 3.0 Hz)". */
 export function withJoinedLabels(text: string): string {
+  if (!BRACKETED_SHIFT_START.test(text)) return text;
   const outside = outsideBrackets(), inGroup = outsideBrackets();
   return text.replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3}|ppm\s{1,3})([CH])\s{1,3}(?=(\d{1,2})[a-z'′″]{0,2}\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, x: string, n: string, at: number, all: string) => (outside(all, at + pre.length) && !(pre.trim() === 'δ' && Number(n) > 30) ? pre + x : w))
     .replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3})([CH]-?\d{1,2}[a-z'′″]{0,2})(?:\s?(?:[/&]\s?|and\s|,\s?(?=[CH])|,(?=\d)|[–—-](?=[CH\d]))[CH]?-?\d{1,2}[a-z'′″]{0,2}){1,4}(?=\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, first: string, at: number, all: string) => (inGroup(all, at + pre.length) ? pre + first : w));
@@ -57,6 +61,7 @@ export function withJoinedLabels(text: string): string {
 /** A report with an atom's or group's label whose shift is in square brackets, "H-2 [7.26, 2H, d]", "C1 [170.5 (C=O)]", "NH [8.10, s]", as with round
  *  ones: "H-2 (7.26, 2H, d)", "C1 (170.5, C=O)". Not a proton's with a carbon's shift, "HMBC: H2 [128.4]", nor one in a peak's own details. */
 export function withRoundBrackets(text: string): string {
+  if (!text.includes('[')) return text;
   const outside = outsideBrackets();
   return text.replace(/((?:^|[^A-Za-z\d])(?:C(?:q|H[23]?)?-?\d{1,2}[a-z'′″]{0,2}|(?:[A-GI-Z]|H(?!-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\[\s{0,3}(?:[2-9]\d|1\d\d)))[A-Za-z₂₃23=]{0,8}(?:-?\d{1,2}[a-z'′″]{0,2})?)\s{0,3})\[(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}(?![\d.])(?:[^[\]()]|\([^()]{0,40}\)){0,120})\]/g,
     (w: string, label: string, inside: string, at: number, all: string) => !outside(all, at) ? w : `${label}(${inside.replace(/^(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?)\(([^()]*)\)\s{0,3}(?=$|,)/, '$1, $2')})`);
@@ -91,6 +96,7 @@ const NO_ATOM = /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|H2O|HDO|HOD|TMS|DSS|TSP|Me4Si|SiMe
  *  "C=O (170.5)", as the shift with its details. A proton's needs a count or a multiplicity; never what NO_ATOM names, "EtOAc (2.05, s)", nor a bracket of
  *  two shifts, "ArC (140.2, 128.4)". */
 export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
+  if (!BRACKETED_SHIFT_START.test(list)) return list;
   const outside = outsideBrackets();
   const item = (w: string, pre: string, label: string, v: string, more: string | undefined, at: number, all: string): string => {
     if (!outside(all, at) || NO_ATOM.test(label) || /[a-z]{4}/.test(label) || findSolvent(label) || (more && holdsAnotherShift(more))) return w;
@@ -358,7 +364,9 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
     .replace(FORMULA_COUNT, (_w: string, before: string, n: string) => before + String.fromCharCode(0x2080 + Number(n)));
   // (an isomer's number before its bracket, "Rotamer 1 (80.1)", as a circled one, so that it is no shift: unreadGroups gives it back as typed)
   text = text.replace(/([Mm]ajor|[Mm]inor|[Rr]otamer|[Dd]iastereomer|[Ii]somer|[Cc]onformer)\s{1,3}(1\d|20|[1-9])\s{0,3}(?=[([]\s{0,3}[−-]?\d)/g, (_w: string, name: string, n: string) => `${name} ${String.fromCharCode(0x245f + Number(n))} `);
-  for (const [re, to] of LABELS) text = text.replace(re, to);
+  if (BRACKETED_SHIFT_START.test(text)) {
+    for (const [re, to] of LABELS) text = text.replace(re, to);
+  }
   text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? `${pre}${a}–${b}` : w))
     .replace(LETTER_BEFORE_BRACKET, '$1$2 ($3, ')
     .replace(BARE_RANGE, (w: string, pre: string, range: string, letter: string, at: number, all: string) => (besideBarePeak(all, at) ? w : `${pre}${range} (${letter})`))

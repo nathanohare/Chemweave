@@ -16,6 +16,8 @@ export interface SiFolder {
    * such links (one in memory).
    */
   readOrLink?(rel: string): Promise<Uint8Array | null | 'link'>;
+  /** What the step of Undo that is open wrote to this file is taken off again, and another program's save stays in it (journal.ts). */
+  leaveOut?(rel: string): void;
   /** Write a file whole (through a temporary file, so a failure never leaves half of one); folders it needs are made. */
   writeText(rel: string, text: string): Promise<void>;
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
@@ -323,7 +325,7 @@ export class DiskFolder implements SiFolder {
   async move(from: string, to: string): Promise<void> {
     const f = norm(from), t = norm(to);
     if (!(unguarded(f) && unguarded(t))) await this.ask(unguarded(f) ? t : f);
-    await this.parentOf(to);
+    // (si_move makes the folder it goes to, once it has seen that it is in the project)
     await this.invoke('si_move', { from: this.abs(from), to: this.abs(to), root: this.where });
   }
   async remove(rel: string): Promise<void> {

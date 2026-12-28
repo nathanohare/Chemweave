@@ -148,7 +148,7 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
   const labelUses = (x: { z: number; label?: string | null; group?: string }): number | null => {
     if (!x.label || x.label === SYMBOLS[x.z]) return 0;
     // (a charge written in the label, CH−, is one the drawing has already: not read here)
-    if (/[+\-−]/.test(x.label)) return null;
+    if (/[+\-−⁺⁻]/.test(x.label)) return null;
     const h = labelHydrogens(x.label, x.z);
     if (h !== null) return h;
     // (a group read only where the label starts with the atom's element and the group hangs from it by

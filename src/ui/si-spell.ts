@@ -19,10 +19,13 @@
 // next problem on the page. Where the browser can't draw highlights (older Linux and Mac web
 // views) its own spelling check is left on.
 
+import { putChar } from './si-insert';
+import { cssLook, lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
-import { popupMenu } from './popup-menu';
+import { dismissPopupMenu, popupMenu } from './popup-menu';
+import { raisedBy } from './si-formula';
 
 /** The open project's dictionary (dictionary.txt), for the checks; null with none open. */
 export interface SiDictionary {
@@ -36,6 +39,25 @@ export interface SiDictionary {
 const ignored = leftAsWritten;
 let speller: Speller | null = null;
 let asked = false;
+let loadingSpeller: Promise<void> = Promise.resolve();
+/** Load the speller, unless it is loaded or on its way; the boxes are checked again once it is there. */
+function loadWords(): void {
+  if (speller || asked) return;
+  asked = true;
+  loadingSpeller = loadSpeller().then((got) => {
+    speller = got;
+    if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
+    spellerFailed = false;
+    recheckAll();
+  });
+}
+/** Done once the speller has loaded, or could not be (Home ▸ Spelling waits for it, not to say that there is nothing to correct). */
+export async function spellerReady(): Promise<void> { if (supported()) loadWords(); await loadingSpeller.catch(() => null); }
+/** Why Chemweave can't say whether the page has misspelled words ('' when it can). */
+export function siSpellingProblem(): string {
+  if (!supported()) return 'This window can’t mark misspelled words itself. The system’s own spelling check underlines them as you type.';
+  return !spellerFailed ? '' : 'The spelling word list could not be loaded, so misspelled words were not looked for.';
+}
 /** The speller could not be loaded: the browser's own check stays on for the boxes. */
 let spellerFailed = false;
 let project: SiDictionary | null = null;
@@ -53,7 +75,8 @@ const supported = (): boolean => typeof CSS !== 'undefined' && 'highlights' in C
 /** The project open in the SI tab: its words are spelled right and printed as written. */
 export function setSiDictionary(d: SiDictionary | null): void {
   project = d;
-  projectWords = new Set((d?.words ?? []).map((w) => w.toLowerCase()));
+  // (one with a non-breaking hyphen or an en dash with a plain hyphen too, as compiling reads it: leaveWords)
+  projectWords = new Set((d?.words ?? []).flatMap((w) => [w.toLowerCase(), w.toLowerCase().replace(/[‐‑–]/g, '-')]));
   // (given again even when there are none now: an emptied dictionary's words are no longer spelled right)
   personalSeen = null;
   recheckAll();
@@ -62,7 +85,8 @@ export function setSiDictionary(d: SiDictionary | null): void {
 /** Words the formatting check leaves alone: the project's dictionary and those ignored. */
 const leave = (): ReadonlySet<string> => new Set([...projectWords, ...ignored]);
 
-type At = [Text | null, number];
+/** Where a character is: its text and place there; a mention or a line break (one character) has no text, but the element it is. */
+type At = [Text, number] | [null, number, HTMLElement];
 
 /**
  * A paragraph of a box: the nodes it is made of (asked for again after an edit, which can replace them), and the element around them, whose
@@ -81,33 +105,28 @@ function textOf(block: Block): { text: string; at: At[] } {
       text += t.data;
       return;
     }
-    if (n instanceof HTMLElement && (n.dataset.ref || n.tagName === 'BR')) { text += ' '; at.push([null, 0]); return; }
+    if (n instanceof HTMLElement && (n.dataset.ref || n.tagName === 'BR')) { text += ' '; at.push([null, 0, n]); return; }
     for (const c of n.childNodes) walk(c);
   };
   for (const n of block.nodes()) walk(n);
   return { text, at };
 }
 
-/** Whether an element makes its text a subscript or a superscript: its tag, or the style Chromium writes instead at the end of a paragraph. */
-const raisedBy = (n: HTMLElement): 'sub' | 'sup' | null =>
-  n.tagName === 'SUB' || n.style.verticalAlign === 'sub' ? 'sub' : n.tagName === 'SUP' || n.style.verticalAlign === 'super' ? 'sup' : null;
-
 /** How a character looks now (subscript, superscript, italic), for the formatting check. */
 function lookOf(at: At[], block: Block): (i: number) => CharLook {
   const top = block.top();
   return (i) => {
-    const look: CharLook = { pos: 'base', italic: false };
+    let italic: boolean | undefined;
     let n: Node | null = at[i]?.[0] ?? null;
     let pos: CharLook['pos'] | null = null;
     while (n && n !== top) {
       if (n instanceof HTMLElement) {
         pos ??= raisedBy(n);
-        if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
+        italic ??= cssLook(n).italic ?? (n.tagName === 'I' || n.tagName === 'EM' ? true : undefined);
       }
       n = n.parentNode;
     }
-    look.pos = pos ?? 'base';
-    return look;
+    return { pos: pos ?? 'base', italic: !!italic };
   };
 }
 
@@ -122,6 +141,8 @@ function blocksOf(box: HTMLElement): Block[] {
   const out: Block[] = [];
   let before: Node | null = null, open = false;
   for (const n of kids) {
+    // (a figure's or table's tag is no text of the box: it can't be typed in)
+    if (own(n) && (n as HTMLElement).classList.contains('si-object-line')) { before = n; open = false; continue; }
     if (own(n)) { out.push({ nodes: () => [n], top: () => n }); before = n; open = false; continue; }
     if (open) continue;
     open = true;
@@ -182,9 +203,9 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
   if (!supported()) { box.spellcheck = typingPrefs.spelling; return; }
   // (Chemweave's own check draws the lines: the browser's is off, unless the speller could not be loaded)
   box.spellcheck = spellerFailed && typingPrefs.spelling;
-  // (the word being typed is not underlined until the caret leaves it)
+  // (the word being typed is not underlined until the caret leaves it, or the box: its menu, open, has the keys)
   const sel = getSelection();
-  const caret = sel && sel.rangeCount && sel.isCollapsed && box.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
+  const caret = sel && sel.rangeCount && sel.isCollapsed && box.contains(sel.anchorNode) && box.contains(document.activeElement) ? sel.getRangeAt(0) : null;
   const sameEnd = (a: Range, b: Range): boolean => a.endContainer === b.endContainer && a.endOffset === b.endOffset;
   const drawn = clicked ? [...(formatting.get(box) ?? []).map((f) => f.r), ...(misspelled.get(box) ?? [])] : [];
   const atCaret = (r: Range): boolean => !!caret && caret.startContainer === r.endContainer && caret.startOffset === r.endOffset
@@ -204,15 +225,7 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
   if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
     paintSoon();
-    if (!asked) {
-      asked = true;
-      void loadSpeller().then((got) => {
-        speller = got;
-        if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
-        spellerFailed = false;
-        recheckAll();
-      });
-    }
+    loadWords();
     return;
   }
   // (the lists are replaced, never added to, when a word is added: joined for each box, a long dictionary took longer than the checks)
@@ -223,16 +236,16 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
     personalSeen = { own: typingPrefs.dictionary, project: projectWords, given: speller.personal };
   }
   const ranges: Range[] = [];
-  for (const block of blocksOf(box)) {
-    const { text, at } = textOf(block);
-    const look = lookOf(at, block);
-    for (const [s, e] of speller.misspelled(text, (i) => look(i).pos === 'sup')) {
-      const r = rangeOf(at, s, e);
-      if (r && !atCaret(r)) ranges.push(r);
-    }
-  }
+  for (const block of blocksOf(box)) for (const r of misspelledIn(block, speller)) if (!atCaret(r)) ranges.push(r);
   misspelled.set(box, ranges);
   paintSoon();
+}
+
+/** The misspelled words of a paragraph. */
+function misspelledIn(block: Block, words: Speller): Range[] {
+  const { text, at } = textOf(block);
+  const look = lookOf(at, block);
+  return words.misspelled(text, (i) => look(i).pos === 'sup').map(([s, e]) => rangeOf(at, s, e)).filter((r) => r !== null);
 }
 
 const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()].some((rect) => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1);
@@ -242,27 +255,169 @@ const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()]
  * editing, so the box saves them and one Ctrl+Z undoes them all.
  */
 let applying = false;
-function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[]): void {
+function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): void {
   if (!edits.length) return;
   applying = true;
-  try { if (!editAtOnce(box, block, edits)) editAll(box, block, edits); } finally { applying = false; }
+  try { if (!editAtOnce(box, block, edits, caret)) editAll(box, block, edits, caret); } finally { applying = false; }
+}
+
+/** The place in a text of one end of the selection; null when it is beside a mention or outside the text. */
+function indexOf(at: At[], node: Node, offset: number): number | null {
+  if (!(node instanceof Text)) {
+    // (given as a child's number, as Select All gives it: after the last character that is before that child)
+    const child = node.childNodes[offset];
+    const past = (t: Node): boolean => !!((child ? child.compareDocumentPosition(t) : 0) & Node.DOCUMENT_POSITION_PRECEDING) || (!child && (node.contains(t) || !!(node.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)));
+    let i = at.length;
+    while (i > 0 && !past(at[i - 1][0] ?? at[i - 1][2]!)) i--; // bounded: i goes down
+    return i;
+  }
+  for (let i = 0; i < at.length; i++) {
+    if (at[i][0] !== node) continue;
+    if (at[i][1] === offset) return i;
+    if (at[i][1] + 1 === offset) return i + 1;
+  }
+  return null;
+}
+
+/** Where the caret (or selection) is: a paragraph of a box, and the places in its text. */
+interface Place { block: number; from: number; to: number }
+
+/** Where the caret (or selection) is in a box; null when it is in none of its paragraphs' text. */
+function caretIn(box: HTMLElement): Place | null {
+  const sel = getSelection();
+  if (!sel?.rangeCount || !box.contains(sel.anchorNode)) return null;
+  const r = sel.getRangeAt(0), blocks = blocksOf(box);
+  const block = blocks.findIndex((b) => b.nodes().some((n) => n.contains(r.startContainer)));
+  if (block < 0) return null;
+  // (a selection that ends in another paragraph is no place in this one's text)
+  if (blocks.some((b, i) => i !== block && b.nodes().some((n) => n.contains(r.endContainer)) && !blocks[block].nodes().some((n) => n.contains(r.endContainer)))) return null;
+  const { at } = textOf(blocks[block]);
+  const from = indexOf(at, r.startContainer, r.startOffset), to = r.collapsed ? from : indexOf(at, r.endContainer, r.endOffset);
+  return from === null || to === null ? null : { block, from, to };
+}
+
+function putCaret(box: HTMLElement, { block, from, to }: Place): void {
+  const b = blocksOf(box)[block], sel = getSelection();
+  if (!b || !sel) return;
+  const { at } = textOf(b);
+  const place = (k: number): [Text, number] | null => { const p = at[k - 1], q = at[k]; return p?.[0] ? [p[0], p[1] + 1] : q?.[0] ? [q[0], q[1]] : null; };
+  const a = place(from), z = place(to);
+  if (a && z) sel.setBaseAndExtent(...a, ...z);
+}
+
+/** One change made here: the box before and after it, where the caret was, and the text after it, with its ordinary and non-breaking spaces. */
+interface Change { was: string; now: string; caret: Place | null; /** Where the caret was put after it. */ after?: Place | null; text: string }
+interface Kept {
+  changes: Change[];
+  /** The box as it was at its last input or change made here. */
+  now: string;
+  /** The right-click menu open over it. */
+  menu: HTMLElement | null;
+  /** The spaces typed after a word that was formatted then, each by the text of its paragraph up to it (Undo and Redo put other nodes in). */
+  typed: Set<string>;
+}
+const kept = new WeakMap<HTMLElement, Kept>();
+
+/** What is kept of a box for its Undo, and the one listener that uses it. */
+function keptOf(box: HTMLElement): Kept {
+  const had = kept.get(box);
+  if (had) return had;
+  const k: Kept = { changes: [], now: box.innerHTML, menu: null, typed: new Set() };
+  kept.set(box, k);
+  box.addEventListener('input', (e) => {
+    // (text put in while the menu is open, a paste or a word typed after Shift+Tab: its items are for the text as it was)
+    if (k.menu?.isConnected) dismissPopupMenu();
+    k.menu = null;
+    if (applying || !k.changes.length) return;
+    const was = k.now, how = (e as InputEvent).inputType;
+    settleSpaces(box, k, how);
+    k.now = box.innerHTML;
+    // Ctrl+Z puts the caret back where it was before a change made here too: the browser's own Undo selects the characters
+    // that were changed, so what is typed next would take the place of a digit
+    if (how === 'historyUndo') {
+      // (the latest one: the same change made twice is there twice)
+      const c = [...k.changes].reverse().find((x) => plain(x.was) === plain(k.now) && plain(x.now) === plain(was));
+      if (c?.caret) putCaret(box, c.caret);
+    }
+    // (and Redo makes the browser's non-breaking and ordinary spaces again, and leaves the caret in the subscript it made)
+    if (how === 'historyRedo') {
+      const redone = [...k.changes].reverse().filter((x) => plain(x.was) === plain(was) && plain(x.now) === plain(k.now)), c = redone.find((x) => x.was === was) ?? redone[0];
+      if (c) {
+        const { text, at } = whole(box);
+        for (let i = 0; i < at.length; i++) { const t = at[i]?.[0]; if (t && text[i] !== c.text[i] && /^[ \u00a0]{2}$/.test(text[i] + c.text[i])) putChar(t, at[i][1], c.text[i]); }
+      }
+      const block = c?.after && blocksOf(box)[c.after.block];
+      if (block) caretAt(block, c.after!.to);
+      if (c) { settleSpaces(box, k, how); k.now = box.innerHTML; }
+    }
+  });
+  return k;
+}
+
+/** A box's HTML with the browser's non-breaking spaces as ordinary ones, to compare. */
+const plain = (html: string): string => html.replace(/&nbsp;/g, ' ');
+const spaced = (text: string): string => text.replace(/\u00a0/g, ' ');
+
+/**
+ * The spaces typed after a formatted word, which start a text of their own after a subscript: Chromium leaves each
+ * non-breaking when something comes after it, and an ordinary one would not show at the end of its line. So: ordinary
+ * with text or a mention after it, non-breaking at the end of its line (SiRichBox reads that one as an ordinary one). One that is at the end again because what came
+ * after it was undone or deleted has the caret after it (Chromium puts it in the subscript, where typing would go on).
+ */
+function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
+  if (!k.typed.size) return;
+  for (const block of blocksOf(box)) {
+    const { text, at } = textOf(block), look = lookOf(at, block);
+    for (let i = 1; i < text.length; i++) {
+      const [t, start] = at[i];
+      if (!t || start || !/[ \u00a0]/.test(text[i]) || look(i - 1).pos === 'base' || !k.typed.has(spaced(text.slice(0, i + 1)))) continue;
+      const next = at[i + 1];
+      const last = !next || next[2]?.tagName === 'BR';
+      if (last && text[i] === ' ') {
+        putChar(t, 0, '\u00a0');
+        if (/^(?:history|delete)/.test(how) && getSelection()?.isCollapsed) getSelection()!.collapse(t, 1);
+      } else if (!last && text[i] === '\u00a0' && !(next[0] && /\s/.test(text[i + 1]))) putChar(t, 0, ' ');
+    }
+  }
+}
+
+const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
+
+/** The characters at these places of a box's text ordinary spaces, where the browser made them non-breaking ones. */
+function ordinary(box: HTMLElement, places: readonly number[]): void {
+  const { text, at } = whole(box);
+  for (const i of places) { const t = at[i]?.[0]; if (t && text[i] === '\u00a0') putChar(t, at[i][1], ' '); }
+}
+
+/**
+ * A change to the selected text of a box through the browser's editing. Chromium makes the space beside what is put in a
+ * non-breaking one, which would be saved as the writer's own: it is an ordinary space again. `caret`: where Ctrl+Z puts the
+ * caret (or selection) back.
+ */
+export function changeSelected(box: HTMLElement, change: () => boolean, caret: Place | null = caretIn(box)): boolean {
+  const k = keptOf(box), was = box.innerHTML, sel = getSelection();
+  const before = whole(box), r = sel?.rangeCount ? sel.getRangeAt(0) : null;
+  const start = r && indexOf(before.at, r.startContainer, r.startOffset), end = r && indexOf(before.at, r.endContainer, r.endOffset);
+  const outer = applying;
+  applying = true;
+  try { if (!change()) return false; } finally { applying = outer; }
+  const spaces: number[] = [];
+  if (start !== null && before.text[start - 1] === ' ') spaces.push(start - 1);
+  if (end !== null && before.text[end] === ' ') spaces.push(whole(box).text.length - (before.text.length - end));
+  ordinary(box, spaces);
+  k.now = box.innerHTML;
+  k.changes.push({ was, now: k.now, caret, text: whole(box).text });
+  if (k.changes.length > 20) k.changes.shift();
+  return true;
 }
 
 interface Look { pos: 'base' | 'sub' | 'sup'; italic: boolean; bold: boolean; underline: boolean }
 
 /** How a character of the paragraph looks now (as the box reads it back). */
 function fullLookOf(t: Text, top: Node): Look {
-  const look: Look = { pos: 'base', italic: false, bold: false, underline: false };
   let pos: Look['pos'] | null = null;
-  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
-    if (!(n instanceof HTMLElement)) continue;
-    pos ??= raisedBy(n);
-    if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
-    if (n.tagName === 'B' || n.tagName === 'STRONG' || n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) look.bold = true;
-    if (n.tagName === 'U' || /underline/.test(n.style.textDecoration)) look.underline = true;
-  }
-  look.pos = pos ?? 'base';
-  return look;
+  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) if (n instanceof HTMLElement) pos ??= raisedBy(n);
+  return { ...lookAround(t.parentNode, (n) => n === top), pos: pos ?? 'base' };
 }
 
 const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -272,7 +427,7 @@ const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g,
  * the box writes formatting: b, i, u, then sub or sup) and put in with one insertHTML, so they
  * are one undo step. False (nothing done) when the stretch holds a mention or a line break.
  */
-function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): boolean {
+function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): boolean {
   const { text, at } = textOf(block);
   const first = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
   // (a browser can drop a space that what is put in starts with, the one of "2 mmol": the character before it goes with it)
@@ -319,11 +474,11 @@ function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): 
   if (document.activeElement !== box) box.focus();
   sel.removeAllRanges();
   sel.addRange(r);
-  return document.execCommand('insertHTML', false, html);
+  return changeSelected(box, () => document.execCommand('insertHTML', false, html), caret);
 }
 
 /** The changes one by one (each its own undo step): where they can't be made at once. */
-function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[]): void {
+function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[], caret: Place | null): void {
   if (document.activeElement !== box) box.focus();
   const sel = getSelection();
   if (!sel) return;
@@ -333,10 +488,11 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[]): voi
     if (!r) continue;
     sel.removeAllRanges();
     sel.addRange(r);
-    if (e.text !== undefined) document.execCommand('insertText', false, e.text);
-    if (e.pos === 'sub') document.execCommand('subscript');
-    else if (e.pos === 'sup') document.execCommand('superscript');
-    if (e.italic) document.execCommand('italic');
+    const did = (run: () => boolean): void => { changeSelected(box, () => { run(); return true; }, caret); };
+    if (e.text !== undefined) did(() => document.execCommand('insertText', false, e.text));
+    if (e.pos === 'sub') did(() => document.execCommand('subscript'));
+    else if (e.pos === 'sup') did(() => document.execCommand('superscript'));
+    if (e.italic) did(() => document.execCommand('italic'));
   }
 }
 
@@ -346,17 +502,33 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[]): voi
  * found, and text typed or fixed before it since moves them. Nothing is changed when it is no longer there.
  */
 function fix(box: HTMLElement, found: Found): void {
-  const { endContainer, endOffset, collapsed } = found.r;
+  const { endContainer, endOffset, collapsed } = found.r, was = caretIn(box);
   box.focus();
   if (collapsed || !box.contains(endContainer)) return;
   const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(endContainer)));
   if (!block) return;
   const { text, at } = textOf(block);
   const issue = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)
-    .find((i) => i.kind === found.issue.kind && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
+    .find((i) => i.kind === found.issue.kind && i.fixed === found.issue.fixed && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
   if (!issue) return;
-  applyEdits(box, block, issue.edits);
-  caretAt(block, issue.end + growth(issue.edits));
+  applyEdits(box, block, issue.edits, was);
+  caretAfter(box, block, issue.end + growth(issue.edits));
+  // (its underline goes with it, not after the wait for typing)
+  checkSpelling(box);
+}
+
+/** The caret put after character `index - 1` of a paragraph just changed, where Redo puts it again. */
+function caretAfter(box: HTMLElement, block: Block, index: number): void {
+  caretAt(block, index);
+  const last = keptOf(box).changes.at(-1);
+  // (not an older one, where nothing could be changed)
+  if (last && last.now === box.innerHTML) last.after = caretIn(box);
+}
+
+/** The caret after what `changeSelected` just put in a box, on the line and not in the subscript that ends it; Redo puts it there too. */
+export function caretPast(box: HTMLElement): void {
+  const p = getSelection()?.isCollapsed ? caretIn(box) : null;
+  if (p) caretAfter(box, blocksOf(box)[p.block], p.to);
 }
 
 /** How many characters longer these changes make their text. */
@@ -390,8 +562,8 @@ function fixAll(box: HTMLElement): number {
     if (!issues.length) continue;
     n += issues.length;
     const edits = issues.flatMap((i) => i.edits);
-    applyEdits(box, block, edits);
-    caretAt(block, issues.reduce((e, i) => Math.max(e, i.end), 0) + growth(edits));
+    applyEdits(box, block, edits, caretIn(box));
+    caretAfter(box, block, issues.reduce((e, i) => Math.max(e, i.end), 0) + growth(edits));
   }
   checkSpelling(box);
   return n;
@@ -399,12 +571,17 @@ function fixAll(box: HTMLElement): number {
 
 /** Replace a word in the box as if typed (so the box saves it); nothing when the word is no longer there. */
 function replace(box: HTMLElement, r: Range, word: string, text: string): void {
+  const was = caretIn(box);
   box.focus();
   if (r.toString() !== word || !box.contains(r.commonAncestorContainer)) return;
+  // (nor when letters typed beside it since have made it part of another word)
+  const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(r.startContainer)));
+  const same = (a: Range): boolean => a.compareBoundaryPoints(Range.START_TO_START, r) === 0 && a.compareBoundaryPoints(Range.END_TO_END, r) === 0;
+  if (!block || !speller || !misspelledIn(block, speller).some(same)) return;
   const sel = getSelection()!;
   sel.removeAllRanges();
   sel.addRange(r);
-  document.execCommand('insertText', false, text);
+  changeSelected(box, () => document.execCommand('insertText', false, text), was);
 }
 
 async function addToProject(word: string): Promise<void> {
@@ -448,7 +625,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); speller?.ignore(word); recheckAll(); }]);
   }
   e.preventDefault();
-  popupMenu(at?.x ?? x, at?.y ?? y, items);
+  keptOf(box).menu = popupMenu(at?.x ?? x, at?.y ?? y, items);
   return true;
 }
 
@@ -458,7 +635,7 @@ function recheckAll(): void { for (const b of document.querySelectorAll<HTMLElem
  * A word was just finished in a box (the key typed is before the caret): its chemistry is
  * formatted (H2SO4 → H₂SO₄, 1H NMR → ¹H NMR, DMSO-d6 → DMSO-d₆), when formatting as you type is on.
  */
-export function formatTyped(box: HTMLElement): void {
+export function formatTyped(box: HTMLElement, key: string): void {
   if (!typingPrefs.chemistry || applying) return;
   const sel = getSelection();
   if (!sel || !sel.rangeCount || !sel.isCollapsed || !box.contains(sel.anchorNode)) return;
@@ -472,8 +649,18 @@ export function formatTyped(box: HTMLElement): void {
   if (index < 1) return;
   const edits = typingFormats(text, index - 1, lookOf(at, block), leave(), typingPrefs.autoChemRules);
   if (!edits.length) return;
-  applyEdits(box, block, edits);
-  caretAt(block, index);
+  applyEdits(box, block, edits, caretIn(box));
+  caretAfter(box, block, index);
+  // (the space typed after it, when it starts a text of its own after a subscript, is kept right from here on)
+  const after = textOf(block);
+  if (key === ' ' && /[ \u00a0]/.test(after.text[index - 1]) && after.at[index - 1][1] === 0) {
+    const k = keptOf(box);
+    if (k.typed.size > 500) k.typed.clear();
+    k.typed.add(spaced(after.text.slice(0, index)));
+    // (with bold text or a mention after it already, it is an ordinary one from the start: the box is saved now)
+    settleSpaces(box, k, 'insertText');
+    k.now = box.innerHTML;
+  }
 }
 
 /**

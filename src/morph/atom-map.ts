@@ -51,7 +51,9 @@ function sameMolecule(doc: Doc, plan: Plan, i: number, r: Renderer, nums: Map<nu
     // cyclohexene is not taken as cyclohexane redrawn; a Kekulé structure drawn the other way still is)
     const tally = (S: MScene) => [...[...S.bonds.values()].map((b) => 'b' + b.order), ...[...S.nodes.values()].map((n) => 'q' + (n.charge?.value ?? 0))].sort().join();
     if (tally(F) !== tally(T)) return null;
-    const got = resolve(configOf(savedMorph(doc, plan, i), F, T), F, T, true).nmap;
+    // (its pairs only: a slide or shift saved there says how lines move, and one that no longer fits doesn't make this another molecule)
+    const { pairs, exact } = configOf(savedMorph(doc, plan, i), F, T);
+    const got = resolve({ pairs, exact }, F, T, true).nmap;
     return got.size ? got : null;
   } catch {
     return null;

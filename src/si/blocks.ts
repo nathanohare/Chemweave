@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, percentText, reportNucleus, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, NUCLEI, percentText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, ppmText, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, ppmError, type MolFacts } from './chem';
@@ -125,6 +125,12 @@ export function headerEnd(t: string, at: number): number {
   return -1;
 }
 
+/** A nucleus's letters with those it is decoupled from, C{1H} or C{1H, 19F}, their mass numbers raised. */
+function nucleusRuns(t: string, look: Partial<Run>): Run[] {
+  if (!/^[A-Z][a-z]?\s?\{[^{}]{1,60}\}$/.test(t)) return [R(t, look)];
+  return t.split(/(\d{1,3})(?=(?:H|Li|B|C|N|O|F|Na|Al|Si|P|Se|Rh|Cd|Sn|Te|W|Pt|Hg|Tl|Pb)(?![A-Za-z]))/).map((x, i) => R(x, i % 2 ? { ...look, valign: 'super' } : look)).filter((x) => x.text);
+}
+
 /** One peak report as a sentence, starting with its bold "¹H NMR". */
 export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string; field: string }): Run[] {
   const paras = parseMarkup(partText(report.text));
@@ -134,7 +140,10 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   const t = plain(runs);
   const m = NMR_HEADING.exec(t);
   const label = partText(report.label).trim();
-  const link = o.nmrLink?.(reportNucleus(partText(report.nucleus)) || '1H') ?? null;
+  // (a heading typed in the text says which nucleus it is, whatever the report was put under; "²D NMR" goes by the report's)
+  const said = m && reportNucleus(/[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?/.exec(m[0])![0].replace(/\s/g, ''));
+  const own = said && (NUCLEI as readonly string[]).includes(said) ? said : '';
+  const link = o.nmrLink?.(own || reportNucleus(partText(report.nucleus)) || '1H') ?? null;
   if (m) {
     const end = m[0].length;
     runs = boldPrefix(runs, end);
@@ -147,7 +156,7 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   } else {
     const n = partText(report.nucleus) || '1H';
     const digits = /^\d*/.exec(n)![0];
-    const header = [...(digits ? [R(digits, { bold: true, valign: 'super', link: link ?? undefined })] : []), R(n.slice(digits.length) + ' NMR', { bold: true, link: link ?? undefined })];
+    const header = [...(digits ? [R(digits, { bold: true, valign: 'super', link: link ?? undefined })] : []), ...nucleusRuns(n.slice(digits.length), { bold: true, link: link ?? undefined }), R(' NMR', { bold: true, link: link ?? undefined })];
     runs = [...header, ...(label ? [R(` (${label})`)] : []), R(' '), ...runs];
   }
   return src ? tag(endSentence(runs), src.field) : endSentence(runs);

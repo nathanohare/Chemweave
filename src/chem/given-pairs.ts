@@ -2,14 +2,56 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
+import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { oneCharge } from '../label-charge';
-import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { carboxylateBeside, oneCharge } from '../label-charge';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
+
+/** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
+const ADDUCT_METALS = [4, 13, 31, 49, 50, 82];
+
+/** Superoxide, peroxide, disulfide and diselenide (IUPAC Red Book 2005, table IX), with their charge raised, typed on the line or after brackets, or beside the label: O2⁻, S2²⁻, [O2]2−, O22−. */
+const ATOMS_ION = /^(\[?)(O|S|Se)2(\]?)([\^ ]?)([2²]?[−⁻]|−−|⁻⁻)?$/;
+
+/**
+ * A label on one single line to a metal that is an ion of two atoms of one element, spelled one way however it is typed: with
+ * one −, its atoms with the − beside them (O2 with −1, joined by its first atom: M–O–O⁻), and with two, as typed on the line (O22−, which
+ * gives the metal a pair). Null for any other label, for O2− or S2− on the line, an oxide or a sulfide, for Se2⁻, a selenide as everywhere, and for O2(−), which says neither.
+ */
+export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
+  if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0) return null;
+  // (only the count of the atoms may be lowered: the second 2 of S₂₂⁻ is no charge)
+  const own = drawn.label.trim(), low = /^\[?(?:O|S|Se)₂/.test(own), a = oneCharge({ ...drawn, label: low ? own.replace('₂', '2') : own });
+  const text = a.label!, m = ATOMS_ION.exec(numberFirst(text).replace(/[-–]/g, '−'));
+  if (!m || !m[1] !== !m[3] || !m[5] === !a.charge || (!m[5] && m[4]) || !onOneMetal(doc, a)) return null;
+  const [, box, el, , apart, sign] = m, body = `${el}2`;
+  // (nor where a name of the person's own is one of its spellings; and with the 2 lowered or the sign set apart, O₂− or O2 −, the 2 counts the atoms)
+  if (NICKNAMES[own] || NICKNAMES[text] || NICKNAMES[body] || (sign === '−' && !box && !low && !apart) || (text === 'Se2⁻' && !low)) return null;
+  const q = a.charge || (sign.length === 2 ? -2 : -1);
+  if (q === -2 && NICKNAMES[`${body}2−`]) return null;
+  return q === -1 ? { ...a, label: body, charge: -1 } : q === -2 ? { ...a, label: `${body}2−`, charge: 0 } : null;
+}
+
+/** Whether an atom's only bond is a single line, or a dative one, to a metal (a hydrogen bond or an ionic contact beside it is no bond of its own, as in carboxylateOnMetal). */
+function onOneMetal(doc: Doc, a: Atom): boolean {
+  const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative'), b = own[0];
+  return own.length === 1 && b.order === 1 && otherIsMetal(doc, b, a.id);
+}
+
+/** An atom as its label is read: an ion on a metal in its one spelling (ionOnMetal), and a charge its label says too said once (oneCharge). */
+export const labelOnMetal = (doc: Doc, drawn: Atom): Atom => ionOnMetal(doc, drawn) ?? oneCharge(drawn);
+
+/** Whether a label is such an anion (carboxylateBeside) whose one bond is a single one to a metal, which it shares. One between a carbon and a metal, or on a double bond, is read as any other label there. */
+export function carboxylateOnMetal(doc: Doc, a: Atom): boolean {
+  // (a counter-ion or a hydrogen bond beside it is no bond of its own)
+  const own = carboxylateBeside(a) ? (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((x) => !outsideValence(x) || x.display === 'dative') : [], b = own.length === 1 ? own[0] : undefined;
+  return !!b && b.order === 1 && !outsideValence(b) && otherIsMetal(doc, b, a.id);
+}
 
 /**
  * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
@@ -26,13 +68,16 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  */
 export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   // (OH− with a charge of −1 too has one charge, and O2− with it is superoxide: oneCharge)
-  const a = oneCharge(drawn);
-  if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (!drawn.label || outsideValence(b) || !otherIsMetal(doc, b, drawn.id)) return false;
+  const ion = ionOnMetal(doc, drawn), a = ion ?? oneCharge(drawn);
+  if (!a.label || a.charge > 0 || isMetalAtom(a)) return false;
+  // (a peroxide or disulfide gives its pair along a wedge too, as CO does: with an ordinary bond it would be another ion)
+  if (ion?.charge === 0) return true;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
-  if (!a.group && noPairWithBond(a.label, b.order)) return false;
+  if ((!a.group && noPairWithBond(a.label, b.order)) || carboxylateOnMetal(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
@@ -190,6 +235,29 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     given.add(i);
     changed = true;
   });
+  // an isocyanide ligand on a transition metal, Ni(CNtBu)4 or (CNiPr)4Ni: M←C⁻≡N⁺–R, as a carbonyl's carbon
+  // gives its pair. (On a main-group metal, AlCl3(CNtBu), the adduct is written as an ate complex instead,
+  // with the charge on the metal and none on the carbon: that is metalAdduct's, not a pair given here)
+  const transition = (i: number) => { const n = groupNumber(g.atoms[i].z); return n !== null && n >= 3 && n <= 12; };
+  g.atoms.forEach((a, i) => {
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
+    if (!bonds.some((b) => (b.a === i || b.b === i) && transition(other(b, i)))) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const off = mine.filter((b) => !metal(other(b, i)));
+    if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    const k = other(off[0], i), near = g.atoms[k], onN = bonds.filter((b) => b.a === k || b.b === k);
+    // (its nitrogen with the group it carries and nothing else: not a cyanide, CN⁻, whose nitrogen carries none)
+    if (near.z !== 7 || near.charge || near.hCount || onN.length !== 2) return;
+    const far = onN.find((b) => b !== off[0])!;
+    if (far.order !== 1 || metal(other(far, k)) || g.atoms[other(far, k)].z !== 6) return;
+    carbonyl.add(i);
+    d.atoms[i].hCount = 0;
+    d.atoms[i].charge = -1;
+    d.atoms[k].charge = 1;
+    for (const b of d.bonds) if ((b.a === i && b.b === k) || (b.a === k && b.b === i)) b.order = 3;
+    given.add(i);
+    changed = true;
+  });
   g.atoms.forEach((a, i) => {
     if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
@@ -201,7 +269,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     if (a.hCount !== undefined) {
       // (only an atom with a lone pair to give: not the C of CH3Pt, CH4 or SiH4, nor B of BH3)
       // (and a carbene's C, IMes or a CAAC, whose pair it is)
-      if ((a.hCount === 0 && isCarbene(a, own)) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
+      // (and an isocyanide's C, written C⁻≡N⁺, but on a main-group metal, whose files have it as a plain bond with the charge of an ate complex: labelAdductsAsAte)
+      if ((a.hCount === 0 && (isCarbene(a, own) || (a.z === 6 && a.charge === -1 && own === 3 && !mine.some((b) => ADDUCT_METALS.includes(g.atoms[other(b, i)].z))))) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
       return;
     }
     // (or which the bond would take past the most it can have: the N of NMe3, whose fourth bond it would be)
@@ -260,6 +329,12 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
       const sideOn = new Set([...given].filter((i) => { const n = byFormula.get(groupFormula(ligandGraph(i), 0)); return !!n && isSideOn(n); }));
       if (sideOn.size) d.bonds = d.bonds.filter((b) => b.order !== 9 || !sideOn.has(b.a));
       for (const i of sideOn) given.delete(i);
+    }
+    // (nor has any alkene or arene on a main-group metal, the cod of AlCl3(cod), whatever its charge or bonds: one carbon has no bond of its own to it)
+    if (opts.sideOn !== false) {
+      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && bonds.some((b) => (b.a === i || b.b === i) && ADDUCT_METALS.includes(g.atoms[other(b, i)].z)));
+      if (beside.length) d.bonds = d.bonds.filter((b) => b.order !== 9 || !beside.includes(b.a));
+      for (const i of beside) given.delete(i);
     }
     if (byFormula.size && opts.chelates !== false) {
       const sum = (j: number) => bonds.reduce((t, b) => t + (b.a === j || b.b === j ? (metal(other(b, j)) ? 0 : b.order) : 0), d.atoms[j].hCount ?? 0);

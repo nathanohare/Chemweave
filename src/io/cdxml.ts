@@ -17,12 +17,12 @@ import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
-import { soundCrystalLook, soundShapeField } from './clip-check';
+import { soundChart, soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
-import { chemText, readSpecies } from '../chem/species';
+import { chemText, ionOfOneMass, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
@@ -67,6 +67,8 @@ import { wedgeEnd } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 /** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
+/** Said when a chart's or an equation's own data in the file is damaged. */
+const DAMAGED_DATA_NOTE = 'The data of a chart or equation in this file is damaged, so it came in as a picture.';
 /** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
 export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
 /** What is said of a label whose mass number is on an atom of an abbreviation in it, ¹⁸O in OAc. */
@@ -515,7 +517,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number][] } }
+/** The atoms of a label's own fragment: element, charge, and whether its connection point is on it. */
+function innerCharges(frag: Element): [number, number, boolean][] {
+  const all = kids(frag), points = new Set(all.filter((k) => k.getAttribute('NodeType') === 'ExternalConnectionPoint').map((k) => k.getAttribute('id')));
+  const joins = new Set(all.filter((k) => k.nodeName === 'b').flatMap((k) => { const b = k.getAttribute('B'), e = k.getAttribute('E'); return points.has(b) ? [e] : points.has(e) ? [b] : []; }));
+  return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
+}
+
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -755,6 +764,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // instead, and one the label doesn't show (no sign, and no circled charge beside it) isn't shown,
         // nor is one written where it can't be taken out (N+H3, or a + for each of two charges): the text
         // keeps its signs, and a charge drawn beside them would be there twice
+        // (spaces round it are no part of the ion)
+        const spaced = !!atom.charge && txt !== txt.trim() && (!type || type === 'Element') && withoutCharge(txt.trim(), atom.charge) !== txt.trim();
+        if (spaced) txt = txt.trim();
         let bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
         // (its own mass typed raised before an ion's symbol, ²³Na⁺: drawn from the isotope instead, as its charge is)
@@ -763,6 +775,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         bare = bare.slice(ownMass);
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
+        // (an ion this program saved without its charge, as O⁻, which would be hydroxide with it: its mass typed before it, ¹⁸O⁻, is this one)
+        if (ownFile && atom.isotope && !atom.charge && (!type || type === 'Element')) {
+          const ion = ionOfOneMass(shown, 0);
+          if (ion?.iso === atom.isotope && ion.z === atom.z) atom.isotope = 0;
+        }
         // a group's node gives no element: its mass number is that of the atom the label joins by
         if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') {
           atom.z = isotopeZ ?? fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
@@ -787,7 +804,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           atom.cdxInner = { label: txt, type, xml: '' };
         }
         // (the characters bonds meet are counted in the text as written, its charge in front too)
-        const lead = chargelessSpan(shown, atom.charge).from + ownMass;
+        const lead = chargelessSpan(spaced ? shown.trim() : shown, atom.charge).from + ownMass + (spaced ? shown.length - shown.trimStart().length : 0);
         if (lead) labelLeads.set(id, lead);
         const look = labelLookOf(runs, txt, lead);
         if (look.supDigits !== undefined) atom.supDigits = look.supDigits;
@@ -813,7 +830,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
-          ? { text: shown, look: labelLookOf(runs, shown), inner: kids(innerEl).filter((k) => k.nodeName === 'n').map((k): [number, number] => [num(k, 'Element', 6), num(k, 'Charge', 0)]) } : undefined;
+          ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
         pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
@@ -1938,18 +1955,19 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
                 extra = pictureSettings(got);
               }
             } catch { extra = {}; }
-            let chart: ChartBox | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
-            } catch { chart = undefined; }
-            let math: ShapeMath | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === MATH_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ShapeMath : undefined;
-              if (typeof got?.tex === 'string' && got.size > 0) math = got;
-            } catch { math = undefined; }
+            // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
+            const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
+              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value') ?? null;
+              // (nor is anything said of a picture not asked for, or changed in ChemDraw, whose data no longer counts)
+              if (tag === null || !trusted || !pic) return undefined;
+              try { const got = JSON.parse(tag) as T; if (sound(got)) return got; } catch { /* cut off */ }
+              if (!(stats.otherNotes ?? []).includes(DAMAGED_DATA_NOTE)) other(DAMAGED_DATA_NOTE);
+              return undefined;
+            };
+            const box = kept<ChartBox>(CHART_TAG, soundChart);
+            let chart = box && freshBox(withoutBook(box));
+            // (its color may be any a command line figure is given, black or #f00)
+            let math = kept<ShapeMath>(MATH_TAG, (got) => !!got && got.size > 0 && soundShapeField('math', { ...got, color: undefined }) && (got.color === undefined || typeof got.color === 'string'));
             let fx: PictureFx | undefined;
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_FX_TAG)?.getAttribute('Value');
@@ -3179,7 +3197,7 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
     // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
-    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
+    const px = rasterSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;
@@ -3308,8 +3326,11 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   const span = writtenCharge(text, charge);
-  // (the space or the ^ before a charge at the end goes with it: Fe(CN)6 4-, Fe(CN)6^4-)
-  if (span.to < text.length) while (span.to > span.from + 1 && /[ ^]/.test(text[span.to - 1])) span.to--;
+  // (the space or the ^ before a charge at the end goes with it, Fe(CN)6 4-, Fe(CN)6^4-, and the 1 of [Fe(CN)6]1−)
+  if (span.to < text.length) {
+    if (Math.abs(charge!) === 1 && /(?:\]|\s)1$/.test(text.slice(0, span.to))) span.to--;
+    while (span.to > span.from + 1 && /[\s^]/.test(text[span.to - 1])) span.to--;
+  }
   return span;
 }
 

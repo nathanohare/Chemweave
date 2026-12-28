@@ -96,7 +96,7 @@ export function tokenize(src: string): Token[] {
     // (a sheet's own name, from any sheet: Data!Loc, 'My data'!Loc)
     const own = i < marks.sheet ? readOwnName(src, i) : null;
     if (own) {
-      out.push({ t: 'name', v: own.v, s: src.slice(i, own.end) });
+      out.push({ t: own.called ? 'fn' : 'name', v: own.v, s: src.slice(i, own.end) });
       i = own.end;
       continue;
     }
@@ -146,11 +146,11 @@ const isDigit = (code: number): boolean => code >= 48 && code <= 57;
 /** Whether a reference can begin with this character: a letter, a digit, $, _ or ' (any past the first 128 is left to readRef). */
 const startsRef = (code: number): boolean => code >= 128 || isDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 36 || code === 39 || code === 95;
 
-/** A name with its sheet starting at position i, Data!Loc or 'My data'!Loc, given as sheet!name with the sheet's quotes off (not one called as a function). */
-function readOwnName(src: string, i: number): { v: string; end: number } | null {
-  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)(?!\s*\(|[!:\p{L}\p{M}\p{Nd}_.])/u.exec(src.slice(i));
+/** A name with its sheet starting at position i, Data!Loc or 'My data'!Loc, given as sheet!name with the sheet's quotes off (`called`: as a function, Data!Dbl(3), which a LAMBDA one can be). */
+function readOwnName(src: string, i: number): { v: string; end: number; called: boolean } | null {
+  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)(?![!:\p{L}\p{M}\p{Nd}_.])/u.exec(src.slice(i));
   if (!m || (m[1] ?? '').includes('[')) return null;
-  return { v: `${m[1]?.replace(/''/g, "'") ?? m[2]}!${m[3]}`, end: i + m[0].length };
+  return { v: `${m[1]?.replace(/''/g, "'") ?? m[2]}!${m[3]}`, end: i + m[0].length, called: /^\s*\(/.test(src.slice(i + m[0].length)) };
 }
 
 /** A name token's text in two: the sheet written before it (Data!Loc), if any, and the name. No name holds a !, a sheet's may. */
@@ -162,14 +162,32 @@ export function nameParts(v: string): { sheet?: string; name: string } {
 /** A formula with the sheets written before names changed (`to` gives the new name, null for a sheet that is gone, or undefined for one that stays). */
 export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
   if (!text.startsWith('=') || !text.includes('!')) return text;
+  // (a PivotTable's source can be a name with ? or \ in it, which no formula here can hold: the text is that name alone)
+  const odd = /^=\s*(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*)$/u.exec(text.trimEnd());
+  if (odd && /[?\\]/.test(odd[3])) {
+    const now = odd[1]?.startsWith('[') ? undefined : to(odd[1]?.replace(/''/g, "'") ?? odd[2]);
+    return now === undefined ? text : now === null ? '=#REF!' : `=${quoteSheet(now)}!${odd[3]}`;
+  }
   let toks: Token[];
   try { toks = tokenize(text.slice(1)); } catch { return text; }
   let changed = false;
-  const out = toks.map((t) => {
-    if (t.t !== 'name') return t.t === 'ref' ? refText(t.v) : t.s;
+  // (a call of a LAMBDA that went with its sheet goes with what it was given: #REF! takes nothing)
+  let call = false, open = 0;
+  const takesMore = (i: number) => { let j = i + 1; while (toks[j]?.t === 'ws') j++; return toks[j]?.t === '('; }; // bounded: the tokens after this one
+  const out = toks.map((t, i) => {
+    if (call || open) {
+      if (t.t === '(') open++;
+      else if (t.t === ')') open--;
+      // (with a space before what it was given, or called again: Data!Add (1)(2))
+      if (t.t === ')' && !open) call = takesMore(i);
+      else if (t.t !== 'ws') call = false;
+      return '';
+    }
+    if (t.t !== 'name' && t.t !== 'fn') return t.t === 'ref' ? refText(t.v) : t.s;
     const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
     if (now === undefined) return t.s;
     changed = true;
+    call = now === null && t.t === 'fn';
     return now === null ? '#REF!' : `${quoteSheet(now)}!${name}`;
   });
   return changed ? '=' + out.join('') : text;
@@ -279,7 +297,7 @@ export type Node =
   | { t: 'bool'; v: boolean }
   | { t: 'err'; v: string }
   | { t: 'ref'; v: RefToken; i?: number }
-  | { t: 'name'; v: string }
+  | { t: 'name'; v: string; i?: number }
   | { t: 'neg'; x: Node }
   | { t: 'pct'; x: Node }
   | { t: 'bin'; op: string; l: Node; r: Node }
@@ -387,7 +405,7 @@ export function parseFormula(text: string): Node {
       case 'err': return { t: 'err', v: t.v };
       // (i: where it was written, counting tokens other than spaces)
       case 'ref': return { t: 'ref', v: t.v, i: p - 1 };
-      case 'name': return { t: 'name', v: t.v };
+      case 'name': return { t: 'name', v: t.v, i: p - 1 };
       case '(': {
         const e = expr(1);
         if (toks[p++]?.t !== ')') throw new FormulaSyntaxError('Unclosed parenthesis: add )');
@@ -417,7 +435,7 @@ export function normalizeFormula(text: string, names?: ReadonlyMap<string, strin
   if (!text.startsWith('=')) return text;
   try {
     const toks = tokenize(text.slice(1));
-    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' ? names?.get(t.v) ?? names?.get(t.v.toUpperCase()) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
+    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' && !t.v.includes('!') ? names?.get(t.v) ?? names?.get(t.v.toUpperCase()) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
   } catch {
     return text;
   }

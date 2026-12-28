@@ -14,7 +14,7 @@ import type { Box, ClickPart } from './chart-draw';
 
 type Ctx = CanvasRenderingContext2D | VectorContext;
 
-export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right'; /** The whole label a text cut short is of (TextOpts.of). */ of?: string }
+export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right'; /** The whole label a text cut short is of (TextOpts.of). */ of?: string; /** What follows that label (TextOpts.tail). */ tail?: string }
 
 /** Writing the chart's text in its font. */
 export interface Pen {
@@ -65,7 +65,7 @@ function shorten(pen: Pen, s: string, room: number, size: number, style?: PenSty
   let fits = 0, over = s.length;
   while (over - fits > 1) {
     const n = (fits + over) >> 1;
-    if (pen.width(s.slice(0, n) + '…', size, { ...style, of: s }) <= room) fits = n; else over = n;
+    if (pen.width(s.slice(0, n) + '…', size, { ...style, of: style?.of ?? s }) <= room) fits = n; else over = n;
   }
   return fits ? s.slice(0, fits) + '…' : '';
 }
@@ -209,8 +209,9 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const amount = ` (${generalNumber(n.total)})`, name = textOf(level, n.label);
       const room = roomBeside(level), space = room - pen.width(amount, size);
       // (the number goes only where there is no room for it beside the first letters of the name)
-      const words = pen.width(name + amount, size) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
-      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left', of: name });
+      const label = { of: name, tail: amount };
+      const words = pen.width(name + amount, size, label) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
+      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left', ...label });
     }
   });
   return parts;
@@ -287,9 +288,9 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
       parts.push({ shape: 'rect', ...r, pick: pickOfPath(n.path), ...(canDrill ? { drill: n.path } : {}) });
       return;
     }
-    const style = { color: '#ffffff', bold: true };
-    const head = shorten(pen, `${nameOf(n)} (${generalNumber(n.total)})`, r.w - 8, size, style) || shorten(pen, nameOf(n), r.w - 8, size, style);
-    if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, { ...style, of: nameOf(n) });
+    const tail = ` (${generalNumber(n.total)})`, style = { color: '#ffffff', bold: true, of: nameOf(n), tail };
+    const head = shorten(pen, nameOf(n) + tail, r.w - 8, size, style);
+    if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, style);
     const inner = { x: r.x + 2, y: r.y + band, w: r.w - 4, h: r.h - band - 2 };
     const small = squarify(n.kids.map((c) => c.total), inner);
     n.kids.forEach((c, m) => {

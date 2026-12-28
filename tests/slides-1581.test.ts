@@ -308,14 +308,15 @@ describe('a whole group sized by a corner of its box', () => {
     expect(r.to).toBeUndefined();
   });
 
-  it('a structure pasted with only some of its atoms in a group, or one joined to another group, keeps its groups', () => {
+  it('a structure pasted with only some of its atoms in a group keeps it so, until a bond joins it to another group', () => {
     const { doc } = setup();
     const ids: number[] = [];
     doc.edit('paste', () => { ids.push(doc.addAtom(0, 0, 6, { grp: 4 }).id, doc.addAtom(14, 0, 6).id); doc.addBond(ids[0], ids[1]); });
     expect(doc.atoms.get(ids[1])!.grp).toBeUndefined();
     doc.edit('other', () => { ids.push(doc.addAtom(28, 0, 6, { grp: 5 }).id); });
     doc.edit('join', () => { doc.addBond(ids[1], ids[2]); });
-    expect(ids.map((i) => doc.atoms.get(i)!.grp)).toEqual([4, 5, 5]);
+    // (a bond drawn to its atom in no group joins the two groups on its sides, as one between them does: coordinators #2337)
+    expect(ids.map((i) => doc.atoms.get(i)!.grp)).toEqual([5, 5, 5]);
   });
 });
 
