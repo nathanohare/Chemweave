@@ -149,7 +149,8 @@ describe('the found m/z from the reports', () => {
     const v: Record<string, unknown> = { found: '' };
     expect(updateFound(v, match)).toBe('filled');
     expect(v.found).toBe('222.1129');
-    expect(v.found_from).toEqual({ file: 'r.csv', mz: 222.11293 });
+    // (no source needed: the made-up reading of `match` above, copied from one place to another)
+    expect(v.found_from).toEqual({ file: 'r.csv', mz: 222.11293, measured: true });
     expect(foundIsFromReport(v)).toBe(true);
     expect(updateFound(v, match)).toBe('');
     expect(updateFound(v, { ...match, mz: 222.1131 })).toBe('filled');

@@ -137,7 +137,7 @@ export function labelIsotopeAtom(label: string, z: number, zs: readonly number[]
  * sign. `inner` has the charge of each atom as the file gives them, [element, charge, whether it joins the rest, where the file says]: a file whose charge is
  * where the rule puts it says the second. `ext`: what the label's bonds to the rest use.
  */
-export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number, boolean?])[]): boolean {
+export function signIsTheTexts(text: string, bare: string, charge: number, ext: number, inner: readonly (readonly [number, number, boolean?])[], /** Whether the atom has a bond: `ext` is 0 too where its only one is a lone pair given to a metal. */ joined = ext > 0): boolean {
   if (!charge || labelCharge(text) !== charge) return false;
   const typed = labelGraph(text, ext), plain = atomLabelGraph({ label: bare, charge }, ext);
   if (!typed || !plain) return false;
@@ -148,7 +148,7 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
   if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
   // (a file that says which atom joins the rest has the charge on that one where the text has it there: NN+ with its + on the first N or on the second)
-  const known = ext > 0 && inner.filter((x) => x[2]).length === 1;
+  const known = joined && inner.filter((x) => x[2]).length === 1;
   const charges = (l: readonly (readonly [number, number, boolean?])[]) => l.filter(([, q]) => q).map(([z, q, joins]) => `${z}:${q}${known && joins ? '*' : ''}`).sort().join(' ');
   return charges(inner) === charges(typed.atoms.map((m, k) => [m.z, m.charge, !k] as const));
 }

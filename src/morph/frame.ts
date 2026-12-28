@@ -440,7 +440,7 @@ function drawBond(lines: Stroke[], sc: MScene, bid: string, P: Map<string, Vec>,
     to.forEach((k, i) => {
       const p1 = P.get(k);
       if (!p0 || !p1) return;
-      const main = spokeMain(b, p0);
+      const main = spokeMain(b, b.spokes!.narrowAtRing ? p1 : p0);
       emit(lines, { p0, p1, side: 0, color: b.color, z, alpha, w: b.display === 'bold' ? look.bold : look.line, ends: [key(from), key(k)], grp: grp + '/' + i, second: 0, nbrs: null, main, look, whole });
     });
     return;
@@ -583,9 +583,9 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       // (lines to each of a ligand's atoms on both sides travel; to one drawn as a single bond, they dissolve)
       if (a.spokes && bb.spokes) {
         const sa = a.spokes, sb = bb.spokes, look = lerpLook(lookOf(A, a), lookOf(B, bb), t), to = new Set(sb.to);
-        const p0 = PA.get(sa.from)!, main = spokeMain(t < 0.5 ? a : bb, p0);
+        const p0 = PA.get(sa.from)!, near = t < 0.5 ? a : bb;
         const wOf = (sc: MScene, b: MBond) => (b.display === 'bold' ? lookOf(sc, b).bold : lookOf(sc, b).line);
-        const spoke = (p1: Vec, k: string, i: string, alpha: number) => { if (alpha > 0.01) emit(lines, { p0, p1, side: 0, color: lerpC(a.color, bb.color, t), z, alpha, w: lerp(wOf(A, a), wOf(B, bb), t), ends: [ka(sa.from), k], grp: 'A' + aid + '/' + i, second: 0, nbrs: null, main, look }); };
+        const spoke = (p1: Vec, k: string, i: string, alpha: number) => { if (alpha > 0.01) emit(lines, { p0, p1, side: 0, color: lerpC(a.color, bb.color, t), z, alpha, w: lerp(wOf(A, a), wOf(B, bb), t), ends: [ka(sa.from), k], grp: 'A' + aid + '/' + i, second: 0, nbrs: null, main: spokeMain(near, near.spokes!.narrowAtRing ? p1 : p0), look }); };
         // (one to an atom that is held in one of the drawings only comes or goes)
         sa.to.forEach((k, i) => { const p = PA.get(k), kept = to.delete(nmap.get(k) ?? ''); if (p) spoke(p, ka(k), String(i), kept ? 1 : fadeOut); });
         [...to].forEach((k, i) => { const p = PB.get(k); if (p) spoke(p, kb(k), 'b' + i, fadeIn); });
