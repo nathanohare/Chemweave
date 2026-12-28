@@ -266,6 +266,18 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 /** What was typed in a cell without the ' that only marks it as text (00123 in a cell formatted as Text is kept as '00123). */
 const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
+/** Whether a cell is in any of these ranges. Many small ones (Select All Found makes one of each cell) are looked up by row or column, not one after another. */
+function insideAny(areas: readonly Range[]): (r: number, c: number) => boolean {
+  const MOST = 50, rows = new Map<number, Range[]>(), cols = new Map<number, Range[]>(), rest: Range[] = [];
+  const add = (m: Map<number, Range[]>, k: number, R: Range) => { const l = m.get(k); if (l) l.push(R); else m.set(k, [R]); };
+  for (const R of areas) {
+    if (R.r2 - R.r1 < MOST) for (let r = R.r1; r <= R.r2; r++) add(rows, r, R);
+    else if (R.c2 - R.c1 < MOST) for (let c = R.c1; c <= R.c2; c++) add(cols, c, R);
+    else rest.push(R);
+  }
+  return (r, c) => [rows.get(r), cols.get(c), rest].some((l) => l?.some((R) => inRange(R, r, c)));
+}
+
 /** The cells that hold the words looked for, in the order Find Next visits them. */
 export function findCells(s: Sheet, o: FindOptions, within: Range | readonly Range[] | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
@@ -273,9 +285,10 @@ export function findCells(s: Sheet, o: FindOptions, within: Range | readonly Ran
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
   const hits: { r: number; c: number }[] = [], areas: readonly Range[] | null = within && ('r1' in within ? [within] : within);
+  const inAreas = areas && insideAny(areas);
   for (const k of keys) {
     const r = rowOf(k), c = colOf(k);
-    if (areas && !areas.some((R) => inRange(R, r, c))) continue;
+    if (inAreas && !inAreas(r, c)) continue;
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);

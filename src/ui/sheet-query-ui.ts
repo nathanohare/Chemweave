@@ -204,7 +204,7 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
   const name = rest.join(':');
   const values = (s: Sheet, r1: number, c1: number, r2: number, c2: number): Value[][] => {
     // (a cell far away makes the block of the cells in use far larger than what they hold)
-    if ((r2 - r1 + 1) * (c2 - c1 + 1) > MAX_BLOCK) throw new Error(`${s.name} has cells in use as far as ${cellName(r2, c2)}, too many to read. Delete the cells far from the data, or load a table of the workbook instead.`);
+    if ((r2 - r1 + 1) * (c2 - c1 + 1) > MAX_BLOCK) throw new Error(`${s.name} has cells in use as far as ${cellName(r2, c2)}, too many to read. ${kind === 'table' ? `Make the table ${name} smaller, or load part of it as a table of its own.` : 'Delete the cells far from the data, or load a table of the workbook instead.'}`);
     const rows: Value[][] = [];
     for (let r = r1; r <= r2; r++) {
       const line: Value[] = [];

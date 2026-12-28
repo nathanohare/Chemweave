@@ -333,7 +333,7 @@ export class SheetData {
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
     if (v.sheet !== s) return;
     // keep a selected block selected while stepping through it, as Excel does
-    const areas = this.searchedIn(s), at = areas?.findIndex((R) => inRange(R, r, c)) ?? -1;
+    const areas = this.searchedIn(s) && this.view.areas(), at = areas?.findIndex((R) => inRange(R, r, c)) ?? -1;
     if (areas && at >= 0) { v.select(areas[at], { r, c }, at ? { r, c } : v.sel.anchor, true, areas.filter((_, k) => k !== at)); return; }
     v.selectCell(r, c);
   }

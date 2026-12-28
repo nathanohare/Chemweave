@@ -347,7 +347,7 @@ export interface PivotReport {
 const VALUES = 'Σ Values';
 
 /** The most cells a report's body is laid out with. */
-const MAX_BODY = 5_000_000;
+export const MAX_BODY = 5_000_000;
 
 /**
  * Lay out a PivotTable's report from its records. Records whose items are hidden (in any field,

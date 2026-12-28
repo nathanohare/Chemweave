@@ -10,12 +10,14 @@ import { rig, stubBrowser } from './review-batch12-harness';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { isError } from '../src/sheet/values';
-import { workOutLooks, newCondFormat } from '../src/sheet/conditional';
+import { findCells } from '../src/sheet/data-tools';
+import { looksUpEmpties, workOutLooks, newCondFormat } from '../src/sheet/conditional';
 import { jsonTable, runSteps, type QTable, type Query } from '../src/sheet/query';
 import { writeResult } from '../src/sheet/query-sheet';
 import { chartData, type Chart } from '../src/sheet/chart';
 import { layoutPivot, newPivotId, type PivotTable } from '../src/sheet/pivot';
-import { writePivot, readSource, reportOf } from '../src/sheet/pivot-sheet';
+import { needsFile } from '../src/io/xlsx-pivot-kept';
+import { excelFieldsNote, writePivot, readSource, reportOf } from '../src/sheet/pivot-sheet';
 import { bookTable } from '../src/ui/sheet-query-ui';
 import { SheetCompounds } from '../src/ui/sheet-compound-ui';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
@@ -239,5 +241,113 @@ describe('functions of whole columns and dates', () => {
   it('DAY of the last half second of a day is that day', () => {
     // 45657 is December 31, 2024 (the 1900 date system, ECMA-376 Part 1, 18.17.4.1)
     expect(['DAY', 'MONTH', 'YEAR'].map((f) => valueOf(`=${f}(45657.999998)`))).toEqual([31, 12, 2024]);
+  });
+});
+
+describe('what the outside review of these changes found', () => {
+  it('CONCAT and TEXTJOIN of whole columns by whole rows go through what has text only', () => {
+    // (column A and row 2 together: 1,048,576 rows by 16,384 columns, with text in row 1 alone)
+    expect(valueOf('=LEN(CONCAT(Data!A:A&Data!2:2))', { '0,0': 'x' })).toBe(MAX_COLS);
+    expect(valueOf('=LEN(TEXTJOIN("",FALSE,Data!A:A&Data!2:2))', { '0,0': 'x' })).toBe(MAX_COLS);
+    expect(codeOf(valueOf('=CONCAT(Data!A:A&"x")', { '0,0': '=1/0' }))).toBe('#DIV/0!');
+  });
+
+  it('LINEST and LOGEST refuse thousands of whole columns before they are read', () => {
+    const t = performance.now();
+    expect(codeOf(valueOf('=LINEST(ROW(Data!A:A),Data!A:ALM+0)'))).toBe('#NUM!');
+    expect(codeOf(valueOf('=LOGEST(ROW(Data!A:A),Data!A:CV+0)'))).toBe('#NUM!');
+    // budget: a second or two for the million y values; all the x values would take up all memory
+    expect(performance.now() - t).toBeLessThan(30000);
+  }, 60000);
+
+  it('a column split into more pieces than a sheet has columns is refused', () => {
+    const t: QTable = { cols: ['A'], types: ['text'], rows: [[Array(MAX_COLS + 2).fill('x').join(',')]] };
+    expect(runSteps(t, [{ op: 'split', col: 'A', by: ',', mode: 'each', n: 2 } as never])).toMatchObject({ error: expect.stringMatching(/too many for a sheet/) });
+  });
+
+  it('a hidden column of error amounts or sizes leaves the points of a chart', () => {
+    const wb = new Workbook(['Sheet1']), s = wb.sheet;
+    wb.edit('t', () => { fill(s, [['1', '10', '0.1', '5'], ['2', '20', '0.2', '6'], ['3', '30', '0.3', '7']]); s.setColHidden(2, true); });
+    const chart = { id: 1, kind: 'scatter', series: [{ x: '=A1:A3', y: '=B1:B3', errors: { kind: 'cells', plus: '=C1:C3' } }], x: {}, y: {}, legend: 'none', at: { row: 0, col: 5, dx: 0, dy: 0 }, w: 480, h: 290 } as Chart;
+    expect(chartData(wb, s, chart)[0]).toMatchObject({ xs: [1, 2, 3], ys: [10, 20, 30], plus: [NaN, NaN, NaN] });
+    // (one amount for all of them in E1 stays with a row hidden)
+    wb.edit('t', () => { s.setInput(4, 4, '0.5'); s.setRowHidden(0, true); });
+    expect(chartData(wb, s, { ...chart, series: [{ ...chart.series[0], errors: { kind: 'cells', plus: '=E5' } }] } as Chart)[0]).toMatchObject({ xs: [2, 3], plus: [0.5, NaN] });
+  });
+
+  it('a name for a range too large to read ends the formula, whatever is asked of it', () => {
+    const wb = new Workbook(['Sheet1', 'Data']), [s, d] = wb.sheets;
+    wb.edit('t', () => { d.setInput(MAX_ROWS - 1, 99, 'far'); wb.setNames([{ name: 'Big', formula: '=Data!$A$1:$CV$1048576' }] as never); s.setInput(0, 0, '=COUNT(Big)'); s.setInput(1, 0, '=IFERROR(SUM(Big),"none")'); });
+    expect([codeOf(s.value(0, 0)), codeOf(s.value(1, 0))]).toEqual(['#NUM!', '#NUM!']);
+  });
+
+  it('MAP goes through every row only where the row of one past the cells in use is asked', () => {
+    const one = { '0,0': '1', '4,0': '3' };
+    expect(valueOf('=LET(k,Data!B9,SUM(MAP(Data!A:D,LAMBDA(x,x*0+ROW(k)))))', one)).toBe(9 * 4 * MAX_ROWS);
+    expect(valueOf('=SUM(MAP(Data!A:D,LAMBDA(x,COLUMN(x))))', one)).toBe(10 * MAX_ROWS);
+    expect(valueOf('=SUM(MAP(Data!A:D,LAMBDA(x,ROW(IF(x="",Data!C1,Data!C2)))))', one)).toBe(4 * MAX_ROWS + 2);
+    // (INDEX, IF and OFFSET of the value still ask where it is)
+    for (const f of ['INDEX(x,1)', 'IF(TRUE,x)', 'OFFSET(x,0,0)']) expect(valueOf(`=MAX(MAP(Data!A:A,LAMBDA(x,ROW(${f}))))`, one), f).toBe(MAX_ROWS);
+  }, 60000);
+
+  it('JSON fields whose names meet keep their columns whichever comes first', () => {
+    const cols = (text: string) => { const t = jsonTable(text); return Object.fromEntries(t.cols.map((c, i) => [c, t.rows[0][i]])); };
+    const a = '"assay.yield": 1', b = '"assay": {"yield": 2}';
+    expect(cols(`[{${a}, ${b}}]`)).toEqual(cols(`[{${b}, ${a}}]`));
+  });
+
+  it('Find in thousands of blocks selected apart is quick', () => {
+    const wb = new Workbook(['Sheet1']), s = wb.sheet, n = 30_000;
+    wb.build(() => { for (let i = 0; i < n; i++) s.setInput(i, 0, 'THF'); });
+    const areas = Array.from({ length: n / 2 }, (_, i) => R(i * 2, 0)), t = performance.now();
+    expect(findCells(s, { text: 'THF', lookIn: 'values' } as never, [...areas, R(0, 3, MAX_ROWS - 1, 3)])).toHaveLength(n / 2);
+    // budget: a tenth of a second; each cell with each block took many seconds
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+
+  it('DUPLICATE and conditional formatting past the cells in use find none', () => {
+    expect(codeOf(valueOf('=DUPLICATE("C",Data!XFD1048576)'))).not.toBe('#NUM!');
+    expect(looksUpEmpties([{ ...newCondFormat([R(500_000, 5000, MAX_ROWS - 1, MAX_COLS - 1)], { kind: 'formula', formula: '=TRUE' } as never) }], 1, 1)).toBe(false);
+  });
+
+  it('a Total Row range typed from its end keeps all the records of a shorter refresh', () => {
+    const wb = new Workbook(['Sheet1']), s = wb.sheet;
+    const load = (...yields: number[]) => ({ cols: ['Run', 'Yield'], types: ['number', 'number'], rows: yields.map((y, i) => [i + 1, y]) }) as unknown as QTable;
+    const q = { id: 1, name: 'Data', source: { kind: 'text', file: 'data.csv' }, steps: [] } as unknown as Query;
+    wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, load(10, 20, 30, 40), null, q));
+    q.loaded = ['Run', 'Yield'];
+    wb.edit('Totals', () => { s.setTables(s.tables.map((t) => ({ ...t, range: R(0, 0, 5, 1), totals: true }))); fill(s, [['Total', '=SUM(B5:B2)']], 5); });
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, load(10, 20), s.tables[0], q));
+    // (10 + 20)
+    expect(s.value(3, 1)).toBe(30);
+  });
+
+  it('a picture placed in a cell, copied to another workbook, leaves what is there and says so', async () => {
+    const clip: { own?: string; text?: string } = {};
+    const { mode, wb, flashes, priv } = rig(['Sheet1'], {
+      writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+      readCells: async () => ({ own: clip.own, text: clip.text }),
+    });
+    const from = new Workbook(['Other']), s = wb.sheet;
+    wb.edit('t', () => { s.setInput(0, 3, 'kept'); s.setCell(0, 0, { input: '#VALUE!', rich: { vm: 1, input: '#VALUE!' } } as never); s.setInput(1, 0, 'b'); });
+    mode.view.select(R(0, 0, 1, 0), { r: 0, c: 0 });
+    await mode.copy();
+    priv.clip = { ...priv.clip, block: { ...priv.clip.block, from } };
+    mode.view.selectCell(0, 3);
+    await mode.paste(null);
+    expect([s.cell(0, 3)?.input, s.cell(1, 3)?.input]).toEqual(['kept', 'b']);
+    expect(flashes.at(-1)).toContain('were not pasted');
+  });
+
+  it('a PivotTable too large to work out here is kept as Excel saved it', () => {
+    const wb = new Workbook(['Data', 'Report']), [d, rep] = wb.sheets;
+    wb.edit('t', () => fill(d, [['Run', 'Yield'], ['1', '50']]));
+    const pt = (last: ReturnType<typeof R>) => ({ id: 1, name: 'PivotTable1', source: '=Data!$A$1:$B$2', at: { row: 0, col: 0 }, rows: ['Run'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {}, last }) as unknown as PivotTable;
+    expect([needsFile(wb, rep, pt(R(0, 0, 3, 1)), {} as never), needsFile(wb, rep, pt(R(0, 0, 2999, 2999)), {} as never)]).toEqual([false, true]);
+  });
+
+  it('the message about an Excel PivotTable laid out here names all it lost', () => {
+    const note = excelFieldsNote({ name: 'PivotTable1', file: { made: ['Months'], shows: true } } as never);
+    expect(note).toMatch(/grouped or calculated fields from Excel \(Months\), and shows plain values now/);
   });
 });

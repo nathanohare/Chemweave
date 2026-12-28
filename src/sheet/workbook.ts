@@ -19,7 +19,7 @@ import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { evaluatePart, FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -2354,9 +2354,9 @@ export class Sheet {
       // Paste Values too, as a picture in a cell is its value (not a formula's, whose value is pasted in its place)
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
-      // (a picture another workbook holds can't come: nor what the cell says in its place, #VALUE!)
-      const shown = src?.rich && block.from !== this.wb && input === '#VALUE!' ? undefined : input;
-      this.setCell(row, col, { input: shown, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
+      // (a picture another workbook holds can't come, nor what the cell says in its place, #VALUE!: what is there stays)
+      if (src?.rich && block.from !== this.wb && input === '#VALUE!') return;
+      this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
       if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
@@ -6196,7 +6196,7 @@ export class Workbook {
         const loops = this.nameLoops, host = on === home ? h! : this.hostFor(on), was = host.home;
         host.home = h!.home;
         try {
-          const v = evaluateArg(tree, host);
+          const v = evaluatePart(tree, host);
           // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
           const ref = givenRef();
           if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
@@ -6246,6 +6246,7 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        if (r2 < r.r1 || c2 < r.c1) return [];
         if ((r2 - r.r1 + 1) * (c2 - r.c1 + 1) > MAX_BLOCK) throw new TooManyCells();
         const key = `${s.name}|${r.r1}|${r.c1}|${r2}|${c2}`;
         const got = this.identityCache.get(key);

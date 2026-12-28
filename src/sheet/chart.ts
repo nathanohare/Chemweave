@@ -862,6 +862,8 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     if (!m) { looksIn.set(f, (m = new Map())); looked += labelLooks(wb, f, home, m, MAX_LOOKS - looked); }
     return m;
   };
+  // (which cells of a reference are hidden, read once for all the series that share it)
+  const again = chartLook(wb), hiddenIn = new Map<string, boolean[]>();
   return chart.series.map((s, i) => {
     // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
     // sourceLinked, ECMA-376 Part 1, 21.2.2)
@@ -883,19 +885,24 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     // (a point whose x and y are in different rows, one of them hidden, is left out whole: with the hidden cells of each left
     // out on their own, every x after it would go with the y of another point)
     if (!cut && c && s.x && isXY(chart.kind) && !chart.showHidden && (leaveOut || wb.sheets.some((x) => x.hiddenRows.size || x.hiddenCols.size))) {
-      const again = chartLook(wb);
-      const gone = (f: string | undefined) => (f && refRead(wb, f, home, true, undefined, (_, at, row, col) => at.hiddenRows.has(row) || at.hiddenCols.has(col) || !!leaveOut?.get(at)?.has(row), again)) || [];
-      const x0 = gone(s.x), y0 = gone(s.y), size0 = sizes.length ? gone(s.size) : [], plus0 = byCells ? gone(e.plus) : [], minus0 = byCells && e.minus ? gone(e.minus) : plus0;
-      // (one error amount given for every point is no point's own)
-      for (const l of [plus0, minus0]) if (l.length === 1) l.length = 0;
-      const all = [x0, y0, size0, plus0, minus0].filter((l) => l.length);
-      if (!again.over && x0.some((_, k) => all.some((l) => k < l.length && l[k] !== x0[k]))) {
+      const gone = (f: string | undefined): boolean[] => {
+        if (!f) return [];
+        let m = hiddenIn.get(f);
+        if (!m) hiddenIn.set(f, (m = refRead(wb, f, home, true, undefined, (_, at, row, col) => at.hiddenRows.has(row) || at.hiddenCols.has(col) || !!leaveOut?.get(at)?.has(row), again) ?? []));
+        return m;
+      };
+      const x0 = gone(s.x), y0 = gone(s.y), size0 = chart.kind === 'bubble' ? gone(s.size) : [], plus0 = byCells ? gone(e.plus) : [], minus0 = byCells && e.minus ? gone(e.minus) : plus0;
+      // (a point goes with its x, y or size; a hidden error amount only leaves it without that bar)
+      const all = [x0, y0, size0].filter((l) => l.length);
+      if (!again.over && x0.some((_, k) => [...all, plus0, minus0].some((l) => k < l.length && l[k] !== x0[k]))) {
         const kept = <T>(list: T[], own: boolean[]): T[] => { let j = 0; return own.flatMap((hid, k) => { if (hid) return []; const v = list[j++]; return all.some((l) => l[k]) || j > list.length ? [] : [v]; }); };
+        // (one error amount given for every point is no point's own)
+        const bars = (list: number[], own: boolean[]): number[] => { if (own.length < 2) return list; let j = 0; return own.flatMap((hid, k) => { const v = hid ? NaN : list[j++] ?? NaN; return all.some((l) => l[k]) ? [] : [v]; }); };
         ys = kept(ys, y0);
         c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0) };
         fmts = kept(fmts, ofX ? x0 : y0);
         sizes = kept(sizes, size0);
-        [plus, minus] = [kept(plus, plus0), kept(minus, minus0)];
+        [plus, minus] = [bars(plus, plus0), bars(minus, minus0)];
       }
     }
     const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}) };

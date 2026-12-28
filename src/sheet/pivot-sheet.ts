@@ -123,9 +123,11 @@ export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): Pivo
 }
 
 /** What laying a PivotTable out here took away of what Excel made for it (null when nothing). */
-export const excelFieldsNote = (pt: PivotTable): string | null =>
-  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.`
-    : pt.file?.shows ? `${pt.name} shows plain values now, not the running total, rank or difference it had from Excel. Undo brings that back.` : null);
+export const excelFieldsNote = (pt: PivotTable): string | null => {
+  const made = pt.file?.made ? `no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')})` : '';
+  const shows = pt.file?.shows ? 'shows plain values now, not the running total, rank or difference it had from Excel' : '';
+  return made || shows ? `${pt.name} ${[made, shows].filter(Boolean).join(', and ')}. Undo brings ${made ? 'them' : 'that'} back.` : null;
+};
 
 /** The cells a report fills at a PivotTable's place. */
 export function reportRange(pt: PivotTable, rep: PivotReport): Range {

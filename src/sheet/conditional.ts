@@ -225,7 +225,7 @@ const MANY_CELLS = 2_000_000;
 
 /** Is a range larger than that, once it is cut to the cells in use? */
 const tooMany = (r: Range, lastRow: number, lastCol: number, empties: number): boolean =>
-  cutToUse(r, empties) && (Math.min(r.r2, lastRow) - r.r1 + 1) * (Math.min(r.c2, lastCol) - r.c1 + 1) > MANY_CELLS;
+  cutToUse(r, empties) && Math.max(0, Math.min(r.r2, lastRow) - r.r1 + 1) * Math.max(0, Math.min(r.c2, lastCol) - r.c1 + 1) > MANY_CELLS;
 
 /** Whether workOutLooks leaves out the empty cells among those in use of some rule that can mark them. */
 export const looksUpEmpties = (rules: CondFormat[], lastRow: number, lastCol: number): boolean =>

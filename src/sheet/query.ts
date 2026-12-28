@@ -4,6 +4,8 @@
 // steps are kept with the workbook, so Refresh reads the data again and runs the same steps on
 // it. Everything here is pure: reading the file or page is the caller's job.
 
+import { MAX_BLOCK } from './args';
+import { MAX_COLS } from './refs';
 import { readWithUnit } from './units';
 import { trimChars } from '../text/space-runs';
 import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, maxOf } from './values';
@@ -231,18 +233,20 @@ export function jsonTable(text: string, path = ''): QTable {
     const m = new Map<string, unknown>();
     if (x && typeof x === 'object' && !Array.isArray(x)) flatten(x as Record<string, unknown>, m);
     else m.set('["Value"]', x);
-    for (const k of m.keys()) {
-      if (seen.has(k)) continue;
-      // (a field named "a.b" beside a field b inside an a: a column each, the later one numbered)
-      const name = (JSON.parse(k) as string[]).join('.');
-      let own = name;
-      for (let n = 2; taken.has(own); n++) own = `${name}.${n}`;
-      seen.set(k, own);
-      taken.add(own);
-      cols.push(own);
-    }
+    for (const k of m.keys()) if (!seen.has(k)) seen.set(k, '');
     return m;
   });
+  // (a field named "a.b" beside a field b inside an a: a column each, the one with more names on the way to it numbered,
+  // whichever comes first in the file, so a refresh finds each in its own column)
+  const paths = [...seen.keys()].map((k) => ({ k, path: JSON.parse(k) as string[] }));
+  for (const { k, path } of [...paths].sort((a, b) => a.path.length - b.path.length || (a.k < b.k ? -1 : 1))) {
+    const name = path.join('.');
+    let own = name;
+    for (let n = 2; taken.has(own); n++) own = `${name}.${n}`;
+    seen.set(k, own);
+    taken.add(own);
+  }
+  for (const own of seen.values()) cols.push(own);
   const keys = [...seen.keys()], rows = recs.map((m) => keys.map((c) => jsonValue(m.get(c))));
   return { cols, types: cols.map((_, i) => detectType(rows.map((r) => r[i]), true)), rows };
 }
@@ -572,6 +576,7 @@ function applyStep(t: QTable, s: QueryStep): QTable {
       if (!s.by) throw new StepError('Give the character to split at.');
       // (as many as when it was set, so its columns stay, and more where a value has more pieces now, rather than lose them)
       const n = s.mode === 'each' ? Math.max(1, s.n ?? 1, splitCount(t, s.col, s.by)) : 2;
+      if (n > MAX_COLS || n * t.rows.length > MAX_BLOCK) throw new StepError(`Splitting ${s.col} would make ${n.toLocaleString('en-US')} columns, too many for a sheet.`);
       const pieces = t.rows.map((r) => {
         if (isBlank(r[i])) return Array(n).fill(null) as Value[];
         const text = textOf(r[i]);

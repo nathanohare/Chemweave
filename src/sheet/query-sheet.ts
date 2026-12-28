@@ -350,7 +350,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     const placed = new Map<number, number>();
     for (const [from, to] of toCol) if (!isLabel(from)) placed.set(from, to);
     if (isLabel(O.c1)) {
-      const taken = new Set([...placed].filter(([from]) => cellOf(from)?.input).map(([, to]) => to));
+      const taken = new Set([...placed].filter(([from]) => cellOf(from)?.input || totals.notes?.[0]?.[from - O.c1]).map(([, to]) => to));
       const to = !taken.has(R.c1) ? R.c1 : toCol.get(O.c1);
       if (to !== undefined && !taken.has(to)) placed.set(O.c1, to);
     }
@@ -363,9 +363,9 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
         input = mapRefs(input, (x) => {
           const b = x.b ?? x.a, next = followSpan(x, O, toCol, down, s.name);
           if (next.broken || x.kind === 'cols' || (x.sheet && x.sheet.toLowerCase() !== s.name.toLowerCase()) || Math.min(x.a.col, b.col) < O.c1 || Math.max(x.a.col, b.col) > O.c2) return next;
-          if (x.a.row === firstRecord(own!) && b.row === O.r2 - 1 && (x.b || x.a.col === from)) return { ...next, kind: 'range', a: { ...next.a, row: R.r1 + 1 }, b: { ...(next.b ?? next.a), row: Math.max(R.r1 + 1, dataEnd) } };
+          if (Math.min(x.a.row, b.row) === firstRecord(own!) && Math.max(x.a.row, b.row) === O.r2 - 1 && (x.b || x.a.col === from)) return { ...next, kind: 'range', a: { ...next.a, row: R.r1 + 1 }, b: { ...(next.b ?? next.a), row: Math.max(R.r1 + 1, dataEnd) } };
           // (a record the results no longer have)
-          if (Math.max(x.a.row, b.row) < O.r2 && Math.max(next.a.row, (next.b ?? next.a).row) > dataEnd) return Math.min(next.a.row, (next.b ?? next.a).row) > dataEnd ? { ...next, broken: true } : { ...next, b: { ...next.b!, row: dataEnd } };
+          if (Math.max(x.a.row, b.row) < O.r2 && Math.max(next.a.row, (next.b ?? next.a).row) > dataEnd) return Math.min(next.a.row, (next.b ?? next.a).row) > dataEnd ? { ...next, broken: true } : next.a.row > dataEnd ? { ...next, a: { ...next.a, row: dataEnd } } : { ...next, b: { ...next.b!, row: dataEnd } };
           return x.a.row === O.r2 && b.row === O.r2 ? { ...next, a: { ...next.a, row: R.r2 }, b: next.b ? { ...next.b, row: R.r2 } : undefined } : next;
         });
       }

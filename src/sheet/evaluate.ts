@@ -114,6 +114,12 @@ export function evaluateArg(n: Node, host: EvalHost): Arg {
   return isBlock(a) ? a : tidyValue(a);
 }
 
+/** The same for a part of a formula, a defined name: a range too large to read ends the whole formula, which could take an error in its place for a value (COUNT, IFERROR). */
+export function evaluatePart(n: Node, host: EvalHost): Arg {
+  const a = evalNode(n, host);
+  return isBlock(a) ? a : tidyValue(a);
+}
+
 export function refRange(r: RefToken): Range {
   const b = r.b ?? r.a;
   return { r1: Math.min(r.a.row, b.row), c1: Math.min(r.a.col, b.col), r2: Math.max(r.a.row, b.row), c2: Math.max(r.a.col, b.col) };
@@ -138,10 +144,10 @@ type Cells = RefToken & { asValue?: true };
  * SUMIF want the place, not the value). Read it (givenRef) right after the evalNode it belongs to.
  */
 let given: Given;
-/** Set where a formula asks for the place of a cell a LET name or a LAMBDA's parameter stands for (ROW(x), OFFSET(x,1,0)), not only its value. */
-let placeAsked = false;
-/** A reference is wanted of the part being worked out (refOf). */
-let refAsked = false;
+/** Told where a formula asks for the place of a cell a LET name or a LAMBDA's parameter stands for (ROW(x), OFFSET(x,1,0)), not only its value. */
+let placeAsked: ((r: RefToken, axis: Axis) => void) | null = null;
+/** What is asked of a reference: only its row or its column (ROW, COLUMN), or both. */
+type Axis = 'row' | 'col' | 'both';
 
 /** What the formula or part of one just worked out is a reference to. */
 export const givenRef = (): Given => given;
@@ -259,7 +265,7 @@ function intersect(a: Arg, host: EvalHost): Arg {
 /** A name in a formula: one given by LET or LAMBDA, or one defined in the workbook. */
 function nameValue(name: string, host: EvalHost): Arg {
   const key = name.toUpperCase(), local = host.vars?.get(key);
-  if (local !== undefined) { placeAsked ||= refAsked; given = host.varRefs?.get(key); return local; }
+  if (local !== undefined) { given = host.varRefs?.get(key); return local; }
   // (what a defined name is a reference to is left in `given` by its own formula)
   given = undefined;
   const defined = host.name?.(name);
@@ -693,26 +699,35 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const f = args[args.length - 1];
       if (!(f instanceof LambdaValue)) return needLambda('MAP', f);
-      const from = args.slice(0, -1);
+      // (a few whole columns, or rows, each worked out on its own, empty ones too: what is asked of one can be which it is)
+      const from = args.slice(0, -1).map((a): Arg => {
+        if (!isBlock(a) || (a.h <= MAX_ARRAY / 100 && a.w <= MAX_ARRAY / 100 && a.h * a.w <= MAX_ARRAY)) return a;
+        const rows = a.h <= 100 ? a.h : a.block.length, cols = a.w <= 100 ? a.w : maxOf(a.block.map((r) => r.length), 0);
+        return rows * cols > MAX_ARRAY ? a : { ...a, block: Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_x, j) => at(a, i, j))) };
+      });
       // (each value knows its cell, as in Excel: MAP(A5:A9, LAMBDA(c, ROW(c))))
       // (over a whole column or row, one answer stands for all the empty cells past the ones in use, unless the LAMBDA asks
       // where one of those is)
-      const past = (i: number, j: number) => from.some((a) => isBlock(a) && ((a.h > 1 && i >= a.block.length) || (a.w > 1 && j >= (a.block[0]?.length ?? 0))));
       let whole = false;
       const place = (vals: Value[], i: number, j: number) => {
-        const asked = placeAsked;
-        placeAsked = false;
-        const v = lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host);
-        if (placeAsked && past(i, j)) whole = true;
-        placeAsked ||= asked;
-        return v;
+        const outer = placeAsked, cells = from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined));
+        // (the place of another cell, or only the row of one past the columns in use, is the same for all of them)
+        placeAsked = (r, axis) => {
+          outer?.(r, axis);
+          if (r.kind === 'cell') from.forEach((a, k) => {
+            const c = cells[k];
+            if (!isBlock(a) || !c || c.a.row !== r.a.row || c.a.col !== r.a.col) return;
+            if ((axis !== 'col' && a.h > 1 && i >= a.block.length) || (axis !== 'row' && a.w > 1 && j >= (a.block[0]?.length ?? 0))) whole = true;
+          });
+        };
+        try { return lambdaValue(f, [...vals], cells, host); } finally { placeAsked = outer; }
       };
       const h = maxOf(from.map((a) => (isBlock(a) ? a.h : 1)), 1), w = maxOf(from.map((a) => (isBlock(a) ? a.w : 1)), 1);
       const got = lift(from, place);
       if (!isBlock(got) || !got.beyond) return got;
       // (one of those in each column, or row, past the ones in use)
-      if (h >= MAX_ROWS) for (let j = 0; j < got.block[0].length; j++) at(got, got.block.length, j);
-      if (w >= MAX_COLS) for (let i = 0; i < got.block.length; i++) at(got, i, got.block[0].length);
+      if (h >= MAX_ROWS && h > got.block.length) for (let j = 0; j < got.block[0].length; j++) at(got, got.block.length, j);
+      if (w >= MAX_COLS && w > got.block[0].length) for (let i = 0; i < got.block.length; i++) at(got, i, got.block[0].length);
       if (!whole) return got;
       if (h * w > MAX_ARRAY) return ERR.num('Too many cells for a LAMBDA that uses the place of each');
       return array(Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_x, j) => place(from.map((a) => {
@@ -1022,7 +1037,7 @@ function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
     const h = host.home;
     return h ? (row ? h.row : h.col) + 1 : ERR.value('No cell to number');
   }
-  const r = refOf(argNodes[0], host);
+  const r = refOf(argNodes[0], host, row ? 'row' : 'col');
   if (isError(r)) return r;
   const R = resolvedRange(r, host);
   if (isError(R)) return R;
@@ -1049,21 +1064,17 @@ export const VOLATILE_FUNCTIONS = ['OFFSET', 'INDIRECT', 'TODAY', 'NOW'];
 export const FUNCTION_NAMES = [...Object.keys(FUNCTIONS), ...Object.keys(LAZY), ...Object.keys(PROPERTIES), ...Object.keys(ISOTOPE_FUNCTIONS), 'HAMMETT'].sort();
 
 /** A reference worked out in a formula: as written, or made by INDIRECT or OFFSET. */
-function refOf(n: Node, host: EvalHost): RefToken | CellError {
+function refOf(n: Node, host: EvalHost, axis: Axis = 'both'): RefToken | CellError {
   if (n.t === 'ref') return n.v.broken ? ERR.ref() : n.v;
   if (n.t === 'fn' && n.name === 'INDIRECT') return indirectRef(n.args, host);
   if (n.t === 'fn' && n.name === 'OFFSET') return offsetRef(n.args, host);
   // a LET or LAMBDA name comes first: it hides a defined name of the same spelling, as it does when the formula is worked out
   const named = refNamed(n, host);
-  if (named) { if (n.t === 'name' && host.vars?.has(n.v.toUpperCase())) placeAsked = true; return named.broken ? ERR.ref() : named; }
+  if (named) { if (n.t === 'name' && host.vars?.has(n.v.toUpperCase())) placeAsked?.(named, axis); return named.broken ? ERR.ref() : named; }
   // anything else may hand back a reference: INDEX(A1:A9,3), IF(TRUE,A1), a name for either of them
-  const was = refAsked;
-  refAsked = true;
-  try {
-    const v = evalNode(n, host), r = known(given);
-    if (r) return r;
-    return isError(v) ? v : ERR.value('A cell reference is needed here');
-  } finally { refAsked = was; }
+  const v = evalNode(n, host), r = known(given);
+  if (r) { placeAsked?.(r, axis); return r; }
+  return isError(v) ? v : ERR.value('A cell reference is needed here');
 }
 
 /** The reference to a block of cells that is there. */

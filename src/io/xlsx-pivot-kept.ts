@@ -4,6 +4,7 @@
 // with what they point at outside themselves brought up to date: the cache's number, the cells
 // the report and its records are in now, and the workbook's number and differential formats.
 
+import { MAX_BLOCK } from '../sheet/args';
 import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
@@ -13,7 +14,7 @@ import { isError, type Value } from '../sheet/values';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
-import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
+import { MAX_BODY, pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
 
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -170,6 +171,9 @@ export function needsFile(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivo
   if (file.made || file.shows) return true;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return true;
+  // (a source or a report larger than is worked out here)
+  const cells = (r: Range): number => (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  if (cells({ ...at.range, r2: Math.max(at.range.r1, Math.min(at.range.r2, at.sheet.lastRow)) }) > MAX_BLOCK || (pt.last && cells(pt.last) > MAX_BODY)) return true;
   // (its heading and first record are enough to know its fields)
   const src = sourceOf(blockValues(at.sheet, { ...at.range, r2: Math.min(at.range.r2, at.range.r1 + 1) }));
   if (typeof src === 'string') return true;
