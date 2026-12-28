@@ -47,6 +47,8 @@ function inside(poly: { x: number; y: number }[], p: { x: number; y: number }): 
   return odd;
 }
 
+const middle = (poly: { x: number; y: number }[]) => ({ x: poly.reduce((t, p) => t + p.x, 0) / poly.length, y: poly.reduce((t, p) => t + p.y, 0) / poly.length });
+
 /** The ring round what two rings sharing a run of bonds don't both have, in order; null when that isn't one ring. */
 function ringBetween(doc: Doc, a: number[], b: number[]): number[] | null {
   const inA = new Set(ringBonds(doc, a)), inB = new Set(ringBonds(doc, b));
@@ -74,8 +76,11 @@ function sideBySide(doc: Doc, rings: number[][]): number[][] {
   for (let i = 0, budget = 4 * out.length; i < out.length && budget > 0; i++) {
     const poly = ringGeometry(doc, out[i]).poly!, has = new Set(out[i]);
     for (let k = 0; k < out.length; k++) {
-      const extra = k === i ? [] : out[k].filter((id) => !has.has(id));
-      if (!extra.length || extra.length > out[k].length - 3 || !extra.every((id) => inside(poly, doc.atoms.get(id)!))) continue;
+      if (k === i) continue;
+      const extra = out[k].filter((id) => !has.has(id));
+      if (extra.length > out[k].length - 3 || !extra.every((id) => inside(poly, doc.atoms.get(id)!))) continue;
+      // (one with every atom on the outline: inside it by its middle, a hexagon at the edge of a large ring round several)
+      if (!extra.length && !inside(poly, middle(ringGeometry(doc, out[k]).poly!))) continue;
       const between = ringBetween(doc, out[i], out[k]);
       if (!between || between.length > out[i].length) continue;
       budget--;

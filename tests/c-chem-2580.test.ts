@@ -84,6 +84,8 @@ describe('a counted ion with its phase and another reagent after it', () => {
     expect(over('2 Cl− (aq) in water')).toMatch(/Cl2/);
     expect(over('2 Cl− (aq) in water, K2CO3')).toBeNull();
     expect(over('2 Cl− (aq) at reflux; NaBH4')).toBeNull();
+    // (conditions after it are no reagent)
+    expect(over('2 Cl− (aq) at 25 °C, 2 h')).toMatch(/Cl2/);
   });
 });
 
@@ -104,6 +106,24 @@ describe('a contact to the middle of a ring', () => {
     // no source needed: the bond's kind alone decides whether the ring is counted at all
     expect([eta('solid'), eta('dative')]).toEqual([1, 1]);
     expect([eta('ionic'), eta('hydrogen')]).toEqual([0, 0]);
+  });
+  it('leaves the metal it touches as it is, the ring charged or not, and counts on the one it is bonded to', () => {
+    const count = (bonds: [Bond['display'], number][], charge = -1) => {
+      const doc = new Doc(), fes: number[] = [];
+      doc.edit('Draw', () => {
+        const ring = Array.from({ length: 5 }, (_, i) => doc.addAtom(100 + 12 * Math.cos(i * 1.2566), 100 + 12 * Math.sin(i * 1.2566), 6, i === 4 ? { charge } : {}).id);
+        ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % 5], i === 0 || i === 2 ? 2 : 1));
+        const mid = doc.addAtom(100, 100, 6, { multi: ring }).id;
+        for (const [display, y] of bonds) { fes.push(doc.addAtom(100, y, 26).id); doc.addBond(mid, fes[fes.length - 1], 1, display); }
+      });
+      const got = countElectrons(doc, fes[0]);
+      return fes.map((id) => { const c = got.find((x) => x.metal === id)!; return [c.oxidation, c.electrons]; });
+    };
+    // iron(0) has 8 valence electrons, and Cp⁻ gives 6 to iron(0): Hartwig, Organotransition Metal Chemistry, 2010, ch. 1
+    expect(count([['ionic', 140]])).toEqual([[0, 8]]);
+    expect(count([['hydrogen', 140]])).toEqual([[0, 8]]);
+    expect(count([['ionic', 140], ['solid', 60]])).toEqual([[0, 8], [0, 14]]);
+    expect(count([['solid', 60], ['ionic', 140]])).toEqual([[0, 14], [0, 8]]);
   });
 });
 
@@ -137,6 +157,9 @@ describe('a ring closed only by a hydrogen bond', () => {
     expect(offered()).toBeGreaterThan(0);
     doc.edit('Hydrogen bond', () => doc.updateBond(ring[0].id, { display: 'hydrogen' }));
     expect(offered()).toBe(0);
+    // (a dative bond closes a chelate's ring)
+    doc.edit('Dative', () => doc.updateBond(ring[0].id, { display: 'dative' }));
+    expect(offered()).toBeGreaterThan(0);
   });
 });
 
@@ -152,7 +175,8 @@ describe('Clean Up Cycle with species out of order', () => {
     // (the same four places, one species each)
     expect(new Set(placed.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)).size).toBe(4);
     // in order already, one way round or the other, each stays
-    for (const q of [[at(10), at(60), at(200), at(300)], [at(300), at(200), at(60), at(10)]]) cyclePath.placesOn(e, q).forEach((p, k) => { expect(p.x).toBeCloseTo(q[k].x, 3); expect(p.y).toBeCloseTo(q[k].y, 3); });
+    // (with one step more than half way round too)
+    for (const q of [[at(10), at(60), at(200), at(300)], [at(300), at(200), at(60), at(10)], [at(20), at(80), at(150)], [at(150), at(80), at(20)], [at(200), at(260), at(330)], [at(330), at(260), at(200)]]) cyclePath.placesOn(e, q).forEach((p, k) => { expect(p.x).toBeCloseTo(q[k].x, 3); expect(p.y).toBeCloseTo(q[k].y, 3); });
   });
 });
 
@@ -249,6 +273,21 @@ describe('Arrange Scheme as a tree with a direct step past another structure', (
     expect(Math.min(r.tail.y, r.head.y)).toBeGreaterThan(y + 5);
     expect(r.head.x).toBeGreaterThan(r.tail.x);
   });
+  it('leaves the arrows of a fork going to their own products', () => {
+    const doc = new Doc(), tops: number[] = [], rs: number[] = [];
+    doc.edit('Draw', () => {
+      const a = pair(doc, 0, 0);
+      for (const [y, n] of [[-100, 2], [0, 11], [100, 2]]) {
+        const ids = Array.from({ length: n }, (_, i) => doc.addAtom(300 + i * 12.47, y + (i % 2) * (n > 2 ? 60 : 7)).id);
+        ids.slice(1).forEach((id, i) => doc.addBond(ids[i], id));
+        tops.push(ids[0]);
+        rs.push(arrow(doc, 20, 0, 280, y, roles(['a' + a], ['a' + ids[0]], { manual: true })));
+      }
+    });
+    const m = plainMeasure(doc);
+    applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'tree' })!);
+    rs.forEach((r, k) => expect(Math.abs(doc.arrows.get(r)!.head.y - doc.atoms.get(tops[k])!.y), String(k)).toBeLessThan(35));
+  });
 });
 
 describe('Fill Rings on a cage of three bridges', () => {
@@ -267,6 +306,23 @@ describe('Fill Rings on a cage of three bridges', () => {
       expect(rings.length).toBe(2);
       for (const r of rings) expect(r.includes(ids[1]), order.join()).toBe(true);
     }
+  });
+  it('fills each hexagon of a large fused system once', () => {
+    // no source needed: a hexagon with one on each of five of its sides, six hexagons as drawn
+    const doc = new Doc(), at = new Map<string, number>(), joined = new Set<string>();
+    doc.edit('Draw', () => {
+      const w = L * Math.sqrt(3);
+      for (const [cx, cy] of [[0, 0], ...[0, 1, 2, 3, 4].map((k) => [w * Math.cos(k * Math.PI / 3), w * Math.sin(k * Math.PI / 3)])]) {
+        const ids = Array.from({ length: 6 }, (_, k) => {
+          const x = cx + L * Math.cos((k + 0.5) * Math.PI / 3), y = cy + L * Math.sin((k + 0.5) * Math.PI / 3), key = `${Math.round(x)},${Math.round(y)}`;
+          if (!at.has(key)) at.set(key, doc.addAtom(x, y).id);
+          return at.get(key)!;
+        });
+        ids.forEach((a, k) => { const b = ids[(k + 1) % 6], key = [a, b].sort((p, q) => p - q).join(); if (!joined.has(key)) { joined.add(key); doc.addBond(a, b); } });
+      }
+      fillRings(doc, []);
+    });
+    expect([...doc.shapes.values()].map((s) => s.ring!.length)).toEqual([6, 6, 6, 6, 6, 6]);
   });
 });
 
@@ -434,6 +490,11 @@ describe('a stacked area chart on a logarithmic axis with values of both signs',
     drawChart(v, c, chartData(wb, wb.sheet, c), 400, 300);
     // (the second edge is at 0.5 over p: the axis starts at 0.1, not at 100)
     expect(v.items.flatMap((it) => (it.kind === 'text' ? [it.text] : []))).toContain('0.1');
+    // on a plain axis too: the edges are at 100, 50 and 0.5, so it has no part below zero
+    c.y.log = false;
+    const w = new VectorContext();
+    drawChart(w, c, chartData(wb, wb.sheet, c), 400, 300);
+    expect(w.items.flatMap((it) => (it.kind === 'text' && /^[-−]\d/.test(it.text) ? [it.text] : []))).toEqual([]);
   });
 });
 

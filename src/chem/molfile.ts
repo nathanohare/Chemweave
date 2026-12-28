@@ -27,7 +27,7 @@ import type { Vec } from '../geom';
 import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutIons } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
-import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine, v30Lines } from './molfile-header';
 import { labelHydrogens, labelWithoutCharge, ruleHydrogens } from './hydrogen-count';
 
 export { molProgramLine };
@@ -390,18 +390,7 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   }
   if (coll.length) out.push('BEGIN COLLECTION', ...coll, 'END COLLECTION');
   out.push('END CTAB');
-  return out.flatMap((t) => {
-    const parts: string[] = [];
-    let rest = t;
-    while (rest.length > 72) {
-      // (never between the two halves of a character outside the basic plane, which would be lost)
-      const at = /[\uD800-\uDBFF]/.test(rest[71]) && /[\uDC00-\uDFFF]/.test(rest[72]) ? 71 : 72;
-      parts.push(`M  V30 ${rest.slice(0, at)}-`);
-      rest = rest.slice(at);
-    }
-    parts.push(`M  V30 ${rest}`);
-    return parts;
-  });
+  return out.flatMap(v30Lines);
 }
 
 /** A whole V3000 molfile: three header lines, the counts line, the connection table and M  END. */

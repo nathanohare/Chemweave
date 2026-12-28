@@ -1006,7 +1006,8 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   if (counted) return counted;
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
-  const [piece, next] = reagentPieces(text), ion = next ? null : countedIon(withoutPhase(text));
+  // (a counted ion's conditions after it are left off, "2 Cl− (aq) at 25 °C, 2 h", but not another reagent)
+  const [piece, ...rest] = reagentPieces(text), next = rest[0], ion = rest.some((p) => readReagent(p.name)) ? null : countedIon(withoutPhase(text));
   if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }

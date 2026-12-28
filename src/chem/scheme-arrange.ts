@@ -697,7 +697,7 @@ class Layout {
    */
   private settle(loops: number, draw: (least: number[]) => (number | undefined)[], loopsOf: (what: 'node' | 'link', i: number) => number[]): void {
     let least: number[] = new Array<number>(loops).fill(0), best = { clashes: Infinity, least };
-    const again = () => { this.plan = { shifts: new Map(), arrows: new Map(), added: [], removed: this.plan.removed }; this.at.clear(); return draw(least); };
+    const again = () => { this.plan = { shifts: new Map(), arrows: new Map(), added: [], removed: this.plan.removed }; this.at.clear(); this.onStep.clear(); return draw(least); };
     for (let tries = 0; tries < 16; tries++) {
       const R = again(), met = this.clashes(loopsOf);
       if (!met.length) return;
@@ -963,6 +963,15 @@ class Layout {
     let all: Rect | null = null;
     for (const r of this.whole.values()) all = union(all, r);
     let below = all!.y2 + 1.2 * bond;
+    const reached = new Map<number, Set<number>>();
+    const leads = (from: number, to: number): boolean => {
+      let on = reached.get(from);
+      if (!on) {
+        reached.set(from, (on = new Set([from])));
+        for (const i of on) for (const l of links) if (l.from === i && !back.has(l)) on.add(l.to);
+      }
+      return on.has(to);
+    };
     const under = (l: Link, a: Rect, b: Rect) => {
       const y = below + this.reach(l, right).above;
       this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
@@ -976,8 +985,9 @@ class Layout {
       const fan = forked && links.filter((x) => x.from === l.from && !back.has(x)).length > 1;
       const t0 = fan ? { x: a.x2 + g, y: ca.y } : leave(ca, cb, a, g), t1 = leave(cb, fan ? t0 : ca, b, g);
       if (dist(t0, t1) < bond) continue;
-      // (a step past a structure between its two, A to C beside A to B to C, goes round underneath too)
-      if ([...this.whole].some(([i, r]) => i !== l.from && i !== l.to && crossesBox(t0, t1, r, g / 2))) { under(l, a, b); continue; }
+      // (a step past a structure on another way between its two, A to C beside A to B to C, goes round underneath too;
+      // one that only brushes the next product of a fork goes straight on to its own)
+      if ([...this.whole].some(([i, r]) => i !== l.from && i !== l.to && leads(l.from, i) && leads(i, l.to) && crossesBox(t0, t1, r, g / 2))) { under(l, a, b); continue; }
       this.straight(l, t0, t1);
     }
   }
