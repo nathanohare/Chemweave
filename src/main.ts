@@ -149,7 +149,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, isPolymer, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -4623,6 +4623,8 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Whether it has a repeat group with no count ([CH2]n), so one unit's formula and SMILES are not the compound's. */
+  noCount?: boolean;
   /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
   smilesAsDrawn?: string;
   /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): the reaction's are numbered species by species. */
@@ -4742,6 +4744,9 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  */
 async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false, /** The drawing the structures are written from. */ from: Doc = doc): Promise<StepSpecies[]> {
   const { step, items, m } = got;
+  // (the repeat groups of each drawing the species come from, read once for all of them)
+  const groupsSeen = new Map<Doc, readonly RepeatGroup[]>();
+  const groupsOfDoc = (d: Doc): readonly RepeatGroup[] => { let g = groupsSeen.get(d); if (!g) groupsSeen.set(d, (g = repeatGroups(d))); return g; };
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
@@ -4761,16 +4766,19 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
+    // (whether it has a repeat group with no count, [CH2]n: asked of the drawing alone, so a caller
+    // that only needs to know that (Check Balance) is not made to draw every unit out)
+    const noCount = isPolymer(w.atoms, groupsOfDoc(w.of));
     const polymer = polymers ? polymerForm(w.of, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
     // structures together, coordination bonds, more than 999 atoms...), and its V3000 molfile,
     // made only if the file is to be V3000)
-    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(polymer ? { polymer } : {}) }); continue; }
+    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(noCount ? { noCount: true } : {}), ...(polymer ? { polymer } : {}) }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(noCount ? { noCount: true } : {}), ...(polymer ? { polymer } : {}) });
     v3Of.push([rows[rows.length - 1], () => savedMolfile(w.of, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
@@ -4828,7 +4836,10 @@ async function assistantItems(): Promise<SendItem[] | null> {
   if (!readsDrawing(mode) || !chem.ready) return items;
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
-  const gone = () => focusTab() !== tab || doc.contentsKey !== key;
+  // (the version too: hiding a structure in the Layers panel or the Selection Pane changes neither
+  // the tab nor the drawing, and what was gathered before it was hidden must not go)
+  const version = doc.version;
+  const gone = () => focusTab() !== tab || doc.contentsKey !== key || doc.version !== version;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
   // drawn out; one that can't be sent is left out: structuresSmiles)
   const smilesOf = (frags: Set<number>[], from = doc) => structuresSmiles(from, frags, (mb) => chem.molToSmiles(mb), editor.measure());
@@ -4855,7 +4866,11 @@ async function assistantItems(): Promise<SendItem[] | null> {
         if (!r.polymer) continue;
         const p = await polymerFrom(r.polymer);
         if (gone()) return null;
-        r.smiles = r.smilesAsDrawn = p?.smiles;
+        r.smiles = p?.smiles;
+        // (a polymer's groups are numbered from &1, its own: the others keep the drawing's numbers,
+        // so they are written species by species, as Copy Reaction as SMILES writes them)
+        delete r.smilesAsDrawn;
+        if (hasStereoGroups(p?.smiles ?? '')) r.asDrawnFailed = true;
         r.name ||= 'polymer';
         if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
       }
@@ -4880,7 +4895,9 @@ async function assistantItems(): Promise<SendItem[] | null> {
   if (!picked.length && !steps.length && doc.atoms.size) {
     // (what the person hid in the Selection Pane or the Layers panel is not sent, as for the live link)
     const frags = shownFragments(doc).slice(0, 50);
-    const got = await smilesOf(frags);
+    // (withoutHidden: a repeat bracket or a text box hidden on its own is no part of what is sent,
+    // as the live link has it)
+    const got = await smilesOf(frags, withoutHidden(doc));
     if (gone()) return null;
     if (got.count) items.push({ id: 'drawing', label: got.count === 1 ? 'the structure in the drawing as SMILES' : `the ${got.count} structures in the drawing as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
@@ -5192,18 +5209,26 @@ async function checkStepBalance(): Promise<void> {
   if (!got) return;
   // (`polymers`: a repeat group with no count, [CH2]n, stands for as many units as the person wrote, so the
   // one unit drawn is no compound to count atoms of; it is said to be unread, as a wildcard atom is)
-  const rows = await stepSpecies(got, false, false, false, true);
+  // (the drawing alone says whether a species has a repeat group with no count (`noCount`): the
+  // units themselves are not drawn out and written, which this check never looks at)
+  const rows = await stepSpecies(got, false, false, false, false);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
-  const counts = (r: StepSpecies) => !!r.formula && !r.polymer;
+  const counts = (r: StepSpecies) => !!r.formula && !r.noCount;
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && counts(r)).map(read);
   // (a structure with no name of its own is "a structure": one unit's formula is not what it stands for)
-  const called = (r: StepSpecies) => (r.name && !(r.polymer && r.name === r.formula) ? r.name : 'a structure');
-  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !counts(r)).map((r) => (r.wildcard ? `${called(r)} (it has a wildcard atom, *)` : r.polymer ? `${called(r)} (it has a repeat group with no count)` : r.repeatLeft ? `${called(r)} (it has a numbered repeat group that can't be drawn out)` : called(r)));
+  const called = (r: StepSpecies) => (r.name && !(r.noCount && r.name === r.formula) ? r.name : 'a structure');
+  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !counts(r)).map((r) => (r.wildcard ? `${called(r)} (it has a wildcard atom, *)` : r.noCount ? `${called(r)} (it has a repeat group with no count)` : r.repeatLeft ? `${called(r)} (it has a numbered repeat group that can't be drawn out)` : called(r)));
   const unread = unreadAs((role) => role !== 'Conditions' && role !== 'Reagent');
   const unreadReagents = unreadAs((role) => role === 'Reagent');
   // (and why none of them could be read, when there is nothing left to show it beside)
-  const why = (xs: string[]) => (xs.length ? ` ${xs.length === 1 ? 'It is' : 'They are'} ${xs.join(', ')}.` : '');
-  if (!of('Starting material').length && !of('Reagent').length) { flash(`None of the starting materials could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`, 6000); return; }
+  // (a name of its own may end in a period: one is not added to it)
+  const why = (xs: string[]) => (xs.length ? ` ${xs.length === 1 ? 'It is' : 'They are'} ${xs.join(', ')}${/[.!?]$/.test(xs[xs.length - 1]) ? '' : '.'}` : '');
+  if (!of('Starting material').length && !of('Reagent').length) {
+    // (named for what the step has: a reagent is not called a starting material)
+    const has = (role: StoichRole) => rows.some((r) => r.role === role);
+    const what = has('Starting material') && has('Reagent') ? 'starting materials or reagents' : has('Reagent') && !has('Starting material') ? 'reagents' : 'starting materials';
+    flash(`None of the ${what} could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`, 6000); return;
+  }
   if (!of('Product').length) { flash(`None of the products could be read as a compound.${why(unreadAs((role) => role === 'Product'))}`, 6000); return; }
   await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread, unreadReagents });
 }
@@ -5280,9 +5305,13 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     const all = mols ? [...mols.reactants, ...mols.agents, ...mols.products] : [];
     if (all.some((r) => is3D(r))) {
       let failed = 0;
+      const here = sameDrawing('The reaction');
       const flat = async (xs: readonly string[]): Promise<string[]> => {
         const out: string[] = [];
         for (const x of xs) {
+          // (another drawing came to the front: the rest is not laid out, which would keep the
+          // engine busy for a paste no one is waiting for)
+          if (here.left()) return out;
           if (!is3D(x)) { out.push(x); continue; }
           const f = await flatten3D(x, chem);
           out.push(f.molblock);
@@ -5290,7 +5319,6 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         }
         return out;
       };
-      const here = sameDrawing('The reaction');
       const [reactants, agents, products] = [await flat(mols!.reactants), await flat(mols!.agents), await flat(mols!.products)];
       if (here.left()) return true;
       mols = { reactants, agents, products };
@@ -20297,7 +20325,7 @@ function chosenStructures(): Set<number>[] {
 }
 
 /** A structure's analysis as the Analysis panel takes it, and whether the engine answered that it can't weigh it (not: not loaded yet, or it stopped). */
-async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: FragmentResult | null; refused: boolean; ex?: AnalysisExport }> {
+async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r: LookedUp | null; refused: boolean; ex?: AnalysisExport }> {
   if (!chem.ready || !atoms.size) return { r: null, refused: false };
   // as the Analysis panel takes it: with its drawn counterions, the ion text boxes grouped with it, and its numbered repeat groups drawn out
   // (`groups`: the drawing's repeat groups, when the caller has them already)
@@ -20377,6 +20405,8 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
   // the signature of what was weighed, so the text is worked out again for the edited structure
   const sigs = frags.map((f) => descriptorSig(doc, f, editor.measure(), groups, show.includes('name')));
+  // (which of them were looked up by what says their stereo groups: the rest are not named)
+  const lookedUp = frags.map(() => !show.includes('name'));
   const weighedAll = await Promise.all(frags.map((f) => weighed(f, groups)));
   // (the names are asked for from this drawing's atoms: not once another drawing is showing)
   if (here.left()) return;
@@ -20387,10 +20417,13 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
     // (only a structure still as it was weighed: one edited meanwhile would be looked up by its new stereo
     // groups while the molfile named is the one weighed, and that name would be kept under the wrong key)
     const same = frags.map((f, i) => descriptorSig(doc, f, m, groups, true) === sigs[i]);
+    same.forEach((ok, i) => { lookedUp[i] = ok; });
     await addLookups(doc, weighedAll.flatMap((w, i) => { const inp = weighInputs(doc, frags[i], m, groups); return w.r && same[i] ? [{ r: w.r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }] : []; }), groups, (mols) => chem.analyze(mols));
     if (here.left()) return;
   }
-  const names = show.includes('name') ? await Promise.all(weighedAll.map((w) => descriptorName(w.ex, w.r))) : [];
+  // (only the structures that were looked up: one edited while it was weighed was not, and naming it
+  // now would name the one enantiomer drawn under the key of the structure as it was)
+  const names = show.includes('name') ? await Promise.all(weighedAll.map((w, i) => (lookedUp[i] ? descriptorName(w.ex, w.r) : null))) : [];
   if (here.left()) return;
   // (a structure deleted while it was weighed or named gets no descriptors: they would be tied to nothing)
   const kept = frags.map((f) => new Set([...f].filter((id) => doc.atoms.has(id))));
@@ -20405,7 +20438,10 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
       const runs = descriptorRuns(r, show, adduct, analysisPrefs(), benchOf(r), names[i]);
       // (nothing to show: a structure with a group that could be anything has only its formula, and Formula is off)
       if (!runs.some((x) => x.text.trim())) { undefinedOnly = true; return; }
-      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, { show, adduct, sig: sigs[i] }, true));
+      // (the engine or its link failed while it was looked up: no signature is kept, so the text is
+      // worked out again rather than standing as the structure's with no name in it)
+      const keep = weighedAll[i].r?.lookupFailed ? { show, adduct } : { show, adduct, sig: sigs[i] };
+      const c = doc.addCaption(lookCaption(doc, 'descriptors', f, runs, keep, true));
       placeAttached(doc, c, editor.measure());
       made.push(c.id);
     });
@@ -20454,6 +20490,9 @@ async function refreshDescriptors(): Promise<void> {
           const m = editor.measure(), inp = weighInputs(doc, atoms, m, groups);
           await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, m) }], groups, (mols) => chem.analyze(mols));
         }
+        // (the engine or its link failed while it was looked up: nothing is written down for it, and
+        // it is looked at again as one the engine has not answered for is)
+        if (r?.lookupFailed) continue;
         const name = wantsName ? await descriptorName(ex, r) : null;
         // something else changed meanwhile: look again from the start
         if (doc.version !== version) { descriptorAgain = true; break; }
@@ -20608,8 +20647,12 @@ async function runAnalysis(force: boolean): Promise<void> {
     results.push(w.r);
     polymers.push(w.polymer);
   }
+  // (edited while the engine worked: these answers are of the structures as they were, and a name
+  // kept under a key worked out from the drawing as it is now would be another compound's. A run
+  // for the drawing as it is now is already on its way)
+  if (doc.version !== shownVersion) return;
   await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
-  if (stale()) return;
+  if (stale() || doc.version !== shownVersion) return;
   lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();

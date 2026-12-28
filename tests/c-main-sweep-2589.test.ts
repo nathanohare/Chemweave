@@ -118,10 +118,11 @@ describe('a structure whose repeat group has no count', () => {
 
   it('is not counted or balanced as one unit by Check Balance', () => {
     const b = fn('async function checkStepBalance(');
-    // (the species are read with the polymers told apart, and such a species is said to be unread)
-    expect(b).toContain('await stepSpecies(got, false, false, false, true)');
-    expect(b).toContain("r.polymer ? `${called(r)} (it has a repeat group with no count)`");
-    expect(b).toContain('const counts = (r: StepSpecies) => !!r.formula && !r.polymer;');
+    // (the species are read with the ones that have no count told apart, and said to be unread)
+    // (and no unit is drawn out and written for it: the drawing alone says it has such a group)
+    expect(b).toContain('await stepSpecies(got, false, false, false, false)');
+    expect(b).toContain("r.noCount ? `${called(r)} (it has a repeat group with no count)`");
+    expect(b).toContain('const counts = (r: StepSpecies) => !!r.formula && !r.noCount;');
   });
 });
 
@@ -253,9 +254,9 @@ describe("a descriptor's name and the structure's stereo groups", () => {
 describe('Check Balance with nothing readable on one side', () => {
   it('says why, and calls a polymer a structure rather than one unit of it', () => {
     const b = fn('async function checkStepBalance(');
-    expect(b).toContain("const called = (r: StepSpecies) => (r.name && !(r.polymer && r.name === r.formula) ? r.name : 'a structure');");
+    expect(b).toContain("const called = (r: StepSpecies) => (r.name && !(r.noCount && r.name === r.formula) ? r.name : 'a structure');");
     // (the reason beside each message, and only the species of the side it is about)
-    expect(b).toContain("flash(`None of the starting materials could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`");
+    expect(b).toContain("flash(`None of the ${what} could be read as a compound.${why(unreadAs((role) => role === 'Starting material' || role === 'Reagent'))}`");
     expect(b).toContain("flash(`None of the products could be read as a compound.${why(unreadAs((role) => role === 'Product'))}`");
     expect(b).not.toContain("flash('None of the products could be read as a compound.'");
   });

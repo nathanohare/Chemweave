@@ -13,8 +13,12 @@ import { cxStereoGroups, stereoAtoms } from './namer';
 import { smilesAtoms } from './reaction-io';
 import { labelsOf } from './scheme-layout';
 
-/** A structure with what it is looked up by, when that is not its SMILES ('': it couldn't be written, and is not looked up). */
-export type LookedUp = FragmentResult & { lookup?: string };
+/**
+ * A structure with what it is looked up by, when that is not its SMILES ('': it couldn't be
+ * written, and is not looked up). `lookupFailed`: the engine or its link failed while it was being
+ * looked up, which says nothing about the structure, so a caller leaves it to be looked up again.
+ */
+export type LookedUp = FragmentResult & { lookup?: string; lookupFailed?: boolean };
 
 /** What a structure is looked up by. */
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
@@ -31,6 +35,19 @@ function saysOf(label: string): '&' | 'o' | null {
   if (m) return m[1] || m[2] || m[3] ? '&' : 'o';
   const after = SAYS_AFTER.exec(label);
   return after && (after[1] || after[2] ? '&' : 'o');
+}
+
+/**
+ * saidByLabel for the drawing as it is now, worked out once for each version of it: it reads every
+ * label and every structure in the drawing, which a caption's signature would otherwise do again
+ * for each caption.
+ */
+let saidFor: { key: object; version: number; said: Map<number, '&' | 'o'> } | null = null;
+export function labelsSayStereo(doc: Doc): Map<number, '&' | 'o'> {
+  if (saidFor && saidFor.key === doc.contentsKey && saidFor.version === doc.version) return saidFor.said;
+  const said = saidByLabel(doc);
+  saidFor = { key: doc.contentsKey, version: doc.version, said };
+  return said;
 }
 
 /** The structures whose own label under them says they are racemic (&) or have a relative configuration (o), by their atoms. */
@@ -87,7 +104,9 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
   });
   if (ask.length) {
     const got = await analyze(ask.map((a) => a.mol)).catch(() => null);
-    ask.forEach(({ r }, i) => { const g = got?.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
+    // (the engine itself failed, or its link did: nothing is written down about these structures,
+    // and the caller is told, since a chemistry the engine refuses is a different thing)
+    ask.forEach(({ r }, i) => { if (!got) { r.lookupFailed = true; return; } const g = got.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
   }
   // (a meso compound is its own mirror image, so a group of all its centers says nothing, and its record is its own)
   const whole = of.flatMap(({ r, atoms, species }) => {

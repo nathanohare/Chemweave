@@ -11,6 +11,7 @@ import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { plainMeasure } from '../chem/reaction';
 import { groupsRound, repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { labelsSayStereo } from '../chem/lookup-smiles';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
@@ -608,7 +609,7 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * `olderGroups` leaves out the and/or stereo groups and the chiral flags, as in a signature saved
  * before the name said rac- and rel-.
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy, olderGroups = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo: boolean | 'v2' = false, withDistances: Distances = !legacy, olderGroups = legacy || olderStereo !== false || withDistances !== true): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
@@ -637,11 +638,22 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
   if (withStereo) more.push(`stereo:${stereoSig(doc, atoms, olderStereo)}`);
   // (and it says rac- and rel-, so a group or a flag changed is a name worked out again: nameSig holds the same)
   if (withStereo && !olderGroups) {
-    const enh = [...w.atoms].sort((a, b) => a - b).flatMap((id) => {
+    // (by where the atoms sit, as the rest of the signature is: a copy of the structure, whose atoms
+    // are given new ids, is the same structure and keeps the name it was given)
+    const at = rank ?? atomRanks(doc, atoms);
+    const enh = [...w.atoms].flatMap((id) => {
       const e = doc.atoms.get(id)?.enhStereo;
-      return e ? [`${id}:${e.type}${e.group ?? ''}`] : [];
-    });
-    more.push(`enh:${enh.join(',')}`, `flags:${[...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${x.frag}:${x.flag}`))].sort().join(',')}`);
+      return e ? [`${at.get(id) ?? '?'}:${e.type}${e.group ?? 1}`] : [];
+    }).sort();
+    const flags = [...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${at.get(x.frag) ?? '?'}:${x.flag}`))].sort();
+    more.push(`enh:${enh.join(',')}`, `flags:${flags.join(',')}`);
+    // (and what a label of its own says, where nothing on the atoms says it: a name says rac- or
+    // rel- because that label does, so editing the label is the name worked out again)
+    if (!enh.length && !flags.length) {
+      const said = labelsSayStereo(doc);
+      const g = [...atoms].map((id) => said.get(id)).find(Boolean);
+      if (g) more.push(`said:${g}`);
+    }
   }
   // (and how far apart its atoms are, which the ranks can miss)
   if (withDistances) more.push(distancePart(doc, atoms, withDistances));
