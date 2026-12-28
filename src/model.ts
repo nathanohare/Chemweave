@@ -494,13 +494,25 @@ export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: read
   return enhancedGroupsFrom(used, incoming);
 }
 
+/** The enhanced stereo groups of some atoms, each with its atoms: abs, and each AND or OR group, told apart by its number. */
+export function enhancedCenters<T extends Pick<Atom, 'enhStereo'>>(atoms: Iterable<T>): { type: EnhancedStereo['type']; atoms: T[] }[] {
+  const out = new Map<string, { type: EnhancedStereo['type']; atoms: T[] }>();
+  for (const a of atoms) {
+    // (one with no type, as a damaged file can have, is in no group)
+    if (!a.enhStereo?.type) continue;
+    const { type, group } = a.enhStereo, key = type === 'abs' ? type : `${type} ${group ?? 1}`, g = out.get(key);
+    if (g) g.atoms.push(a); else out.set(key, { type, atoms: [a] });
+  }
+  return [...out.values()];
+}
+
 /** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
 export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
 
 /** The AND and OR group numbers these atoms use, read once. */
 export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
   const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo?.type === 'and' || a.enhStereo?.type === 'or') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
   return used;
 }
 
@@ -515,7 +527,7 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
   const taken = { and: new Set(before.and), or: new Set(before.or) };
-  for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
+  for (const e of incoming) if (e?.type === 'and' || e?.type === 'or') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {

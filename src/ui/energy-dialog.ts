@@ -63,7 +63,7 @@ let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel'
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 /** `key`: the species' own number while the window is open, so a structure looked up for it finds it again after the table changes. */
 interface Cell {
-  key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView;
+  key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView; geomState?: EnergyPoint['geomState'];
   /**
    * The value as typed with its own unit ("52 kJ/mol", `from`) that a change of unit turned into `g`
    * (the text it wrote, `g`): the next change works from it while the cell still holds that text, and
@@ -918,6 +918,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const n = nameOf(tr.querySelector(`[data-l="${j}"]`), { label: was?.label ?? '', rich: was?.rich });
           const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
           if (was?.geom) cell.geom = was.geom;
+          if (was?.geomState !== undefined) cell.geomState = was.geomState;
           if (was?.ehs) cell.ehs = was.ehs;
           if (was?.theory) cell.theory = was.theory;
           if (was?.flat) cell.flat = was.flat;
@@ -1378,7 +1379,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
         const q = p.points[i];
-        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
+        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom, ...(q.geomState !== undefined ? { geomState: q.geomState } : {}) } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
       }));
       draw();
     };
@@ -1628,7 +1629,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ...(r[j]?.rich && (r[j]?.label ?? '').trim() ? { rich: r[j].rich } : {}),
           g: energy(r[j]?.g ?? ''),
           ...(r[j]?.eh !== undefined ? { eh: r[j].eh } : {}),
-          ...(r[j]?.geom ? { geom: r[j].geom } : {}),
+          ...(r[j]?.geom ? { geom: r[j].geom, ...(r[j].geomState !== undefined ? { geomState: r[j].geomState } : {}) } : {}),
           ...(r[j]?.ehs ? { ehs: r[j].ehs } : {}),
           ...(r[j]?.flat ? { flat: r[j].flat } : {}),
           ...(r[j]?.drawn ? { drawn: r[j].drawn } : {}),
@@ -2605,7 +2606,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
-        ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
+        ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })), ...(r.charge !== undefined && r.multiplicity !== undefined ? { geomState: [r.charge, r.multiplicity] } : {}) } : {}),
         ...(r.theory ? { theory: r.theory } : {}),
       });
       const fresh = oneAtPick && paths.length === 1;

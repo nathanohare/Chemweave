@@ -8,19 +8,20 @@
 // the first one the whole canvas, every one which canvas and keyframe it is and a print of what it
 // held, so slides changed in PowerPoint since can be told apart (Reader: collapseCanvases).
 
-import { Doc, putInBox, type Contents } from '../model';
+import { Doc, putInBox, type Contents, type TextRun } from '../model';
 import { plainText } from '../richtext';
 import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
 import { moveUnit, units, type Unit } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
+import { minOf } from '../io/min-max';
 import { scaleOwnLabels, scaleOwnWidths } from '../style';
 import { scaleFigure } from '../design/figure-scale';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
-  buildSteps, keepsShowing, mainAnims, moved, partOf, partStates, scalePath, slideParts,
+  buildSteps, captionParas, expandParas, keepsShowing, mainAnims, moved, partOf, partStates, scalePath, slideParts, splitParas, wholeOnParas,
   type Anim, type Part, type PartState, type Transition,
 } from './animation';
 import { drawHeld, heldAfter, playedFirst, type Held } from './held-emphasis';
@@ -116,8 +117,24 @@ export function shiftsAt(parts: Part[], segs: Anim[][], j: number, size: SlideSi
   return out;
 }
 
+/** A text box's words with those of some paragraphs (counted from 0) not painted. */
+function unseenParagraphs(runs: TextRun[], paras: ReadonlySet<number>): TextRun[] {
+  let k = 0;
+  return runs.flatMap((r) => r.text.split(/(\n)/).flatMap((text): TextRun[] => {
+    if (!text) return [];
+    if (text === '\n') { k++; return [{ ...r, text }]; }
+    if (!paras.has(k)) return [{ ...r, text }];
+    const { underline: _u, strike: _s, dstrike: _d, highlight: _h, outline: _o, outlineW: _w, shadow: _sh, link: _l, pfx: _p, wfx: _x, wrx: _r, ...rest } = r;
+    return [{ ...rest, text, noFill: true }];
+  }));
+}
+
 /** keyframeDoc's changes, inside one bulk change of the copy. */
 function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[], keep: Part[], held: Held[]): void {
+  // (the paragraphs of a text box that others still show: their words, unseen, keep the room they take)
+  const unseen = new Map<number, Set<number>>();
+  for (const p of drop) if (p.para !== undefined && p.kind !== 'highlight') for (const id of p.sel.captions) { const l = unseen.get(id); if (l) l.add(p.para); else unseen.set(id, new Set([p.para])); }
+  for (const [id, paras] of unseen) { const c = d.captions.get(id); if (c) d.updateCaption(id, { runs: unseenParagraphs(c.runs, paras) }); }
   // parts not showing at this keyframe: highlights come off their structures, the rest goes
   for (const p of drop) {
     if (p.kind === 'highlight') {
@@ -125,7 +142,6 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       for (const id of p.sel.bonds) if (d.bonds.has(id)) d.updateBond(id, { highlight: undefined, hl: undefined });
       continue;
     }
-    // (a paragraph of a text box stays with its text box)
     if (p.para !== undefined) continue;
     for (const id of p.sel.shapes) if (d.shapes.has(id)) d.removeShape(id);
     for (const id of p.sel.arrows) if (d.arrows.has(id)) d.removeArrow(id);
@@ -287,6 +303,24 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number, between = fal
   });
 }
 
+/**
+ * hiddenAt for a slide's text played a paragraph at a time too: a text box goes only when none of its paragraphs
+ * shows; else each paragraph not showing is a part of its own (`para`). `whole` are the slide's parts.
+ */
+function hiddenOnSlides(doc: Doc, whole: Part[], segs: Anim[][]): (j: number, between?: boolean) => Part[] {
+  const read = new Map<number, string[] | null>();
+  const paras = (id: number) => { let got = read.get(id); if (got === undefined) read.set(id, (got = captionParas(doc, id))); return got; };
+  const each = segs.map((seg) => expandParas(seg, paras));
+  const parts = splitParas(whole, each.flat(), (id) => paras(id)?.length ?? 1);
+  const played = each.map((seg) => wholeOnParas(seg, parts)), one = new Set(parts);
+  return (j, between) => {
+    const gone = new Set(hiddenAt(parts, played, j, between));
+    // (a text box split into its paragraphs has the same `sel` in each of them; one with no words never shows)
+    const showing = new Set(parts.filter((p) => p.para !== undefined && !gone.has(p) && paras(minOf(p.sel.captions))?.[p.para]?.trim()).map((p) => p.sel));
+    return [...whole.filter((p) => gone.has(p) || (p.kind === 'text' && !one.has(p) && !showing.has(p.sel))), ...[...gone].filter((p) => p.para !== undefined && showing.has(p.sel))];
+  };
+}
+
 /** A keyframe's slide: its layout (Title Only when it has a title) and its drawing, with the title in the title's place. */
 function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: Master, size: SlideSize, drop: Part[], shifts: Shift[] = [], keep: Part[] = [], held: Held[] = []): { layout: LayoutId; doc: Doc } {
   const doc = keyframeDoc(src, view, size, drop, shifts, keep, held);
@@ -323,6 +357,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   const parts = slideParts(s.doc);
   const stops = animStops(s.anims ?? [], c, size);
   const segs = stops.map((x) => x.anims);
+  const hiddenOn = hiddenOnSlides(s.doc, parts, segs);
   // compound numbers link back to the slide where the compound was first shown
   const homes = c.show?.noLinks ? new Map<string, number>() : compoundHomes(s.doc, stops.map((x) => keyRect(c.keys[x.key], size)));
   const out: S[] = [];
@@ -334,7 +369,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   });
   stops.forEach((stop, j) => {
     const k = c.keys[stop.key];
-    const drop = hiddenAt(parts, segs, j);
+    const drop = hiddenOn(j);
     // (where the motion paths played so far have left things: the fly-over's slide shows the same)
     const shifts = shiftsAt(parts, segs, j, size);
     // (and the emphasis played so far: drawn, or played as the slide comes in where a drawing can't show it)
@@ -355,7 +390,7 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
       const way = playedFirst(s.doc, parts, held, []);
       out.push({
         ...s, id: undefined, notes: '', notesKept: undefined, anims: way.anims, comments: undefined, canvas: undefined,
-        ...base(view, hiddenAt(parts, segs, j, true), prev.title === k.title ? k.title : undefined, shifts, way.held),
+        ...base(view, hiddenOn(j, true), prev.title === k.title ? k.title : undefined, shifts, way.held),
         transition: { kind: 'morph', dur: Math.max(0.1, move.dur / 2), advanceAfter: AT_ONCE },
         part: { uid, index: 0, count: 0, via: true },
       });
