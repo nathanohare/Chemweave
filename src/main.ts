@@ -86,7 +86,7 @@ import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1089,8 +1089,12 @@ async function pasteTextOnly(): Promise<void> {
   // (after a drawing copied here that the browser would not put on the clipboard, that drawing is what Paste means:
   // the older text still on the clipboard is not pasted in its place)
   if (refusedCopyDrawing()) { flash(NO_TEXT_IN_DRAWING); return; }
+  // (the drawing it was asked for: another tab or slide can come up while the clipboard is read,
+  // and the text belongs in the one the person pasted into)
+  const here = sameDrawing('The text', 'pasted');
   let text = '';
   try { text = await readClipboardText(); } catch (err) { flash('Could not read the clipboard: ' + String(err)); return; }
+  if (here.left()) return;
   if (!text.trim()) { flash('There is no text on the clipboard to paste.'); return; }
   await pasteText(text.replace(/\r\n?/g, '\n'), undefined, true);
 }
@@ -1750,6 +1754,8 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
   // (the tab dropped on, or the one a file of this drop opened: a file read slowly, from a network drive,
   // never goes into another the person has turned to meanwhile)
   let onto = ws.active;
+  // (and the drawing showing in it: going to another slide swaps the drawing in the same tab)
+  let onCanvas = doc.contentsKey;
   // (asked again before each file: one earlier in the drop may have opened a modal window, and the rest wait for no answer)
   for (const f of whileNoModalWindow(files)) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
@@ -1758,7 +1764,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
-      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; continue; }
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; onCanvas = doc.contentsKey; continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
@@ -1771,6 +1777,9 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       else if (act === 'not-in-si') flash('Drop pictures and spectra on a compound’s report box, the manuscript or an attachment.', 6000);
       else if (act === 'doc-picture') docMode.dropPicture(bytes, mime!);
       else if (act === 'picture') {
+        // (the slide the file was dropped on, as well as its tab: going to another slide swaps the
+        // drawing in the same tab, and the picture belongs where it was dropped)
+        if (doc.contentsKey !== onCanvas) { failed.push({ name: f.name, why: DROP_SLIDE_LEFT }); continue; }
         // (measured for each file: one before it may have opened a tab and moved the drawing)
         const p = pointIn(host, at);
         const spot = p ? renderer.toDoc(p.x, p.y) : null;
@@ -1780,6 +1789,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
         await loadOpened();
         onto = ws.active;
+        onCanvas = doc.contentsKey;
       }
     } catch (err) {
       // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
@@ -3427,7 +3437,7 @@ function conformerTools(molblock: string): ConformerTools {
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope) and how they are bonded, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
@@ -3437,7 +3447,13 @@ function compoundKey(ids: Iterable<number>): string {
     const b = doc.bonds.get(bid);
     if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}`);
   }
-  return atoms.join(',') + '|' + bonds.sort().join(',');
+  // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
+  // the bracket drawn or its count changed are another compound, which a model built before is not of)
+  const repeats = repeatGroups(doc)
+    .filter((g) => g.inner.some((id) => inSet.has(id)))
+    .map((g) => `${g.inner.filter((id) => inSet.has(id)).sort((p, q) => p - q).join('.')}:${g.count ?? ''}`)
+    .sort();
+  return atoms.join(',') + '|' + bonds.sort().join(',') + '|' + repeats.join(',');
 }
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
@@ -3470,8 +3486,11 @@ async function show3dModel(): Promise<void> {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
-      if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
+      // (what the structure is now, repeat brackets and all: a bracket drawn or its count changed
+      // while the window was open is a change to the structure, said as one, and asked before the
+      // refusal below, which is about the model that was built)
       if (!ids.every((id) => doc.atoms.has(id)) || compoundKey(doc.fragmentOf(root)) !== key) { flash('The structure has changed since the model was built. Open 3-D Model again.'); return; }
+      if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
       // the compound as drawn now, taken just before the rotation: a stereo edit made while the window
       // was open is part of what the rotation must keep, not a change it made
       const was = toMolfile(doc, doc.fragmentOf(root), '').molblock;
@@ -4915,6 +4934,28 @@ async function assistantItems(): Promise<SendItem[] | null> {
 const DOC_NOT_TYPED = 'The document can\'t be typed in now: it may be in Read Mode, or protected against changes (Review ▸ Restrict Editing).';
 
 /**
+ * What a Replace from the Assistant would take away, as one string: the selected atoms and the
+ * structures they belong to, and what those hold now (elements, labels, charges, isotopes, and
+ * every bond's order and how it is drawn). An atom changed, a bond drawn as a wedge or a charge
+ * typed while the engine reads the proposed SMILES changes it, so that work is not written over.
+ */
+function replaceTargetNow(): string {
+  const frags = chosenLeft();
+  const ids = new Set<number>();
+  for (const f of frags) for (const id of f) ids.add(id);
+  const said: string[] = [];
+  for (const id of [...ids].sort((p, q) => p - q)) {
+    const a = doc.atoms.get(id);
+    if (a) said.push(`a${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.enhStereo ? JSON.stringify(a.enhStereo) : ''}:${a.attach ?? ''}:${a.attachNum ?? ''}`);
+  }
+  const bonds: string[] = [];
+  for (const b of doc.bonds.values()) if (ids.has(b.a1) && ids.has(b.a2)) bonds.push(`b${b.a1}-${b.a2}:${b.order}:${b.display}:${b.dpos}`);
+  // (the ions typed beside the structures go with them when it is replaced, so a counterion typed or edited meanwhile counts too)
+  const ions = assistantIonsEach(doc, frags, editor.measure()).flat().map((c) => `c${c.id}:${plainText(c.runs)}`).sort();
+  return `${replaceTargetKey(editor.sel.atoms, frags)}|${said.join(' ')}|${bonds.sort().join(' ')}|${ions.join(' ')}`;
+}
+
+/**
  * Carry out a proposal the person accepted, as one step of Undo; what happened, for the pane.
  * Structures are read again by RDKit first, and one that doesn't read isn't drawn.
  */
@@ -4937,10 +4978,10 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
   // (the selection and the structures it belongs to as the person accepted the proposal: changed while the engine reads the SMILES, they are not what is replaced)
-  const picked = replaceTargetKey(editor.sel.atoms, chosenLeft());
+  const picked = replaceTargetNow();
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
-  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, chosenLeft())) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
+  if (a.replace && picked !== replaceTargetNow()) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
     return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
@@ -5789,6 +5830,9 @@ async function schemeSettings(): Promise<void> {
 async function numberCompounds(): Promise<void> {
   const next = editor.sel.atoms.size ? editor.nextCompoundNumber() : 1;
   const here = sameDrawing('Numbering the compounds', 'done');
+  // (the structures picked for it: with the selection cleared while the window is open or the keys
+  // are worked out, the whole drawing would be renumbered instead of what was chosen)
+  const picked = sameSelection('Numbering the compounds');
   const got = await ask('Number Compounds', [
     { name: 'style', label: 'Count', value: numbering.style, options: [
       { value: 'numbers', label: '1, 2, 3 …' }, { value: 'letters', label: '1a, 1b, 1c …' }, { value: 'lower', label: 'a, b, c …' },
@@ -5804,7 +5848,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'old', label: 'Existing IDs', value: 'renumber', options: [{ value: 'renumber', label: 'Renumber' }, { value: 'keep', label: 'Keep' }] },
     { name: 'reagents', label: 'Reagents over arrows', value: 'skip', options: [{ value: 'skip', label: 'Leave unnumbered' }, { value: 'number', label: 'Number them too' }] },
   ], { ok: 'Number', note: 'Numbers each selected structure (or all), following the scheme\'s arrows, otherwise left to right and top to bottom. Each number is linked to its structure and can be edited. For 1a, 1b…, “Start at” sets the number.' });
-  if (!got || here.left()) return;
+  if (!got || here.left() || picked.changed()) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
   const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
@@ -5813,14 +5857,14 @@ async function numberCompounds(): Promise<void> {
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
     const keys = await structureKeys();
-    if (here.left()) return; // (review F313)
+    if (here.left() || picked.changed()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
   const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
   // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
   const notNumbers = await askedConflicts((kept) => (here.left() ? [] : editor.numberConflicts({ ...opts, notNumbers: kept })),
     (list) => askNumberConflicts(list, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })));
-  if (!notNumbers || here.left()) return;
+  if (!notNumbers || here.left() || picked.changed()) return;
   const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
@@ -6573,6 +6617,8 @@ async function copySmiles(): Promise<void> {
 
 /** Paste the clipboard's text as SMILES (or a molfile), even when a drawing is on it too. */
 async function pasteSmiles(): Promise<void> {
+  // (the drawing it was asked for: another tab or slide can come up while the clipboard is read)
+  const here = sameDrawing('The structure', 'pasted');
   let text = '';
   try {
     text = clipboardChemistryText(await readClipboardText());
@@ -6580,6 +6626,7 @@ async function pasteSmiles(): Promise<void> {
     flash('Could not read the clipboard: ' + String(err));
     return;
   }
+  if (here.left()) return;
   if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
   await pasteChemistry(text);
 }
@@ -12970,15 +13017,20 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     else await copyText(smiles, done);
   },
   'paste-smiles': async () => {
-    let text = '';
+    // (the cell it was asked for: another cell, sheet or workbook can be chosen while the clipboard is read)
+    const spot = sheetMode.pasteSpot();
     try {
-      text = clipboardChemistryText(await readClipboardText());
-    } catch (err) {
-      flash('Could not read the clipboard: ' + String(err));
-      return;
-    }
-    if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
-    await sheetMode.structureFromText(text);
+      let text = '';
+      try {
+        text = clipboardChemistryText(await readClipboardText());
+      } catch (err) {
+        flash('Could not read the clipboard: ' + String(err));
+        return;
+      }
+      if (!sheetMode.atPasteSpot(spot)) { flash('The structure was not pasted: another cell or sheet is showing now. Choose the cell and try again.', 6000); return; }
+      if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
+      await sheetMode.structureFromText(text, spot);
+    } finally { spot.stop(); }
   },
   'copy-mol': () => {
     const at = activeStructureDoc();
@@ -15647,6 +15699,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const file = docMode?.file;
     // (and the window: a second window of the same document shares its file)
     const tab = ws.active;
+    // (and the place asked for: the structure goes in at the caret, so a caret or a table cell moved while the text is read would take it)
+    const spot = docMode?.pasteSpot() ?? '';
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -15657,6 +15711,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!text) { flash(copyWasRefused() ? NO_TEXT_IN_DRAWING : 'The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
     if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
+    if (!docMode.atPasteSpot(spot)) { flash('Paste SMILES: the structure was not inserted, because the cursor was moved while it was being read. Click where it goes and try again.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
     // (the document's text, not the undo step: typing in a table cell has its own undo list)
     const before = docMode.file?.t;
@@ -15763,6 +15818,10 @@ async function drawingAltText(): Promise<boolean> {
 const accessibility = new AccessibilityPane({
   check: accessibilityIssues,
   goTo: goToIssue,
+  // (the tab and the file in it, never the slide: the list covers a whole deck, and the pane's own
+  // Go to it turns to the slide an item is on. A document's file, not its text, which every edit replaces)
+  where: () => `${whoId(ws.active)}:${ws.active.mode}:${sheetActive() ? whoId(sheetMode.book ?? ws.active) : docActive() ? whoId(ws.active.document ?? ws.active) : deckNow() ? whoId(deckNow()!) : whoId(doc.contentsKey)}`,
+  say: (m) => flash(m, 6000),
   fixAlt: async (p) => {
     if (sheetActive()) return sheetMode.altText();
     if (docActive()) return (p.kind === 'doc-object' || p.kind === 'doc-hf') && p.id !== undefined ? docMode.altText(p.id) : false;
