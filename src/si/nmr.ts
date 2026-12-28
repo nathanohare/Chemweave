@@ -665,7 +665,7 @@ const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
 // on ("J 7.5 Hz, dr = 3") is never read as this J's. A later value is no J of this one's when a J
 // ("2J 12 Hz, 3J 7 Hz") or a
 // frequency's unit ("J 8.1 Hz, 400 MHz", "400 mhz", "400-MHz"; mHz as frequency.ts has it) follows it, on the next line too.
-const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,(?:${SP}(?:and|AND))?|and|AND|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,(?:${SP}(?:and|AND))?|and|AND|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */
