@@ -180,7 +180,7 @@ describe('the browser asking before the page goes', () => {
     expect(at).toBeGreaterThan(-1);
     const listener = main.slice(at, main.indexOf('\n  });\n', at));
     // (the library's own listener asks for what it has not written: that page may be staying too)
-    expect(listener).toContain('const asking = ws.anyDirty || siWebDirty() || typedSi || library.busy || library.unwritten;');
+    expect(listener).toContain('const asking = ws.anyDirty || ws.typingWaits || siWebDirty() || typedSi || library.busy || library.unwritten;');
     // (a value being typed in an SI project is looked at before finishTab starts writing it)
     expect(listener.indexOf('const typedSi = !!siMode?.typingLeft();')).toBeLessThan(listener.indexOf('finishTab();'));
     expect(listener).toContain('if (asking) e.preventDefault();');
