@@ -1998,7 +1998,7 @@ export class SheetMode {
       await this.chem.settled();
       if (!sameMark(mark, wb.historyMark)) return 'changed';
       wb.recalc();
-      if (!this.chem.busy) break;
+      if (!this.chem.busy || !busy()) break;
     }
     return this.chem.busy && busy() ? 'busy' : 'in';
   }
@@ -2949,7 +2949,7 @@ export class SheetMode {
     const colList = picked(areas.map((a) => [a.c1, a.c2]), R.c1, R.c2, s.hiddenCols);
     if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
     // (results still being worked out are waited for: other programs would get an empty cell for a structure, or #BUSY!)
-    const pending = () => rowList.some((r) => colList.some((c) => isBusy(s.values.get(keyOf(r, c)))));
+    const pending = () => { for (const r of rowList) for (const c of colList) if (isBusy(s.values.get(keyOf(r, c)))) return true; return false; };
     if (pending()) {
       this.host.flash('Calculating the selected cells before they are copied…', 30000);
       const turn = copyTurnNow();

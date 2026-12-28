@@ -256,7 +256,10 @@ const changed = (bytes: Uint8Array, change: (path: string, xml: string) => strin
   return now === null ? [] : [[p, strToU8(now)]];
 })));
 const save = (wb: Workbook) => writeXlsx(wb, PICTURES);
-const cellXml = async (wb: Workbook, ref: string) => new RegExp(`<c r="${ref}"[^>]*>.*?</c>`).exec(partsOf(await save(wb))['xl/worksheets/sheet1.xml'])?.[0] ?? '';
+const cellXml = async (wb: Workbook, ref: string) => {
+  const xml = partsOf(await save(wb))['xl/worksheets/sheet1.xml'], at = xml.indexOf(`<c r="${ref}"`);
+  return at < 0 ? '' : xml.slice(at, xml.indexOf('</c>', at) + 4);
+};
 
 describe('an Excel file', () => {
   it('keeps the block of an array formula that uses chemistry', async () => {
