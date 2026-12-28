@@ -287,8 +287,10 @@ describe('Assistant: replacing the selected structure after the engine reads the
   it('is checked after the wait in the app', () => {
     const body = mainFunction('applyAssistantAction');
     const wait = body.indexOf('await chem.smilesToMol(a.smiles)');
-    expect(body.slice(0, wait)).toMatch(/replaceTargetKey\(editor\.sel\.atoms/);
-    expect(body.slice(wait)).toMatch(/!== replaceTargetKey\(editor\.sel\.atoms/);
+    // (replaceTargetNow, which is replaceTargetKey and what those structures hold: #2590)
+    expect(body.slice(0, wait)).toMatch(/const picked = replaceTargetNow\(\);/);
+    expect(body.slice(wait)).toMatch(/picked !== replaceTargetNow\(\)/);
+    expect(mainFunction('replaceTargetNow')).toMatch(/replaceTargetKey\(editor\.sel\.atoms/);
   });
 });
 

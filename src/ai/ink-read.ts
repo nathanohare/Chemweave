@@ -208,6 +208,15 @@ export function inkQuestion(plain: string, numbered: string): AiQuestion {
 const LONGEST = 2000, MOST_ITEMS = 200;
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, LONGEST) : typeof v === 'number' ? String(v) : '');
 
+/** Whether what the model gave was longer than `text` keeps, so what is kept is cut short. */
+const cutShort = (v: unknown): boolean => typeof v === 'string' && v.trim().length > LONGEST;
+
+/** Said about an item whose words were cut short, so the window doesn't offer it as read for sure. */
+export const INK_CUT_SHORT = 'the words were too long to read whole, so they are cut short here';
+
+/** An item's note, with the note about its words being cut short where they were. */
+const noteWithCut = (note: string, cut: boolean): string => (cut ? (note ? `${note}; ${INK_CUT_SHORT}` : INK_CUT_SHORT) : note);
+
 /** A stereo bond's backslash not doubled ("C/C=C\C") would be JSON's escape: those in a SMILES are doubled, but for JSON's own \/ and \u0023. */
 const doubled = (s: string) => s.replace(/("smiles"\s*:\s*")([^"]*)"/g, (_, key: string, v: string) => `${key}${v.replace(/\\+(?![\\/]|u[0-9a-fA-F]{4})/g, (b) => (b.length % 2 ? b + '\\' : b))}"`);
 
@@ -250,8 +259,9 @@ export function readInkAnswer(answer: string, marks: InkMark[]): InkItem[] | nul
     const smiles = text(r.smiles), words = text(r.text);
     // (cut short, a SMILES would be of another structure)
     if (r.type === 'structure' && smiles && !(typeof r.smiles === 'string' && r.smiles.trim().length > LONGEST)) out.push({ ...read, kind: 'structure', smiles });
-    else if (r.type === 'arrow') out.push({ ...read, sure: read.sure && (listed || r.arrow === undefined), kind: 'arrow', arrow: listed ? r.arrow as InkArrow : 'forward', direction: Object.hasOwn(DIRECTIONS, String(r.direction)) ? DIRECTIONS[String(r.direction)] : null, above: text(r.above), below: text(r.below) });
-    else if (r.type === 'text' && words) out.push({ ...read, kind: 'text', text: words });
+    // (words cut short are kept, since they are most of what was written, but they are never read for sure, and the window says why)
+    else if (r.type === 'arrow') { const cut = cutShort(r.above) || cutShort(r.below); out.push({ ...read, note: noteWithCut(read.note, cut), sure: read.sure && !cut && (listed || r.arrow === undefined), kind: 'arrow', arrow: listed ? r.arrow as InkArrow : 'forward', direction: Object.hasOwn(DIRECTIONS, String(r.direction)) ? DIRECTIONS[String(r.direction)] : null, above: text(r.above), below: text(r.below) }); }
+    else if (r.type === 'text' && words) { const cut = cutShort(r.text); out.push({ ...read, note: noteWithCut(read.note, cut), sure: read.sure && !cut, kind: 'text', text: words }); }
     else out.push({ ...read, kind: 'other', sure: false });
     for (const n of its) told.add(n);
   }

@@ -21,7 +21,7 @@ import { Workbook } from '../src/sheet/workbook';
 import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { compoundSdf } from '../src/ui/compound-library';
 import { openReview } from '../src/ui/import-review';
-import { DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, mayBePicture, whileNoModalWindow } from '../src/ui/window-drop';
+import { DROP_SLIDE_LEFT, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, mayBePicture, whileNoModalWindow } from '../src/ui/window-drop';
 
 const main = readFileSync(join(__dirname, '../src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** A function of src/main.ts by itself, with stand-ins for what it uses. */
@@ -171,7 +171,9 @@ describe('a picture dropped and read slowly', () => {
     let leave = false;
     const drop = fromMain<(f: unknown[], at: object) => Promise<void>>('async function dropFiles(', 'dropFiles', {
       modalWindowOpen: () => false, isWorkspaceFile: () => false, sheetActive: () => false, docActive: () => false, siActive: () => false,
-      whileNoModalWindow, dropOpensByPath, fileDropAction, mayBePicture, dropFailureReason, dropFailureMessage, DROP_TAB_LEFT, ws, flash, placePicture,
+      whileNoModalWindow, dropOpensByPath, fileDropAction, mayBePicture, dropFailureReason, dropFailureMessage, DROP_TAB_LEFT, DROP_SLIDE_LEFT, ws, flash, placePicture,
+      // (the drawing a picture is dropped on, held across the read as the tab is: the same one all through here)
+      doc: { contentsKey: {} },
       readStamped: async () => { if (leave) ws.active = other; return { bytes: new Uint8Array(4), stamp: null }; },
       pictureMime: () => 'image/png', pointIn: () => null, host: {}, renderer: {}, placeDrawingInside: async () => false,
     });

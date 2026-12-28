@@ -247,7 +247,7 @@ export interface KbDrawing extends DrawToolsHost {
    * A drawing's SMILES (several structures joined by "."), or a sentence saying why it can't be
    * read. With `on`, the drawing's attachment point (if it has one) is joined to that structure.
    */
-  smiles(c: Contents, on?: string): Promise<{ smiles: string } | string>;
+  smiles(c: Contents, on?: string): Promise<{ smiles: string; /** What the drawing held that the search leaves out (a part the engine couldn't read), said once the search starts. */ left?: string } | string>;
   /** A drawing of an attachment point (a wavy line) on the end of a bond, to draw a group out from. */
   group(): Contents;
 }
@@ -744,6 +744,8 @@ export class KnowledgeBaseWindow {
     const r = await this.host.drawing!.smiles(got, on ?? undefined);
     if (typeof r === 'string') { this.host.flash(r, 6000); return; }
     if (on) this.drawnGroup = got; else this.drawn = got;
+    // (a part of the drawing the engine couldn't read is searched without: said, so nobody takes the answer for the whole drawing)
+    if (r.left) this.host.flash(r.left, 8000);
     if (!this.d) return;
     this.search.value = r.smiles;
     this.structureText = r.smiles.trim();

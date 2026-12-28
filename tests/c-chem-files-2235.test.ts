@@ -94,7 +94,7 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     let text = '';
     const deps = {
       doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
-      drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, smilesForCopy: async (molblock: string) => { text = molblock; return null; },
+      drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, isPolymer: () => false, repeatGroups: () => [], smilesForCopy: async (molblock: string) => { text = molblock; return null; },
       flash: () => undefined, WHY: {}, NOTHING_TO_COPY: '', SELECT_STRUCTURE_TO_COPY: '', NO_STRUCTURE_TO_COPY: '', REPEAT_LEFT_SMILES: '', molfileNote: () => '', copyText: async (t: string) => { text = t; },
       withExtension: (n: string) => n, focusTab: () => ({ name: 'a' }), MOL: { extension: 'mol' }, saveCopy: async (_n: string, _t: unknown, write: (t: object) => Promise<void>) => write({}), writeFile: async (_r: unknown, _n: unknown, t: string) => { text = t; },
     };
@@ -148,6 +148,8 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
       doc, editor: ed, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, WHY: {}, chem: { ready: true }, docActive: () => false, sheetActive: () => false, chosenStructures: () => [new Set(ids)],
       partsOf: () => [], structuresFor: async (from: Doc) => from.bonds.size, withSmiles: (n: number) => n, focusTab: () => 1, withoutHidden: (d: Doc) => d,
       copiedDrawing: (from: Doc, sel: { bonds: Set<number> }) => ({ contents: () => [from.bonds.size, sel.bonds.size] }),
+      // (the counterions grouped with a charged structure go with it: this one is uncharged, #2590)
+      chargedWithRepeats: () => false, groupedIonFragments: () => [], repeatGroups: () => [], groupedIons: () => [],
     };
     const run = new Function(...Object.keys(deps), `${js}; return async () => [await selectedForLibrary(), ...selectionContents(), link(doc, 1).bonds.size];`)(...Object.values(deps)) as () => Promise<number[]>;
     expect(await run()).toEqual([6, 6, 6, 6]);
@@ -201,7 +203,9 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     expect(loneStructure(doc, sel)?.size).toBe(3);
     // (one bond is left selected: it no longer stands for the whole structure)
     expect((new Function(...Object.keys(deps), `${js}; return chosenLeft();`)(...Object.values(deps)) as Set<number>[]).map((x) => [...x])).toEqual([ids.slice(0, 2)]);
-    expect([part('async function applyAssistantAction(', '\n}\n').match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([3, true]);
+    // (the two guard calls are one replaceTargetNow now, which applyAssistantAction asks before and after the wait: #2590)
+    const assistant = part('function replaceTargetNow(', '\n}\n') + part('async function applyAssistantAction(', '\n}\n');
+    expect([assistant.match(/chosenLeft\(\)/g)?.length, part('  insert: async (cdxml', '\n  },').includes('chosenLeft()')]).toEqual([2, true]);
   });
   it('and a molecule nothing is selected of any more is whole', () => {
     const { doc, ids, ed, click } = chloride();

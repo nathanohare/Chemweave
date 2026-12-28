@@ -43,6 +43,14 @@ function drawingOf(c: LibCompound): Doc | null {
 /** A name that says which enantiomer: (S)-, (2E,4S)-, (3′aR,7aS)-, [1S,2R]-, (+)-, L-, d-, S-, levo…, dex…. Said of too many rather than too few: the entry is only left unchecked. */
 const ONE_FORM = /[([](?:[^()[\]]{0,200},)?\s?[\dα-ω]{0,4}[a-z'’′″ʹʺ]{0,4}(?:R{1,2}|S{1,2})[,)\]]|\([+−–‐-]\)|(?:^|[\s,(-])(?:[DLdlRSʟᴅ][-‐]|[Dd]ex|[Ll]evo)/;
 
+/** What a SMILES marks of its stereochemistry: its stereocenters, its AND and OR groups (a CXSMILES's &1: and o1:), and the atoms in each kind of group. */
+const stereoMarks = (smiles: string | undefined): number[] => {
+  const groups = (kind: '&' | 'o') => [...(smiles ?? '').matchAll(/[|,]([&o])\d+:(\d+(?:,\d+)*)/g)].filter((m) => m[1] === kind);
+  const atoms = (l: RegExpMatchArray[]) => l.reduce((n, m) => n + m[2].split(',').length, 0);
+  const and = groups('&'), or = groups('o');
+  return [smiles?.match(/@+/g)?.length ?? 0, and.length, or.length, atoms(and), atoms(or)];
+};
+
 type Place = { x: number; y: number; z: number };
 /** Atoms' places about their center, sized alike whatever scale they were drawn at. */
 function placed(doc: Doc, ids: Iterable<number>): Place[] {
@@ -138,8 +146,13 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     const s = await deps.structure(of.older!, { atoms: of.atoms });
     if (!s?.smiles || s.smiles === c.smiles) continue;
     const kind = of.counted ? 'repeat' as const : 'stereo' as const;
+    // (what is marked here on its stereocenters, by hand or since it was added, and not in the file: the repair would take it off)
+    // (`marks`: the entry's own drawing says them, where its SMILES, of an older version, doesn't)
+    const marks = problems.find((p) => p.id === id)?.now.smiles;
+    const there = stereoMarks(s.smiles), lost = [c.smiles, marks].some((x) => stereoMarks(x).some((n, k) => n > there[k]));
     const doubt = !same.length ? 'it is drawn otherwise in the file, so it may be another compound seen there'
       : itself.has(id) ? 'the compound it is saved as is in one of its files too'
+      : lost ? 'its stereochemistry is marked in the library and not in the file'
       : partly.has(id) ? 'not all of its files could be read'
       : c.cas || [c.name, ...c.synonyms].some((n) => (kind === 'repeat' ? n : ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
       : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own'

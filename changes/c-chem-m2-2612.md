@@ -7,7 +7,6 @@ Changed: A label of thousands of ethylenes on a metal is read in a fraction of t
 Changed: A label with a long run of halides on a metal is read faster.
 Fixed: Show C and its H keeps an H-Dot or H-Dash on the carbon. The mark is not drawn while the hydrogen is written out, a file written meanwhile keeps the configuration, and the mark is drawn again once the hydrogen is hidden.
 Fixed: Removing attachment points from one atom gives its hydrogens back whatever order the points are removed in.
-Fixed: A molecule drawn whole inside polymer brackets, a solvent or a counterion beside the chain, is weighed as the molecule it is instead of as a polymer.
 Fixed: A coordination bond from a label that is an oxoanion, SeO₄²⁻ on copper, is written in a file from one of its charged oxygens, a different one for each metal, not from the atom they all stand on. An oxoanion whose central atom keeps a pair of its own, sulfite or phosphite, is bonded through that atom as before.
 Fixed: Cut on a plain frame drawn round a table leaves the structures in the table's cells where the table is.
 Fixed: Analysis panel: cis and trans square-planar complexes drawn with their charges apart, Pt²⁻ with NH₃⁺, are told apart as the neutral drawings are, a cation among them.

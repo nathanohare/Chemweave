@@ -120,6 +120,8 @@ function line(b: Block, i: number, byRow: boolean): Block {
   if (byRow) {
     // (a row past the ones an array of whole columns holds is worked out as wide as they are)
     const row = b.block[i] ? [...b.block[i]] : b.beyond ? (b.block[0] ?? []).map((_, j) => at(b, i, j)) : [];
+    // (one that stops at its last filled cell goes on to the block's width, which on its own it would not say)
+    for (let j = row.length, wide = b.block[0]?.length ?? 0; j < wide; j++) row.push(null); // bounded: no wider than the block's first row
     return { block: [row], h: 1, w: b.w, array: b.array, ...placed(b, i, 0), ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
   }
   return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...placed(b, 0, i), ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
