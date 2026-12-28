@@ -3988,7 +3988,7 @@ function redoWaitingNewman(): void {
       const taken = newmanTaken.get(newmanSeen) ?? new Set<number>();
       if (taken.has(id)) continue;
       newmanTaken.set(newmanSeen, taken.add(id));
-      flash('A Newman projection here is older than the last change to its structure. It was left as it is because something else lies in its frame.', 9000);
+      flash('A Newman projection here is older than the last change to its structure. It was left as it is because something else lies in its frame. To draw it again, double-click it, but copy what you need from inside it first.', 9000);
     }
   }
   const ids = newmanLater.get(doc.contentsKey);

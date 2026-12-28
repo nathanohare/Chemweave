@@ -920,6 +920,8 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       return [was, doc.bonds.get(id)].some((x) => !!x && typeof x === 'object' && 'a1' in x && 'a2' in x && (frag.has((x as { a1: number }).a1) || frag.has((x as { a2: number }).a2)));
     });
     if (!touched && !bracketTouched) continue;
+    // (one held, as something else lies in its frame, waits for the person: drawn again by itself, that would go with its old lines)
+    if (isHeldKey(link.key ?? '')) continue;
     // a key saved by an earlier version can't say which way round a stereocenter was: when the rest
     // is the same, this edit's own before and after are compared, so opening an old file, or an edit
     // that changes nothing of the structure, never draws its projection again
@@ -957,7 +959,7 @@ export function newmanForFile(doc: Doc, d: NewmanData, frame?: Frame): NewmanDat
 /** The projections of a drawing that a file was saved with before their structure's last change was drawn. */
 export const staleNewman = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => s.newman?.link?.key === '').map((s) => s.id);
 
-/** Those older than their structure that are left so until it is changed again, as other things lie in their frame. */
+/** Those older than their structure that are left so until the person draws them again, as other things lie in their frame. */
 export const heldNewman = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => isHeldKey(s.newman?.link?.key ?? '')).map((s) => s.id);
 
 /** After opening a file: each projection finds its bond again where it was drawn, and its viewing mark by its lines; one that can't lets go. */

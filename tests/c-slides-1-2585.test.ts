@@ -461,6 +461,11 @@ describe('a Newman projection saved before its structure\'s last change was draw
     expect([all(held), all(again(held)), all(extractDrawing(held, null))]).toEqual([[0, 1], [0, 1], [0, 1]]);
     held.edit('Copy', () => remapFrames(held, { atoms: same(held.atoms.keys()), captions: same(held.captions.keys()), arrows: same(held.arrows.keys()), shapes: same(held.shapes.keys()) } as never));
     expect(all(held)).toEqual([0, 1]);
+    // (nor is it when the structure is moved or changed: drawn again by itself, it would take the note away)
+    const [on] = [...held.shapes.values()].flatMap((s) => (s.newman?.link ? [s.newman.link.front] : [])), was = structuredClone(held.atoms.get(on)!);
+    held.edit('Move', () => held.updateAtom(on, { x: was.x + 3 }));
+    expect(newman.refitNewman(held, new Map([['a' + on, was]]))).toEqual([]);
+    expect(newman.refitNewman(doc, new Map([['a' + br, { ...doc.atoms.get(br)!, z: 17 }]]))).toHaveLength(1);
   });
 });
 
