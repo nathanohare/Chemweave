@@ -5,6 +5,5 @@ Fixed: Spreadsheet: Excel is told to refresh a PivotTable whose source changed i
 Fixed: Spreadsheet: SIGMA reads a group written with a line first and its O in the chain, such as -S-OMe, as S-OMe and not as the sulfoxide.
 Fixed: Spreadsheet: Very small x values of a scatter chart that were changed in Word or PowerPoint are kept.
 Fixed: Spreadsheet: A structure copied in Excel to the column of another sheet's deleted structure with the same SMILES is no longer shown as the deleted one. Its SMILES shows instead, and a message says so.
-Fixed: Spreadsheet: A formula over whole rows, such as =SUM(1:3000), no longer takes a very long time on a sheet with one cell far to the right.
 Fixed: Spreadsheet: An Excel file with thousands of conditional formatting rules that share one very large gradient can be saved. What was left out is said.
 Changed: Spreadsheet: Excel files with thousands of array formulas side by side, large data tables, named ranges with hundreds of parts, references across sheets or damaged links to other workbooks open faster and take less memory.
