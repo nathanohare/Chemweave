@@ -424,6 +424,8 @@ const NUMBER_THEN_NUCLEUS = /^(?:[123]H|[67]Li|9Be|1[01]B|13C|1[45]N|17O|19F|23N
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
 const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
+// "NMR" after an ID written as a nucleus is ("1H" of compounds 1A to 1H): there it is the nucleus
+const NMR_AFTER = /^(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
@@ -451,6 +453,7 @@ export function findId(text: string, ids: string[]): string {
       const end = index + cid.length;
       // not the nucleus itself ("1H", "13C": an ID "1" or "13" must not match there)
       if ((/^[A-Z][a-z]?\b/.test(text.slice(end)) || NUCLEUS_AFTER.test(text.slice(end))) && /^\d+$/.test(cid)) continue;
+      if (NUMBER_THEN_NUCLEUS.test(cid) && NMR_AFTER.test(text.slice(end))) continue;
       if (!best || index < best[0] || (index === best[0] && cid.length > best[1].length)) best = [index, cid];
     }
   }

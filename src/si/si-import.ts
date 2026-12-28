@@ -114,14 +114,14 @@ export const newPlan = (): ImportPlan => ({
 // ---------------------------------------------------------------------- headings
 
 // A compound ID as printed: 2a, 3b′, 10aa, S12, SI-3, 3a-DA, int-4b (with an optional "rac-"/"(S)-"… before it, not part of the ID).
-export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-[A-Z][A-Za-z]{0,3})?";
+export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(?:-(?!(?:rac|rel)(?![A-Za-z]))[A-Z][A-Za-z]{0,3})?";
 export const STEREO = '(?:\\((?:[RSEZ](?:,\\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\\)-|(?:rac|rel|ent|DL|D,L)-|\\(±\\)-)?';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
-// (only the word itself is read in either case: with the whole line read so, an ID's own letters would take
-// "-rac" and "-rel" after it for a part of the ID, as "Compound 3-rac" shows, instead of leaving them to STEREO_AFTER)
-const COMPOUND_WORD = rx(`^(?:[Cc]ompound|[Pp]roduct|COMPOUND|PRODUCT)\\s+(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`);
+// (all of it in either case: after the word "compound" a number is an ID however its letters are written, "Compound 3A",
+// "COMPOUND S12", "Compound Int-4"; the ID itself leaves "-rac" and "-rel" after it to STEREO_AFTER)
+const COMPOUND_WORD = rx(`^(?:compound|product)\\s+(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`, 'i');
 const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
