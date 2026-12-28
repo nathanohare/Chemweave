@@ -9,7 +9,7 @@ import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadin
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
-import { stereoSense } from './stereo';
+import { stereoSense, notCovalent } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
 /** The main-group metals whose adducts files can't hold with coordination bonds: beryllium, aluminum, gallium, indium, tin and lead (as ADDUCT_MOST in molfile.ts). */
@@ -138,10 +138,20 @@ export const metalZ = (a: { z: number; label?: string | null; group?: string }):
 /** The halogens past fluorine, whose second bond the engine reads as a pair given. */
 const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
 
-/** The bonds a metal has: those drawn to it, and those in its label (the two methyls of AlMe2, the hydrogens of AlH2). */
+/**
+ * The bonds a metal has: those drawn to it, and those in its label (the two methyls of AlMe2, the
+ * hydrogens of AlH2). A contact or a partial bond (notCovalent) is no bond of its own, so drawing
+ * one on an aluminum does not make an ate complex of it.
+ */
 export function bondsAt(doc: Doc, m: Atom): number {
+  const drawn = (doc.adj.get(m.id) ?? []).filter((bid) => { const b = doc.bonds.get(bid); return !!b && !notCovalent(b); }).length;
+  return drawn + labelBondsAt(m);
+}
+
+/** The bonds a metal's label holds at its first atom: the two methyls of AlMe2, the hydrogens of AlH2. */
+export function labelBondsAt(m: Atom): number {
   const g = atomLabelGraph(m, 1);
-  return doc.degree(m.id) + (g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0);
+  return g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0;
 }
 
 /**

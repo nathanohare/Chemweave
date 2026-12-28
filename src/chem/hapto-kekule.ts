@@ -62,14 +62,24 @@ function degrees(doc: Doc, atoms: readonly number[]): Map<number, number> {
 
 /** The atoms of a ligand without the saturated ones that hang from its ring; all of them when it has no ring. */
 function withoutBesides(doc: Doc, atoms: number[]): number[] {
-  const saturated = atoms.filter((id) => (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1));
-  // (from the end of a chain on the ring inward, both carbons of a CH2CH2)
-  let ring = atoms;
-  for (let n = 0; saturated.length && n !== ring.length;) {
-    n = ring.length;
-    const deg = degrees(doc, ring), ends = new Set(saturated.filter((id) => deg.get(id) === 1));
-    ring = ring.filter((id) => !ends.has(id));
+  const saturated = new Set(atoms.filter((id) => (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1)));
+  // (from the end of a chain on the ring inward, both carbons of a CH2CH2; each atom taken off once,
+  // its neighbours' counts brought down with it, so a long chain is walked and not looked through again)
+  const among = new Set(atoms), deg = degrees(doc, atoms), gone = new Set<number>();
+  const ends = atoms.filter((id) => saturated.has(id) && deg.get(id) === 1);
+  for (let i = 0; i < ends.length; i++) { // bounded: each atom is added once
+    const id = ends[i];
+    if (gone.has(id)) continue;
+    gone.add(id);
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
+      if (outsideValence(b) || !among.has(o) || gone.has(o)) continue;
+      const left = (deg.get(o) ?? 0) - 1;
+      deg.set(o, left);
+      if (left === 1 && saturated.has(o)) ends.push(o);
+    }
   }
+  const ring = gone.size ? atoms.filter((id) => !gone.has(id)) : atoms;
   return ring.length < atoms.length && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
 }
 
