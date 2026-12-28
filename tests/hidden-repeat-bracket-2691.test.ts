@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { heldGroups } from '../src/chem/move-structure';
 import { copiedIds } from '../src/io/extract-drawing';
-import { bracketRegions, repeatGroups, unpairedRepeats } from '../src/chem/polymer';
+import { bracketRegions, labelBrackets, repeatGroups, repeatLoss, unpairedRepeats } from '../src/chem/polymer';
 
 /** Pentane drawn as a chain, and repeat brackets round its three middle carbons, labeled 4 on the closing one. */
 function bracketed(): { doc: Doc; open: number; close: number } {
@@ -58,5 +58,27 @@ describe('a hidden repeat bracket and a shown structure (coordinators #2691)', (
     const ids = [...doc.atoms.keys()];
     doc.bulk(() => doc.updateAtom(ids[0], { ole: { id: 1, hidden: true } } as never));
     expect(repeatGroups(doc).map((g) => g.crossing.length)).toEqual([1]);
+  });
+});
+
+describe('what keeps or saves a hidden repeat unit (coordinators #2691)', () => {
+  it('still refuses to make one label of part of it', () => {
+    const { doc, open, close } = bracketed();
+    for (const id of [open, close]) change(doc, id, true);
+    const ids = [...doc.atoms.keys()];
+    expect(repeatLoss(doc, new Set([ids[0], ids[1]]))).not.toBeNull();
+  });
+  it('relabels a half-hidden pair as one', () => {
+    const { doc, open, close } = bracketed();
+    change(doc, close, true);
+    doc.bulk(() => labelBrackets(doc, [open], '7'));
+    change(doc, close, false);
+    expect(repeatGroups(doc).map((g) => g.text)).toEqual(['7']);
+  });
+  it('moves the shown pair, not a stray hidden bracket', () => {
+    const { doc, open, close } = bracketed();
+    let stray = 0;
+    doc.bulk(() => { stray = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 100, y1: -30, x2: 100, y2: 50, repeat: '9' } as never).id; doc.updateShape(stray, { hidden: true }); });
+    expect(heldGroups(doc).map((g) => g.shapes.sort())).toEqual([[open, close].sort()]);
   });
 });

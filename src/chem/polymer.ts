@@ -279,7 +279,8 @@ export function pairsOf(doc: Doc, brackets: Iterable<Shape>): Shape[][] {
 /** Label the pairs these brackets belong to (pairsOf), one label a pair; an empty `text` takes the label off. The brackets that carry it. Call inside an edit. */
 export function labelBrackets(doc: Doc, ids: Iterable<number>, text: string): number[] {
   const picked = [...ids].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s);
-  return pairsOf(doc, picked).map((pair) => {
+  // (a bracket with no shown partner is labeled with its hidden one, which would else keep the old label)
+  return pairsOf(doc, picked).map((p) => (p.length > 1 ? p : countingHidden(() => pairsOf(doc, p))[0])).map((pair) => {
     const on = pair[pair.length - 1];
     // (a label moved from the other half keeps its own font size and color)
     const look = on.repeatLook ?? pair[0].repeatLook;
@@ -374,13 +375,24 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 }
 
 /**
+ * The groups to keep, move or save with their structures: those that read as groups now, then those a hidden bracket
+ * makes of brackets no shown group takes (a stray hidden bracket takes no shown group's place).
+ */
+export function keptGroups(doc: Doc): RepeatGroup[] {
+  const shown = repeatGroups(doc), used = new Set(shown.flatMap((g) => [g.label.id, g.other.id]));
+  if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && (s.hidden || s.ole?.hidden)) && !figureHeld(doc).hidden.atoms.size) return shown;
+  const more = countingHidden(() => repeatGroups(doc)).filter((g) => !used.has(g.label.id) && !used.has(g.other.id));
+  return [...shown, ...more];
+}
+
+/**
  * Why a group can't become one label for a repeat unit in brackets that is a part of it, or null: the label takes the unit's atoms away,
  * and with them how many times they count. One wholly within the brackets keeps its place in them.
  */
 export function repeatLoss(doc: Doc, ids: ReadonlySet<number>): string | null {
   const whole = [...ids].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.attach);
   if (whole.length < 2) return null;
-  for (const g of withoutIons(repeatGroups(doc))) {
+  for (const g of withoutIons(keptGroups(doc))) {
     if (g.count === 1) continue;
     const inner = new Set(g.inner);
     if (whole.some((id) => inner.has(id)) && whole.some((id) => !inner.has(id))) return 'The group holds a repeat unit in brackets, whose number a label can\'t keep. Leave the group drawn out.';
