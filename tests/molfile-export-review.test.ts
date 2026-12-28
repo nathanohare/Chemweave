@@ -164,11 +164,11 @@ describe('a double bond the engine marks "either"', () => {
   /** The engine's molfile for CC=CC: RDKit writes stereo 3 on a double bond the SMILES leaves open. */
   const butene = () => { const m = RDKit.get_mol('CC=CC'); try { return m.get_molblock(); } finally { m.delete(); } };
 
-  it('is drawn plain from a SMILES list, and from a molfile that is not a file', async () => {
+  it('is drawn crossed from a SMILES list, and plain from a molfile that is neither a file nor a SMILES', async () => {
     expect(butene()).toMatch(/^ {2}\d {2}\d {2}2 {2}3$/m);
     const deps = { style: ACS_1996, smilesToMol: async () => butene(), molToSmiles: async () => 'CC=CC' };
     const { items } = await readBatchFile('x.smi', new TextEncoder().encode('CC=CC butene\n'), deps);
-    expect([...items[0].doc.bonds.values()].find((b) => b.order === 2)?.display).toBe('solid');
+    expect([...items[0].doc.bonds.values()].find((b) => b.order === 2)?.display).toBe('wavy');
     const d = sceneToDoc(readScene('mol', butene())!, ACS_1996).doc;
     expect([...d.bonds.values()].find((b) => b.order === 2)?.display).toBe('solid');
   });

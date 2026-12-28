@@ -13,7 +13,7 @@ import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
-import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, drawnLeftOut, flattenScene, queryNotes, quadrupleNote, readScene, sceneToDoc, SOLID_FORMATS, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, type FScene } from '../io/chem-formats';
 import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
@@ -121,7 +121,11 @@ function style(): DocStyle {
 
 /** A molfile, RXN, Marvin, Ketcher, CML or ChemDoodle file's text as a drawing, or null when it holds no structure. */
 function sceneDoc(format: ChemFormat, text: string, lost?: { atoms: number }): Doc | null {
-  const scene = readScene(format, text);
+  return drawnScene(readScene(format, text), lost);
+}
+
+/** sceneDoc for a scene already read. */
+function drawnScene(scene: FScene | null, lost?: { atoms: number }): Doc | null {
   if (!scene) return null;
   // (said also when every atom had no place, so the file reads as holding no structure)
   if (lost) lost.atoms = scene.leftOut ?? 0;
@@ -419,9 +423,13 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     // file's name before the message: it is not named again in it)
     if ((fmt === 'cml' || fmt === 'mrv') && nestedDeeperThan(t, partNestingLimit())) throw partTooDeep('This file', 'objects');
     const f = fmt === 'mol' ? await flatten3D(t) : null;
+    // (each 3-D molecule of an RXN, CML or Marvin file is laid out flat too)
+    const read = SOLID_FORMATS.includes(fmt) ? readScene(fmt, t) : null;
+    const solid = read ? await flattenScene(read, (mb) => flatten3DWith(mb, { flatten3D: flattenMol })) : null;
     const placeless = { atoms: 0 };
-    const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
-    if (d && f?.failed) notes.push(flatFailedNote(1, file));
+    const d = solid ? drawnScene(solid.scene, placeless) : sceneDoc(fmt, f ? f.molblock : t, placeless);
+    const unlaid = solid?.failed || (f?.failed ? 1 : 0);
+    if (d && unlaid) notes.push(flatFailedNote(unlaid, file));
     const lost = d ? leftOutOf.get(d) : placeless.atoms;
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {

@@ -19,8 +19,8 @@ import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
-import { Arg, isBlock, isMulti, MAX_ARRAY, rowsOf } from './args';
+import { evaluatePart, FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { Arg, isBlock, isMulti, MAX_ARRAY, MAX_BLOCK, MAX_RANGE, TooManyCells, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
@@ -35,7 +35,7 @@ import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
-import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
+import { CondFormat, CellLook, workOutLooks, emptyCellLook, looksUpEmpties, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import type { BlockExtras } from './paste-extras';
@@ -655,7 +655,7 @@ export class Sheet {
    * small ranges; `past`, when a rule marks empty cells on whole rows or columns, the empty cells
    * past them as they are drawn (kept until the values change).
    */
-  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook>; lastRow: number; lastCol: number; past: Map<number, CellLook | undefined> | null } | null = null;
+  private looks: { gen: number; rules: CondFormat[]; map: Map<number, CellLook>; lastRow: number; lastCol: number; past: Map<number, CellLook | undefined> | null; within: boolean } | null = null;
   /** Goes up each time the values are worked out again (all of them, or only those an edit changed). */
   valuesGen = 0;
 
@@ -846,13 +846,13 @@ export class Sheet {
     if (!rules.length) return undefined;
     if (!this.looks || this.looks.gen !== this.valuesGen || this.looks.rules !== rules) {
       const lastRow = Math.max(this.lastRow, this.lastDataRow), lastCol = this.lastCol;
-      this.looks = { gen: this.valuesGen, rules, map: workOutLooks(rules, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(rules) ? new Map() : null };
+      this.looks = { gen: this.valuesGen, rules, map: workOutLooks(rules, this.cfHost(), lastRow, lastCol), lastRow, lastCol, past: marksEmptyCellsPastUse(rules) ? new Map() : null, within: looksUpEmpties(rules, lastRow, lastCol) };
     }
     const k = keyOf(row, col);
     const L = this.looks;
     // (an empty cell past the cells in use, on a rule's whole rows or columns: one with only
-    // formatting of its own is still empty)
-    if (L.past && (row > L.lastRow || col > L.lastCol) && this.emptyAt(row, col)) {
+    // formatting of its own is still empty; and one among them on a range too large to look at each cell of)
+    if (L.past && (L.within || row > L.lastRow || col > L.lastCol) && this.emptyAt(row, col)) {
       if (L.past.has(k)) return L.past.get(k);
       // (a long scroll down keeps only the latest cells drawn)
       if (L.past.size > 50000) L.past.clear();
@@ -876,6 +876,8 @@ export class Sheet {
     return {
       value: (r: number, c: number) => this.value(r, c),
       formulaAt: (f: string, home: { row: number; col: number }, r: number, c: number) => this.wb.formulaAt(this, f, home, r, c),
+      // (null where a quarter of them or more hold something: going through them all is quicker then)
+      usedIn: (r: Range) => ((this.cells.size + this.values.size) * 4 > (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) ? null : [...new Set([...this.keysIn(r), ...[...this.values.keys()].filter((k) => inRange(r, rowOf(k), colOf(k)))])].filter((k) => !this.emptyAt(rowOf(k), colOf(k))).sort((a, b) => a - b)),
     };
   }
 
@@ -2359,6 +2361,8 @@ export class Sheet {
       // Paste Values too, as a picture in a cell is its value (not a formula's, whose value is pasted in its place)
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
+      // (a picture another workbook holds can't come, nor what the cell says in its place, #VALUE!: what is there stays)
+      if (src?.rich && block.from !== this.wb && input === '#VALUE!') return;
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
       if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
@@ -2651,7 +2655,8 @@ export class Sheet {
         for (const col of cols) {
           const e = entry(row, col);
           if (e.cell) line[col - r.c1] = e.cell;
-          if (e.seen !== undefined) seen[col - r.c1] = e.seen;
+          // (a value spilled here from an array: the line reaches it, so Paste Values visits it)
+          if (e.seen !== undefined) { seen[col - r.c1] = e.seen; if (line.length <= col - r.c1) line.length = col - r.c1 + 1; }
           const n = this.notes.size ? this.noteAt(row, col) : undefined;
           // (a note on an empty cell: the line reaches it, so pasting visits it)
           if (n) { noteLine[col - r.c1] = n; if (line.length <= col - r.c1) line.length = col - r.c1 + 1; }
@@ -6128,6 +6133,9 @@ export class Workbook {
         // (past the cells in use: nothing to read, or to keep)
         if (r2 < r.r1 || c2 < r.c1) return [[null]];
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
+        // (a range that a cell far away makes too large to list, A1:XFD1048576)
+        const size = (r2 - r.r1 + 1) * (c2 - r.c1 + 1);
+        if (size > MAX_RANGE) throw new TooManyCells();
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
         const sparse = this.sparseRows(s, R);
@@ -6138,7 +6146,12 @@ export class Workbook {
           return sparse;
         }
         const out: Value[][] = [];
+        // (of a large one, the rows that hold nothing are one row of empty cells, not a list each)
+        const none: Value[] | null = size > MAX_ARRAY && !this.watching && !this.cellsRead ? Array<Value>(c2 - r.c1 + 1).fill(null) : null;
+        const held = none && new Set<number>();
+        if (held) for (const m of [s.cells, s.values]) for (const k of m.keys()) held.add(rowOf(k));
         for (let row = r.r1; row <= r2; row++) {
+          if (none && !held!.has(row)) { out.push(none); continue; }
           const line: Value[] = [];
           for (let col = r.c1; col <= c2; col++) line.push(this.formulaValue(s, keyOf(row, col)));
           out.push(line);
@@ -6221,7 +6234,7 @@ export class Workbook {
         const loops = this.nameLoops, host = on === home ? h! : this.hostFor(on), was = host.home;
         host.home = h!.home;
         try {
-          const v = evaluateArg(tree, host);
+          const v = evaluatePart(tree, host);
           // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
           const ref = givenRef();
           if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
@@ -6271,6 +6284,8 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        if (r2 < r.r1 || c2 < r.c1) return [];
+        if ((r2 - r.r1 + 1) * (c2 - r.c1 + 1) > MAX_BLOCK) throw new TooManyCells();
         const key = `${s.name}|${r.r1}|${r.c1}|${r2}|${c2}`;
         const got = this.identityCache.get(key);
         if (got) {
