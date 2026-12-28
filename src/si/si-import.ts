@@ -1262,16 +1262,16 @@ export function eeDiffer(textIn: string): boolean {
   return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - ees[0]) > 1);
 }
 
-/** Which way round an er is, after it or before it: "3:97 er (S/R)", "er 3:97 (HPLC, R:S)", "er = 3:97 (90:10, hexanes/iPrOH) (S/R)", "S/R = 3:97 er"; not of a ratio of its own, "97:3 er (S/R 3:97)". */
-const ORDER_AFTER = /^\s?(?:[([][^()[\]]{0,120}[)\]]\s?)?(?:[([]\s?(?:[^()[\]]{0,40}[,;]\s?)?)?(S\s?[/:]\s?R|R\s?[/:]\s?S)(?![A-Za-z]|\s?[=:]?\s?\d)/i;
+/** Which way round an er is, after it or before it: "3:97 er (S/R)", "er 3:97 (HPLC, R:S)", "er = 3:97 (90:10, hexanes/iPrOH) (S/R)", "S/R = 3:97 er"; not of a ratio of its own, "97:3 er (S/R 3:97)", nor of a ligand, "97:3 er (R/S-BINAP used)". */
+const ORDER_AFTER = /^\s?(?:[([][^()[\]]{0,120}[)\]]\s?)?(?:[([]\s?(?:[^()[\]]{0,40}[,;]\s?)?)?(S\s?[/:]\s?R|R\s?[/:]\s?S)(?=\s?(?:[)\]](?![\w-])|[,;]|\.?\s?$|\.\s|(?:by|via)\s))/i;
 const ORDER_BEFORE = /(?:^|[^A-Za-z/:])(S\s?[/:]\s?R|R\s?[/:]\s?S)\s?[=:]?\s?$/i;
-/** That order as it is kept after the er, " (S/R)", or '' for none. */
+/** That order as it is kept after the er, with a slash however it is written, " (S/R)", or '' for none. */
 function erOrder(text: string, from: number, end: number): string {
   const order = (ORDER_AFTER.exec(text.slice(end, end + 180)) ?? ORDER_BEFORE.exec(text.slice(Math.max(0, from - 12), from)))?.[1];
-  return order ? ` (${order.replace(/\s/g, '').toUpperCase()})` : '';
+  return order ? ` (${order.replace(/\s/g, '').replace(':', '/').toUpperCase()})` : '';
 }
 /** The same er, where only one of the two says which way round it is, "3:97 er" and "3:97 er (S/R)": the one that does; else ''. */
-const fullerEr = (a: string, b: string): string => [[a, b], [b, a]].find(([x, y]) => /^ \([SR][/:][SR]\)$/.test(x.slice(y.length)) && x.startsWith(y))?.[0] ?? '';
+const fullerEr = (a: string, b: string): string => [[a, b], [b, a]].find(([x, y]) => /^ \([SR]\/[SR]\)$/.test(x.slice(y.length)) && x.startsWith(y))?.[0] ?? '';
 
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {

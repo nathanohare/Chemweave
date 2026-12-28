@@ -45,6 +45,29 @@ describe('An er after the brackets of its eluent', () => {
       expect([t, parseValues(t).er]).toEqual([t, '97:3']);
     }
   });
+  it('leaves the ratio in the brackets where they name no eluent', () => {
+    expect(parseValues('The dr (>20:1) was 5:1 before chromatography').dr).toBe('>20:1');
+    expect(parseValues('er (97:3) was 5:1 before recrystallization').er).toBe('97:3');
+    expect(eeValue('er (97:3) was 5:1 before recrystallization')).toEqual(['', 94, true]);
+    expect(read('er (97:3) was 5:1 before recrystallization.').ee).toBe('97:3 er');
+    expect(rowFields({ dr: 'dr (10:1) = 5:1' })).toEqual({ dr: '10:1' });
+  });
+  it('leaves it too where what follows says that the ratio after them is of something else', () => {
+    for (const t of ['= 1:1 mixture of rotamers', '1:1 mixture of rotamers', '= 1:1 mixture of diastereomers', '2:1 THF/H2O', '= 2:1 THF/H2O', '= 10:1 dr', '= 3:1 E/Z', 'was 80:20 before recrystallization', '= 80:20 (crude)', '= 80:20 prior to recrystallization']) {
+      for (const b of ['(97:3, EtOH)', '(97:3, water)']) {
+        expect([t, b, read(`er ${b} ${t}.`).ee]).toEqual([t, b, '97:3 er']);
+        expect([t, b, parseValues(`er ${b} ${t}`).er]).toEqual([t, b, '97:3']);
+      }
+    }
+  });
+  it('is read after an eluent or a column whatever harmless words follow it', () => {
+    for (const t of ['(90:10, toluene/acetone) = 97:3', '(90:10, Chiralpak AD-H) = 97:3', '(90:10, 1.0 mL/min) = 97:3', '(90:10, hexanes/iPrOH) = 97:3 (hexanes)', '(90:10, hexanes/iPrOH) = 97:3 together with the ketone', '(90:10, hexanes/iPrOH) = 97:3 after recrystallization', '(90:10, hexanes/iPrOH) = 97:3 (crude: 80:20)', '(90:10, hexanes/iPrOH) = 97:3 before and after recrystallization'])
+      expect([t, read(`er ${t}.`).ee, parseValues(`er ${t}`).er]).toEqual([t, '97:3 er', '97:3']);
+  });
+  it('is read in a dr cell with a slash, with no label or spaces left', () => {
+    for (const t of ['dr (90:10, hexanes/EtOAc) = 20/1', 'd.r. (90/10, hexanes/EtOAc) = 20/1', '(dr (90:10, hexanes/EtOAc) = 20/1)']) expect([t, rowFields({ dr: t })]).toEqual([t, { dr: '20:1' }]);
+    expect(rowFields({ dr: 'dr (90:10, hexanes/EtOAc) = >20/1' })).toEqual({ dr: '>20:1' });
+  });
   it('keeps the length of the text, and the time in step with it', () => {
     for (const t of [...ELUENT_FIRST, '', 'er', 'er ()']) expect([t, outsideRatios(t).length, outsideRatios(t, true).length]).toEqual([t, t.length, t.length]);
     const many = (n: number): string => 'er (90:10, hexanes/iPrOH) = 97:3; '.repeat(n);
@@ -56,7 +79,7 @@ describe('Which way round an er is', () => {
   it('stays with the er imported', () => {
     for (const order of ['S/R', 'R/S', 'S:R', 'R:S']) {
       for (const t of [`E.R. (${order} = 3:97)`, `er (${order} 3:97)`, `er (${order}) 3:97`, `er (${order}) = 3:97`, `er = 3:97 (${order})`, `er (3:97, ${order})`, `3:97 er (${order})`, `er (${order} = 3 to 97)`, `er(${order}3:97)`, `enantiomeric ratio (${order} = 3:97)`, `er (90:10, hexanes/iPrOH) = 3:97 (${order})`])
-        for (const p of PLACES) expect([t, p, read(p.replace('@', t)).ee]).toEqual([t, p, `3:97 er (${order})`]);
+        for (const p of PLACES) expect([t, p, read(p.replace('@', t)).ee]).toEqual([t, p, `3:97 er (${order.replace(':', '/')})`]);
     }
     expect(read('White solid (45 mg, 90%, S/R = 3:97 er).').ee).toBe('3:97 er (S/R)');
     expect(read('er (S/R = 3:97, HPLC).')).toEqual({ ee: '3:97 er (S/R)', method: 'HPLC', dr: undefined, left: [] });
@@ -65,6 +88,18 @@ describe('Which way round an er is', () => {
   it('is not made up where none is written, and an ee has none', () => {
     for (const t of ['97:3 er.', '97:3 er (S).', '97:3 er (HPLC).', '97:3 er, S/C = 100.']) expect([t, read(t).ee]).toEqual([t, '97:3 er']);
     expect(read('94% ee (S/R).').ee).toBe('94% ee');
+  });
+  it('is not made up from the name of a ligand', () => {
+    for (const t of ['er 97:3 (R/S-BINAP used)', '97:3 er (R/S-BINAP)', '97:3 er (S/R-configured)', '97:3 er (R/S)-BINAP', '97:3 er (HPLC, R/S-BINAP)']) expect([t, read(`${t}.`).ee]).toEqual([t, '97:3 er']);
+    expect(read('er 3:97 (S/R by HPLC).')).toMatchObject({ ee: '3:97 er (S/R)', method: 'HPLC' });
+  });
+  it('is the same with a slash and with a colon', () => {
+    for (const [a, b] of [['S/R', 'S:R'], ['S:R', 'S/R']]) {
+      const c = newCompound('1a', 'Example');
+      parseData(`Colorless oil (32 mg, 81%, 3:97 er (${a})). HPLC (Chiralpak IA): er (${b} = 3:97).`, c);
+      expect(c.values.ee).toEqual({ value: '3:97 er (S/R)', method: 'HPLC', column: 'Chiralpak IA' });
+      expect(c.unrecognised).toEqual([]);
+    }
   });
   it('is kept, and the HPLC line read, where only one of two places has it', () => {
     const hplc = 'HPLC (Chiralpak AD-H, 10% iPrOH/hexanes)';
