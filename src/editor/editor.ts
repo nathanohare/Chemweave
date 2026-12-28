@@ -446,6 +446,8 @@ export interface Selection {
    * made for a copy (Editor.copySelection); the editor's own selection keeps them in its notes.
    */
   leftOut?: Set<number>;
+  /** What Cut takes away, and nothing else: a plain frame without what it is drawn round, which stays (cutTargets, copiedIds). */
+  exact?: true;
 }
 
 /** The selection an undo step keeps on each side of it (Doc.markStep), for Undo and Redo to put back. */
@@ -7611,9 +7613,11 @@ export class Editor {
    * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow. The tables in a selected frame count too,
    * and structures that aren't shown (atomDrawn) don't.
    */
-  private withCellStructures(sel: Selection): Selection {
+  private withCellStructures(sel: Selection, going = false): Selection {
     const doc = this.doc, cells = new Set<number>();
-    for (const id of withFrameMembers(doc, sel).shapes) {
+    // (`going`: the things being taken away, where a table inside a plain frame stays behind, so the
+    // structures in its cells stay with it; a copy takes what the frame is drawn round)
+    for (const id of going ? sel.shapes : withFrameMembers(doc, sel).shapes) {
       const sh = doc.shapes.get(id);
       if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (atomDrawn(doc, a)) cells.add(a);
     }
@@ -7658,7 +7662,7 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.withCellStructures(this.sel)), kept = this.keptByNotes(this.sel, all);
+    const all = this.withCellStructures(withCompoundParts(doc, this.sel), true), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
@@ -9598,8 +9602,9 @@ export class Editor {
     const a = this.doc.atoms.get(id);
     if (!a) return false;
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
-    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
-    if (!off && !canMarkH(this.doc, id)) {
+    // (a carbon that writes its own hydrogen keeps a mark it has, so the other mark replaces it)
+    const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id, true));
+    if (!off && !canMarkH(this.doc, id, !!a.hDot)) {
       // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
       const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
         .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
@@ -9638,7 +9643,7 @@ export class Editor {
   /** The points of attachment put on a new bond, which the tools and the key take off with it. */
   // (by the drawing the document holds now: another tab's atoms can have the same numbers)
   // (with what the atom it hangs on was, and the label it was left with, to give its hydrogen back)
-  private readonly ownBondPoints = new WeakMap<object, Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>>();
+  private readonly ownBondPoints = new WeakMap<object, { byPoint: Map<number, number>; was: Map<string, Partial<Atom>> }>();
 
   /** Whether a point of attachment would be one bond too many for this atom: says so. */
   private noRoomForPoint(id: number): boolean {
@@ -9689,21 +9694,31 @@ export class Editor {
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
     const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
-    const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
+    // (the points this program made of an atom's hydrogens: which atom each is on, and what each atom
+    // was before a point took a hydrogen, looked up by what the point left it as, so that taking one
+    // away gives a hydrogen back whichever point goes and whatever has been undone since)
+    const own = this.ownBondPoints.get(doc.contentsKey) ?? { byPoint: new Map<number, number>(), was: new Map<string, Partial<Atom>>() };
     this.ownBondPoints.set(doc.contentsKey, own);
+    const leftAs = (at: number, of: Pick<Atom, 'label' | 'z'>, point?: number): string => `${point ?? ''}|${at}:${of.z}:${of.label ?? ''}`;
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
     if (kind === null) {
-      if (whole && own.has(id) && doc.degree(id) === 1) {
-        const [host] = doc.neighbors(id), { was, left } = own.get(id)!;
+      if (whole && own.byPoint.has(id) && doc.degree(id) === 1) {
+        const [host] = doc.neighbors(id);
+        // (with several points on one atom, each took a hydrogen in turn, NH3+ to NH2+ to NH+: what
+        // comes back is what the atom was when it stood as it stands now, so one hydrogen comes back
+        // whichever of the points is taken away)
+        // (and first what it was when this very point was put on it as it stands now: another put on since and undone,
+        // with the H-Dot made an H-Dash in between, says nothing of it)
+        const back = own.was.get(leftAs(host.id, host, id)) ?? own.was.get(leftAs(host.id, host));
         doc.removeAtom(id);
         // (the hydrogen it took the place of comes back, unless the atom was changed since)
-        if (host.label === left.label && host.z === left.z && host.charge === was.charge) doc.updateAtom(host.id, was);
+        if (back && host.charge === back.charge) doc.updateAtom(host.id, back);
         return host.id;
       }
       doc.updateAtom(id, { attach: undefined, attachNum: undefined, z: 6 });
     }
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
-    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
+    else if (doc.degree(id) === 1 && !keepsAtom && !doc.neighbors(id).some((n) => n.attach)) { own.byPoint.delete(id); doc.updateAtom(id, { ...plain, ...look(id) }); }
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
       const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
@@ -9714,7 +9729,9 @@ export class Editor {
       else if (less) this.applyLabel(id, less.label);
       if (less && was.labelMarks) doc.updateAtom(id, { labelMarks: marksWithout(was.label!, was.labelMarks, doc.atoms.get(id)!.label) });
       const { label, z } = doc.atoms.get(id)!;
-      own.set(t.id, { was, left: { label, z } });
+      own.byPoint.set(t.id, id);
+      own.was.set(leftAs(id, { label, z }), was);
+      own.was.set(leftAs(id, { label, z }, t.id), was);
       return t.id;
     }
     return id;

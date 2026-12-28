@@ -191,11 +191,18 @@ function medianBond(doc: Doc): number {
   return lens[lens.length >> 1] ?? doc.style.bondLength;
 }
 
-/** The compound with these groups in place of the R labels (withGroups), as a molfile. An atom that isn't one of `doc`'s is -1 in its map. */
-export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>, species?: MolfileOptions['species']): MolExport {
+/**
+ * The compound with these groups in place of the R labels (withGroups), as a molfile. An atom that
+ * isn't one of `doc`'s is -1 in its map. `joins` says what holds a hapto complex together, worked
+ * out on the compound itself: a group drawn with a hapto bond, a ferrocenyl put in for R1, has its
+ * multicentre point among the group's own atoms, which the drawing the R label stands in knows
+ * nothing of.
+ */
+export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>, species?: MolfileOptions['species']): MolExport & { joins: [number, number][] } {
   const ids = new Set(atomIds), tmp = withGroups(doc, ids, values);
   const m = toMolfile(tmp, tmp.atoms.keys(), '', species?.length ? { species } : {});
-  return { ...m, map: m.map.map((id) => (ids.has(id) ? id : -1)) };
+  const joins = haptoJoins(tmp, m);
+  return { ...m, joins, map: m.map.map((id) => (ids.has(id) ? id : -1)) };
 }
 
 /**
@@ -368,7 +375,7 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
     const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])), species);
     if (m.unknownLabels.length || m.generic.some(([, l]) => l)) return null;
     // (where a crossing bond is now, and what holds a hapto complex together, before the copies lose their numbers)
-    const more = { left, groups, moved: movedCuts(expanded, m), joins: haptoJoins(expanded?.doc ?? doc, m) };
+    const more = { left, groups, moved: movedCuts(expanded, m), joins: m.joins };
     // (a repeated unit's copies are no atoms of the drawing: -1, as the Analysis panel's export gives them)
     if (expanded?.copies.size) m.map = m.map.map((id) => (expanded.copies.has(id) ? -1 : id));
     return { ...m, ...more };

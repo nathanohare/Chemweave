@@ -997,9 +997,24 @@ const SMALL_LETTERS = /^\d?(?:[a-z]{2}|[nist]-?(?:Pr|Bu)|[omp]-[A-Za-z])/;
 
 /** Whether the brackets from `at` to `end` of a metal's label are a ligand of its own, not a part of one's name: the (MeO)2 of Pd(4,4'-(MeO)2bpy)Cl2. */
 function ligandOfItsOwn(label: string, at: number, end: number): boolean {
-  let depth = 0;
-  for (let i = 0; i < at; i++) { if (label[i] === '(' || label[i] === '[') depth++; else if (label[i] === ')' || label[i] === ']') depth--; }
-  return depth === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && (!/^\d*[a-z]/.test(label.slice(end, end + 6)) || SMALL_LETTERS.test(label.slice(end, end + 7)));
+  return depthBefore(label, at) === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && (!/^\d*[a-z]/.test(label.slice(end, end + 6)) || SMALL_LETTERS.test(label.slice(end, end + 7)));
+}
+
+/** How many brackets a label is inside at each character, worked out once for each label: every group in it is asked about in turn, and going back through the label for each went through a long one again and again. */
+let bracketDepths: { label: string; depths: Int32Array } = { label: '', depths: new Int32Array(1) };
+function depthBefore(label: string, at: number): number {
+  if (bracketDepths.label !== label) {
+    const depths = new Int32Array(label.length + 1);
+    let depth = 0;
+    for (let i = 0; i < label.length; i++) { // bounded: the label's own characters
+      depths[i] = depth;
+      if (label[i] === '(' || label[i] === '[') depth++;
+      else if (label[i] === ')' || label[i] === ']') depth--;
+    }
+    depths[label.length] = depth;
+    bracketDepths = { label, depths };
+  }
+  return bracketDepths.depths[Math.max(0, Math.min(at, label.length))];
 }
 
 /** A ligand in brackets with its donor atom last: a group and O or S, three groups and P, N or As, and CN and a group (metalLigand). */

@@ -633,6 +633,9 @@ pub(crate) fn move_in_project(from: String, to: String, root: Option<String>) ->
     // its Undo would then take a moved file as still where it was)
     if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
         eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+        // (the move is kept beside the list instead: everything that reads the list reads it over
+        // the list, so the file is saved where it is now rather than left out of the project file)
+        crate::si_file::kept_hidden_moved(project, &f, &t, false);
     }
     Ok(())
 }
@@ -663,7 +666,9 @@ fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -
     if !inside(&f) || !inside(&t) {
         return Err(format!("{from} or {to} is outside the SI project's folder."));
     }
-    crate::si_file::copy_kept_hidden(project, &f, &t)
+    // (a list that could not be written leaves the copy unlisted, and the next save would leave it
+    // out of the project file: kept beside the list instead, as a move is)
+    crate::si_file::copy_kept_hidden(project, &f, &t).inspect_err(|_| crate::si_file::kept_hidden_moved(project, &f, &t, true))
 }
 
 /// SI projects: take away the project's ".lock" (who has it open) when it is closed. Only a
@@ -852,6 +857,26 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(without_comments(many.as_bytes()).len(), many.len());
         assert!(start.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn a_move_whose_list_of_hidden_files_cannot_be_written_keeps_the_move_beside_it() {
+        let root = std::env::temp_dir().join(format!("ci-move-kept-{}", std::process::id()));
+        let p = root.join("SI");
+        std::fs::create_dir_all(p.join("sections/s-1")).unwrap();
+        std::fs::create_dir_all(p.join("sections/s-2")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/s-1/.data"), b"hidden, and the project file had it").unwrap();
+        // (a list that can't be read: here one whose bytes are no text, as a half-written one is)
+        std::fs::write(p.join(".~hidden-kept"), [0xffu8, 0xfe, 0x00]).unwrap();
+        let from = p.join("sections/s-1/.data");
+        let to = p.join("sections/s-2/.data");
+        move_in_project(from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned(), Some(p.to_string_lossy().into_owned())).unwrap();
+        // (the move itself is done, and is kept beside the list for whoever reads it next)
+        assert!(to.is_file() && !from.exists());
+        let kept = std::fs::read_to_string(p.join(".~hidden-kept.moved")).unwrap();
+        assert!(kept.contains("sections/s-1/.data\0sections/s-2/.data\0"), "{kept:?}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

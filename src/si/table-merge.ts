@@ -97,25 +97,32 @@ const isInPlace = (from: Json, to: Json): boolean => colCount(from) === colCount
  */
 function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; other: string[] } {
   const T = rowsOf(theirs), n = Math.max(colCount(base), colCount(theirs)), all = (r: unknown[]): string => dumpPyJson(Array.from({ length: n }, (_, c) => (r[c] === null ? null : partsOf(r[c]))));
+  // (and the merged cells that start in each row: one merged another way is changed)
+  const joinsOf = (t: Json): number[][][] => { const out: number[][][] = rowsOf(t).map(() => []); for (const s of spans(t)) if (isJoined(s)) out[s.r].push([s.c, s.rows, s.cols]); return out; };
+  const joinsWere = joinsOf(base), joinsAre = joinsOf(theirs);
   const left = new Map<string, number[]>(), take = new Set<number>(), was: number[] = [];
   rowsOf(base).forEach((r, i) => { const k = all(r), l = left.get(k); if (l) l.push(i); else left.set(k, [i]); });
   for (const l of left.values()) l.reverse();
-  T.forEach((r, i) => { const k = left.get(all(r))?.pop(); if (k === undefined) take.add(i); else was.push(k); });
-  const other = [...(was.length < rowsOf(base).length && take.size < rowsOf(base).length - was.length ? ['deleted rows'] : []), ...(was.some((k, i) => i > 0 && k < was[i - 1]) ? ['another order of the rows'] : [])];
+  let added = 0;
+  T.forEach((r, i) => { const k = left.get(all(r))?.pop(); if (k === undefined) added++; else was.push(k); if (k === undefined || !isSame(joinsWere[k], joinsAre[i])) take.add(i); });
+  const other = [...(was.length < rowsOf(base).length && added < rowsOf(base).length - was.length ? ['deleted rows'] : []), ...(was.some((k, i) => i > 0 && k < was[i - 1]) ? ['another order of the rows'] : [])];
   if (!take.size) return { rows: [], other };
   // (each with the name above it and the rows that are under the same one, where there is room for them)
-  const named = new Set(take);
-  for (const i of take) {
-    for (let k = i; k > 0 && isEmpty(T[k][0]) && named.size <= most;) named.add(--k);
-    for (let k = i + 1; k < T.length && isEmpty(T[k][0]) && named.size <= most; k++) named.add(k);
-  }
-  if (named.size <= most) for (const i of named) take.add(i);
+  // (by the row its group starts at, with the name)
+  const isNameless = T.map((r) => isEmpty(r[0])), groups = new Set<number>(), startOf: number[] = [];
+  T.forEach((_, i) => startOf.push(i > 0 && isNameless[i] ? startOf[i - 1] : i));
+  for (const i of take) groups.add(startOf[i]);
+  const named = startOf.flatMap((k, i) => (groups.has(k) ? [i] : []));
+  if (named.length <= most) for (const i of named) take.add(i);
   for (let i = heads(theirs) - 1; i >= 0; i--) take.add(i);
   // (from the top on, and again until none is cut)
   const joined = spans(theirs).filter((x) => x.rows > 1);
   for (let size = -1; size !== take.size;) {
     size = take.size;
     for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => take.has(k))) for (const k of l) take.add(k); }
+    // (with no room for all of a group its name alone, so that no value is under another's)
+    const names = new Set([...take].map((i) => startOf[i]).filter((i) => !take.has(i)));
+    if (take.size + names.size <= most + heads(theirs)) for (const i of names) take.add(i);
   }
   return { rows: [...take].sort((a, b) => a - b), other };
 }
@@ -344,14 +351,17 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
     const x = largerAt.get(`${a[0]} ${b[0]}`);
     return !!x && a.every((i) => i >= x.r && i < x.r + x.rows) && b.every((i) => i >= x.c && i < x.c + x.cols);
   };
+  // (where each row and column of the two is, so that very many merged cells are each found at once)
+  const placesOf = (l: Line[], k: 'was' | 'there'): Map<number, number> => new Map(l.flatMap((x, i) => { const n = x[k]; return n === null ? [] : [[n, i] as const]; }));
+  const [rowsWas, colsWas, rowsThere, colsThere] = [placesOf(rows, 'was'), placesOf(cols, 'was'), placesOf(rows, 'there'), placesOf(cols, 'there')];
+  const placesIn = (at: Map<number, number>, from: number, n: number): number[] => Array.from({ length: n }, (_, i) => at.get(from + i)).filter((i): i is number => i !== undefined).sort((x, y) => x - y);
   for (const [k, s] of wereThere) if (k && !areThere.has(k) && !isWithin(s)) {
-    const r = rows.findIndex((x) => x.was !== null && x.was >= s.r && x.was < s.r + s.rows), c = cols.findIndex((x) => x.was !== null && x.was >= s.c && x.was < s.c + s.cols);
+    const r = placesIn(rowsWas, s.r, s.rows)[0] ?? -1, c = placesIn(colsWas, s.c, s.cols)[0] ?? -1;
     const keyHere = joinKey(s, null, null, isHere);
     if (r >= 0 && c >= 0 && keyHere && wereHere.has(keyHere) && areHere.has(keyHere)) splitAt(r, c);
   }
   for (const [k, s] of areThere) if (!wereThere.has(k)) {
-    const within = (l: Line[], from: number, n: number): number[] => l.flatMap((x, i) => (x.there !== null && x.there >= from && x.there < from + n ? [i] : []));
-    const a = within(rows, s.r, s.rows), b = within(cols, s.c, s.cols);
+    const a = placesIn(rowsThere, s.r, s.rows), b = placesIn(colsThere, s.c, s.cols);
     if (a.length * b.length < 2) { if (rows[a[0]]?.there !== s.r || cols[b[0]]?.there !== s.c) skip.add(`${s.r} ${s.c}`); continue; }
     const [r0, c0] = [Math.min(...a), Math.min(...b)], [r1, c1] = [a.reduce((x, y) => Math.max(x, y)), b.reduce((x, y) => Math.max(x, y))];
     const isIn = (r: number, c: number): boolean => r >= r0 && r <= r1 && c >= c0 && c <= c1;
