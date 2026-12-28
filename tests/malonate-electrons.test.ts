@@ -43,9 +43,25 @@ describe('malonate in a metal label', () => {
   it('is one ligand written with no brackets', () => {
     for (const mal of ['C3H2O4', 'O2CCH2CO2', 'OOCCH2COO', 'CH2(CO2)2']) expect(count(`Pt${mal}(NH3)2`), mal).toMatchObject(PT2);
   });
+  it('is one ligand with another after it and no brackets', () => {
+    // (a malonate and a neutral donor on palladium(II): three pairs; and two chlorides, on platinum(II) in the salt, (IV) in the neutral one)
+    for (const mal of ['C3H2O4', 'O2CCH2CO2', 'OOCCH2COO', 'CH2(CO2)2', 'CH2(COO)2']) {
+      expect(count(`K2Pt${mal}Cl2`), mal).toMatchObject(PT2);
+      expect(count(`Pt${mal}Cl2`), mal).toMatchObject({ oxidation: 4, dn: 6, electrons: 14 });
+      expect(count(`Pt${mal}Me2`), mal).toMatchObject({ oxidation: 4, dn: 6, electrons: 14 });
+      for (const donor of ['PPh3', 'NH3', 'H2O', 'MeCN', 'CH3CN', 'CO', 'C2H4', 'Me2S']) {
+        const c = count(`Pd${mal}${donor}`);
+        expect(c, mal + donor).toMatchObject({ oxidation: 2, dn: 8, electrons: 14 });
+        expect(c.ligands.map((l) => l.name), mal + donor).toContain(mal);
+      }
+    }
+  });
   it('is not found in its half ester, a carboxylate of one X', () => {
     expect(count('Pt(O2CCH2CO2Me)2(NH3)2')).toMatchObject(PT2);
     expect(count('PtO2CCH2CO2Me(NH3)2').ligands.map((l) => l.name)).not.toContain('O2CCH2CO2');
+    for (const r of ['H', 'Me', 'Et', 'iPr', 'tBu', 't-Bu', 'Ph', 'Bn', 'CH3', 'C2H5', 'CH2CH3', 'CH2Ph', 'MePPh3', 'MeCl']) {
+      for (const mal of ['O2CCH2CO2', 'OOCCH2COO']) expect(count(`Pt${mal}${r}`).ligands.map((l) => l.name), mal + r).not.toContain(mal);
+    }
   });
 });
 
@@ -71,6 +87,14 @@ describe('a ligand drawn as the label mal', () => {
   it('is read by the group it keeps where it has one', () => {
     // a dimethyl malonate carbon: one X by its carbon
     expect(drawn('mal', { group: 'C(C(=O)OC)C(=O)OC' }).oxidation).toBe(1);
+  });
+  it('gives one X over a carbanion it keeps, whose charge is the ligand\'s', () => {
+    // (the same carbanion under a name that stands for nothing says the same)
+    for (const label of ['mal', 'cbdca', 'mnt', 'malonate ester']) {
+      const c = drawn(label, { group: '[CH-](C(=O)OC)C(=O)OC' });
+      expect(c.ligands.map((l) => l.type), label).toEqual(['X']);
+      expect(c, label).toMatchObject({ charge: -1, oxidation: 0 });
+    }
   });
 });
 

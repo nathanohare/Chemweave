@@ -812,14 +812,24 @@ function anionsIn(text: string): { counter: { name: string; minus: number }[]; i
   return name !== undefined && minus ? { counter: Array.from({ length: n }, () => ({ name, minus })), iodides } : null;
 }
 
+/** The H, alkyl, aryl or silyl of an acid or ester, one of it: not the Me2 of two methyls. */
+const ESTER_GROUP = /^(?:H|R|Ar|Me|Et|Ph|Bn|Cy|[in]?-?Pr|[inst]?-?Bu|allyl|TMS|TES|TBS|TIPS|SiMe3|CF3|CD3|C2H5|C3H7|C4H9|C6H5|CHMe2|CMe3)(?![a-z\d])/;
+
+/** Whether what is written after a carboxylate's O is the group of its acid or ester, not a ligand of its own (MeCN, H2O, CO, PPh3). */
+function startsWithEsterGroup(text: string): boolean {
+  const chain = /^C(?:H|\d)/.test(text) ? chainGroupAt(text) : null;
+  const group = ESTER_GROUP.exec(text)?.[0] ?? (chain?.order === 1 ? chain.name : null);
+  return group !== null && (knownGroupAt(text)?.length ?? 0) <= group.length;
+}
+
 /** The longest of SPELLED_ANIONS and COUNTER_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
 function spelledAnionAt(text: string): string | null {
   for (let len = Math.min(text.length, 9); len >= 3; len--) {
     const head = text.slice(0, len);
     // (a sulfite only as the last of them: PdSO3Me is a methanesulfonate)
     if (head === 'SO3' && text.length > len && text[len] !== ')') continue;
-    // (nor a malonate with more written after it: PdO2CCH2CO2Me is its half ester)
-    if (MALONATES.includes(head) && /^[^([]/.test(text.slice(len))) continue;
+    // (nor a malonate with an acid's or ester's group after it: PdO2CCH2CO2Me is its half ester, PdO2CCH2CO2PPh3 has a phosphine)
+    if ((head === 'O2CCH2CO2' || head === 'OOCCH2COO') && startsWithEsterGroup(text.slice(len))) continue;
     if ((SPELLED_ANIONS[head] !== undefined || COUNTER_ANIONS.has(head)) && !/^[a-z0-9]/.test(text.slice(len))) return head;
   }
   return null;
@@ -1383,9 +1393,8 @@ function ringAnion(g: MiniGraph): boolean {
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
 function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefined {
   if (!a.label) return undefined;
-  // (these names have no structure to compare a kept group with, so the group itself is read)
-  if (a.group && DIANION_NAMES.has(a.label)) return undefined;
-  const asClass = namedClass(a.label);
+  // (these names have no structure to compare a kept group with, so the group itself is read, by the last rule here)
+  const asClass = a.group && DIANION_NAMES.has(a.label) ? undefined : namedClass(a.label);
   const lib = asClass ? undefined : ligandByAbbr(a.label);
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
   const minus = a.group ? -ionCharge({ ...a, charge: 0 }) : 0;
