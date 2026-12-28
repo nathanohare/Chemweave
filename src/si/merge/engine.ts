@@ -698,19 +698,7 @@ export class View {
   #mine(l: readonly Ver[]): Ver | undefined {
     if (this.who === null) return undefined;
     // (what they typed stays before them, whatever they decided about others')
-    const mine = lastOf(l.filter((v) => !v.entry?.decisions), this.who) ?? lastOf(l, this.who);
-    if (!mine) return undefined;
-    // (but not one they have since typed over: where another's version has replaced what they typed last, that one is
-    // what stands of theirs, not an older one that nothing replaced)
-    const all = this.s.versions(mine.key);
-    for (let i = all.length - 1; i >= 0 && all[i].ord > mine.ord; i--) {
-      const v = all[i];
-      if (v.entry?.who !== this.who || v.entry.decisions || v.undo || this.#out.has(v)) continue;
-      // (their own decision where they made one, else another's)
-      const by = l.filter((h) => h !== mine && replaces(h, v));
-      return lastOf(by, this.who) ?? by[0] ?? mine;
-    }
-    return mine;
+    return lastOf(l.filter((v) => !v.entry?.decisions), this.who) ?? lastOf(l, this.who);
   }
   /** A place counts only in the list the thing is in. */
   #fits(r: Reg | undefined, v: Ver | undefined): boolean {
