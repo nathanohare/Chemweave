@@ -52,7 +52,68 @@ export function orderOf(base: readonly string[], mine: readonly string[], theirs
   return out;
 }
 
+/** A value written one way whatever order its names are in: equal for two values that `same` calls the same. */
+function keyOf(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(keyOf).join(',')}]`;
+  if (isObj(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${keyOf(v[k])}`).join(',')}}`;
+  return JSON.stringify(plain(v)) ?? 'undefined';
+}
+/** Rows by what they hold: how often each is there. */
+const counted = (keys: readonly string[]): Map<string, number> => { const out = new Map<string, number>(); for (const k of keys) out.set(k, (out.get(k) ?? 0) + 1); return out; };
+/** Whether a row holds no text, as one just added. */
+const blank = (x: unknown): boolean => isObj(x) && !Object.values(x).some((v) => typeof v === 'string' && !!v);
+
+/**
+ * A list of rows without IDs (a paper's authors) that both sides changed: joined where each row is known, with what each
+ * side typed in its rows. One side may have moved, added or taken off rows meanwhile, not both. Null when a row was changed
+ * on both sides, or can't be told from another. (`base` can be older than what both sides already agree on.)
+ */
+export function joinRows(base: unknown, mine: unknown, theirs: unknown): unknown[] | null {
+  if (!Array.isArray(base) || !Array.isArray(mine) || !Array.isArray(theirs)) return null;
+  const lists: readonly (readonly unknown[])[] = [base, mine, theirs], keys = lists.map((l) => l.map(keyOf)), [bk, mk, tk] = keys as [string[], string[], string[]];
+  const [inBase, inMine, inTheirs] = [counted(bk), counted(mk), counted(tk)];
+  // (each text of a field → the most rows of one list that have it)
+  const shared = new Map<string, number>();
+  for (const l of lists) {
+    const here = counted(l.flatMap((x) => (isObj(x) ? Object.entries(x).flatMap(([k, v]) => (typeof v === 'string' && v ? [JSON.stringify([k, v])] : [])) : [])));
+    for (const [k, n] of here) shared.set(k, Math.max(n, shared.get(k) ?? 0));
+  }
+  /** Whether two rows are plainly one, changed: they share a text that no other row has (an email, not the lab's). */
+  const kin = (a: unknown, b: unknown): boolean => isObj(a) && isObj(b) && Object.entries(a).some(([k, v]) => typeof v === 'string' && !!v && own(b, k) === v && shared.get(JSON.stringify([k, v])) === 1);
+  // (as many rows on both sides, in one order: each that differs is as it was on one of them)
+  if (mine.length === theirs.length) {
+    const at = mk.flatMap((x, i) => (x === tk[i] ? [] : [i])), [ms, ts] = [new Set(at.map((i) => mk[i])), new Set(at.map((i) => tk[i]))];
+    const known = at.every((i) => {
+      const [m, t] = [mk[i], tk[i]] as [string, string], mWas = inBase.has(m);
+      return mWas !== inBase.has(t) && !ts.has(m) && !ms.has(t) && (bk[i] === (mWas ? m : t) || kin(mine[i], theirs[i]));
+    });
+    if (known) return mine.map((x: unknown, i) => (mk[i] !== tk[i] && inBase.has(mk[i]!) ? theirs[i] : x));
+  }
+  const places = (l: readonly string[]): Map<string, number[]> => { const out = new Map<string, number[]>(); l.forEach((k, i) => { const had = out.get(k); if (had) had.push(i); else out.set(k, [i]); }); return out; };
+  const inPlace = places(bk);
+  const put = (typed: readonly unknown[], now: readonly string[], count: ReadonlyMap<string, number>, other: readonly unknown[], otherKeys: readonly string[], otherCount: ReadonlyMap<string, number>): unknown[] | null => {
+    if (typed.length !== base.length) return null;
+    const at = bk.flatMap((x, i) => (x === now[i] ? [] : [i])), was = new Set(at.map((i) => bk[i]));
+    if (at.some((i) => was.has(now[i]!))) return null;
+    // (two or more that share nothing with what stood there can have changed places as well)
+    if (at.length > 1 && !at.every((i) => blank(base[i]) || kin(base[i], typed[i]))) return null;
+    const out = [...other], places2 = places(otherKeys);
+    for (const i of at) {
+      const there = places2.get(bk[i]!) ?? [], here = inPlace.get(bk[i]!)!;
+      // (typed the same on both sides: as many rows of it there, or it is another row's)
+      if (!there.length && (otherCount.get(now[i]!) ?? 0) >= count.get(now[i]!)!) continue;
+      const k = there.length === 1 && here.length === 1 ? there[0]! : other.length === base.length && there.length === here.length && there.every((x, n) => x === here[n]) ? i : -1;
+      if (k < 0) return null;
+      out[k] = typed[i];
+    }
+    return out;
+  };
+  return put(mine, mk, inMine, theirs, tk, inTheirs) ?? put(theirs, tk, inTheirs, mine, mk, inMine);
+}
+
 export interface OutsideRules {
+  /** Names at the top that are lists of rows without IDs: joined row by row (joinRows). */
+  rows?: ReadonlySet<string>;
   /** Names at the top that are lists of page IDs in their order. */
   orders?: ReadonlySet<string>;
   /** Names at the top that stay this side's. */
@@ -108,6 +169,8 @@ export function takeOutside(base: unknown, mine: unknown, theirs: unknown, rules
       return m;
     }
     // (a whole list or value that can't be changed where it is)
+    const joined = rules.rows?.has(at) ? joinRows(b, m, t) : null;
+    if (joined) { if (!same(joined, m)) took = true; return cloneJson(joined); }
     if (top && same(b, m) && Array.isArray(m) && Array.isArray(t)) { took = true; replaceContents(m, t); return m; }
     return clash(at, m, t);
   };

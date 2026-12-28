@@ -578,6 +578,13 @@ const SAME_READING = new Map<string, boolean>();
 /** Counts each change to the nicknames, so what is worked out from them and kept can be told stale. */
 export let nicknameVersion = 0;
 
+/** Whether a name is an element's symbol, alone or with its hydrogens, O or NH2: typed as a label it is always that element, so it can name no group. */
+export function isElementName(name: string): boolean {
+  const m = /^(?:H\d?)?([A-Z][a-z]?)(?:H\d?)?$/.exec(name);
+  // (Ac, Pr and the like, and argon's Ar, are groups where hydrogens are written with them: AcH, ArH)
+  return elementNumber(name) !== undefined || (!!m && elementNumber(m[1]) !== undefined && !GROUP_LIKE.has(m[1]) && m[1] !== 'Ar');
+}
+
 /**
  * Add nicknames of the person's own (or ones a drawing brings with it): name → SMILES, the
  * first atom being where it joins. Built-in names are left as they are. Returns the names added.
@@ -654,7 +661,7 @@ function putNicknames(more: Record<string, string>, fromFile: boolean): { added:
     nickCache.delete(name);
     added.push(name);
   }
-  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); SAME_READING.clear(); nicknameVersion++; }
+  if (added.length) { NICK_NAMES = nickNames(); graphCache.clear(); linkReads.clear(); SAME_READING.clear(); nicknameVersion++; }
   return { added, kept };
 }
 
@@ -667,6 +674,7 @@ export function removeNickname(name: string): void {
   nickCache.delete(name);
   NICK_NAMES = nickNames();
   graphCache.clear();
+  linkReads.clear();
   SAME_READING.clear();
   nicknameVersion++;
 }
@@ -714,10 +722,10 @@ function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: s
 
 /**
  * The ions of several atoms of one element that people write with the count before the sign: a
- * diazonium's N2+, azide, dioxygenyl, triiodide and tribromide. Any other lone element's digit is its charge
+ * diazonium's N2+, azide, dioxygenyl, ozonide, triiodide and tribromide. Any other lone element's digit is its charge
  * (Fe3+, O2−, and the oxidation states P5+ and S6+; #1503).
  */
-const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
+const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'O3-', 'I3-', 'Br3-']);
 
 /** Whether what follows Et2O in a label is on its O, so that the ethyls are two groups of their own: AlEt2OMe, AlEt2OH, AlEt2OAc. `at`: where the Et2O starts (Et2OH+ is a protonated ether; before water or HCl, ZnCl2Et2OHCl, it is an ether). */
 export const oxygenIsNext = (after: string, at: number): boolean =>
@@ -969,7 +977,8 @@ export type LabelMarks = string;
  */
 function tokenPieces(t: Token, supDigits?: boolean, marks?: LabelMarks): Piece[] {
   // Numbers after R groups and abbreviations (R1, Ar2) can be superscripts; element counts are subscripts.
-  const up = !!supDigits && t.kind !== 'el';
+  // (nor are those of a label that can't be read, whose letters are of kind 'other')
+  const up = !!supDigits && t.kind !== 'el' && t.kind !== 'other';
   const m = t.kind === 'generic' ? /^(.*?\D)(\d+)$/.exec(t.text) : null;
   const at = t.at;
   // (an R group's own number goes up by the setting, wherever it is in the label: OR¹, CO₂R¹)
@@ -1064,7 +1073,18 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
   const out = restyle(false);
   // a whole label that is an abbreviation (tBuDavePhos, read only as a whole) keeps its spelling
   // unless the restyled one reads as the same group
-  return NICKNAMES[label] && out.label !== label && !sameReading(label, out.label) ? restyle(true) : out;
+  // (nor does the look turn a label into the name of another group, one of the person's own)
+  // (nor a part of it, the CH2i-Pr of OCH2i-Pr)
+  // (a salt, NaOCH2iPr, which no one graph has, by its pieces)
+  if (out.label === label) return out;
+  const same = NICKNAMES[label] || NICKNAMES[out.label] || labelGraph(label) ? sameReading(label, out.label) : samePieces(label, out.label);
+  return same ? out : restyle(true);
+}
+
+/** Whether two spellings of a label are the same pieces in the same order, each abbreviation the same group. */
+function samePieces(a: string, b: string): boolean {
+  const s = tokenize(a), t = tokenize(b);
+  return s.length === t.length && s.every((x, i) => x.kind === t[i].kind && x.count === t[i].count && (x.text === t[i].text || (x.kind === 'nick' && sameReading(x.text, t[i].text))));
 }
 
 /**
@@ -1119,7 +1139,7 @@ export function labelLook(a: { label: string | null; supDigits?: boolean; labelM
 
 /** The label's pieces in reading order, as `layoutLabel` shows them (for the typing box). */
 export function labelPieces(label: string, supDigits: boolean | undefined, marks?: LabelMarks): Piece[] {
-  return tokenize(label).flatMap((t) => tokenPieces(t, supDigits, marks));
+  return shownTokens(label).flatMap((t) => tokenPieces(t, supDigits, marks));
 }
 
 export interface LabelSpec {
@@ -1168,6 +1188,38 @@ export function fileLabelZ(a: { label?: string | null; group?: string; isotope?:
   return head && !head.dummy && head.z > 1 && m >= head.z && m <= 3 * head.z ? head.z : 6;
 }
 
+/** A raised digit or sign as a plain one. */
+const plainSign = (c: string): string => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)] ?? c;
+
+/** The charge after a label's closing bracket, plain, raised or after a caret, in a match: the text before it, and its number and signs. */
+const shownCharge = (label: string): RegExpExecArray | null => /^(.*\])\^?([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+\-−⁺⁻]{1,4})$/.exec(label);
+
+/** The charge a label that can't be read says after its closing bracket, −4 for [ZnTPPS4]4−; 0 for none. */
+export function unreadCharge(label: string): number {
+  const m = tokenize(label).length ? null : shownCharge(label.trim());
+  if (!m) return 0;
+  const said = [...m[2]].map(plainSign).join(''), n = parseInt(said, 10), signs = said.replace(/^\d+/, '');
+  return (signs[0] === '+' ? 1 : -1) * (Number.isNaN(n) ? signs.length : n);
+}
+
+/** A label's tokens as it is drawn: one that can't be read at all, ZnTPPS4, as its letters with the numbers after them. */
+function shownTokens(label: string): Token[] {
+  const read = tokenize(label);
+  if (read.length || !label.trim()) return read;
+  // (a charge at its end is raised, with the number after a bracket, [ZnTPPS4]4−, however it is typed)
+  const [, body, charge] = shownCharge(label) ?? /^(.*[^+\-−⁺⁻])([+\-−⁺⁻]{1,4})$/.exec(label) ?? ['', label, ''];
+  const out: Token[] = [];
+  for (const m of body.matchAll(/\D+|\d+/g)) {
+    const last = out[out.length - 1];
+    // (a number that starts with 0 stays as typed: ZnTPPS04)
+    if (last && /^[1-9]\d{0,5}$/.test(m[0])) { last.count = Number(m[0]); last.explicit = true; last.countAt = m.index; }
+    else out.push({ kind: 'other', text: m[0], count: 1, charge: '', at: m.index });
+  }
+  const last = out[out.length - 1];
+  if (last && charge) { last.charge = [...charge].map(plainSign).join(''); last.chargeAt = label.length - charge.length; }
+  return out;
+}
+
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
@@ -1177,7 +1229,7 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
     const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
-    const tokens = tokenize(label);
+    const tokens = shownTokens(label);
     // (or on an atom inside the label, the O of CH2OH, before its own symbol there)
     const inner = !own && head && !head.dummy && z > 1 && z !== 6 ? labelGraph(label)?.atoms : undefined;
     const at = inner ? labelIsotopeAtom(label, z, inner.map((x) => x.z), isotope) : -1;
@@ -1544,7 +1596,9 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     for (const t of spec.tokens) pieces.push(...piecesOf(t));
     let x = 0, anchor = 0;
     for (const p of pieces) {
-      const i = p.sub || p.sup ? -1 : p.text.search(/[A-Za-z0-9](?![\s\S]*[A-Za-z0-9])/);
+      // (its last letter or digit)
+      let i = p.sub || p.sup ? -1 : p.text.length - 1;
+      while (i >= 0 && !/[A-Za-z0-9]/.test(p.text[i])) i--;
       if (i >= 0) anchor = x + measure(p.text.slice(0, i), size) + measure(p.text[i], size) / 2;
       x += pieceWidth(p);
     }
@@ -2313,7 +2367,7 @@ const SAME_NICKNAME = new Map<string, boolean>();
 let nicknameKeyChars = 0;
 
 /** Nickname SMILES are rooted at their first atom, where they bond to the drawing. */
-function sameNicknameSmiles(a: string, b: string): boolean {
+export function sameNicknameSmiles(a: string, b: string): boolean {
   if (a === b) return true;
   const [first, second] = a < b ? [a, b] : [b, a];
   const key = `${first.length}:${first}${second}`;
@@ -7106,10 +7160,12 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
   // (its sign alone raised after the brackets' digit, [C2]2⁻, is [C2]²⁻)
   if (/^\[[A-Z][a-z]?[2-9₂-₉]\][2-8][⁺⁻]$/.test(label.trim())) label = plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String(d.charCodeAt(0) - 0x2080));
-  // (N2+ and O2+ with the + typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
+  // (N2+, O2+ and O3- with their sign typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
-  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
-  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
+  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name === 'O3⁻' ? 'O3-' : name) : null;
+  // (its brackets round them, [O3]-, say no more)
+  if (typed) typed.body = typed.body.replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1');
+  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || typed.body === 'O3' && typed.charge === -1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
