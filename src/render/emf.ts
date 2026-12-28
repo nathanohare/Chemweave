@@ -9,6 +9,7 @@ import { deflateSync } from 'fflate';
 import { inflateCapped } from '../io/inflate-capped';
 import { Item, Seg, ImageItem, outlineOfPrevious, parseColor } from './vector';
 import { cropFraction } from './crop';
+import { maxOf, minOf } from '../io/min-max';
 
 const UNIT = 100; // logical units per point
 const DEVICE_MM = 300; // reference device: 300 mm square at 0.1 mm per pixel
@@ -162,8 +163,9 @@ export function itemsToEmf(items: Item[], box: EmfBox, pictures?: (it: ImageItem
         i--;
         begin(EMR.POLYBEZIERTO);
         const pts = run.flatMap((c) => [[X(c.x1), Y(c.y1)], [X(c.x2), Y(c.y2)], [X(c.x), Y(c.y)]]);
-        out.i32(Math.min(...pts.map((p) => p[0]))); out.i32(Math.min(...pts.map((p) => p[1])));
-        out.i32(Math.max(...pts.map((p) => p[0]))); out.i32(Math.max(...pts.map((p) => p[1])));
+        // (a map's outline can be one curve of tens of thousands of pieces: no list of them as arguments)
+        out.i32(minOf(pts.map((p) => p[0]))); out.i32(minOf(pts.map((p) => p[1])));
+        out.i32(maxOf(pts.map((p) => p[0]))); out.i32(maxOf(pts.map((p) => p[1])));
         out.u32(pts.length);
         for (const [x, y] of pts) { out.i32(x); out.i32(y); }
         end();

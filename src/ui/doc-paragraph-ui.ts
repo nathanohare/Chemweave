@@ -43,7 +43,7 @@ export class DocParagraphUI {
   /** Every selected paragraph has this choice already (the menu then takes it off). */
   private allHave(choice: BorderChoice): boolean {
     const ed = this.host.ed();
-    const [a, b] = ed.selectedParas();
+    const [a, b] = ed.wholeSelected();
     const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
     for (let i = a; i <= b; i++) if (!hasChoice(paras[i]?.border, choice)) return false;
     return true;
@@ -54,7 +54,7 @@ export class DocParagraphUI {
     if (!this.host.file()) return;
     if (choice !== 'none') this.last = choice;
     const ed = this.host.ed();
-    const [a, b] = ed.selectedParas();
+    const [a, b] = ed.wholeSelected();
     const paras = fitParas(ed.result().paras ?? [], paraCount(ed.text));
     const all = choice !== 'none' && choice !== 'horizontal' && this.allHave(choice);
     // each paragraph keeps its other sides
@@ -84,7 +84,7 @@ export class DocParagraphUI {
     const f = this.host.file();
     if (!f) return;
     const ed = this.host.ed();
-    const [first, last] = ed.selectedParas();
+    const [first, last] = ed.wholeSelected();
     const picked = fitParas(ed.t.paras, paraCount(ed.text)).slice(first, last + 1);
     // the caret's paragraph first: its lines and shading are the ones shown, then those of the others
     const lead = [ed.currentPara(), ...picked];

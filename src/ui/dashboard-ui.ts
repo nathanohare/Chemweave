@@ -317,10 +317,10 @@ export class DashboardUi {
       get: () => (this.dash?.tiles.find((x) => x.id === id && x.kind === 'chart') as ChartTile | undefined)?.chart ?? null,
       set: (given, label) => {
         let chart = given;
-        // a decomposition tree filters by the node it is opened up to, so the filter follows the chart's path
+        // a decomposition tree or a treemap filters by the part it is opened up to, so the filter follows the chart's path
         const before = (this.dash?.tiles.find((x) => x.id === id) as ChartTile | undefined)?.chart.path ?? [];
         const after = chart.path ?? [];
-        const follow = chart.kind === 'decomp' && (after.length !== before.length || after.some((v, i) => v !== before[i]));
+        const follow = (chart.kind === 'decomp' || chart.kind === 'treemap') && (after.length !== before.length || after.some((v, i) => v !== before[i]));
         const pick = after.length ? after.map((value, level) => ({ level, value })) : undefined;
         // a chart changed to one that shows every row (a scatter chart, a histogram, a treemap) combines none: its grouping goes, and
         // the axis title the grouping gave with it (one typed by hand stays)

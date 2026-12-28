@@ -162,7 +162,7 @@ export async function graySvgUrl(src: string, raster: (src: string) => Promise<s
   try {
     const body = src.slice(m[0].length);
     const text = /;base64$/i.test(m[1]) ? new TextDecoder().decode(Uint8Array.from(atob(body), (c) => c.charCodeAt(0))) : decodeURIComponent(body);
-    let gray = recolorMarkup(text, 'gray');
+    let gray = recolorMarkup(text, 'gray', false);
     // (a photo or a bitmap inside it, as a Windows metafile's copy often is, has its colors in its pixels)
     // (read as the browser reads it, so an address written in any way is found, and words that only look like one are left)
     const svg = /data|&#|\\/i.test(gray) ? new DOMParser().parseFromString(gray, 'image/svg+xml') : null;

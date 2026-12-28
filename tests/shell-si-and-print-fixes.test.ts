@@ -78,6 +78,8 @@ describe('Find Structure in Files and Check Figure for Journal on a slide', () =
   it('the keyframe checked is kept within the pages the slide prints', () => {
     const at = main.indexOf('const pages = slidePages(deck, i);');
     expect(at).toBeGreaterThan(-1);
-    expect(main.slice(at, at + 300)).toContain('Math.min(deck.current?.canvas ? canvasKeys.picked(deck) : 0, pages.length - 1)');
+    expect(main.slice(at, at + 300)).toContain('pages[pickedPage(deck)]');
+    // (a stop of the show: never past the last, tests/c-main-2591.test.ts)
+    expect(main).toContain('stopAtKey(s.anims ?? [], s.canvas, deck.size, canvasKeys.picked(deck))');
   });
 });

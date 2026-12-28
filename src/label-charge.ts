@@ -62,3 +62,6 @@ export const carboxylateBeside = (a: { charge: number; label?: string | null; gr
 export function atomCharge(a: { charge: number; label?: string | null }): number {
   return a.charge || labelCharge(a.label);
 }
+
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: { atoms: { charge: number }[] }): number => g.atoms.reduce((s, a) => s + a.charge, 0);
