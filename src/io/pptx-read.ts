@@ -2715,6 +2715,8 @@ class Reader {
    */
   private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
     const alt = c.getAttribute('descr')?.trim() || undefined;
+    // (what is hidden is saved without one: its own stays as the tags brought it back)
+    if (!alt && /^(?:1|true)$/.test(c.getAttribute('hidden') ?? '')) return;
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
@@ -6661,6 +6663,19 @@ function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['fro
   return g && id !== undefined && [0, 1, 2, 3].includes(g.port) ? { shape: id, port: g.port } : undefined;
 }
 
+/** How many of the flipped groups that hold a shape are flipped left to right (`h`), or top to bottom. */
+function flipCounter(flipped: readonly FlippedGroup[]): (shape: number, h: boolean) => number {
+  const sorted = (h: boolean, at: 'from' | 'to') => flipped.filter((f) => (h ? f.h : f.v)).map((f) => f[at]).sort((a, b) => a - b);
+  const bounds = { h: [sorted(true, 'from'), sorted(true, 'to')], v: [sorted(false, 'from'), sorted(false, 'to')] };
+  /** How many of `list` (sorted) are no more than `x`. */
+  const upTo = (list: number[], x: number): number => {
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] <= x) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  return (shape, h) => { const [from, to] = bounds[h ? 'h' : 'v']; return upTo(from, shape) - upTo(to, shape); };
+}
+
 /**
  * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
  * moved in PowerPoint and now away from that point, or that PowerPoint no longer joins to it, was taken off the thing: it stays where it was put. An end on the
@@ -6669,7 +6684,45 @@ function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['fro
  * an end on it is on the side it shows on.
  */
 function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyMap<number, number>, copies: ReadonlyMap<number, number[]>, flipped: readonly FlippedGroup[], originals: ReadonlyMap<number, boolean>): void {
-  const sideNow = (shape: number, port: number) => flipped.reduce((side, f) => (shape >= f.from && shape < f.to && (side % 2 ? f.h : f.v) ? (side + 2) % 4 : side), port);
+  // (a hostile file holds thousands of copies of one flipped group: nothing here looks at every
+  // group or every copy for each end)
+  const flips = flipCounter(flipped);
+  const sideNow = (shape: number, port: number) => (port + 2 * flips(shape, port % 2 === 1)) % 4;
+  const copyLists = new Map<number, Shape[]>(), grids = new Map<string, (p: Vec) => number>();
+  const copiesOf = (key: number): Shape[] => {
+    let list = copyLists.get(key);
+    if (!list) copyLists.set(key, (list = (copies.get(key) ?? [key]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; })));
+    return list;
+  };
+  // the first of the copies of `key` (as an index) with its connection point `side(x)` within 1 of a
+  // point, -1 for none: found by the points' places
+  const firstAt = (key: number, name: string, side: (x: Shape) => number): ((p: Vec) => number) => {
+    let find = grids.get(`${key} ${name}`);
+    if (!find) {
+      // (each cell's points in their copies' order; one in the same place as another is never first)
+      const cells = new Map<string, { i: number; q: Vec }[]>(), seen = new Set<string>();
+      copiesOf(key).forEach((x, i) => {
+        const q = gluePoint(x, side(x)), at = `${Math.floor(q.x)} ${Math.floor(q.y)}`;
+        const place = `${q.x} ${q.y}`;
+        if (seen.has(place)) return;
+        seen.add(place);
+        const cell = cells.get(at);
+        if (cell) cell.push({ i, q }); else cells.set(at, [{ i, q }]);
+      });
+      find = (p) => {
+        let best = -1;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          for (const c of cells.get(`${Math.floor(p.x) + dx} ${Math.floor(p.y) + dy}`) ?? []) {
+            if (best >= 0 && c.i >= best) break;
+            if (Math.hypot(c.q.x - p.x, c.q.y - p.y) <= 1) { best = c.i; break; }
+          }
+        }
+        return best;
+      };
+      grids.set(`${key} ${name}`, find);
+    }
+    return find;
+  };
   for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
@@ -6681,13 +6734,17 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
       const near = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y) <= 1; };
       const own = on(sh, sideNow(sh.id, g.port));
       if (near(sh, own.g.port)) return own;
-      const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
-      const other = all.find((x) => near(x, sideNow(x.id, g.port)));
+      const other = copiesOf(g.shape)[firstAt(g.shape, `shown ${g.port}`, (x) => sideNow(x.id, g.port))(p)];
       if (other) return on(other, sideNow(other.id, g.port));
       // (nor one drawn as a shape goes to a copy of the shape it was on, which is gone)
       const gone = read.drawn && !!glue && originals.get(glue.shape) === false;
       if (!moved) return gone || (loose ?? !!connectionSite(sh, g.port, 1)) ? { g: undefined, p } : own;
-      for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
+      let first: { i: number; side: number } | null = null;
+      for (const side of [0, 1, 2, 3]) {
+        const i = firstAt(g.shape, `at ${side}`, () => side)(p);
+        if (i >= 0 && (!first || i < first.i)) first = { i, side };
+      }
+      if (first) return on(copiesOf(g.shape)[first.i], first.side);
       return { g: undefined, p };
     };
     const tail = at(r.from, read.tail), head = at(r.to, read.head);

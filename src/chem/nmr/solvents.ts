@@ -24,7 +24,7 @@ export const SOLVENTS: SolventRow[] = [
   { key: 'C6D6', names: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene', '[D6]-benzene'], plain: [], plainImpurity: ['benzene'] },
   { key: 'CD2Cl2', names: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane', '[D2]-dichloromethane'], plain: [], plainImpurity: ['dichloromethane'], headerOnly: ['DCM'] },
   { key: 'CD3CN', names: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile', '[D3]-acetonitrile'], plain: [], plainImpurity: ['acetonitrile'] },
-  { key: 'D2O', names: ['D2O', 'deuterium oxide'], plain: [], plainImpurity: [] },
+  { key: 'D2O', names: ['D2O', 'deuterium oxide', 'deuterated water', 'heavy water'], plain: [], plainImpurity: [] },
   { key: 'THF-d8', names: ['THF-d8', 'd8-THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF', '[D8]-THF'], plain: ['THF'], plainImpurity: ['tetrahydrofuran'] },
   { key: 'toluene-d8', names: ['toluene-d8', 'd8-toluene', 'C6D5CD3', 'C7D8', '[D8]toluene', '[D8]-toluene'], plain: ['toluene'], plainImpurity: [] },
   { key: 'CD3NO2', names: ['CD3NO2', 'nitromethane-d3'], plain: [], plainImpurity: [] },

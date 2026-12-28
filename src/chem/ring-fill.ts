@@ -37,13 +37,69 @@ export const FILL_MAX_RING = 30;
 /** Is each atom of the ring bonded to the next, round to the first? */
 const closed = (doc: Doc, ring: number[]) => ring.length >= 3 && ring.every((id, i) => !!doc.bondBetween(id, ring[(i + 1) % ring.length]));
 
+/** Is `p` inside the closed outline `poly`? */
+function inside(poly: { x: number; y: number }[], p: { x: number; y: number }): boolean {
+  let odd = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < a.x + ((p.y - a.y) / (b.y - a.y)) * (b.x - a.x)) odd = !odd;
+  }
+  return odd;
+}
+
+const middle = (poly: { x: number; y: number }[]) => ({ x: poly.reduce((t, p) => t + p.x, 0) / poly.length, y: poly.reduce((t, p) => t + p.y, 0) / poly.length });
+
+/** The ring round what two rings sharing a run of bonds don't both have, in order; null when that isn't one ring. */
+function ringBetween(doc: Doc, a: number[], b: number[]): number[] | null {
+  const inA = new Set(ringBonds(doc, a)), inB = new Set(ringBonds(doc, b));
+  const left = [...inA].filter((x) => !inB.has(x)).concat([...inB].filter((x) => !inA.has(x)));
+  if (left.length < 3 || inA.size + inB.size - left.length < 4) return null;
+  const at = new Map<number, number[]>();
+  for (const id of left) { const { a1, a2 } = doc.bonds.get(id)!; at.set(a1, [...(at.get(a1) ?? []), a2]); at.set(a2, [...(at.get(a2) ?? []), a1]); }
+  if ([...at.values()].some((n) => n.length !== 2)) return null;
+  const ring = [doc.bonds.get(left[0])!.a1];
+  for (let from = -1, now = ring[0]; ring.length < left.length;) {
+    const next = at.get(now)!.find((n) => n !== from)!;
+    if (next === ring[0]) return null;
+    from = now;
+    ring.push((now = next));
+  }
+  return ring;
+}
+
+/**
+ * Of a cage's rings (three bridges between two atoms, bicyclo[1.1.1]pentane), the ones side by side as drawn: a ring
+ * drawn round another gives way to the ring between the two, unless that one is larger.
+ */
+function sideBySide(doc: Doc, rings: number[][]): number[][] {
+  const out = [...rings];
+  for (let i = 0, budget = 4 * out.length; i < out.length && budget > 0; i++) {
+    const poly = ringGeometry(doc, out[i]).poly!, has = new Set(out[i]);
+    for (let k = 0; k < out.length; k++) {
+      if (k === i) continue;
+      const extra = out[k].filter((id) => !has.has(id));
+      if (extra.length > out[k].length - 3 || !extra.every((id) => inside(poly, doc.atoms.get(id)!))) continue;
+      // (one with every atom on the outline: inside it by its middle, a hexagon at the edge of a large ring round several)
+      if (!extra.length && !inside(poly, middle(ringGeometry(doc, out[k]).poly!))) continue;
+      const between = ringBetween(doc, out[i], out[k]);
+      if (!between || between.length > out[i].length) continue;
+      budget--;
+      // (looked at again as it is now, or gone where it is there already)
+      if (out.some((r) => sameRing(r, between))) out.splice(i, 1); else out[i] = between;
+      i--;
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * Fill the rings wholly among these bonds (inside an edit). Rings that are filled already keep
  * their fill. Returns the ids of the fill shapes, new and old.
  */
 export function fillRings(doc: Doc, bonds: Iterable<number>, look: Partial<Shape> = {}): number[] {
   const out: number[] = [];
-  for (const ring of ringsIn(doc, bonds, FILL_MAX_RING)) {
+  for (const ring of sideBySide(doc, ringsIn(doc, bonds, FILL_MAX_RING))) {
     const had = ringFillOf(doc, ring);
     if (had) { out.push(had.id); continue; }
     const s = doc.addShape({ kind: 'ring', ring, ...ringGeometry(doc, ring), filled: true, fillColor: RING_FILL_COLOUR, z: -1000, ...look });

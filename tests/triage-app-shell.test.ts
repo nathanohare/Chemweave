@@ -42,7 +42,7 @@ describe('undo from the 3-D model and Arrange goes through the deck history', ()
     expect(b).toContain('undo();');
   });
   it('Arrange\'s live preview is undone with undo() too', () => {
-    expect(main).toContain('new ArrangeDialog({ apply: (o) => editor.arrangeScheme(o), undo: () => undo() })');
+    expect(main).toMatch(/new ArrangeDialog\(\{\s*apply: \(o\) => editor\.arrangeScheme\(o\), undo: \(\) => undo\(\),/);
   });
 });
 

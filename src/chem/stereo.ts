@@ -15,7 +15,7 @@ import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
-import { fitsV2000, molCoord } from './molfile-header';
+import { fitsV2000, molCoord, v30Lines } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
@@ -863,13 +863,7 @@ function readV3000(lines: string[]): Ctab | null {
       if (b0 >= 0) out.push(...body.slice(a1 + 1, b0));
       if (bondOut.length) out.push('BEGIN BOND', ...bondOut, 'END BOND');
       out.push(...body.slice(b0 >= 0 ? b1 + 1 : a1 + 1));
-      const wrapped = out.flatMap((t) => {
-        const parts: string[] = [];
-        let rest = t;
-        while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
-        parts.push(`M  V30 ${rest}`);
-        return parts;
-      });
+      const wrapped = out.flatMap(v30Lines);
       return [...head, ...wrapped, ...tail].join('\n');
     },
   };
