@@ -2355,7 +2355,7 @@ export class Sheet {
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
       // (a picture another workbook holds can't come: nor what the cell says in its place, #VALUE!)
-      const shown = src?.rich && block.from !== this.wb && input === src.rich.input ? undefined : input;
+      const shown = src?.rich && block.from !== this.wb && input === '#VALUE!' ? undefined : input;
       this.setCell(row, col, { input: shown, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
       if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
