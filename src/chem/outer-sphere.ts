@@ -2,17 +2,23 @@
 // chloride. One answer for the saved structure (species.ts), Expand Label (aloneGraph), Electron Count and Check Structure, worked out from the label
 // as it is typed, before a reader takes its brackets off.
 
-import { GROUP_LIKE, elementNumber, groupNumber } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, groupNumber } from './elements';
 import { looseLigands } from './loose-ligands';
 import { HIGHEST_STATE } from './metal-oxides';
-import { NICKNAMES } from './labels';
+import { NICKNAMES, writesOxidation } from './labels';
+import { LIGANDS } from './ligands';
 
 /** A complex and the ions beside it, [Co(NH3)5Cl]Cl2: `inner` Co(NH3)5Cl, `charge` 2, and Cl twice in `ions`. */
 export interface Spheres { inner: string; charge: number; ions: string[] }
 
+/** The Ligand Library's bipyridines, phenanthrolines and terpyridines by every name each has, terpy, tpy and terpyridine, with the places each takes on a metal. */
+const DIIMINES: Readonly<Record<string, number>> = Object.fromEntries(LIGANDS.filter((l) => l.family === 'bipyridines' && !l.x).flatMap((l) => l.abbr.map((name) => [name, l.l])));
+/** Whether a ligand is one of them, by any of its names. */
+export const isDiimine = (name: string): boolean => Object.hasOwn(DIIMINES, name);
 /** Neutral ligands, by the places each takes on a metal. */
 const PLACES: Readonly<Record<string, number>> = {
-  NH3: 1, H2O: 1, OH2: 1, MeCN: 1, NCMe: 1, py: 1, CO: 1, DMSO: 1, dmso: 1, DMF: 1, THF: 1, MeOH: 1, en: 2, bpy: 2, bipy: 2, phen: 2, dmbpy: 2, dtbbpy: 2, dppz: 2, terpy: 3, tpy: 3, dien: 3,
+  ...DIIMINES,
+  NH3: 1, H2O: 1, OH2: 1, MeCN: 1, NCMe: 1, py: 1, CO: 1, DMSO: 1, dmso: 1, DMF: 1, THF: 1, MeOH: 1, en: 2, dien: 3,
 };
 /** Anions that stay on the metal where a halide after them doesn't, the NO2 of Co(NH3)5(NO2)Cl2. */
 const HELD: ReadonlySet<string> = new Set(['NO2', 'ONO', 'NCS', 'SCN', 'N3', 'CN', 'OH']);
@@ -25,9 +31,11 @@ const IONS: Readonly<Record<string, number>> = { F: 1, Cl: 1, Br: 1, I: 1, NO3: 
 const CHARGES: Readonly<Record<string, readonly number[]>> = {
   Mg: [2], Al: [3], Ga: [3], Ti: [3], V: [2, 3], Cr: [2, 3], Mn: [2, 3], Fe: [2, 3], Co: [2, 3], Ni: [2], Cu: [2], Zn: [2], Cd: [2], Ru: [2, 3], Rh: [3], Os: [2, 3], Ir: [3], Pd: [2, 4], Pt: [2, 4],
 };
+/** Whether a metal is one of them. */
+export const hasSixPlaces = (z: number): boolean => Object.hasOwn(CHARGES, SYMBOLS[z]);
 /** Metals with no d electrons, known with six places only where ligands fill all of them, and those that keep six with 18 electrons or fewer. */
 const MAIN: ReadonlySet<string> = new Set(['Mg', 'Al', 'Ga']), EARLY: ReadonlySet<string> = new Set(['Ti', 'V', 'Cr', 'Mn']);
-const PART = /\(([A-Za-z\d]{1,6})\)(\d?)|(F|Cl|Br|I|SO4$)(?![a-z])(\d?)/y;
+const PART = /\(([A-Za-z\d]{1,13})\)(\d?)|(F|Cl|Br|I|SO4(?!\d))(?![a-z])(\d?)/y;
 
 /** A label's metal and the parts after it, each with its count; null for any label with something else in it. */
 function partsOf(label: string): { metal: string; parts: { name: string; n: number }[] } | null {
@@ -51,7 +59,8 @@ function partsOf(label: string): { metal: string; parts: { name: string; n: numb
 export function outerSphere(label: string): Spheres | 'ambiguous' | null {
   if (label.length > 60 || NICKNAMES[label]) return null;
   const text = label.trim().normalize('NFKC'), plain = text.replace(/^(?:cis|trans|fac|mer)-/, ''), read = partsOf(looseLigands(plain)), z = read ? elementNumber(read.metal) : undefined;
-  if (!read || !z || GROUP_LIKE.has(read.metal)) return null;
+  // (Co(I)(NH3)5Cl2: the (I) may be the metal's oxidation number)
+  if (!read || !z || GROUP_LIKE.has(read.metal) || writesOxidation(plain, 0)) return null;
   const { metal, parts } = read, group = groupNumber(z) ?? 0;
   const count = (of: { name: string; n: number }[], each: (name: string) => number): number => of.reduce((s, p) => s + p.n * each(p.name), 0);
   const isIon = (p: { name: string }) => Object.hasOwn(IONS, p.name), fixed = parts.filter((p) => !isIon(p)), anions = parts.filter(isIon), carbonyl = fixed.some((p) => p.name === 'CO');
@@ -60,7 +69,9 @@ export function outerSphere(label: string): Spheres | 'ambiguous' | null {
   if (!neutral || state > (HIGHEST_STATE[metal] ?? 2)) return null;
   // (four places round platinum(II) or palladium(II): [Pt(NH3)4]Cl2 and [Pt(terpy)Cl]Cl)
   const square = /^P[dt]$/.test(metal) && state === 2, room = square ? 4 : 6;
-  if (places + beside <= room || (square && places + beside > 6) || (square && places < 3)) return null;
+  if (places + beside <= room || (square && places < 3)) return null;
+  // (platinum(II) with five ligands or more, Pt(NH3)5Cl2, is no complex it has)
+  if (square && places > 4) return 'ambiguous';
   // (and more than 18 electrons: a seven-coordinate TaCl(CO)3(py)3 has just them. Titanium(III) to manganese(III) have six places with fewer too; so have magnesium and aluminum)
   if (!square && !(group > 3 && group < 13 && group + 2 * neutral + held + count(anions, (n) => IONS[n]) > 18) && !(EARLY.has(metal) && !carbonyl) && !MAIN.has(metal)) return null;
   const kept = room - places, last = parts.lastIndexOf(fixed[fixed.length - 1]), before = anions.filter((p) => parts.indexOf(p) < last), after = anions.filter((p) => !before.includes(p));
