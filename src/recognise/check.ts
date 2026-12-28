@@ -34,7 +34,7 @@ export interface Engine {
 /** Put what was read on a drawing at (cx, cy), inside an edit; `molblock` is the AI model's answer as a molfile. Returns the new atoms. */
 export function placeRead(doc: Doc, r: ReadResult, molblock: string | null, cx: number, cy: number): number[] {
   if (r.kind === 'graph') return addRead(doc, r.graph, r.w, r.h, cx, cy).ids;
-  return molblock ? addMolfile(doc, molblock, cx, cy) : [];
+  return molblock ? addMolfile(doc, molblock, cx, cy, { either: true }) : [];
 }
 
 export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): Promise<Checked> {
@@ -44,7 +44,7 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   const pending = r.kind === 'smiles' && r.smiles ? await chem.smilesToMol(closedSmiles(r.smiles)) : null;
   doc.edit('Read', () => {
     if (r.kind === 'graph') placed = addRead(doc, r.graph, r.w, r.h, 0, 0);
-    else if (pending) placed = { ids: addMolfile(doc, pending, 0, 0), problems: [] };
+    else if (pending) placed = { ids: addMolfile(doc, pending, 0, 0, { either: true }), problems: [] };
   });
   const problems = [...placed.problems];
   if (r.kind === 'smiles') {

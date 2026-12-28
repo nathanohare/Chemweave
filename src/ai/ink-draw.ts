@@ -152,7 +152,7 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     if (contents) return edited(item, ink, contents, line);
     const mid = middle(ink);
     if (item.kind === 'structure' && molblock) {
-      const ids = addMolfile(doc, molblock, 0, 0), b = atomsBox(doc, ids, m), c = middle(b);
+      const ids = addMolfile(doc, molblock, 0, 0, { either: true }), b = atomsBox(doc, ids, m), c = middle(b);
       for (const id of ids) { sel.atoms.add(id); for (const x of doc.adj.get(id) ?? []) sel.bonds.add(x); }
       return [{ item, ink, mid, atoms: true, box: { x1: b.x1 - c.x, y1: b.y1 - c.y, x2: b.x2 - c.x, y2: b.y2 - c.y }, to: (at: Vec) => move(ids, { x: at.x - c.x, y: at.y - c.y }) }];
     }

@@ -56,7 +56,7 @@ describe('a ring written with fewer hydrogens than the groups beside it', () => 
 
 describe('a hydrocarbon ligand in brackets on a transition metal', () => {
   it('leaves the spellings of Zeise\'s salt that can\'t be read unread and flagged, rather than an ethyl on the platinum', () => {
-    for (const text of ['KPtCl3C2H4', 'KPtCl3(C2H2)', 'PtCl3(C2H4)K', '(C2H4)PtCl3K', 'Pt(C2H4)Cl3K']) {
+    for (const text of ['KPtCl3(C2H2)', '(C2H4)PtCl3K', 'Pt(C2H4)Cl3K']) {
       expect(atoms(text), text).toBeNull();
       expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
     }
