@@ -508,8 +508,8 @@ const PROTON_LETTERS = /[(,] ?(?:br )?(?:[sm]|[dtq]{1,4}|\d{1,2}H)(?= ?[,)]|$)/;
 /** What says that it is an enthalpy after all: its standard-state or activation sign, or a unit of energy, "ΔH° (s, kJ/mol)", "ΔH (kJ/mol, DMSO)". */
 const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|\bk?cal\b|\bm?eV\b/;
 /** Whether a heading names a nucleus at all. */
-/** A solvent's formula, or a frequency with no space, in a heading: their digits before a capital are no nucleus, "CD3OD", "D2O", "101MHz". */
-const NO_NUCLEUS = /(?:[A-Z][a-z]?\d{0,2}){1,6}[A-Z][a-z]?\d{0,2}|\d{1,4}(?:\.\d{1,3})? ?MHz/g;
+/** A solvent's formula, or a frequency with no space, in a heading: their digits before a capital are no nucleus, "CD3OD", "(CD3)2CO", "101MHz". */
+const NO_NUCLEUS = /\((?:[A-Z][a-z]?\d?){1,4}\)\d[A-Z]{1,2}|(?:[A-Z][a-z]?\d{0,2}){1,6}[A-Z][a-z]?\d{0,2}|\d{1,4}(?:\.\d{1,3})? ?MHz/g;
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
 /**

@@ -63,7 +63,7 @@ describe('NMR lists', () => {
     const found = (head: string, q: string): number => findRows(parseUserTable(`Compound\t${head}\nA\t128.4\nB\t60.2`, 'T', 't')!, q).length;
     expect(found('δ 13C, 1H-decoupled (ppm)', '128.6')).toBe(1);
     expect(found('13C, 1H-decoupled (ppm)', '128.6')).toBe(1);
-    for (const more of ['CD3OD, ppm', 'D2O, ppm', '101MHz, ppm']) expect(found(`δ 13C, 1H-decoupled (${more})`, '128.6'), more).toBe(1);
+    for (const more of ['CD3OD, ppm', 'D2O, ppm', '(CD3)2CO, ppm', '(CD3)2SO, ppm', '101MHz, ppm']) expect(found(`δ 13C, 1H-decoupled (${more})`, '128.6'), more).toBe(1);
     expect(found('δ 13C (1H-decoupled) (ppm)', '128.6')).toBe(1);
     // (a nucleus named in capitals, or by its letters after the δ, is still one)
     for (const h of ['CARBON shift, 1H-decoupled (ppm)', 'CARBON shift, 101MHz (ppm)', 'δCO (ppm)', 'δCO, 1H-decoupled (ppm)']) expect(found(h, '128.6'), h).toBe(1);
