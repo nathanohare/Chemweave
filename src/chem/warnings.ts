@@ -10,6 +10,7 @@ import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
+import { outerSphere } from './outer-sphere';
 import { bracketedSalt, holdsMetal, isMetal, LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
@@ -315,13 +316,16 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   // (a double bond to a metal is no lone pair given it: COPh on Pd=)
   const ext = a.label && toMetal && !carboxylateOnMetal(doc, a) && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && (/^C(?!N|O$)/.test(a.label) || acylHead(a.label) || noPairWithBond(a.label, 2) || (head?.z === 6 && !head.aromatic && /[=≡]/.test(a.label) && !isocyanideLabel(a.label)))) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
+    // (more ligands than the metal has places for, which its text can't place: saved bonded to it. With a hydrate's water, too)
+    const spheres = !a.group && !a.charge && onContactsOnly(doc, a.id) ? a.label.split(/[·•]/).map(outerSphere) : [];
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
+    else if (spheres.includes('ambiguous') && !/[·•]0/.test(a.label)) out.push(`“${given.label}” has more ligands than the metal usually has room for. Put square brackets around the complex, as in [Co(NH₃)₆]Cl₃, so that the ions beside it are told apart.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
     else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0) || bracketedSalt(a.label.trim().normalize('NFKC'))) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) {
       // (but for a metal in no state it is known in, its counts typed in subscript characters, PdCl₂Et₂OH)
-      const doubt = isLoneCompound(a) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
+      const doubt = isLoneCompound(a) || spheres.some((s) => s) ? undefined : labelDoubt(onTheLine(a.label), 0, 0, true);
       if (doubt === 'state' || doubt === 'ion') out.push(readWrongly(given.label!, doubt));
     }
     // (a sulfate between two metals, each held by an oxygen of its own, which its text can't show)

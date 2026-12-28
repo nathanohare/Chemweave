@@ -14,6 +14,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
+import { hasSixPlaces, outerSphere } from './outer-sphere';
 import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
@@ -58,6 +59,8 @@ export interface Species {
    * counts the formula and mass, leaves those bonds out.
    */
   drawn?: MiniGraph;
+  /** Whether a sulfate or carbonate is on its metal by one oxygen, which the label's own atoms don't show (looseOxygen). */
+  loose?: true;
 }
 
 const SUP: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-' };
@@ -318,6 +321,16 @@ function readComplexSalt(body: string): Species | null {
   return { body: as, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
 }
 
+/** An ammine, aqua or polypyridyl complex typed with no brackets and more halides than places, Co(NH3)6Cl3: its cation and the halides beside it (outerSphere). */
+function readSpheres(body: string): Species | null {
+  const s = outerSphere(body);
+  if (!s || s === 'ambiguous') return null;
+  const complex = readFormula(s.inner, s.charge, true), beside = s.ions.map((ion) => counterAnion(HALIDES.has(ion) ? ion : `(${ion})`)?.graph);
+  if (complex?.charge !== s.charge || !beside.every((g) => !!g)) return null;
+  const all = (g: MiniGraph) => joined([g, ...beside]);
+  return { body, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
+}
+
 const ELEMENT_NAMES: Record<string, string> = {
   He: 'helium', Ne: 'neon', Ar: 'argon', Kr: 'krypton', Xe: 'xenon', H: 'hydrogen', B: 'boron', C: 'carbon', N: 'nitrogen', O: 'oxygen', F: 'fluorine', Si: 'silicon', P: 'phosphorus', S: 'sulfur', Cl: 'chlorine', Br: 'bromine', I: 'iodine',
   Li: 'lithium', Na: 'sodium', K: 'potassium', Rb: 'rubidium', Cs: 'cesium', Ag: 'silver', Tl: 'thallium', Be: 'beryllium', Mg: 'magnesium', Ca: 'calcium', Sr: 'strontium', Ba: 'barium', Zn: 'zinc' };
@@ -470,7 +483,30 @@ function readFormula(body: string, written: number, complex = false): Species | 
     // (aluminum's six waters as coordination bonds are refused by the engine: beside it instead)
     drawn = drawn && g.atoms[center].z !== 13 ? charged(drawn) : undefined;
   }
-  return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
+  const loose = drawn && looseOxygen(drawn);
+  if (loose) { drawn = loose(drawn!); g = loose(g); }
+  return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}), ...(loose ? { loose: true } : {}) };
+}
+
+/**
+ * A sulfate or carbonate that a metal with room for six has one place left for is bonded by one oxygen, not two: [Co(NH3)5(SO4)]Cl and [Co(NH3)5(CO3)]NO3,
+ * beside [Co(NH3)4(CO3)]NO3, whose carbonate has both (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chs. 7 and 21). Gives what takes
+ * the second off, its charge then its own, from the complex as drawn and from its parts; null where all have their place.
+ */
+function looseOxygen(drawn: MiniGraph): ((g: MiniGraph) => MiniGraph) | null {
+  const metals = drawn.atoms.flatMap((a, i) => (isMetal(a.z) && !a.dummy ? [i] : [])), center = metals[0];
+  if (metals.length !== 1 || !hasSixPlaces(drawn.atoms[center].z)) return null;
+  const near = (i: number): number[] => drawn.bonds.flatMap((b) => (b.a === i ? [b.b] : b.b === i ? [b.a] : []));
+  const bound = near(center);
+  // (a ring or an alkene on its side takes fewer places than it has atoms there)
+  if (bound.length !== 7 || bound.filter((i) => drawn.atoms[i].z === 6).length > 1) return null;
+  const isO = (i: number): boolean => drawn.atoms[i].z === 8 && !drawn.atoms[i].charge;
+  const second = bound.find((o, k) => isO(o) && near(o).some((x) => x !== center && [6, 16].includes(drawn.atoms[x].z) && near(x).every((y) => drawn.atoms[y].z === 8) && bound.slice(0, k).some((p) => isO(p) && near(p).includes(x))));
+  if (second === undefined) return null;
+  return (g) => ({
+    atoms: g.atoms.map((a, i) => (i === second ? { ...a, charge: a.charge - 1 } : i === center ? { ...a, charge: a.charge + 1 } : a)),
+    bonds: g.bonds.filter((b) => !((b.a === center && b.b === second) || (b.b === center && b.a === second))),
+  });
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2, nor one in small letters after another ligand, Pd(OMe)2py; the Copy of a word is no cobalt). */
@@ -619,6 +655,8 @@ function readFragment(body: string): Species | null {
 export interface ReadOptions {
   /** The box is set to Chemical: a group or atom on its own (OH, CH3, NO2, Cl) is read as the radical or atom it stands for. */
   fragments?: boolean;
+  /** The text came out of square brackets, which say that all of it is on the metal. */
+  boxed?: boolean;
 }
 
 /**
@@ -660,7 +698,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const read = text.trim().replace(/[®™]$/, '');
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
   const raw = /[\]\s][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
-  if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
+  // (a longer one only where its ions are told apart, as Electron Count tells them)
+  if (!raw || /[\n\r\t]/.test(raw) || (raw.length > 40 && typeof (outerSphere(raw) ?? '') !== 'object')) return null;
   const split = splitCharge(raw);
   if (!split) return null;
   const { body, charge: written } = split;
@@ -668,9 +707,11 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
   // and on. A reading that doesn't change the text is no reading)
-  const reread = (now: string): Species | null => {
+  // (what comes out of square brackets, a geometry in them too, [cis-Co(NH3)4Cl3], is all on the metal: outerSphere)
+  const boxedText = !!opts.boxed || raw.includes('['), how = boxedText ? { ...opts, boxed: true } : opts;
+  const reread = (now: string, as = how): Species | null => {
     const text = now + (written ? chargeText(written) : '');
-    return text === raw || text === body ? null : readSpecies(text, opts);
+    return text === raw || text === body ? null : readSpecies(text, as);
   };
   // (a metal with one water, CrOH23+: Cr(OH2)³⁺, not two hydroxides)
   // (CuNH32⁺ and CuOH2²⁺, by their charge as it is raised; and not one that could be two ions, CuNH32+)
@@ -683,7 +724,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (only before a complex, as readLabel reads it: cis-CH=CH names a double bond's sides)
   const geo = holdsMetal(body) ? /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body) : null;
   if (geo) {
-    const own = reread(body.slice(geo[0].length));
+    // (one whose text doesn't say which are bound, cis-Pt(NH3)4Cl2, has them all on the metal, as Check Structure warns)
+    const own = outerSphere(body) === 'ambiguous' ? reread(body.slice(geo[0].length), { ...how, boxed: true }) : reread(body.slice(geo[0].length));
     return own ? { ...own, body } : null;
   }
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3−: as readLabel reads it, without them)
@@ -723,7 +765,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (pieces.length > 1) {
     // (a hydrate's count is of the molecule after it: CuSO4·5H2O, bounded as a salt's ions are. Not a name's own number, 2,6-lutidine)
     const read = pieces.map((p, i) => {
-      const n = i ? /^\d+(?=[A-Z([])/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, opts);
+      const n = i ? /^\d+(?=[A-Z([])/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, how);
       if (!n || !one) return one;
       const times = Number(n);
       if (n[0] === '0' || times > MAX_SALT_COUNT || one.charge || times * one.graph.atoms.length > MAX_LABEL_ATOMS) return null;
@@ -745,6 +787,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       const z = elementNumber(m[1])!;
       return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
     }
+    const spheres = boxedText ? null : readSpheres(body);
+    if (spheres) return spheres;
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
     // (with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
@@ -1282,6 +1326,9 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
   // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
   if (typed?.drawn) return typed.drawn.atoms.some((x) => x.dummy) ? null : typed.drawn;
+  // (an ammine's halides that it has no place for are ions beside it, Co(NH3)6Cl3, with a hydrate's water too)
+  // (and a sulfate on it by one oxygen: looseOxygen)
+  if (read?.drawn && (read.loose || a.label.split(/[·•]/).map(outerSphere).some((s) => s && s !== 'ambiguous'))) return read.drawn;
   const abbreviated = abbreviatedCation(a.label, read);
   const g = typed ? typed.graph : read && (!read.expected || abbreviated) && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)
