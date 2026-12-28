@@ -6877,7 +6877,8 @@ export class SiMode {
       // (nor in its place once reports were taken out or put in: that can be the other one's)
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
-      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (one that got an ID in its place is this line's, whatever other report says the same)
+      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
