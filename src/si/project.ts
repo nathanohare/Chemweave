@@ -123,7 +123,7 @@ export class SiProjectError extends Error {}
 
 /** A save not made because another program changed the same thing in the file since it was read here (`path`: that file). */
 export class ChangedOutsideError extends SiProjectError {
-  constructor(readonly path: string, message: string, /** A text file: what it holds now. */ readonly text: string | null = null, /** Another file: the values changed in both, as that program has them. */ readonly told: ReadonlyMap<string, string> = new Map(), /** What that file holds now can't be read. */ readonly unreadable = false) { super(message); }
+  constructor(readonly path: string, message: string, /** A text file: what it holds now. */ readonly text: string | null = null, /** Another file: the values changed in both, as that program has them. */ readonly told: ReadonlyMap<string, string> = new Map(), /** What that file holds now can't be read. */ readonly unreadable = false, /** The values this save was refused over (`told` has those of earlier ones as well). */ readonly clashes: readonly string[] = []) { super(message); }
 }
 
 /** The files that are kept in memory whole while the project is open, and saved from there. */
@@ -134,6 +134,8 @@ const isWatched = (rel: string): boolean => {
 };
 /** What of them says which pages there are, in their order. */
 const ORDERS: ReadonlySet<string> = new Set(['compound_order', 'children']);
+/** Lists of rows without IDs, joined row by row. */
+const ROWS: ReadonlySet<string> = new Set(['authors', 'affiliations']);
 /** What of them is always written as it is here: what the file is, and what the save itself writes (the tree is put together by treeToSave). */
 const MINE: ReadonlySet<string> = new Set(['id', 'type', 'format_version', 'saved_by_version', 'section_tree']);
 const REPLY_CHANGED = 'Another program changed or deleted this reply in the project’s folder, so your change was not saved. The page now shows the replies as they are there.';
@@ -945,7 +947,7 @@ export class SiProject {
     if (JSON.stringify(now) === known) return;
     if (rel === PROJECT_FILE) this.checkFormat((now as Json).format_version);
     for (const x of [was, now]) this.clean(rel, x);
-    const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
+    const got = takeOutside(was, data, now, { orders: ORDERS, mine: MINE, rows: ROWS, told: (name, theirs) => told.get(name) === (JSON.stringify(theirs) ?? '') });
     if (got.took || got.clashes.length) this.outside = true;
     if (!got.clashes.length) { if (got.took) took?.(was, now); return; }
     replaceContents(data, now);
@@ -953,7 +955,7 @@ export class SiProject {
     this.refused.set(rel, { data, now: JSON.stringify(now), known });
     for (const c of got.clashes) told.set(c.name, JSON.stringify(c.theirs) ?? '');
     this.told.set(rel, told);
-    throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told));
+    throw new ChangedOutsideError(rel, `Another program changed the same thing in the project’s folder since it was read here (${rel}: ${got.clashes[0].name || 'its contents'}), so your change was not saved over it. Make the change again to replace the other version (Undo brings that one back).`, null, new Map(told), false, got.clashes.map((c) => c.name));
   }
 
   /** Another program that saved the project in a newer file format meanwhile: nothing is saved over it, and the project is read-only from here on, as when such a one is opened. */
@@ -1035,7 +1037,12 @@ export class SiProject {
   }
   private sectionSavedQuietly(s: SiSection): Promise<boolean> { return this.savedQuietly(join(s.folder, SECTION_FILE), () => this.saveSection(s)); }
   /** The person is being asked whose version stays: until they say theirs does (keepMine), a save that comes by itself (a box left) is refused again. */
-  asking(e: ChangedOutsideError): void { this.told.delete(e.path); }
+  asking(e: ChangedOutsideError): void {
+    const told = this.told.get(e.path);
+    // (what they were told of before that stays told)
+    for (const name of e.clashes) told?.delete(name);
+    if (!e.clashes.length || !told?.size) this.told.delete(e.path);
+  }
   /** The person chose the other program's version: what the file is known as is then theirs, so the next change here, back to the old value too, is one of its own. */
   takeTheirs(e: ChangedOutsideError): void {
     const got = this.refused.get(e.path);
@@ -1165,14 +1172,14 @@ export class SiProject {
   /** The section tree as it was here when project.json was last read or saved. */
   private treeRead: Json[] = [];
 
-  /** `taking`: called before what another program changed is put into the settings here; what it gives back is then called with the settings as that program's change left them in the file. */
-  private async writeSettings(tree: Json[], going?: () => void, taking?: () => (theirs: Json) => void): Promise<void> {
+  /** `taking`: called before what another program changed is put into the settings here; what it gives back is then called with the settings as they are written, with that program's change, and as its file has them. */
+  private async writeSettings(tree: Json[], going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     // (copies: the settings here can be changed while the file is read and written, and that is kept for the next save)
     const sent = cloneJson(this.settings);
     const out: Json = { format_version: FORMAT_VERSION, saved_by_version: this.programVersion || this.savedBy, ...cloneJson(sent), section_tree: tree };
     copyFloats(sent, out);
     going?.();
-    await this.writeJson(PROJECT_FILE, out, () => {
+    await this.writeJson(PROJECT_FILE, out, (_, file) => {
       // (the same object: a page may hold it)
       const now: Json = { ...defaultSettings(nameOf(this.folder.where.replace(/\\/g, '/'))), ...out };
       copyFloats(out, now);
@@ -1180,9 +1187,9 @@ export class SiProject {
       const taken = taking?.();
       if (same(sent, this.settings)) replaceContents(this.settings, now);
       else {
-        for (const c of takeOutside(sent, this.settings, now).clashes) this.leftUndone.push(`Another program changed the same thing in ${PROJECT_FILE} (${c.name}) while you were changing it, so yours was kept.`);
+        for (const c of takeOutside(sent, this.settings, now, { rows: ROWS }).clashes) this.leftUndone.push(`Another program changed the same thing in ${PROJECT_FILE} (${c.name}) while you were changing it, so yours was kept.`);
       }
-      taken?.(now);
+      taken?.(now, file as Json);
     });
     this.savedTree = cloneJson(tree);
     if (this.shownTree) this.arrange(tree);
@@ -1210,7 +1217,7 @@ export class SiProject {
   }
 
   /** `going`: called as the settings are taken to be written; a change made after that isn't in this save. */
-  async saveSettings(going?: () => void, taking?: () => (theirs: Json) => void): Promise<void> {
+  async saveSettings(going?: () => void, taking?: () => (theirs: Json, file: Json) => void): Promise<void> {
     this.checkWritable();
     await this.writeSettings(await this.treeToSave(), going, taking);
   }
@@ -1270,11 +1277,40 @@ export class SiProject {
     });
     try { await write; } catch (e) {
       // (refused for another program's change: it is then where that program has it, so its page and its place agree)
-      if (e instanceof ChangedOutsideError && s.type === 'xray') this.followCompound(s, data.anchored ? str(data.compound) : '');
+      if (e instanceof ChangedOutsideError && s.type === 'xray') await this.followSaved(s, data, under);
       throw e;
     }
     // (another program may have given it a place of its own: that came in with this save)
-    if (s.type === 'xray' && (data.anchored || under)) this.followCompound(s, data.anchored ? str(data.compound) : '');
+    if (s.type === 'xray' && (data.anchored || under)) await this.followSaved(s, data, under);
+  }
+
+  /** An X-ray structure's page goes where its file has it (`under`: it was under a compound). Another program that took it out from under one may have put it in a section too: it goes there. */
+  private async followSaved(s: SiSection, data: Json, under: boolean): Promise<void> {
+    this.followCompound(s, data.anchored ? str(data.compound) : '');
+    if (data.anchored || !under || !this.top.includes(s)) return;
+    let now: unknown;
+    try { const text = await this.folder.readText(PROJECT_FILE); now = text === null ? null : parsePyJson(text); } catch { return; /* (at the top, until it can be read) */ }
+    const find = (l: unknown, parent: string): { parent: string; before: string[] } | null => {
+      // (a section can be its ID alone, as in placeTree)
+      const nodes = (Array.isArray(l) ? l : []).map((n) => (typeof n === 'string' ? { id: n } : n)).filter(isObj), at = nodes.findIndex((n) => n.id === s.id);
+      if (at >= 0) return { parent, before: nodes.slice(0, at).map((n) => str(n.id)) };
+      for (const n of nodes) { const hit = find(n.children, str(n.id)); if (hit) return hit; }
+      return null;
+    };
+    const there = isObj(now) ? find(now.section_tree, '') : null, at = this.top.indexOf(s);
+    const parent = there?.parent ? this.sections.find((x) => x.id === there.parent && x.type === 'text') : null;
+    if (!there || at < 0) return;
+    // (in a section that is not shown here yet: at the end until then, which is no move of it, so the next save leaves it in there)
+    if (parent === undefined) {
+      for (const tree of new Set([this.treeRead, ...(this.shownTree ? [this.shownTree] : [])])) if (!find(tree, '')) tree.push({ id: s.id });
+      return;
+    }
+    this.top.splice(at, 1);
+    // (sections can't be nested deeper: then after the one it was put in, as in placeTree)
+    const deep = !!parent && this.depth(parent) >= MAX_SECTION_DEPTH, under2 = deep ? this.parent(parent) : parent, list = under2 ? under2.children : this.top;
+    const before = deep ? [parent!.id] : there.before;
+    list.splice(Math.max(-1, ...list.flatMap((x, i) => (before.includes(x.id) ? [i] : []))) + 1, 0, s);
+    s.parentId = under2?.id ?? null;
   }
 
   /**

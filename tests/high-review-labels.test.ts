@@ -141,7 +141,7 @@ describe('Contract Label and Define Abbreviation judge E/Z by the chemistry (rev
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
     const define = main.slice(main.indexOf('async function defineNickname'), main.indexOf('async function deleteNickname'));
     expect(define).toMatch(/groupStereoLoss\(doc, editor\.sel\.atoms\)/);
-    expect(main).toMatch(/case 'contract-label': case 'define-nickname': \{[^\n]*return 'error' in g \? g\.error : groupStereoLoss\(doc, editor\.sel\.atoms\); \}/);
+    expect(main).toMatch(/case 'contract-label': case 'define-nickname': \{[^\n]*return 'error' in g \? g\.error : groupStereoLoss\(doc, editor\.sel\.atoms\) \?\? \(lazy \? null : repeatLoss\(doc, editor\.sel\.atoms\)\); \}/);
   });
 });
 
