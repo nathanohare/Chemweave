@@ -448,11 +448,14 @@ export function stretchesAt(text: string, i: number): boolean {
   if (i <= 0 || i >= text.length) return false;
   const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
   if (low(i)) return false;
+  const ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
+  // (asked first: in a long run of marks each of them would look back over the whole run)
+  if (!WIDE.test(ch) || JOINED.test(ch) || STAYS_CLOSE.test(ch)) return false;
   // (a character with a mark on it counts as itself)
   let b = i - 1;
   while (b > 0 && JOINED.test(text[b])) b--;
-  const prev = low(b) ? text.slice(Math.max(0, b - 1), b + 1) : text[b], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
-  return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch) && !OPENS.test(prev) && !STAYS_CLOSE.test(ch);
+  const prev = low(b) ? text.slice(Math.max(0, b - 1), b + 1) : text[b];
+  return WIDE.test(prev) && !OPENS.test(prev);
 }
 
 /** Whether a line may break before the character at `i` for the Chinese or Japanese either side of it. */
