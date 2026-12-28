@@ -35,9 +35,35 @@ describe('an ee with a space after its minus sign', () => {
   });
 });
 
+describe('a true minus (U+2212) with a space after it', () => {
+  it.each(['3a\n92% yield\n− 94% ee', '3a\n− 94% ee', '92%\n− 94% ee', '92% yield;\n− 94% ee', '92%\r\n− 94% ee', '- 92% yield\n− 94% ee', '3a\n92% yield\n- 94% ee', '3a\n– 94% ee'])('is one on a line of its own: %j', (t) => {
+    expect(value(t)).toBe(-94);
+    expect(annotateText(t).ee).toBe('−94');
+  });
+  it.each(['ee − 94%', 'ee − 94', 'ee −94', '(ee − 94%)', '(ee − 94)', 'dr 10:1, ee − 94%', 'dr 10:1, ee − 94', 'conv. 92%, ee − 94%', 'enantiomeric excess − 94%', 'e.e. − 94%', 'EE − 94%'])('is one after "ee" with no "=": %s', (t) => {
+    expect(value(t)).toBe(-94);
+  });
+  it('keeps a limit before it, and is never a yield', () => {
+    for (const t of ['ee < − 94%', 'ee < − 94']) expect(eeValue(t), t).toEqual(['<', -94, false]);
+    expect(parseValues('ee − 94%')).toEqual({ ee: '−94' });
+    expect(annotateText('3a, 92%, ee − 94%')).toMatchObject({ ids: ['3a'], yield: '92', ee: '−94' });
+    expect(sentenceRecords('Ketone 3a was obtained in 92% yield (ee − 94%).')[0]).toMatchObject({ ids: ['3a'], yield: '92', ee: '−94' });
+  });
+  it('leaves other values as they are', () => {
+    for (const t of ['92 − 94% ee', '92% − 94% ee', '10:1 dr − 94% ee', 'ee = 94 − 96%']) expect(value(t), t).toBe(94);
+    expect(parseValues('94% ee − 92% yield')).toEqual({ ee: '94', yield: '92' });
+    for (const dash of ['−', '–']) expect(parseValues(`yield and ee ${dash} 92% yield, 94% ee`), dash).toEqual({ ee: '94', yield: '92' });
+    expect(parseValues('0 − 25 °C').temperature).toBe('25 °C');
+  });
+});
+
 describe('a dash that is no minus', () => {
-  it.each(['92 – 94% ee', '92% – 94% ee', '3a – 94% ee', '10:1 dr – 94% ee', 'ee – 94%', 'ee - 94%', '94% ee – 10:1 dr', 'ee = 94 – 96%', '3a\n- 94% ee', '- 92% yield\n- 94% ee', '- 94% ee\n- 92% yield'])('leaves the ee as it is: %s', (t) => {
+  it.each(['92 – 94% ee', '92% – 94% ee', '3a – 94% ee', '10:1 dr – 94% ee', 'ee – 94%', 'ee - 94%', '94% ee – 10:1 dr', 'ee = 94 – 96%', '- 92% yield\n- 94% ee', '- 94% ee\n- 92% yield'])('leaves the ee as it is: %s', (t) => {
     expect(value(t)).toBe(94);
+  });
+  it('but after "ee" its number is the ee\'s, no yield', () => {
+    for (const t of ['ee – 94%', 'ee - 94%']) expect(parseValues(t), t).toEqual({ ee: '94' });
+    expect(value('conv. 92%, ee – 94%')).toBe(94);
   });
   it('and an empty value has no ee', () => {
     for (const t of ['', '−', '− ', '– % ee', 'ee = −']) expect(eeValue(t), t).toBeNull();
@@ -48,5 +74,9 @@ it('reads a long text of many of them in step with its length', () => {
   const start = performance.now();
   expect(parseValues('− 94% ee, '.repeat(5000)).ee).toBe('−94');
   expect(value(`${'= − '.repeat(20000)}94`)).toBe(-94);
+  expect(value('3a\n− 94% ee\n'.repeat(5000))).toBe(-94);
+  expect(value('- 94% ee\n'.repeat(5000))).toBe(94);
+  expect(value(`${'3a\n'.repeat(20000)}- 94% ee`)).toBe(-94);
+  expect(parseValues(`${'ee '.repeat(20000)}ee${' '.repeat(50000)}94`).ee).toBeUndefined();
   expect(performance.now() - start).toBeLessThan(5000);
 });
