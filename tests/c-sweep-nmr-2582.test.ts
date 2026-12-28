@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkData, parsePeakLists, type PredictedRow } from '../src/chem/nmr/check';
 import { predictCouplings, protonGroups, type JGraph } from '../src/chem/nmr/coupling';
-import { exchangeRange } from '../src/chem/nmr/exchange';
+import { exchangeRange, ratioAsOrder } from '../src/chem/nmr/exchange';
 import { envCodes } from '../src/chem/nmr/env';
 import { peakCount } from '../src/chem/nmr/peak-details';
 import { namerGraph, type NamerGraph } from '../src/chem/namer-graph';
@@ -94,8 +94,11 @@ describe('Check Data', () => {
   });
   it('knows water with a little D2O from D2O with a little water', () => {
     const water = (solvent: string) => { const l = read(`1H NMR (400 MHz, ${solvent}) δ 3.60 (s, 2H), 1.20 (s, 3H).`); return [l.solvent, !!l.water]; };
-    for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)', 'H2O (10% D2O)', 'H2O (90%)/D2O (10%)', 'H2O/D2O 90%/10%', 'H2O with 10% deuterated water']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
-    for (const s of ['D2O', 'D2O/H2O 9:1', 'H2O/D2O 1:9', '5% H2O in D2O', 'D2O, water suppression', 'D2O/H2O', 'D2O (10% H2O)', 'deuterated water']) expect([s, ...water(s)]).toEqual([s, 'D2O', false]);
+    for (const s of ['H2O/D2O 9:1', '9:1 H2O/D2O', 'D2O/H2O 1:9', '10% D2O in H2O', '90% H2O/10% D2O', 'H2O/D2O', 'H₂O–D₂O (9:1)', 'H2O (10% D2O)', 'H2O (90%)/D2O (10%)', 'H2O/D2O 90%/10%', 'H2O with 10% deuterated water', '1:9 D2O/H2O', '0.5:9.5 D2O/H2O', 'H2O/D2O 9.5:0.5', '1:9 (v/v) D2O/H2O']) expect([s, ...water(s)]).toEqual([s, 'D2O', true]);
+    for (const s of ['D2O', 'D2O/H2O 9:1', 'H2O/D2O 1:9', '5% H2O in D2O', 'D2O, water suppression', 'D2O/H2O', 'D2O (10% H2O)', 'deuterated water', '1:9 H2O/D2O', 'H2O/D2O 0.5:9.5', '9:1 (v/v) D2O/H2O']) expect([s, ...water(s)]).toEqual([s, 'D2O', false]);
+  });
+  it('takes no pair of shifts after D2O and water for a ratio', () => {
+    expect(['δ 4.79/3.61 (D2O/H2O 9:1)', 'D2O/H2O 4.79/3.61', 'D2O/H2O 80/40'].map(ratioAsOrder)).toEqual(['δ 4.79/3.61 (D2O/H2O)', 'D2O/H2O 4.79/3.61', 'D2O/H2O 80/40']);
   });
   it('reads an integration with a decimal comma whole', () => {
     expect(['s, 0,5H', 's,2,97 H', '1,02H, d, J = 8,0 Hz', 'd, J = 8,0 Hz, 2,0H'].map((t) => peakCount(t, 'H'))).toEqual([0.5, 2.97, 1.02, 2]);

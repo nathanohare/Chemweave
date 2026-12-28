@@ -8,7 +8,7 @@ import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutSigns, withoutUncertainties } from './j-label';
 import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
-import { mostlyWater } from './exchange';
+import { mostlyWater, ratioAsOrder } from './exchange';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
@@ -182,10 +182,10 @@ export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut:
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
   // (and an italic 𝛿 from a PDF is a δ)
-  // (and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", are no shifts)
+  // (and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", are no shifts; one of D2O and water says first which there is more of)
   // (and a literature's shifts after the measured ones, "; lit. δH 7.30", are left out)
   // (and a label with a space before its number, "C 1 (170.5)", is read as "C1 (170.5)")
-  const t = withJoinedLabels(withRoundBrackets(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text))))))))
+  const t = withJoinedLabels(withRoundBrackets(withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(ratioAsOrder(plainReport(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -643,7 +643,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
       // (after a few rounds with every other peak as far off, or a long list, whose peaks come up one at a time, would take
       // minutes; not at once, as another signal may take this one's peak, and one far off is then all it has)
       const main = mainPeak(k);
-      if (round >= 12) peaks.forEach((p, pi) => { if (pi !== main && dist(p, rows[k].shift) > farOff(rows[k], false)) costs[k][pi] = BARRED; });
+      // (the other H of a CH2 may be up to 1 ppm away, so those peaks are left for longer)
+      if (round >= 12) peaks.forEach((p, pi) => { if (pi !== main && dist(p, rows[k].shift) > farOff(rows[k], round < 40)) costs[k][pi] = BARRED; });
     });
     const shared = peaks.map((_p, pi) => pi).filter((pi) => nuc === '1H' && single(peaks[pi]) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
     if (!shared.length && !far.some((x) => x.length)) break;

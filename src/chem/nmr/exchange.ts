@@ -78,10 +78,30 @@ export function mostlyWater(written: string): boolean {
   if (after) return light.test(after[1]) ? Number(after[2]) >= 50 : Number(after[2]) <= 50;
   const percent = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}%\s{0,3}(?:v\/v\s{0,3})?(D2O|H2O|deuterium oxide|water)(?![A-Za-z\d])/i.exec(header);
   if (percent) return light.test(percent[2]) ? Number(percent[1]) >= 50 : Number(percent[1]) <= 50;
-  const ratio = /(?:^|[^\d.:])(\d{1,3}(?:\.\d{1,2})?)\s{0,2}%?\s{0,2}[:/]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.:])/.exec(header);
+  const ratio = /(?:^|[^\d.:])(\d{1,3}(?:\.\d{1,2})?)\s{0,2}%?\s{0,2}[:/]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|:\d)/.exec(header);
   if (ratio) { const [a, b] = [Number(ratio[1]), Number(ratio[2])]; return light.test(mix[1]) ? a >= b : b >= a; }
   if (!mix[2] || mix[2] === ',') return false;
   return light.test(mix[2].toLowerCase() === 'in' ? mix[3] : mix[1]);
+}
+
+const WATERS = String.raw`(D[2₂]O|H[2₂]O|deuterium oxide|water)\s{0,3}[/:+‒–—-]\s{0,3}(D[2₂]O|H[2₂]O|deuterium oxide|water)(?![A-Za-z\d])`;
+const PARTS = String.raw`(\d{1,3}(?:[.,]\d{1,2})?)\s{0,2}[:/]\s{0,2}(\d{1,3}(?:[.,]\d{1,2})?)`;
+/** A ratio before a mixture of D2O and water, "1:9 D2O/H2O", "1:9 (v/v) D2O/H2O", and one after it, "H2O/D2O 0.5:9.5". */
+const RATIO_THEN_WATERS = new RegExp(String.raw`(^|[^\w.,:/])${PARTS}\s{0,3}(?:\(?v\/v\)?\s{0,3})?${WATERS}`, 'gi');
+const WATERS_THEN_RATIO = new RegExp(String.raw`(^|[^\w.,:/])${WATERS}[\s,(=]{0,4}${PARTS}(?![\d.]|:\d|\s{0,3}\((?!v\/v)|\s{0,3}ppm)`, 'gi');
+/** The text with each ratio of D2O and water told by their order, the larger part first, as mostlyWater reads a mixture with no
+ *  numbers: "1:9 D2O/H2O" is "H2O/D2O". A ratio's numbers are taken out of a report later, as they are no shifts. */
+export function ratioAsOrder(text: string): string {
+  const order = (first: string, second: string, m: string, n: string): string | null => {
+    const heavy = (w: string) => /^d/i.test(w), [a, b] = [m, n].map((x) => Number(x.replace(',', '.')));
+    // (a pair of shifts, "D2O/H2O 4.79/3.61", makes no whole number of parts)
+    if (heavy(first) === heavy(second) || Math.abs(a + b - Math.round(a + b)) > 0.005 || a + b > 100.005) return null;
+    const water = heavy(first) ? b >= a : a >= b;
+    return water ? 'H2O/D2O' : 'D2O/H2O';
+  };
+  return text
+    .replace(RATIO_THEN_WATERS, (all: string, lead: string, m: string, n: string, p: string, q: string) => { const o = order(p, q, m, n); return o ? lead + o : all; })
+    .replace(WATERS_THEN_RATIO, (all: string, lead: string, p: string, q: string, m: string, n: string) => { const o = order(p, q, m, n); return o ? lead + o : all; });
 }
 
 /** The usual range for an O, N or S hydrogen in a solvent, or null for other atoms. */
