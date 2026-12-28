@@ -32,7 +32,16 @@ const MOST_SIZE = 1638;
  * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
  * code is the font's own, Unicode with \\u, or Shift-JIS with \\j), as its font has it (one of the Symbol font by that font's code), or null for any other field.
  */
-export function symbolSign(inst: string, font: string): { ch: string; font?: string; size?: number; sign: boolean } | null {
+export function symbolSign(inst: string, font: string): Sign | null {
+  // (the last answer is kept: a reader asks again for each piece of a field's result, and a
+  // hostile file's instruction is hundreds of thousands of characters long)
+  if (inst !== signAsked.inst || font !== signAsked.font) signAsked = { inst, font, got: readSign(inst, font) };
+  return signAsked.got ? { ...signAsked.got } : null;
+}
+type Sign = { ch: string; font?: string; size?: number; sign: boolean };
+let signAsked: { inst: string; font: string; got: Sign | null } = { inst: '', font: '', got: null };
+
+function readSign(inst: string, font: string): Sign | null {
   const m = /^\s*SYMBOL\s+(0x[0-9a-f]+|\d+)(?![0-9a-z])/i.exec(inst);
   if (!m) return null;
   let code = Number(m[1]);
