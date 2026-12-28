@@ -32,7 +32,7 @@ function draw(atoms: At[], joins: Join[]): { doc: Doc; ids: number[] } {
   return { doc, ids };
 }
 const opened = (kind: 'mol' | 'cml', text: string): Doc => sceneToDoc(readScene(kind, text)!, new Doc().style).doc;
-const attr = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1];
+const attr = (tag: string, name: string) => tag.split(` ${name}="`)[1]?.split('"')[0];
 
 describe('a ferrocene after Split Hapto Bond in Chem4Word CML', () => {
   const doc = new Doc();
