@@ -2093,9 +2093,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     // (a file written here before counted a hydrogen near this atom, on a hydrogen or partial bond, as its own: more than its valence takes)
     const all = drawnHydrogens({ atoms, bonds }, final, i), own = drawnHydrogens({ atoms, bonds }, final, i, ownH), a = atoms[i], z = elementNumber(a.sym) ?? 0;
     const near = own < all && hasImplicitH(z);
-    // (an element with higher valences, phosphorus or sulfur, has two more or four more in them: any odd number too many is not its own)
+    // (an element with higher valences, phosphorus or sulfur, has two more or four more in them: any odd number too many is not its own, nor as many too many as there are hydrogens near it, the two of a chloride with two hydrogen bonds)
     const most = near ? (z === 8 && !a.charge && (final.get(i) ?? []).some((k) => bonds[k].dative && bonds[k].b === i) ? 0 : implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0)) : n;
-    const over = n - own - most, drawn = over > 0 && (z < 10 || z === 14 || over % 2 === 1) ? all : own;
+    const over = n - own - most, drawn = over > 0 && (z < 10 || z === 14 || over % 2 === 1 || over === all - own) ? all : own;
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
