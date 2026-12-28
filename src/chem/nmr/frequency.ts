@@ -196,11 +196,17 @@ const NEXT_HEADING = /^(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?(?:\s
 export const ISOMER_BEFORE = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)(?![A-Za-z])[^\d]{0,40}$/i;
 /** The shifts with decimals of a stretch of a list, in order, its brackets read past. */
 const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' ').matchAll(/(?:^|[^\w.])((?:[-−](?=\d))?\d{1,3}\.\d{1,3})(?![\d.])/g)].map((m) => Number(m[1].replace('−', '-')));
+/** A δ before each shift of a list, "δH 2.12": [1] the shift. */
+const OWN_DELTA = /^δ\s{0,3}[HC]\s{0,3}[:=]?\s{0,3}([-−]?\d{1,3}\.\d{1,3})(?![\d.])/;
 /** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
- *  heading, outside brackets. `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
+ *  heading, outside brackets. After a comma, a δH or δC whose shift is close to one of the report's own, `reported`, is still the literature's, "lit. δH 7.30, δH 2.12". `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
  *  "lit. 170.6; 128.5; 21.1": as long as each is close to the next of them, else it is the list's own next shift, "128.6; 128.4; lit. 128.6; 77.2". */
-function literatureListEnd(text: string, at: number, measured: number[] = []): number {
+function literatureListEnd(text: string, at: number, measured: number[] = [], reported: () => number[] = () => []): number {
   let depth = 0, k = 0;
+  const stillTheirs = (end: number): boolean => {
+    const m = /,\s{0,3}$/.test(text.slice(Math.max(at, end - 4), end)) ? OWN_DELTA.exec(text.slice(end, end + 20)) : null, v = m ? Number(m[1].replace('−', '-')) : NaN;
+    return !!m && reported().some((x) => Math.abs(x - v) <= (v > 15 ? 1 : 0.1));
+  };
   const goesOn = (end: number): boolean => {
     const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?![\d.])/.exec(text.slice(end, end + 13)) : null;
     return !!m && Math.abs(Number(`${m[1].replace('−', '-')}.${m[2] ?? 0}`) - measured[k]) <= (measured.some((x) => x > 15) ? 1 : 0.1);
@@ -209,7 +215,7 @@ function literatureListEnd(text: string, at: number, measured: number[] = []): n
     const ch = text[end];
     if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') { if (!depth) return end; depth--; }
-    else if (!depth && ((ch === ';' && !goesOn(end)) || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)))
+    else if (!depth && ((ch === ';' && !goesOn(end)) || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)) && !stillTheirs(end))
       || (/[\dcprn⁰¹²³⁴-⁹]/i.test(ch) && !/[A-Za-z\d.⁰¹²³⁴-⁹]/.test(text[end - 1] ?? '') && NEXT_HEADING.test(text.slice(end, end + 50))))) return end;
   }
   return text.length;
@@ -224,8 +230,9 @@ export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|(?:[L
 function shiftsAround(text: string): { first: number; last: number; low: number; high: number } | null {
   const bare = withoutFrequencies(text.replace(/(?:^|[\s,;δ𝛿])[CH]-?(?:[12]?\d|30)[a-z'′″]{0,2}\s{0,2},(?=\s{1,3}\d)/gu, ' ; ').replace(/(?:(?:C(?:q|H[23]?)?|H)[\s-]{0,2}\d{1,2}[a-z'′″]{0,2}|(?:^|[\s,;δ𝛿])(?!NMR|ppm)[A-Za-z][A-Za-z\d=-]{0,8}(?=\s{0,3}\())\s{0,3}(?::|[–—-]\s|\(\s?(\d{1,3}\.\d{1,4})(?:[^()\d.](?:[^()]|\([^()]{0,40}\)){0,120})?\))/g, (_w, shift?: string) => `; ${shift ?? ''} `).replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
   // (a list of whole numbers alone: those that stand as its items, "194 (2C), 100, 71")
-  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])(\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
-  const n = [...bare.matchAll(items)].map((m) => Number(m[1] ?? m[2]));
+  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])([-−]?\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
+  // (a minus with a space or comma before it is the shift's own, "30.0, −5.0", not a range's)
+  const n = [...bare.matchAll(items)].map((m) => Number((m[1] ?? m[2]).replace('−', '-')));
   return n.length ? { first: n[0], last: n[n.length - 1], low: minOf(n), high: maxOf(n) } : null;
 }
 /**
@@ -238,7 +245,7 @@ export function withoutLiteratureShifts(text: string): string {
   if (!/[Ll]it|LIT|eported/.test(text)) return text;
   const heads = [...text.matchAll(/NMR|δ\s?[HC](?![a-z])/g)].map((m) => m.index);
   if (!heads.length) heads.push(text.search(/δ/));
-  let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, ofCommas = false, opening: ReturnType<typeof shiftsAround> = null;
+  let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, ofCommas = false, own: number[] | null = null, opening: ReturnType<typeof shiftsAround> = null;
   for (const m of text.matchAll(LITERATURE_FIRST)) {
     const start = m.index + m[1].length;
     if (start < from) continue;
@@ -258,8 +265,8 @@ export function withoutLiteratureShifts(text: string): string {
     if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || ISOMER_BEFORE.test(before) || !/[δ𝛿][^]*\d/u.test(text.slice(at, start)))) continue;
     const end = m.index + m[0].length, labeled = /^[A-Z]/.test(text.slice(end, end + 1)) ? /[([]\s{0,3}(\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 24)) : null, value = labeled ? Number(labeled[1]) : Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))![0].replace('−', '-'));
     // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
-    const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(points(text.slice(end, end + 110)));
-    const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= low - near && Number(next[1]) <= high + near;
+    const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}([-−]?\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(points(text.slice(end, end + 110)));
+    const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), second = next ? Number(next[1].replace('−', '-')) : NaN, inside = second >= low - near && second <= high + near;
     const again = first !== last && (inside || !!labeled) && Math.abs(value - first) < Math.abs(value - last);
     // (whole numbers with no δ up to the end of the sentence, "lit. 171, 129, 22" or references, "lit. 12, 13", are none of this list's, unless
     // the first compares the shift just before, "170, lit. 171, 128")
@@ -274,7 +281,8 @@ export function withoutLiteratureShifts(text: string): string {
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
-    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : []) : end + literatureShift(text.slice(end, end + 130));
+    own = null;
+    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : [], () => (own ??= ownShifts(out.slice(-2000)))) : end + literatureShift(text.slice(end, end + 130));
   }
   return out + text.slice(from);
 }
@@ -310,12 +318,16 @@ const MASS_NOTE = /^\s{0,3}[([]\s{0,3}(?:(?:[Ff]ound|[Cc]alcd)\b|\[?M(?:[+\-−�
  *  280.3", nor is the "and" before the last shift. */
 const OTHER_WORDS = /[A-Za-z]{2,}|[=:λ]/;
 const CARBON_WORD = /C[=≡\d]|(?:^|[^A-Za-z])(?:CO?|NHC|C?[Cc]arb(?:ene|yne|onyl)|[Aa]lkylid[ey]ne)(?![A-Za-z])|^[\s,;]{0,6}(?:and|&)\s{0,3}$/;
+/** An isomer's or rotamer's name right before a shift, with nothing but a colon, a label's bracket or a δ between, "minor isomer: ", "(Z)-isomer δ ". */
+const ISOMER_LIST = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)\s{0,3}(?:\([^()\d]{1,12}\)\s{0,3})?[:=,]?\s{0,3}(?:δ\s{0,3}[:=]?\s{0,3})?$/i;
 /** What a number over 260 in a 13C list is: such a shift is a carbene's or a metal carbonyl's. 'end': another datum, "LCMS: 311.2", or the first
  *  of a mass spectrum's fragments, "171, 128, 21; 310 (M+), 105, 77", after a semicolon or stop, or where a list going down goes up again after
  *  it too; 'skip': no shift, as a list going up goes on below it, "14, 22, 280, 128, 170"; 'shift' otherwise. `gap` stands before it, `rest` after it; `first` and
  *  `last` are the shifts read so far, `whole` tells that it has no decimals. One reader for Check NMR Data and the SI Project. */
 export function largeShift(value: number, whole: boolean, gap: string, rest: string, first: number | undefined, last: number | undefined): 'shift' | 'skip' | 'end' {
   if (value <= 260 || first === undefined || last === undefined) return 'shift';
+  // (an isomer's own list starts again with one, "; minor isomer 312.6 (C=Cr), 129.8")
+  if (value <= MAX_CARBON && !MASS_NOTE.test(rest) && ISOMER_LIST.test(gap.slice(-60))) return 'shift';
   if (MASS_NOTE.test(rest) || (OTHER_WORDS.test(gap) && !CARBON_WORD.test(gap))) return 'end';
   if (!whole || /^\s{0,3}\(/.test(rest)) return 'shift';
   const m = /^\s{0,3},\s{0,3}(\d{1,3})(?![\d.])/.exec(rest), next = m ? Number(m[1]) : null;
@@ -396,7 +408,7 @@ const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
  *  the SI Project (its mass number in plain or raised digits). */
 export const plainHeading = (text: string): string => (/RMN|NMR/.test(text) ? text.replace(/\bRMN\b/g, 'NMR')
   .replace(/(^|[^\w-])(?:[Cc]arbon|C)-13(?=\s{0,3}(?:\{[^{}]{0,30}\}\s{0,3})?[-‐-―]?\s{0,3}NMR)/g, (_w, pre: string) => `${pre}13C`)
-  .replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])\s{0,2}(\{[^{}]{0,30}\})?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`) : text);
+  .replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?((?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?)(?![A-Za-z\d])(?:\s{0,2}(\{[^{}]{0,30}\}))?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`) : text);
 
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
 const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;

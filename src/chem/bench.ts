@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, plainDegrees, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -189,8 +189,8 @@ function relativeDensity(t: string): { index: number; 0: string; 1: string; 2: s
 /** A gas's or vapor's tag in brackets: "(gas)", "(VAPOR)", "(cold gas)", "(gaseous, 20 °C)". */
 const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 
-/** The temperatures in a text; a product's number, a small k right after it or a K with a colon ("Grade 22k 46 °C", "Grade 22K: 46 °C"), is no kelvin. */
-const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => !/\dk$/i.test(m[0]) || (m[2] === 'K' && t[m.index + m[0].length] !== ':'));
+/** The temperatures in a text; a product's number, a small k right after it or a K with a colon ("Grade 22k 46 °C", "Grade 22K: 46 °C"), is no kelvin, and how fast it was heated, "10 K/min", no temperature. */
+const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => (!/\dk$/i.test(m[0]) || (m[2] === 'K' && t[m.index + m[0].length] !== ':')) && !HEATING_RATE.test(t.slice(m.index + m[0].length, m.index + m[0].length + 14)));
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {

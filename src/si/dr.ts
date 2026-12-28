@@ -108,7 +108,8 @@ export function ratioPoints(textIn: string, cell = false): string {
     if (two && Number(two[1]) + Number(two[2]) === 100) return r;
     // (an ee and an er with only a comma between them: "94,97:3", "90,90:10")
     const off = (first: number): number => Math.abs(first + parts[1] - 100);
-    if (parts.length === 2 && off(parts[0]) > 0.11 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;
+    // (not of 0, nor where the last part has a comma of its own and they don't make 100, "0,1:99,7": decimals, all of them)
+    if (parts.length === 2 && parts[0] >= 1 && off(parts[0]) > 0.11 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= (/:.*,/.test(r) ? 0.11 : 1)) return r;
     return r.replace(/,/g, '.');
   });
 }
