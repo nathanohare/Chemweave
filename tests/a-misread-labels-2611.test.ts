@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
+import { addNicknames, labelGraph, removeNickname } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { molfileToSave } from '../src/io/chem-formats';
@@ -163,5 +164,47 @@ describe('from the review of these fixes', () => {
     expect(warned(drawn('BF3(THF)', 29))).toContain('5 bonds');
     reads('AuCl(CNCH2CO2Et)', 'Cl[Au].[C-]#[N+]CC(=O)OCC');
     expect(warned(drawn('FeSCN2+'))).toBe('');
+  });
+});
+
+describe('from the outside review', () => {
+  // the iron(III) thiocyanate complex is Fe(SCN) 2+: Frank and Oswalt, J. Am. Chem. Soc. 1947, 69, 1321
+  it.each([['FeSCN2+', 'N#CS[Fe+2]'], ['FeCN2+', 'N#C[Fe+2]'], ['CoSCN2+', 'N#CS[Co+2]'], ['Fe(SCN)2+', 'N#CS[Fe+]SC#N']])('one thiocyanate and the charge of its complex: %s', reads);
+  // no source needed: each ligand is written out in its label
+  it.each([
+    ['W(CO)5(H2)+', '[H][H].[W+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+]'], ['PdCl2Et2SO', 'Cl[Pd]Cl.CCS(=O)CC'], ['AuClPtBu2Ad', 'Cl[Au].CC(C)(C)P(C(C)(C)C)C12CC3CC(CC(C3)C1)C2'], ['AuClPtBu2Tol', 'Cl[Au].Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'],
+  ])('a whole ligand stays whole: %s', reads);
+  it('an adduct with a respelled donor gives a metal nothing', () => {
+    for (const label of ['BF3(MeOH)', 'BF3(Me2CO)', 'SbCl5(Et2SO)']) expect(warned(drawn(label, 29)), label).toMatch(/has [57] bonds/);
+  });
+  it('a metal with too many nitro groups or an alkali metal on a solvent with no pair to give is said, a nitrosyl not', () => {
+    expect(warned(drawn('Zn(NO2)3'))).toContain('higher oxidation state');
+    expect(warned(drawn('Co(CO)3(NO)'))).toBe('');
+    for (const label of ['Li(CH2Cl2)+', 'Na(CHCl3)+']) expect(warned(drawn(label)), label).toContain("can't be read");
+  });
+  it('unpaired brackets and a sulfate on aluminum with its charge set beside it are said', () => {
+    for (const label of ['SO4)', 'SO4(2-']) expect(warned(drawn(label, 29)), label).toContain("don't pair up");
+    expect(warned(drawn('SO4', 13, 1, -2))).not.toBe('');
+  });
+  it('a diazo anion counts the same however its digits are typed, and keeps its charge where it gives a pair', () => {
+    const on = (label: string, dative = false) => {
+      const { doc, id } = drawn(label, 46);
+      if (dative) doc.edit('Bond', () => { for (const b of doc.bonds.values()) doc.updateBond(b.id, { display: 'dative' }); });
+      const metal = [...doc.atoms.values()].find((a) => a.z === 46)!.id;
+      return { count: countElectrons(doc, metal).map((c) => [c.electrons, c.oxidation]), smiles: saved({ doc, id }) };
+    };
+    expect(on('EtO2CCN2-').count).toEqual(on('EtO₂CCN₂⁻').count);
+    expect(on('EtO2CCN2-').count[0][1]).toBe(1);
+    expect(on('Me3SiCN2-', true).smiles).not.toBe(on('Me3SiCN2-').smiles);
+  });
+  it('one alkoxide with a numbered group keeps the number', () => {
+    expect(labelGraph('TiOR1')!.atoms.find((a) => a.dummy)!.generic).toBe('R1');
+    expect(labelGraph('TiOR4')!.atoms.filter((a) => a.dummy).map((a) => a.generic)).toEqual(['R', 'R', 'R', 'R']);
+  });
+  it("the person's own abbreviation is what they say, in a complex too", () => {
+    addNicknames({ acetone: 'O=C([2H])[2H]' });
+    try { expect(saved(drawn('PdCl2(acetone)2'))).toContain('[2H]'); } finally { removeNickname('acetone'); }
+    // no source needed: acetone is CH3COCH3
+    reads('PdCl2(acetone)2', 'Cl[Pd]Cl.CC(C)=O.CC(C)=O');
   });
 });

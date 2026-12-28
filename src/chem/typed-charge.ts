@@ -85,13 +85,16 @@ export function severalAtoms(label: string): boolean {
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round
- * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), and after a metal written
- * after its ligands, (PPh3)2Pd2+ (metalAfterLigands).
+ * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), after a metal written
+ * after its ligands, (PPh3)2Pd2+ (metalAfterLigands), and after one cyanide or thiocyanate on a metal, FeSCN2+.
  */
 export function chargeDigitAt(formula: string): number | undefined {
   // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
   if (/^\[(?:[^[\]]+\][2-8]|[^[\]]*[A-Z][^[\]]*\]1)[+\-−]$/.test(formula)) return formula.length - 2;
   if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
+  // (one cyanide or thiocyanate straight on a metal, FeSCN2+: its iron(III) complex, not two on a metal with 1+)
+  const pseudo = /^([A-Z][a-z]?)(?:SCN|NCS|CN)[23]\+$/.exec(formula);
+  if (pseudo && isMetal(elementNumber(pseudo[1]) ?? 0)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;
   const digits = m[1], count = Number(digits.slice(0, -1)), charge = Number(digits.slice(-1));
@@ -141,3 +144,6 @@ function countOf(formula: string, z: number): number {
   for (const [, sym, c] of formula.matchAll(/([A-Z][a-z]?)(\d*)/g)) if (elementNumber(sym) === z) n += c ? Number(c) : 1;
   return n;
 }
+
+/** Is a label a diazo compound's anion, EtO2CCN2− or EtO₂CCN₂⁻, which holds a metal by its carbon (diazoOnMetal in given-pairs.ts)? */
+export const isDiazoAnion = (label: string): boolean => /C[HD]?(?:N2|\(=?N2\))[-–−⁻]$/.test(label.normalize('NFKC'));

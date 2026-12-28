@@ -28,8 +28,8 @@ describe('an ion typed with its charge and no space, as its cell shows it', () =
     }
   });
   it('a count before the sign stays a count', () => {
-    // no source needed: ammonium is NH4+, nitrate NO3−, caffeine with a proton C8H11N4O2+
-    for (const [text, el, n, q] of [['NH4+', 'H', 4, 1], ['NO3-', 'O', 3, -1], ['C8H11N4O2+', 'O', 2, 1]] as const) {
+    // no source needed: ammonium is NH4+, nitrate NO3−, caffeine with a proton C8H11N4O2+, pervanadyl VO2+; FORMULA writes two silvers with one charge as Ag2+
+    for (const [text, el, n, q] of [['NH4+', 'H', 4, 1], ['NO3-', 'O', 3, -1], ['C8H11N4O2+', 'O', 2, 1], ['VO2+', 'O', 2, 1], ['Ag2+', 'Ag', 2, 1]] as const) {
       const f = formulaWithCharge(text)!;
       expect([f.counts.get(el), f.charge], text).toEqual([n, q]);
     }
@@ -59,7 +59,7 @@ describe('a document figure flipped one way, with R and S labels from its file',
   const style = newDocument().drawingStyle;
   const label = (o: Extract<DocObject, { kind: 'drawing' }>) => [...shownFigure(o, style).atoms.values()].map((a) => a.stereoLabel?.text).find(Boolean);
   it('shows the mirror image\'s label', () => {
-    for (const [is, was] of [['(S)', '(R)'], ['R', 'S'], ['(2S,3R)', '(2R,3S)'], ['(Sp)', '(Rp)'], ['(Sa)', '(Ra)'], ['(P)', '(M)']]) for (const flip of [{ flipH: true }, { flipV: true }]) expect(label({ ...figure(was), ...flip }), was).toBe(is);
+    for (const [is, was] of [['(S)', '(R)'], ['R', 'S'], ['(2S,3R)', '(2R,3S)'], ['(Sp)', '(Rp)'], ['(1R,1′R)', '(1S,1′S)'], ['(Sa)', '(Ra)'], ['(P)', '(M)']]) for (const flip of [{ flipH: true }, { flipV: true }]) expect(label({ ...figure(was), ...flip }), was).toBe(is);
     expect(flippedContents({ ...figure('(R)'), flipH: true }, style)!.atoms.map((a) => a.stereoLabel?.text)).toContain('(S)');
   });
   it('keeps the label of a half turn, one the mirror doesn\'t change and one typed by hand', () => {

@@ -15,9 +15,10 @@ export interface Piece {
 const HILL = /^((?:[A-Z][a-z]?\d*)+)((?:\s\d+)?[+\-−])?$/;
 /**
  * An ion whose charge is written with no space before it (Ca2+, Fe3+, SO42-): the last digit is the charge's, not a count. Metals
- * alone, the common oxoanions, halide complexes and oxo cations only: NH4+, NO3- and C8H11N4O2+ end in a count.
+ * alone, the common oxoanions, halide complexes and oxo cations only: NH4+, NO3- and C8H11N4O2+ end in a count,
+ * as do VO2+ (dioxovanadium(V), or VO 2+ with its space) and Ag2+.
  */
-const ION = /^((?:Mg|Ca|Sr|Ba|Ra|Be|Zn|Cd|Cu|Ni|Co|Pd|Pt|Fe|Mn|Cr|V|Ti|Pb|Sn|Ru|Rh|Ir|Al|Ga|In|Tl|Bi|Sc|Y|La|Ce|Eu|Gd|Yb|Lu|Au|Hg)(?=[2-4][+])|(?:Zr|Hf|Th|Pr|Nd|Sm|Tb|Dy|Ho|Er|Tm)(?=[2-4][+])|(?:Cr|Mo|W|V|Nb|Ta|Mn|Tc|Re|Os|U|Fe|Ru|Ir)(?=[2-7][+])|(?:SO[34]|AsO[34]|S2O[3-8]|SeO[34]|H?PO[34]|HPO3|CO3|C2O4|SiO[34]|(?:Cr|Mo|W|Mn|Fe)O4|Cr2O7|B4O7|P2O7|BO3|VO4|HAsO4|(?:Cu|Co|Ni|Zn|Fe|Mn|Pd|Pt|Hg|Cd)Cl4|(?:Pt|Pd|Ir|Re)Cl6|(?:Si|Ti|Ge|Zr)F6)(?=[2-4][-−])|(?:UO2|VO2?|TiO|ZrO|Hg2)(?=2[+])|Sb(?=[35][+])|Ag(?=2[+]))([2-7][+\-−])$/;
+const ION = /^((?:Mg|Ca|Sr|Ba|Ra|Be|Zn|Cd|Cu|Ni|Co|Pd|Pt|Fe|Mn|Cr|V|Ti|Pb|Sn|Ru|Rh|Ir|Al|Ga|In|Tl|Bi|Sc|Y|La|Ce|Eu|Gd|Yb|Lu|Au|Hg)(?=[2-4][+])|(?:Zr|Hf|Th|Pr|Nd|Sm|Tb|Dy|Ho|Er|Tm)(?=[2-4][+])|(?:Cr|Mo|W|V|Nb|Ta|Mn|Tc|Re|Os|U|Fe|Ru|Ir)(?=[2-7][+])|(?:SO[34]|AsO[34]|S2O[3-8]|SeO[34]|H?PO[34]|HPO3|CO3|C2O4|SiO[34]|(?:Cr|Mo|W|Mn|Fe)O4|Cr2O7|B4O7|P2O7|BO3|VO4|HAsO4|(?:Cu|Co|Ni|Zn|Fe|Mn|Pd|Pt|Hg|Cd)Cl4|(?:Pt|Pd|Ir|Re)Cl6|(?:Si|Ti|Ge|Zr)F6)(?=[2-4][-−])|(?:UO2|TiO|ZrO|Hg2)(?=2[+])|Sb(?=[35][+]))([2-7][+\-−])$/;
 /** Such an ion's formula, the size of its charge and its sign: Ca2+ as Ca, 2 and +. Null for any other text. */
 export function writtenIon(text: string): { body: string; size: string; sign: string } | null {
   const m = ION.exec(text);

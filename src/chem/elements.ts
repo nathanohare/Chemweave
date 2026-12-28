@@ -677,7 +677,7 @@ function spelledOutRest(rest: string): string {
 /** A tert-butylphosphine after a metal and its other ligands, or counted on the metal, in brackets of its own, AuCl(PtBu3) and Pd(PtBu3)2: no platinum. Any other label as it is. */
 function butylphosphineBracketed(label: string): string {
   if (label.length > 60 || !label.includes('PtBu')) return label;
-  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
+  const m = /[^(]PtBu(?:3|2(?:Me|Et|Ph|Cy|Bn|Ad|Tol|Mes|\(o-?Tol\)))(?=[2-4]?(?:$|[A-Z([+\-−]))/.exec(label), at = m ? m.index + 1 : 0;
   const metal = m && [...label.slice(0, at).matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((x) => !GROUP_LIKE.has(x[0]) && !ALKALI_METAL.test(x[0]) && isMetal(elementNumber(x[0]) ?? 0) && !startsAsGroup(label.slice(x.index)));
   if (!m || !metal || !ligandsOnly(label.slice(metal.index + metal[0].length, at))) return label;
   return `${label.slice(0, at)}(${m[0].slice(1)})${label.slice(m.index + m[0].length)}`;
@@ -786,7 +786,7 @@ function spellMetal(label: string): string {
   // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
   label = label.replace(/^(\(PtBu2N(?:Me|Et)2\)\d?)([A-Z][a-z]?)(?![a-z])/, (t, ligand: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? sym + ligand : t)).replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(P(tBu)2($1))');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
-  if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:(?:Me|Et)2S|Me2SO)$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
+  if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:Me|Et)2SO?$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
   let t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl'))))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
@@ -1046,11 +1046,21 @@ const isPhosphinite = (g: string): boolean => /O/.test(g) && phosphorusLigand(g.
 /** Diphosphines written in capitals. */
 const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
 
+/** The person's own abbreviations: in a complex, (acetone) is what they say it is. */
+const OWN_NAMES = new Set<string>();
+/** Tells the metal speller of an abbreviation of the person's own, or that it is gone (addNicknames, removeNickname): what was worked out before is read again. */
+export function ownName(name: string, is: boolean): void {
+  if (is === OWN_NAMES.has(name)) return;
+  if (is) OWN_NAMES.add(name); else OWN_NAMES.delete(name);
+  spelled.clear();
+}
+
 /**
  * One ligand in brackets on a metal, written with its donor atom last or in capitals, as the label reader reads
  * it, with the group in brackets of its own where the letters would spell an element ((iPrS) as (S(iPr)), not silicon): (MeO), (AcO), (PhS), (Et3N), (CNtBu), (OPPh3) and (DPPF) as (OMe), (OAc), (SPh), (NEt3), (tBuNC), (TPPO) and (dppf).
  */
 export function metalLigand(g: string): string {
+  if (OWN_NAMES.has(g.slice(1, -1))) return g;
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
@@ -1111,7 +1121,7 @@ export function lewisAdduct(label: string): string {
   return d ? `${d[3]}${metalLigand(d[1].startsWith('(') ? d[1] : `(${d[1]})`)}${d[2]}` : t;
 }
 /** Whether a label is such an adduct, its donor in brackets or not (BF3OEt2). */
-export const isLewisAdduct = (label: string): boolean => label.length < 40 && (ACID_FIRST.test(lewisAdduct(label)) || /^B(?:[HF]|Cl|Br)3(?:OEt2|OMe2|SMe2|THF|NH3|NMe3|NEt3|py|PPh3|PMe3)$/.test(label));
+export const isLewisAdduct = (label: string): boolean => label.length < 40 && (ACID_FIRST.test(label) || lewisAdduct(label) !== label ||  /^B(?:[HF]|Cl|Br)3(?:OEt2|OMe2|SMe2|THF|NH3|NMe3|NEt3|py|PPh3|PMe3)$/.test(label));
 
 /**
  * Whether any element a label names is a metal, wherever it is written: the Pt of cis-(PPh3)2Pt2+, where

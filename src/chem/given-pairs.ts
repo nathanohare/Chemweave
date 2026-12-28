@@ -8,7 +8,7 @@ import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -57,7 +57,7 @@ const onAluminum = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).som
 /** A diazo compound's anion on one single line to a metal, EtO2CCN2− on Pd: its carbon's − is that line, EtO2CC(N2)–Pd. Null for any other label. */
 function diazoOnMetal(doc: Doc, drawn: Atom): Atom | null {
   const m = drawn.charge ? null : /^(.*C[HD]?)(?:N2|\(=?N2\))[-–−⁻]$/.exec(drawn.label!.normalize('NFKC'));
-  return m && !/O2C$/.test(m[1]) && onOneMetal(doc, drawn) ? { ...drawn, label: `${m[1]}(N2)` } : null;
+  return m && !/O2C$/.test(m[1]) && onOneMetal(doc, drawn) && !(doc.adj.get(drawn.id) ?? []).some((id) => doc.bonds.get(id)!.display === 'dative') ? { ...drawn, label: `${m[1]}(N2)` } : null;
 }
 
 /**
@@ -68,9 +68,9 @@ export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 40 || NICKNAMES[drawn.label.trim()]) return null;
   const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^([A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
   if (!ion && /N2/.test(text)) return diazoOnMetal(doc, drawn);
-  if (!m || !ion || !onOneMetal(doc, drawn)) return null;
+  if (!m || !ion || bracketsUnbalanced(drawn.label) || !onOneMetal(doc, drawn)) return null;
   // (aluminum and gallium with one line would take hydrogens for the bond: as typed, it is said to be unread)
-  if (m[2] && onAluminum(doc, drawn)) return null;
+  if ((m[2] || drawn.charge) && onAluminum(doc, drawn)) return null;
   const [spelled, q] = ion, typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
   if ((m[2] && !typed) || (drawn.charge && drawn.charge !== -q)) return null;
   // (with no charge a nitrate shares its electron; a sulfate has a bond left over, which is said. PO4 has too many bonds however it is read)
