@@ -6,6 +6,7 @@
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
+import { figureHeld } from '../editor/frames';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -63,6 +64,15 @@ export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·
 /** The repeat groups without every bracket that repeats nothing: an ion's charge, a radical's dot or a transition state's double dagger (ionLabel). */
 export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !ionLabel(g.text));
 
+/**
+ * A hidden item (the Selection Pane's or Layers panel's Hide, a ChemDraw object hidden in PowerPoint, a hidden figure)
+ * never belongs to a shown structure: brackets pair, cross bonds and hold atoms only among items of their own visibility.
+ * So a shown structure reads as it would with what is hidden taken out, and a polymer hidden whole keeps its groups.
+ */
+const hiddenShape = (s: Shape): boolean => !!s.hidden || !!s.ole?.hidden;
+const hiddenAtom = (doc: Doc, id: number): boolean => !!doc.atoms.get(id)!.ole?.hidden || figureHeld(doc).hidden.atoms.has(id);
+const sameShown = (doc: Doc, s: Shape, id: number): boolean => hiddenAtom(doc, id) === hiddenShape(s);
+
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
 
 /** The direction a bracket's lips point (to the right of its spine's direction, as ChemDraw stores them). */
@@ -83,7 +93,7 @@ function bondsAcross(doc: Doc, s: Shape): Across {
   const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
   for (const b of doc.bonds.values()) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
-    if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
+    if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q) || !sameShown(doc, s, b.a1)) continue;
     bonds.add(b.id);
     if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
     structures.add(memo.roots.get(b.a1)!);
@@ -128,6 +138,7 @@ function faceEachOther(doc: Doc, a: Shape, b: Shape): boolean {
   const la = lipDirection(a), lb = lipDirection(b);
   const x = (b.x1 + b.x2 - a.x1 - a.x2) / 2, y = (b.y1 + b.y2 - a.y1 - a.y2) / 2;
   const reach = (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) + Math.hypot(b.x2 - b.x1, b.y2 - b.y1)) / 2;
+  if (hiddenShape(a) !== hiddenShape(b)) return false;
   if (!(la.x * lb.x + la.y * lb.y <= -0.7 && x * la.x + y * la.y > 0 && x * lb.x + y * lb.y < 0)) return false;
   if (sameStructure(doc, a, b) === false) return false;
   return Math.abs(x * la.y - y * la.x) < reach || runsBetween(doc, a, b);
@@ -151,7 +162,7 @@ function drawnPairs(doc: Doc): Map<number, Shape> {
   // (the innermost first: one round a pair that was split has two whole groups in it)
   for (const { a, b } of pairs.sort((p, q) => p.wide - q.wide)) {
     // (a bracket on another chain, beside this one, splits nothing)
-    if (loose.length > 1 && splitBetween(a, b, loose.filter((s) => sameStructure(doc, a, s) !== false))) { loose.push(a, b); continue; }
+    if (loose.length > 1 && splitBetween(a, b, loose.filter((s) => hiddenShape(s) === hiddenShape(a) && sameStructure(doc, a, s) !== false))) { loose.push(a, b); continue; }
     out.set(a.id, b);
     out.set(b.id, a);
   }
@@ -197,7 +208,7 @@ function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. *
   const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
     // (a bracket with its own other half is neither this one's partner nor one to count between)
-    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
+    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id) || hiddenShape(o) !== hiddenShape(s)) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
     const back = lipDirection(o);
     const turn = back.x * lip.x + back.y * lip.y;
@@ -288,7 +299,7 @@ export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
   for (const s of brackets) if (s.repeat) { const pr = partner(doc, s); if (pr) take(s, pr); }
   // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
   const facing = (s: Shape) => {
-    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
+    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair && hiddenShape(o) === hiddenShape(s));
     return half ? { other: half, spine: spineOf(half) } : partner(doc, s);
   };
   for (const s of brackets) {
@@ -320,7 +331,7 @@ export function unpairedRepeatText(s: Shape): string {
 /** An atom of each bond a bracket is drawn across: one bracket may cut more than one structure. */
 export function cutBondAtoms(doc: Doc, s: Shape): number[] {
   const [p, q] = spineOf(s);
-  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)).map((b) => b.a1);
+  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q) && sameShown(doc, s, b.a1)).map((b) => b.a1);
 }
 
 /**
@@ -333,7 +344,7 @@ export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
   let best: number | null = null, far = Math.hypot(q.x - p.x, q.y - p.y);
   for (const a of doc.atoms.values()) {
     const d = distToSegment(a, p, q);
-    if (d < far) { far = d; best = a.id; }
+    if (d < far && sameShown(doc, s, a.id)) { far = d; best = a.id; }
   }
   return best === null ? [] : [best];
 }
@@ -372,7 +383,9 @@ export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pair
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
   const poly = regionOf(a, b);
-  const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
+  const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly) && sameShown(doc, s, at.id)).map((at) => at.id);
+  // (hidden brackets round no hidden atom are no one's group: the structure shown under them reads without them)
+  if (!inner.length && hiddenShape(s)) return null;
   const inSet = new Set(inner);
   const crossing: RepeatGroup['crossing'] = [];
   const seen = new Set<number>();
