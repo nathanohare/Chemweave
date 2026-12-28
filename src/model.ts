@@ -590,8 +590,8 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
-  /** The drawing is going to be swapped for another: what was first read is of that one no longer. */
-  forgetFirst?(): void;
+  /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
+  forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -3457,6 +3457,7 @@ export class Doc {
     const take = <T>(e: T): T => (own ? e : clone(e));
     // (another drawing: what was first read of the one before says nothing of it)
     this.firstLabels = null;
+    this.ownStereo?.forgetFirst?.();
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
@@ -3499,9 +3500,9 @@ export class Doc {
     // (S) again after its wedge was changed)
     // (those of things deleted or labelled by hand since stay: undo brings them back)
     for (const d of [this, other]) if (d.ownStereo?.firstOf) {
-      const now = new Map([...(d.firstLabels ?? []), ...(firstLabelsIn(d, d.ownStereo) ?? [])]);
+      const here = firstLabelsIn(d, d.ownStereo);
+      const now = new Map([...(d.firstLabels ?? []), ...(d.ownStereo.forgetFirst?.() ?? []), ...(here ?? [])]);
       d.firstLabels = now.size ? now : null;
-      d.ownStereo.forgetFirst?.();
     }
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
       'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;

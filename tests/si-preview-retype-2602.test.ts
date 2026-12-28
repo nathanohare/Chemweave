@@ -26,3 +26,13 @@ describe('retyping a superscript or subscript character', () => {
   });
   it('a word typed where a raised digit was deleted is not raised', () => expect(retyped('10^{2} mol', '102 mol', 2, ' mol')).toBe('10 mol mol'));
 });
+
+describe('retyping after a mention', () => {
+  it('stays raised', () => {
+    // (the places in the preview count the mention's label; those of what is taken out don't)
+    const log = new EditLog(), at = { start: 3, end: 4 }, none = { start: 3, end: 3 };
+    log.add('x', { ...at, typed: '' }, '\ufffe102 mol', '\ufffe10 mol', { start: 2, end: 3 });
+    log.add('x', { ...none, typed: '3' }, '\ufffe10 mol', '\ufffe103 mol', { start: 2, end: 2 });
+    expect(log.of('x')!.steps).toHaveLength(1);
+  });
+});

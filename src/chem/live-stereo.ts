@@ -88,7 +88,11 @@ export class LiveStereo implements StereoInfo {
     return this.first.has(key) ? this.first.get(key) : this.doc.firstLabels?.get(key);
   }
 
-  forgetFirst(): void { this.first.clear(); }
+  forgetFirst(): ReadonlyMap<string, string | null> {
+    const had = this.first;
+    this.first = new Map();
+    return had;
+  }
 
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);

@@ -1015,7 +1015,7 @@ export class EditLog {
         return;
       }
     }
-    e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}), gone: before.slice(took.start, took.end) });
+    e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}), gone: unlabelled(before).slice(took.start, took.end) });
     this.last = { src, typed: !!typed, start, end: start + typed.length };
   }
 
