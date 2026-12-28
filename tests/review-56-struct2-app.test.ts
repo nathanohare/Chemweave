@@ -54,7 +54,7 @@ describe('Expand Generic Structure with the R-Group Table\'s compounds', () => {
     const said: string[] = [];
     const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
       doc, editor: { ...editorOf(doc), sel: { atoms: new Set([ids[0]]) } }, sameDrawing: here, flash: vi.fn(), EXPAND_MAX: 200,
-      withGroupedIons: (root: number) => [...doc.fragmentOf(root)],
+      withGroupedIons: (root: number) => [...doc.fragmentOf(root)], typedIonsOf: () => [],
       genericSites: () => [{ kind: 'rgroup', label: 'R1', atoms: [ids[0]] }, { kind: 'rgroup', label: 'R2', atoms: [ids[2]] }],
       rGroupLast: { rows: saved, labels: ['R1', 'R2'], prefix: '' }, rowsForLabels, rowNumbers, seriesNumbers, groupGiven, combinations, splitChoices, validPick,
       ask: async () => ({ mode: 'table', prefix, dedupe: 'false' }), buildVariant: () => ({ atoms: new Map([[1, {}]]) }), structureBox: () => null,
