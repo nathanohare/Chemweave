@@ -6,6 +6,7 @@
 
 import { cssEscape, tickMenuItems } from './escape';
 import { buttonFor, under } from './command-button';
+import { copyTurnNow } from '../io/clipboard';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
@@ -25,7 +26,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
+import { calculatedAt, calculatedIn, cellHoldsContent, contentOf, mergedAcross } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
@@ -363,6 +364,7 @@ export class SheetMode {
       undo: () => this.undo(),
       redo: () => this.redo(),
       isOpen: (book) => this.host.isOpen(book),
+      sortReady: (s, by) => this.sortReady(s, by),
     });
     this.objects = new SheetObjects({
       view: this.view,
@@ -1310,19 +1312,24 @@ export class SheetMode {
       if (rows) linked.push({ ...range, r2: range.r1 + rows - 1 });
       room -= rows * width;
     }
+    // (a cell of a spilled array shows the array's value: text of its own there would break the array)
+    const spilled = s.spillOwner.has(keyOf(r, c)) && got.text !== undefined && got.text !== shown;
     if (!this.edit(cell?.link ? 'Edit Link' : 'Insert Link', (sh) => {
       for (const range of linked) for (let row = range.r1; row <= range.r2; row++) {
         for (let col = range.c1; col <= range.c2; col++) {
           sh.setLink(row, col, got.link);
           // the text shown: what was typed in the window (the active cell), or the address in an empty cell
+          // (a property column's calculated value and a spilled one stay: the cell is not empty, its content is not its own)
+          if (sh.spillOwner.has(keyOf(row, col))) continue;
           if (row === r && col === c && got.text !== undefined && got.text !== shown) sh.setInput(row, col, got.text || describeLink(got.link));
-          else if (!sh.cell(row, col)?.input && !sh.cell(row, col)?.structure) sh.setInput(row, col, describeLink(got.link));
+          else if (!sh.cell(row, col)?.input && !sh.cell(row, col)?.structure && !calculatedAt(sh, keyOf(row, col))) sh.setInput(row, col, describeLink(got.link));
         }
       }
       // Excel's Hyperlink look: blue and underlined
       for (const range of linked) sh.patchStyle(range, { color: LINK_COLOUR, underline: true });
     })) return;
     if (cut) this.host.flash(`That is more cells than one link can go on at once: the first ${linked.reduce((n, a) => n + a.r2 - a.r1 + 1, 0)} rows are linked.`, 6000);
+    else if (spilled) this.host.flash('The cell is linked, but its text was not changed: it is part of a spilled array.', 6000);
   }
 
   /** Remove Link (Excel's Clear Hyperlinks): the selected cells keep their text, without the blue and the underline. */
@@ -1670,6 +1677,8 @@ export class SheetMode {
 
   /** Escape: no cells are marked as copied, and a pending Cut is off. */
   escapeCopy(): void {
+    // (nor does one that still waits for results go on the clipboard)
+    if (this.copying) { this.copyAsked++; this.copying = null; this.copyOver(false); this.host.flash('The cells were not copied.'); }
     if (this.view.copied) { this.view.copied = null; this.view.render(); }
     this.endCut();
   }
@@ -1956,22 +1965,44 @@ export class SheetMode {
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
-    // structures sort by their weight, which may still be being worked out
-    if (this.columnHasStructures(s, col, t.data)) {
-      const wb = s.wb;
-      wb.recalc();
-      const mark = wb.historyMark;
-      await this.chem.settled();
-      // (a change made meanwhile, such as a row put in above, can have moved the rows found before the wait)
-      if (!sameMark(mark, wb.historyMark)) { this.host.flash('The workbook changed while the structures\' weights were being calculated, so the rows were not sorted. Sort them again.', 8000); return; }
-      // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
-      const why = this.chem.failure();
-      if (why) { this.host.flash(`${why} The rows were not sorted, because the structures' weights could not be calculated.`, 10000); return; }
-    }
+    const ready = this.sortReady(s, [{ ...t.data, c1: col, c2: col }]);
+    if (ready !== true && !(await ready)) return;
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
     this.host.flash(`Sorted ${rowCount(t.data.r2 - t.data.r1 + 1)} by column ${colName(col)}${what}.`);
+  }
+
+  /** Whether the cells sorted by have their values: structures sort by their weight, and formulas of them by their result, either of which may still be being worked out (waited for; false, and said, when they can't be had). */
+  private sortReady(s: Sheet, by: Range[]): true | Promise<boolean> {
+    const structures = by.some((R) => s.keysIn(R).some((k) => s.cells.get(k)?.structure));
+    if (!structures && !by.some((R) => busyIn(s, R))) return true;
+    const what = structures ? 'the structures\' weights' : 'the values';
+    return (async () => {
+      if (!structures) this.host.flash('Calculating the values before the rows are sorted…', 30000);
+      const got = await this.settledValues(s, () => by.some((R) => busyIn(s, R)));
+      // (a change made meanwhile, such as a row put in above, can have moved the rows found before the wait)
+      if (got === 'changed') { this.host.flash(`The workbook changed while ${what} were being calculated, so the rows were not sorted. Sort them again.`, 8000); return false; }
+      // (a failed engine gives every structure an error: sorted by those, the rows would only be shuffled)
+      const why = this.chem.failure();
+      if (why || got === 'busy') { this.host.flash(`${why ? `${why} ` : ''}The rows were not sorted, because ${what} could not be calculated.`, 10000); return false; }
+      return true;
+    })();
+  }
+
+  /** Wait for chemistry results: whether they are in, the workbook was changed meanwhile, or `busy` still says some are missing. */
+  private async settledValues(s: Sheet, busy: () => boolean): Promise<'in' | 'changed' | 'busy'> {
+    const wb = s.wb;
+    wb.recalc();
+    const mark = wb.historyMark;
+    // (one result can ask for another: a few rounds)
+    for (let round = 0; round < 20; round++) {
+      await this.chem.settled();
+      if (!sameMark(mark, wb.historyMark)) return 'changed';
+      wb.recalc();
+      if (!this.chem.busy || !busy()) break;
+    }
+    return this.chem.busy && busy() ? 'busy' : 'in';
   }
 
   private columnHasStructures(s: Sheet, col: number, R: Range): boolean {
@@ -2397,7 +2428,8 @@ export class SheetMode {
         return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
-      // (nor when an array has spilled there meanwhile)
+      // (nor when an array has spilled there, or something was put in the sheet's last column, meanwhile)
+      if (s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
       if (this.refusesColumnInSpill(s, texts, col) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, col)) return;
       // (an array's row over the names is no header, and a word put into it would block the array)
       // (nor is a title merged over them and the next column)
@@ -2440,9 +2472,10 @@ export class SheetMode {
     const inColumn = r > 0 && typeof head === 'string' && /^structures?$/i.test(head.trim()) && !(/\s/.test(text) && !/[a-z]{3}/i.test(text));
     if (!inColumn && !smilesCandidate(text)) return;
     if (inPropertyRows(s, r, c)) return;
+    const typed = contentOf(s.cell(r, c));
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
-    // still the same text in the same cell (nothing typed over it meanwhile)
-    if ('error' in res || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
+    // still the same text in the same cell (nothing typed over it meanwhile, a formula that gives the same text neither)
+    if ('error' in res || contentOf(s.cell(r, c)) !== typed || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
     // (on the sheet it was typed in, which may no longer be the one showing, or be there; typing begun in the next cell goes on)
     if (!this.editSheet(s, 'Structure from Typing', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     // (what the drawing leaves out of a CXSMILES, or what a name reader noted)
@@ -2853,12 +2886,22 @@ export class SheetMode {
 
   // ---------------------------------------------------------------- clipboard
 
+  /** How many copies were asked for (one that waits for results gives way to a later one). */
+  private copyAsked = 0;
+  /** A copy waiting for results, over once its cells are on the clipboard (true, as when another copy took its place) or it gave up (false: a paste waiting for it has nothing to paste). */
+  private copying: Promise<boolean> | null = null;
+  /** Ends the wait of a paste for that copy. */
+  private copyOver: (ok: boolean) => void = () => {};
+
   /** Copy (or cut) the selected cells. A single structure goes as a drawing, for ChemDraw and Word. */
   async copy(cut = false): Promise<void> {
     const v = this.view;
     const s = v.sheet;
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
+    const asked = ++this.copyAsked;
+    // (one that still waits gives way to this one: a paste asked for from here on is of these cells)
+    this.copying = null;
     // every block selected: they copy together when they share their rows (side by side) or their columns (one above the other), as in Excel
     const areas = v.areas().map((a) => growToMerges(s, a));
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
@@ -2911,11 +2954,37 @@ export class SheetMode {
     const rowList = picked(areas.map((a) => [a.r1, a.r2]), R.r1, R.r2, s.hiddenRows);
     const colList = picked(areas.map((a) => [a.c1, a.c2]), R.c1, R.c2, s.hiddenCols);
     if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
+    // (results still being worked out are waited for: other programs would get an empty cell for a structure, or #BUSY!)
+    const pending = () => { for (const r of rowList) for (const c of colList) if (isBusy(s.values.get(keyOf(r, c)))) return true; return false; };
+    if (pending()) {
+      this.host.flash('Calculating the selected cells before they are copied…', 30000);
+      const turn = copyTurnNow();
+      const wait = this.settledValues(s, pending);
+      // (a paste asked for meanwhile is of these cells: it waits until they are on the clipboard)
+      let done = (_ok: boolean): void => {}, ok = false;
+      const copying = this.copying = new Promise<boolean>((over) => { done = this.copyOver = over; });
+      try {
+        const got = await wait;
+        // (another copy asked for meanwhile, here or elsewhere in Chemweave, is the one wanted)
+        if (asked !== this.copyAsked || turn !== copyTurnNow()) { ok = true; return; }
+        if (!this.host.isOpen(wb)) return;
+        if (got === 'changed') { this.host.flash('The workbook changed while the selected cells were being calculated, so they were not copied. Copy them again.', 8000); return; }
+        if (got === 'busy') { this.host.flash('The selected cells are still being calculated, so they were not copied. Copy them again in a moment.', 8000); return; }
+        ok = await this.copyBlock(cut, s, R, sel, rowList, colList);
+      } finally { done(ok); if (this.copying === copying) this.copying = null; }
+      return;
+    }
+    await this.copyBlock(cut, s, R, sel, rowList, colList);
+  }
+
+  /** The cells of these rows and columns of a block go on the clipboard (their values are all in). Whether they did. */
+  private async copyBlock(cut: boolean, s: Sheet, R: Range, sel: Range, rowList: number[], colList: number[]): Promise<boolean> {
+    const v = this.view;
     for (const r of rowList) for (const c of colList) {
       const failure = s.chemistryFailureAt(keyOf(r, c));
       if (!failure) continue;
       this.host.flash(`${failure.detail} The selected cells could not be copied.`, 10000);
-      return;
+      return false;
     }
     const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
     // (a cut moves every cell of its range, so its cells are all kept)
@@ -2946,11 +3015,13 @@ export class SheetMode {
       if (cut && took === 'text') {
         if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
-        return;
+        return true;
       }
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
+      return true;
     } catch (e) {
       this.host.flash('Could not use the clipboard: ' + String(e));
+      return false;
     }
   }
 
@@ -2975,8 +3046,9 @@ export class SheetMode {
     const spanOf = (m: Range) => {
       let at = spans.get(m);
       if (!at) {
-        const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
-        spans.set(m, at = { r: mr[0], c: mc[0], html: `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}` });
+        // (found by halving: the rows and columns are in order, and there may be thousands of merged blocks)
+        const r = firstFrom(rows, m.r1), c = firstFrom(cols, m.c1), high = firstFrom(rows, m.r2 + 1) - r, wide = firstFrom(cols, m.c2 + 1) - c;
+        spans.set(m, at = { r: rows[r], c: cols[c], html: `${wide > 1 ? ` colspan="${wide}"` : ''}${high > 1 ? ` rowspan="${high}"` : ''}` });
       }
       return at;
     };
@@ -3199,6 +3271,11 @@ export class SheetMode {
   private async readBlock(e: ClipboardEvent | null, wb: Workbook): Promise<{ got: ClipboardCells; block: CellBlock | null; fromClip: boolean } | null> {
     // (changed while another tab showed: Undo in the other workbook, a change put in by a look-up)
     this.endStaleCut();
+    // (what the paste's own event holds is from before that copy)
+    while (this.copying) { // bounded: one round for each copy asked for while this waits
+      if (!(await this.copying)) return null;
+      e = null;
+    }
     let got: ClipboardCells;
     try {
       // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
@@ -3683,9 +3760,16 @@ export class SheetMode {
   }
 
   /** A property column becomes plain values (as they show now; results still being worked out are waited for). */
-  private async freezeColumn(col: number): Promise<void> {
+  private async freezeColumn(asked: number): Promise<void> {
     const s = this.view.sheet!;
-    if (!s.colDefs.has(col)) return;
+    if (!s.colDefs.has(asked)) return;
+    // (the column, should columns go in or out before it while its results come)
+    const place = s.follow(0, asked, true);
+    try { await this.freezeAt(s, place); } finally { place.stop(); }
+  }
+
+  private async freezeAt(s: Sheet, place: ReturnType<Sheet['follow']>): Promise<void> {
+    let col = place.at!.col;
     const busy = () => {
       for (let r = s.colDefs.get(col)!.firstRow; r <= s.lastDataRow; r++) {
         if (s.isOverride(r, col)) continue;
@@ -3699,7 +3783,11 @@ export class SheetMode {
       do {
         await this.chem.settled();
         // (the sheet or the column may have changed meanwhile)
-        if (this.view.sheet !== s || !this.book || !s.colDefs.has(col)) return;
+        if (this.view.sheet !== s || !this.book || !place.at || !s.colDefs.has(place.at.col)) {
+          this.host.flash('The sheet or its column changed while the results were being calculated, so the formulas were kept. Try again.', 8000);
+          return;
+        }
+        col = place.at.col;
         this.book.recalc();
       } while (this.chem.busy);
     }
@@ -4171,6 +4259,25 @@ function lastRowBesides(s: Sheet, R: Range, skip: (row: number) => boolean = () 
 function defFormula(s: Sheet, r: number, c: number): string {
   const d = s.colDefs.get(c)!;
   return shiftFormula(d.formula, r - d.firstRow, 0);
+}
+
+/** The place of the first number of a list in order that is `from` or more (the list's length when none is). */
+function firstFrom(list: number[], from: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] < from) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+/** A result still being worked out. */
+const isBusy = (v: Value | undefined): boolean => isError(v) && (v as CellError).code === '#BUSY!';
+
+/** Whether a cell of the block still waits for its result. */
+function busyIn(s: Sheet, R: Range): boolean {
+  for (let r = R.r1, end = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow)); r <= end; r++) for (let c = R.c1; c <= R.c2; c++) if (isBusy(s.values.get(keyOf(r, c)))) return true;
+  return false;
 }
 
 /** What to keep as a cell's typing for a text value, so it is read back as the same text (a leading ' where it would be a number, a formula or a yes/no value). */
