@@ -261,12 +261,17 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number,
     // compound numbers are short: 1, 2a, (±)-3
     if (!long && (text.length > 8 || text.includes('\n'))) continue;
     const cx = (it.box.x1 + it.box.x2) / 2;
-    let best: Item | null = null, bestD = 1.4 * bond;
+    // (two structures whose bottoms are within this of each other are level: a caption under both
+    // belongs to the one it is centred under, however their drawings happen to end)
+    const level = long ? 0.25 * bond : 0;
+    let best: Item | null = null, bestD = 1.4 * bond, bestOff = Infinity;
     for (const s of structures) {
       if (long ? it.box.x1 > s.box.x2 || it.box.x2 < s.box.x1 : cx < s.box.x1 || cx > s.box.x2) continue;
       // (under two structures at once, it is that of the one its middle is nearer to)
-      const d = it.box.y1 >= s.box.y2 - 2 ? it.box.y1 - s.box.y2 + (long ? 0.01 * Math.abs(cx - (s.box.x1 + s.box.x2) / 2) : 0) : Infinity;
-      if (d < bestD) { best = s; bestD = d; }
+      const d = it.box.y1 >= s.box.y2 - 2 ? it.box.y1 - s.box.y2 : Infinity;
+      const off = Math.abs(cx - (s.box.x1 + s.box.x2) / 2);
+      if (d >= bestD + level) continue;
+      if (d < bestD - level || off < bestOff) { best = s; bestD = Math.min(d, bestD); bestOff = off; }
     }
     if (best) out.set(best, [...(out.get(best) ?? []), it]);
   }

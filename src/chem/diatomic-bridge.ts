@@ -72,7 +72,10 @@ function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   const drawn = valenceOfBonds((doc.adj.get(c.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.id !== carbon.id && !outsideValence(b)).map((b) => b.order));
   // (nor does one with a charge: no Fe–N2=O⁻)
   if (z !== 6 && (own + drawn > 8 - z || c.charge || g?.atoms[0].charge)) return null;
-  return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, gives: metal.id };
+  // (an arrow drawn from the metal says the metal gives the pair and the ligand takes it, which the
+  // electron count counts as an acceptor: the ligand gives nothing then, whatever its own form is)
+  const takes = metal.display === 'dative' && metal.a1 !== a.id;
+  return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, ...(takes ? {} : { gives: metal.id }) };
 }
 
 /** Is this an N2 or O2 label with a charge, beside it or typed (N2+), and a bond to each of two atoms: which of its atoms has the charge can't be told? */

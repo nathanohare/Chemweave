@@ -12,7 +12,8 @@ import { plainWedges, tookPlace } from './expand';
 import { alongLink, bendSide } from './molfile';
 import { stereoAnchor, turnedDisplay, wedgeEnd } from './stereo';
 import { keepChairs } from './ring-views';
-import { bracketedCopy, followBrackets } from './bracket-refit';
+import { bracketedCopy, followBrackets, markBracketsUnsettled } from './bracket-refit';
+import { repeatGroups } from './polymer';
 
 /** How a label with a bond at each end is drawn out: its atoms, which of them stays where the label is, and the bond that goes to `far` with the atoms past it. */
 interface Plan { link: LabelBridge; here: number; far: number; bond: Bond; side: Set<number> }
@@ -57,6 +58,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const out = bendSide(past(doc.bonds.get((doc.adj.get(id) ?? []).find((b) => b !== link.second)!)!), a, past(second));
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
   const group = a.enhStereo, brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  // (which atoms each repeat group holds now, to see afterwards whether the chain drawn out has come
+  // to stand inside one that didn't hold the label: an empty pair of brackets, or another structure's)
+  const held = new Map(repeatGroups(doc).map((g) => [g.label.id, new Set(g.inner)]));
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
   const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
   const wedged = (b: Bond) => said.get(b.id)!.wedge;
@@ -113,6 +117,10 @@ export function expandBetween(doc: Doc, id: number): number[] {
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
+  // (a group that now holds atoms of the chain it didn't hold before counts them in its repeat, so
+  // the command says to check the brackets rather than change the chemistry without a word)
+  const made = new Set(ids);
+  if (repeatGroups(doc).some((g) => { const was = held.get(g.label.id); return !!was && g.inner.some((x) => made.has(x) && !was.has(x)); })) markBracketsUnsettled(doc);
   return ids;
 }
 

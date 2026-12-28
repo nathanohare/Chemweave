@@ -374,6 +374,8 @@ let unsettledTimes = 0;
 export const timesUnsettled = (): number => unsettledTimes;
 /** Whether that happened in this drawing since it was last asked, for the command that did it to say so (BRACKETS_UNSETTLED). */
 export const bracketsUnsettled = (doc: Doc): boolean => unsettled.delete(doc);
+/** Say that a command left this drawing's repeat brackets round atoms they may not be meant to hold, for it to say so. */
+export const markBracketsUnsettled = (doc: Doc): void => { unsettled.add(doc); unsettledTimes++; };
 export const BRACKETS_UNSETTLED = 'Check the repeat brackets: they may not go round the right atoms now.';
 
 /** What is on the page near some atoms and brackets, as far as those brackets could reach: other atoms, and other repeat brackets. */
