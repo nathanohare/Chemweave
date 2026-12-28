@@ -12,8 +12,9 @@ import { arrowPoints, shapeBox, turnsIn, type TurnOf } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
+import { shownFx } from '../render/picture-fx';
 import { chartTitles } from '../render/chart-draw';
-import { titleRunsOf, type ChartAxis } from '../sheet/chart';
+import { titleRunsOf, type ChartAxis, comboAs, onSecondAxis } from '../sheet/chart';
 import { cellAlign, isCovered, tableSize } from '../table';
 import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
@@ -158,8 +159,11 @@ function figureDetails(s: Shape, style: Doc['style']): Record<string, unknown> {
       xAxis: axisDetails(c.x), yAxis: axisDetails(c.y, true), y2Axis: axisDetails(c.y2),
       legend: c.legend, stacked: !!c.stacked, percent: !!c.percent, palette: c.palette, background: col(c.background), border: c.border !== false,
       font: c.font, fontSize: c.fontSize, alt: c.alt,
-      series: c.series.map((x) => ({
-        name: x.name, x: x.x, y: x.y, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
+      series: c.series.map((x, i) => ({
+        // (a combo chart: which way this one is drawn and which axis it is measured against, both
+        // editable in Chart Data. Only there: another kind of chart keeps the fields but draws
+        // every series its own way, so two charts that look the same would compare as different.)
+        name: x.name, x: x.x, y: x.y, ...(c.kind === 'combo' ? { as: comboAs(x, i), secondary: onSecondAxis(x, i) } : {}), color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
         smooth: !!x.smooth, dash: x.dash, lineWidth: x.lineWidth, labels: !!x.labels, errors: x.errors,
         ...(x.fit ? { fit: { kind: x.fit.kind, showEq: !!x.fit.showEq, showR2: !!x.fit.showR2, intercept: x.fit.intercept, color: col(x.fit.color) } } : {}),
       })),
@@ -247,6 +251,26 @@ function arrowLook(a: Arrow): string {
 const eitherEnd = (kind: string, symbol?: unknown) => kind === 'line' || symbol === 'LonePair' || symbol === 'LonePairBar';
 
 /** A shape's look: its outline and fill (and a picture's content). */
+/** A picture's crop as text, to four places; '' when it takes nothing off (as having none does). */
+function cropOf(s: Shape): string {
+  const c = s.crop;
+  if (!c) return '';
+  const sides = [c.l, c.t, c.r, c.b].map((x) => Math.round((x || 0) * 10000) / 10000);
+  return sides.some(Boolean) ? sides.join(' ') : '';
+}
+
+/** A picture's settings as text, their names in one order whichever file they were read from. */
+function settingsText(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+}
+
+/** A Picture Style as text: its line (black where no color is said), its rounded corners and its shadow; '' where there is none. */
+function pictureStyle(s: Shape): string {
+  const { line, lineColor, round, shadow } = s.look ?? {};
+  return [line ? `line ${r2(line)} ${col(lineColor) ?? '#000000'}` : '', round ? `rounded ${Math.round(round * 10000) / 10000}` : '', shadow ? `${shadow} shadow` : ''].filter(Boolean).join(', ');
+}
+
 function shapeDetails(s: Shape): Record<string, unknown> {
   // (which way a line slants, a bracket opens, or a lone pair or radical ion's dot and sign lie: its box doesn't say)
   const deg = s.kind === 'line' || s.kind === 'bracket' || (s.kind === 'symbol' && TWO_POINT.has(s.symbol ?? '')) ? (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI : null;
@@ -265,7 +289,11 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
     ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
     ...(s.hidden ? { hidden: true } : {}), ...(s.link ? { link: s.link } : {}),
-    ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
+    // (a picture is drawn cropped, so two pictures of one image cropped differently are not the same
+    // picture; a crop is a fraction of the picture, so it is compared to four places, and a crop
+    // that takes nothing off is the same as none)
+    // (and what else changes how it is drawn: the corrections and color of Picture Format, and the Picture Style)
+    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(cropOf(s) ? { crop: cropOf(s) } : {}), ...(shownFx(s.fx) ? { pictureFx: settingsText(shownFx(s.fx)) } : {}), ...(pictureStyle(s) ? { pictureStyle: pictureStyle(s) } : {}) } : {}),
   };
 }
 
