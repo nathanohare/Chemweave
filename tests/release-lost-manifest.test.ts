@@ -33,10 +33,9 @@ describe('publishing a release', () => {
     }
   });
 
-  it('uploads the copy before latest.json, so one of the two is always on the release', () => {
-    const copy = flow.indexOf('gh release upload "v$VERSION" "$RUNNER_TEMP/latest-copy.json"');
-    expect(copy).toBeGreaterThan(0);
-    expect(flow.indexOf('gh release upload "v$VERSION" out/latest.json')).toBeGreaterThan(copy);
+  it('replaces the file that is missing first, so one of the two is always on the release', () => {
+    expect(flow).toContain('pair=("$RUNNER_TEMP/latest-copy.json" out/latest.json)');
+    expect(flow).toContain('! grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then pair=(out/latest.json "$RUNNER_TEMP/latest-copy.json"); fi');
   });
 
   it('runs the steps after the feed step even when it failed', () => {

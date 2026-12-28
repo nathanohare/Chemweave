@@ -82,8 +82,8 @@ jobs:
           fi
           # latest.json (for a system's installers), and the notes with which systems are still to come
           node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
-          # the signatures are inside latest.json; the release lists the installers, latest.json last
-          # (its copy first), so neither names one that isn't there yet
+          # the signatures are inside latest.json; the release lists the installers, latest.json and
+          # its copy last, so neither names one that isn't there yet
           files=(); for f in out/*; do [[ "$f" == *.sig || "$f" == */latest.json ]] || files+=("$f"); done
           # not marked "latest" yet: builds can finish out of order, and an older one must not
           # take "latest" (and so the updater's latest.json) from a newer one
@@ -96,8 +96,10 @@ jobs:
           node scripts/retry.mjs -- gh release upload "v$VERSION" "${files[@]}" --clobber
           if [ -f out/latest.json ]; then
             cp out/latest.json "$RUNNER_TEMP/latest-copy.json"
-            node scripts/retry.mjs -- gh release upload "v$VERSION" "$RUNNER_TEMP/latest-copy.json" --clobber
-            node scripts/retry.mjs -- gh release upload "v$VERSION" out/latest.json --clobber
+            # the one that is missing goes first, so the only file left is never the one replaced
+            pair=("$RUNNER_TEMP/latest-copy.json" out/latest.json)
+            if [ "$made" = true ] && ! grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then pair=(out/latest.json "$RUNNER_TEMP/latest-copy.json"); fi
+            for file in "${pair[@]}"; do node scripts/retry.mjs -- gh release upload "v$VERSION" "$file" --clobber; done
           fi
           node scripts/retry.mjs -- gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/body.txt"
       - name: Offer it to the app on this system
