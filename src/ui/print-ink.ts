@@ -15,18 +15,29 @@ export interface InkBox { x1: number; y1: number; x2: number; y2: number }
 export interface InkFill extends InkBox { order: number; ink: 'black' | 'white' | 'other'; /** Itself a bond, arrow or symbol: made white only for words wholly on it (the number in a mark), never for ones across it. */ mark?: boolean }
 export interface InkText extends InkBox { order: number; white: boolean }
 
+/** How many strips across a page its fills are sorted into. */
+const STRIPS = 200;
+
 /**
  * The fills to make white and the words to make black (as positions in the lists). `covers` says
  * whether a fill whose box holds the words' middle is really there (a shape isn't its whole box).
  */
 export function inkFixes(fills: readonly InkFill[], texts: readonly InkText[], covers: (fill: number, x: number, y: number) => boolean = () => true): { whiten: Set<number>; blacken: Set<number> } {
   const whiten = new Set<number>(), blacken = new Set<number>();
+  if (!fills.length || !texts.length) { texts.forEach((t, k) => { if (t.white) blacken.add(k); }); return { whiten, blacken }; }
+  // (the fills by the strips of the page they reach, so the words of a sheet aren't each compared with every cell's fill)
+  let top = Infinity, bottom = -Infinity;
+  for (const f of fills) { top = Math.min(top, f.y1); bottom = Math.max(bottom, f.y2); }
+  const strips: number[][] = Array.from({ length: STRIPS }, () => []);
+  const stripOf = (y: number) => Math.max(0, Math.min(STRIPS - 1, Math.floor(((y - top) / (bottom - top || 1)) * STRIPS) || 0));
+  fills.forEach((f, i) => { for (let s = stripOf(f.y1), last = stripOf(f.y2); s <= last; s++) strips[s].push(i); });
   const under = texts.map((t) => {
     const x = (t.x1 + t.x2) / 2, y = (t.y1 + t.y2) / 2, tall = (t.y2 - t.y1) * 0.6;
     const out: number[] = [];
     // (topmost first; one much lower than the words are tall is a line or a mark, not what they are on)
-    for (let i = fills.length - 1; i >= 0; i--) {
-      const f = fills[i];
+    const here = strips[stripOf(y)];
+    for (let j = here.length - 1; j >= 0; j--) {
+      const i = here[j], f = fills[i];
       if (f.order > t.order || x < f.x1 || x > f.x2 || y < f.y1 || y > f.y2 || f.y2 - f.y1 < tall) continue;
       // (a white number a little wider than the mark it is on, 100 in its diamond, is still on it)
       if (f.mark && (t.white ? !holds(f, t) : t.x1 < f.x1 || t.x2 > f.x2)) continue;
@@ -146,7 +157,8 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
   // the marks with words on them, each a path of its own (the wedges of a page are one path, and only the one under the words is meant)
   const held = new Set<Element>();
   let splits = MOST.split, pieces = MOST.pieces;
-  for (const t of texts) {
+  const marked = fills.some((f) => f.mark);
+  for (const t of marked ? texts : []) {
     for (let i = fills.length - 1; i >= 0; i--) {
       const f = fills[i];
       if (!f.mark || f.order > t.order || !holds(f, t) || !covers(i, (t.x1 + t.x2) / 2, (t.y1 + t.y2) / 2)) continue;

@@ -153,11 +153,11 @@ describe('Format Painter with merged cells over cells that hold values', () => {
 describe('the alt text of a polymer\'s picture', () => {
   it('says that it is a polymer, not the molecule with one of each unit', () => {
     const t = structureAltText('CCCC |Sg:n:1,2:n:ht|');
-    expect(t).toBe('Chemical structure (SMILES): CCCC, a polymer with each repeat unit written once');
+    expect(t).toBe('Chemical structure (SMILES): CCCC, polymer (each repeat unit written once)');
     expect(isMadeAlt(t)).toBe(true);
-    expect(structureAltText('C[C@H](O)CC |&1:1,Sg:n:3:n:ht|')).toBe('Chemical structure (SMILES): C[C@H](O)CC, racemic, a polymer with each repeat unit written once');
+    expect(structureAltText('C[C@H](O)CC |&1:1,Sg:n:3:n:ht|')).toBe('Chemical structure (SMILES): C[C@H](O)CC, racemic, polymer (each repeat unit written once)');
     // (beside another species, dichloromethane: only one of them is a polymer)
-    expect(structureAltText('CCCC.ClCCl |Sg:n:1,2:n:ht|')).toBe('Chemical structure (SMILES): CCCC.ClCCl, with a polymer with each repeat unit written once');
+    expect(structureAltText('CCCC.ClCCl |Sg:n:1,2:n:ht|')).toBe('Chemical structure (SMILES): CCCC.ClCCl, including a polymer (each repeat unit written once)');
   });
 });
 

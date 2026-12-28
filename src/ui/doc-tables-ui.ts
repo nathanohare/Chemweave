@@ -14,7 +14,7 @@ import {
   BORDER_PICKS, BORDER_STYLES, BORDER_WIDTHS, DEFAULT_MARGINS, TABLE_STYLES, applyBorders, cellMargins, clearBorders, lookOfTable, resolveTable, strokeOf,
   type BorderPick, type CellBlock, type TableStyleDef,
 } from '../document/table-styles';
-import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, rowTexts, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
+import { otherChar, MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, rowTexts, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
@@ -242,7 +242,7 @@ export class DocTablesUI {
     const lines = rowTexts(f.t, a, b);
     const guess = guessSeparator(lines);
     const counts = (sep: string, other = '') => {
-      const ch = sep === 'tab' ? '\t' : sep === 'comma' ? ',' : sep === 'semicolon' ? ';' : other.slice(0, 1) || '-';
+      const ch = sep === 'tab' ? '\t' : sep === 'comma' ? ',' : sep === 'semicolon' ? ';' : otherChar(other) || '-';
       return String(sep === 'para' ? 1 : Math.min(MAX_COLUMNS, lines.reduce((most, l) => Math.max(most, l.split(ch).length), 1)));
     };
     const got = await ask('Convert Text to Table', [

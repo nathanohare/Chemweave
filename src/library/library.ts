@@ -278,7 +278,8 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     // hold, not by their order, which another computer's copy of the library can have the other way round: both
     // copies give each the same id, and merged they are two items, not three)
     const first = new Map<string, T>(), shared = new Set<string>();
-    const addedAt = (x: T): number => (x as { added?: number }).added ?? 0;
+    // (one that doesn't say when it was added is no older than one that does)
+    const addedAt = (x: T): number => (x as { added?: number }).added || Infinity;
     for (const x of xs) {
       if (!counted(x)) continue;
       const had = first.get(x.id);
@@ -318,11 +319,13 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   };
   // (parts added by a later version of the same file version are kept, and saved back as they were)
   const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_PARTS.has(k)));
+  // (one with no time of its own is as old as can be, not as new as this reading of the file: a save reads the file
+  // again, and what is there would win over the change being saved)
   return {
     version: 1,
-    references: items('references', (r) => cleanLibRef(r)),
-    compounds: items('compounds', (c) => cleanCompound(c)),
-    collections: items('collections', (c) => cleanCollection(c)),
+    references: items('references', (r) => cleanLibRef(r, 0)),
+    compounds: items('compounds', (c) => cleanCompound(c, 0)),
+    collections: items('collections', (c) => cleanCollection(c, 0)),
     deleted,
     ...(Object.keys(unread).length ? { unread } : {}),
     ...(Object.keys(extra).length ? { extra } : {}),

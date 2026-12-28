@@ -494,13 +494,25 @@ export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: read
   return enhancedGroupsFrom(used, incoming);
 }
 
+/** The enhanced stereo groups of some atoms, each with its atoms: abs, and each AND or OR group, told apart by its number. */
+export function enhancedCenters<T extends Pick<Atom, 'enhStereo'>>(atoms: Iterable<T>): { type: EnhancedStereo['type']; atoms: T[] }[] {
+  const out = new Map<string, { type: EnhancedStereo['type']; atoms: T[] }>();
+  for (const a of atoms) {
+    // (one with no type, as a damaged file can have, is in no group)
+    if (!a.enhStereo?.type) continue;
+    const { type, group } = a.enhStereo, key = type === 'abs' ? type : `${type} ${group ?? 1}`, g = out.get(key);
+    if (g) g.atoms.push(a); else out.set(key, { type, atoms: [a] });
+  }
+  return [...out.values()];
+}
+
 /** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
 export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
 
 /** The AND and OR group numbers these atoms use, read once. */
 export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
   const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo?.type === 'and' || a.enhStereo?.type === 'or') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
   return used;
 }
 
@@ -515,7 +527,7 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
   const taken = { and: new Set(before.and), or: new Set(before.or) };
-  for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
+  for (const e of incoming) if (e?.type === 'and' || e?.type === 'or') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {
@@ -590,6 +602,8 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
+  forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -638,6 +652,12 @@ export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line
 export function carryStereo(out: Doc, info: StereoInfo | null): void {
   out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
   if (out.ownsStereo || !info?.firstOf) return;
+  const first = firstLabelsIn(out, info);
+  if (first) out.firstLabels = first;
+}
+
+/** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
+function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
@@ -646,7 +666,7 @@ export function carryStereo(out: Doc, info: StereoInfo | null): void {
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
-  if (first.size) out.firstLabels = first;
+  return first.size ? first : null;
 }
 
 export interface Bond {
@@ -2698,6 +2718,11 @@ export class Doc {
 
   /** The newest undo step, as a token: compare it before and after an edit to see if one was made. */
   get topStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
+  /** The things the newest step put in (its keys, 'c5'), not those it only changed. */
+  lastMade(): string[] {
+    const e = this.undoStack[this.undoStack.length - 1];
+    return e ? [...e.before].filter(([k, was]) => !was && !!e.after.get(k)).map(([k]) => k) : [];
+  }
 
   /**
    * Note what the editor had highlighted before and after the newest step, so an undo or redo
@@ -2715,6 +2740,14 @@ export class Doc {
   /** Does a step that can be redone change any of these things (keys such as "a12")? */
   redoHolds(keys: readonly string[]): boolean {
     return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
+  /**
+   * Keep the steps that can be redone while a change is only tried out: what this gives puts them back once the change
+   * has been undone again (not when anything else was done meanwhile).
+   */
+  keepRedo(): () => void {
+    const kept = [...this.redoStack], top = this.topStep;
+    return () => { if (this.topStep === top) this.redoStack = kept; };
   }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
@@ -3447,6 +3480,9 @@ export class Doc {
   loadFrom(other: Doc, own = false): void {
     // `own`: `other` is thrown away afterwards, so its things are taken rather than copied
     const take = <T>(e: T): T => (own ? e : clone(e));
+    // (another drawing: what was first read of the one before says nothing of it)
+    this.firstLabels = null;
+    this.ownStereo?.forgetFirst?.();
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
@@ -3485,8 +3521,16 @@ export class Doc {
    */
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
+    // (S) again after its wedge was changed)
+    // (those of things deleted or labelled by hand since stay: undo brings them back)
+    for (const d of [this, other]) if (d.ownStereo?.firstOf) {
+      const here = firstLabelsIn(d, d.ownStereo);
+      const now = new Map([...(d.firstLabels ?? []), ...(d.ownStereo.forgetFirst?.() ?? []), ...(here ?? [])]);
+      d.firstLabels = now.size ? now : null;
+    }
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash

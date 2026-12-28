@@ -33,10 +33,12 @@ import { fitParas, lineGroups } from '../text/paragraphs';
 import { Turner } from './turn-render';
 import { isSameView } from './turn3d';
 import {
-  buildSteps, partStates, slideParts, partOf, hostOf, mainAnims, triggerSeqs, splitParas, expandParas, moved, wholeOnParas,
+  buildSteps, partStates, slideParts, partOf, hostOf, mainAnims, triggerSeqs, captionParas, splitParas, expandParas, moved, wholeOnParas,
   type Anim, type Emph, type Part, type PartState, type Step, type Transition, type Side,
 } from './animation';
 import { filledAsOutline, openCurve } from './held-emphasis';
+
+export { captionParas };
 
 const ease = (p: number) => 1 - (1 - p) ** 3;
 /** The longest a click on a canvas slide takes to play backwards (seconds): longer ones are sped up. */
@@ -85,12 +87,6 @@ export function highlightDoc(doc: Doc, h: Selection): Doc {
 
 const inPart = (part: Part, kind: 'atom' | 'caption' | 'arrow' | 'shape', id: number) =>
   part.kind !== 'highlight' && (kind === 'atom' ? part.sel.atoms : kind === 'caption' ? part.sel.captions : kind === 'arrow' ? part.sel.arrows : part.sel.shapes).has(id);
-
-/** Each paragraph's text in a text box, for playing it a paragraph at a time (none for a turned text box, which plays whole). */
-export function captionParas(doc: Doc, id: number): string[] | null {
-  const c = doc.captions.get(id);
-  return c && !c.rot ? plainText(c.runs).split('\n') : null;
-}
 
 /** A text box's paragraphs as the lines each has: more than one where it has line breaks, as a PowerPoint file has them. */
 export function captionGroups(doc: Doc, id: number): number[][] | null {
