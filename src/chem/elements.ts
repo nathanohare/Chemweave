@@ -779,6 +779,54 @@ function transitionAt(label: string): number {
   return at >= 0 && !/(?:Mg|Be|Ca|Sr|Ba|Al|Ga|In|Tl|Sn|Pb|Bi|Zn|Cd|Hg)$/.test(label.slice(0, at)) ? at : -1;
 }
 
+/** What a ligand with no brackets may stand after in a metal's formula, so that it is one of its own: a halide, a hydride, a cyclopentadienyl or brackets, each with its count; or the metal (onMetal). */
+const AFTER_LIGAND = /(?:Cl|Br|I|F|[^NOSCBP]H|[)\]]|Cp\*?)\d?$/;
+/** Whether a ligand written straight after this start of a metal's formula is one of its own. */
+const onMetal = (start: string): boolean => { const last = /[A-Z][a-z]?$/.exec(start)?.[0]; return namesTransition(start) && (AFTER_LIGAND.test(start) || (!!last && namesTransition(last))); };
+/** Neutral ligands known by name, as they stand in brackets after a CO or an oxide. */
+const NEUTRAL_LIGAND = /^(?:CO|N2|NO|py|pyridine|C5H5N|NC5H5|NH3|H3N|N(?:Me|Et)3|(?:Me|Et)3N|bpy|bipy|phen|en|H2O|OH2|THF|thf|DMSO|dmso|DMF|dmf|SMe2|Me2S|S\(Me\)2|MeCN|CH3CN|NCMe|NCCH3|PhCN|NCPh|CNt-?Bu|t-?BuNC|BINAP|binap|[Xx]antphos|XPhos|SPhos|RuPhos|JohnPhos|DavePhos|S?I(?:Pr|Mes)|tmeda|TMEDA|dpp[a-z]{1,2}|dmp[a-z]|cod|COD|nbd|NBD|C2H4|P(?:F|Cl|R)3)$/;
+/** A ligand that takes one place, in brackets after a CO: a carboxylate, an alkoxide or a chelate; and a halide or hydride where more follows it, as alone it can be an acyl chloride's or a formyl's. */
+const ANION_LIGAND = /^\((?:(?:OAc|O2C(?:Me|Et|Ph|CF3|CH3|H)|acac|OTf|CN|NCS)\)|(?:Cl|Br|I|F|H)\)\d?(?=[(A-Z]))/;
+/** Whether a name is one of those, or a phosphine or phosphite. */
+const neutralLigand = (name: string): boolean => NEUTRAL_LIGAND.test(name) || phosphorusLigand(name) !== null;
+/** Whether brackets at the start of this rest of a metal's formula hold a ligand of the metal's own. */
+function ownLigand(rest: string): boolean {
+  const end = closing(rest, 0), name = rest.slice(1, end);
+  return end > 0 && end < 40 && (neutralLigand(name) || ANION_LIGAND.test(rest));
+}
+/**
+ * A metal's formula with these ligands in brackets of their own, which without them would run into the ones beside them: a carbonyl before
+ * a ligand in brackets, IrClCO(PPh3)2 as IrCl(CO)(PPh3)2 (Vaska's complex); a methyl, phenyl or hydride before a carboxylate, PdPhO2CMe as
+ * Pd(Ph)O2CMe; the methoxide of CpMoOCH3; and two to four oxides in brackets before another ligand, Mo(O)2(OSiMe3)2 as MoO2(OSiMe3)2.
+ */
+function apartLigands(t: string): string {
+  if (t.length > 400 || !/CO\(|O2C|OCH3|\(O\)[2-4]/.test(t) || !namesTransition(t)) return t;
+  // (not inside a ligand's own brackets)
+  const outside = (text: string, at: number): boolean => { const start = text.slice(0, at); return start.split('(').length === start.split(')').length; };
+  return t
+    .replace(/CO(?=\()/g, (all, at: number, text: string) => (outside(text, at) && onMetal(text.slice(0, at)) && ownLigand(text.slice(at + 2)) ? '(CO)' : all))
+    .replace(/(Me|Et|Ph)(?=O2C(?:Me|Et|Ph|CF3|CH3|H)(?:$|[(\]]|[+\-−]$))/g, (all, _r, at: number, text: string) => (outside(text, at) && onMetal(text.slice(0, at)) ? `(${all})` : all))
+    .replace(/^(\[?)([A-Z][a-z]?)H(?=O2C(?:Me|Et|Ph|CF3|CH3|H)(?:$|[(\]]))/, (all, open: string, metal: string) => (namesTransition(metal) ? `${open}${metal}(H)` : all))
+    .replace(/^(Cp\*?2?)([A-Z][a-z]?)OCH3(?=$|\()/, (all, ring: string, metal: string) => (namesTransition(metal) ? `${ring}${metal}(OCH3)` : all))
+    .replace(/^(\[?)([A-Z][a-z]?)\(O\)([2-4])(?=\(|(?:Cl|Br|F|I)(?![a-z]))/, (all, open: string, metal: string, n: string) => ((n === '2' ? /^(?:Cr|Mo|W|Tc|Re|Ru|Os|U)$/ : n === '3' ? /^(?:Cr|Mo|W|Tc|Re|Os|U)$/ : /^(?:Ru|Os)$/).test(metal) ? `${open}${metal}O${n}` : all));
+}
+/**
+ * Whether what follows three or four oxides on a metal, OsO4(py) or ReO3(OSiMe3), is on the metal beside them: ligands in brackets that are neutral, or
+ * that take one place each (an alkoxide, siloxide, carboxylate, halide or alkyl), with room for them in the metal's highest state (`room`, its places after the
+ * oxides). Not a cation, RuO4(K), nor a silyl or stannyl, ReO3(SiMe3), which are on an oxygen.
+ */
+export function besideOxides(ligands: readonly { name: string; count: number }[], room: number): boolean {
+  let places = 0;
+  for (const { name, count } of ligands) {
+    // (a nitrosyl's places are not known from its text)
+    if (name === 'NO') return false;
+    if (neutralLigand(name)) continue;
+    if (!/^(?:O(?:H|Me|Et|Ph|Ac|Tf|CH3|C2H5|[int]-?(?:Pr|Bu)|Si(?:Me|Et|Ph)3|TMS|TBS|TES|TIPS)|O2C(?:Me|Et|Ph|CF3|CH3|H)|OCO(?:Me|Et|Ph|CF3|CH3)|OC\((?:Me|Et|Ph|CF3|CH3|H)\)O|OCHO|TFA|Cl|Br|I|F|CN|Me|Et|Ph|CH3)$/.test(name)) return false;
+    places += count;
+  }
+  return ligands.length > 0 && places <= room;
+}
+
 function spellMetal(label: string): string {
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)
   if (/P|SH/.test(label) && metalAt(label) >= 0) {
@@ -790,7 +838,7 @@ function spellMetal(label: string): string {
   label = label.replace(/^(\(PtBu2N(?:Me|Et)2\)\d?)([A-Z][a-z]?)(?![a-z])/, (t, ligand: string, sym: string) => (isMetal(elementNumber(sym) ?? 0) ? sym + ligand : t)).replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(P(tBu)2($1))');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
   if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:Me|Et)2SO?$/.test(label) && (transitionAt(label) >= 0 || /^(?:(?:Sn|Ge|Pb)(?:Cl|Br|I|F)4|(?:Al|Ga|In)(?:Cl|Br|I|F)3|(?:Zn|Cd|Hg|Mg)(?:Cl|Br|I|F)2)(?:Me|Et)2SO?$/.test(label))) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
-  let t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl'))))));
+  let t = apartLigands(oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed(spelledOutBracketed(butylphosphineBracketed(peroxideAfter(metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl')))))));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
   if (/[\d)][⁺⁻]$/.test(t)) {
     const level = plainSign(t), read = spellMetal(level);
