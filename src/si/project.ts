@@ -28,7 +28,7 @@ import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { withOwnIds, markIds } from './table-ids';
 import { squareUp, tableFile } from './tables';
-import { GRID_KEYS, isOneOfTwo, mergeWhole, type Told } from './table-merge';
+import { GRID_KEYS, TooManyCells, isOneOfTwo, mergeWhole, type Merged, type Told } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { mergeTrees, replaceContents, same, takeOutside } from './outside-change';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
@@ -1861,7 +1861,8 @@ export class SiProject {
       this.checkWritable();
       const current = await this.readTable(s, id);
       if (!current) throw new SiProjectError('This table is no longer in the project.');
-      const checkSize = (t: Json): void => { if (tableSize(t) > MAX_EDITED_CELLS) throw new SiProjectError('This table was changed in the project’s folder and would now have more than 20,000 cells, so it can’t be saved over.'); };
+      const tooLarge = (): SiProjectError => new SiProjectError('This table was changed in the project’s folder and would now have more than 20,000 cells, so it can’t be saved over.');
+      const checkSize = (t: Json): void => { if (tableSize(t) > MAX_EDITED_CELLS) throw tooLarge(); };
       checkSize(current);
       const next = { ...table };
       copyFloats(table, next);
@@ -1873,7 +1874,8 @@ export class SiProject {
         squareUp(disk);
         const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k])) || Object.keys(disk).some((k) => isOneOfTwo(base, table, disk, k));
         if (isNew) on.before?.();
-        const got = mergeWhole(base, table, disk, on.room);
+        let got: Merged;
+        try { got = mergeWhole(base, table, disk, on.room); } catch (e) { throw e instanceof TooManyCells ? tooLarge() : e; }
         checkSize(got.table);
         for (const to of [table, next]) {
           for (const k of Object.keys(to)) if (!Object.hasOwn(got.table, k)) delete to[k];
