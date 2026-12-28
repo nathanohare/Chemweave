@@ -1302,8 +1302,8 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
     const out: Record<string, unknown> = { ...r };
     for (const k of CHAR_KEYS) {
       if (s[k] === old[k]) continue;
-      // what the style gave changes; what was changed by hand stays
-      if (old[k] === undefined || (r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
+      // what the style gave changes; what was changed by hand stays (also where the style gave nothing before)
+      if ((r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
     }
     return out as unknown as TextRun;
   }));
