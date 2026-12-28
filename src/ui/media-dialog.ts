@@ -97,7 +97,9 @@ export function editMedia(m: Media): Promise<Media | null> {
     const hide = check('Hide During Show', !!m.hide, 'The loudspeaker isn\'t shown in the slide show, so the sound starts automatically');
     // (a hidden loudspeaker can't be clicked: with it, the sound starts by itself, or it could never be played)
     if (m.audio) {
-      hide.i.addEventListener('change', () => { if (hide.i.checked) start.value = 'auto'; });
+      const startsItself = () => { if (hide.i.checked) start.value = 'auto'; };
+      startsItself();
+      hide.i.addEventListener('change', startsItself);
       start.addEventListener('change', () => { if (start.value === 'click') hide.i.checked = false; });
     }
     const across = check('Play Across Slides', !!m.across, 'Continue playing as background audio across subsequent slides');

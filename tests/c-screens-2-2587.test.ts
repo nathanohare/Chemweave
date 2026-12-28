@@ -134,7 +134,7 @@ describe('Import Structures: a SMILES correction cleared again', () => {
     await tick();
     expect(r.place.mock.calls[0][0].map((x: { checked: Checked }) => x.checked.smiles)).toEqual(['C']);
   });
-  it('unticks the structure it gave, and typing it again takes it back', async () => {
+  it('after it was checked goes back to the reading, unticked, and typing it again takes it back', async () => {
     const r = review();
     await tick();
     r.gates.read1();
@@ -143,8 +143,48 @@ describe('Import Structures: a SMILES correction cleared again', () => {
     await tick();
     expect(r.row(0).tick.checked).toBe(true);
     change(r.row(0).box, '');
+    await tick();
     expect(r.row(0).tick.checked).toBe(false);
-    change(r.row(0).box, 'CCO');
+    // (ticked by hand, it is the reading)
+    r.row(0).tick.click();
+    r.placeButton().click();
+    await tick();
+    expect(r.place.mock.calls[0][0].map((x: { checked: Checked }) => x.checked.smiles)).toEqual(['C']);
+  });
+  it('and typed again is taken again', async () => {
+    const r = review();
+    await tick();
+    r.gates.read1();
+    await tick();
+    for (const [typed, on] of [['CCO', true], ['', false], ['CCO', true], ['C', true], ['', false], ['C', true]] as const) {
+      change(r.row(0).box, typed);
+      await tick();
+      expect([typed, r.row(0).tick.checked]).toEqual([typed, on]);
+    }
+  });
+  it('on a picture passed over because of it has the picture read', async () => {
+    const r = review(2);
+    await tick();
+    r.slowChecks(true);
+    change(r.row(1).box, 'CCO');
+    await tick();
+    r.slowChecks(false);
+    r.gates.read1();
+    await tick();
+    change(r.row(1).box, '');
+    await tick();
+    r.gates.read2();
+    await tick();
+    expect([r.row(1).tick.checked, r.row(1).box.value]).toEqual([true, 'CC']);
+  });
+  it('unticks a reading whose SMILES is emptied', async () => {
+    const r = review();
+    await tick();
+    r.gates.read1();
+    await tick();
+    change(r.row(0).box, '');
+    expect(r.row(0).tick.checked).toBe(false);
+    change(r.row(0).box, 'C');
     await tick();
     expect(r.row(0).tick.checked).toBe(true);
   });
@@ -346,6 +386,12 @@ describe('Playback: Hide During Show with When Clicked On', () => {
     const { got, d, hide, start } = open({ start: 'click' });
     hide.click();
     expect(start.value).toBe('auto');
+    button(d, 'Apply').click();
+    const m = (await got)!;
+    expect([m.hide, m.start]).toEqual([true, undefined]);
+  });
+  it('starts one saved with both by itself', async () => {
+    const { got, d } = open({ hide: true, start: 'click' });
     button(d, 'Apply').click();
     const m = (await got)!;
     expect([m.hide, m.start]).toEqual([true, undefined]);

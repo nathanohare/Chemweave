@@ -61,8 +61,10 @@ interface Row {
   typedText?: string;
   /** The last correction typed couldn't be read: Place leaves the window open for it. */
   failed?: boolean;
-  /** The `gen` of the last correction typed (not of a reading). */
+  /** The `gen` of the last check of what the box says (not of a reading of the picture). */
   correction?: number;
+  /** What the picture itself was last read as, kept under a correction. */
+  reading?: ReadResult;
   /** The SMILES box was emptied: what it said is given up, so the row was unticked (its picture stays, to tick again by hand). */
   emptied?: boolean;
   /** Deselect All was pressed while the row was still being read: it isn't ticked when the reading arrives. */
@@ -169,6 +171,7 @@ export function openReview(o: ReviewOptions): void {
         row.typedText = undefined;
         row.failed = false;
         const back = ++row.gen;
+        row.correction = back;
         const p = show(row, row.result, row.tick.checked, back).catch(() => undefined);
         row.pending = p;
         void p.finally(() => { if (row.pending === p) row.pending = undefined; });
@@ -201,33 +204,33 @@ export function openReview(o: ReviewOptions): void {
   }
 
   /**
-   * The SMILES box was emptied: the structure it gave is no longer wanted, so the row is unticked and a
-   * correction still being checked is dropped. The reading there was before it is shown again, to tick by hand.
+   * The SMILES box was emptied: the structure it gave is no longer wanted. A correction, checked or still being
+   * checked, is dropped, and the picture's own reading is shown again unticked, to tick by hand (one not read
+   * yet is read now). A reading whose SMILES was emptied is unticked.
    */
   function giveUp(row: Row): void {
     const correcting = row.correction === row.gen && busy(row);
-    // (still being read: the reading says what the row holds)
+    // (still being read: the reading says what the row holds, and fills the box)
     if (busy(row) && !correcting) return;
+    const corrected = correcting || row.failed || (!!row.result && row.result !== row.reading);
     // (nothing the box gave, or done already: a row ticked by hand since stays ticked)
-    if (!correcting && !row.failed && (row.emptied || !row.checked?.smiles)) return;
+    if (!corrected && (row.emptied || !row.checked?.smiles)) return;
+    if (correcting && row.emptied) return;
     row.typedText = undefined;
-    row.typed = false;
     row.failed = false;
     row.emptied = true;
     row.tick.checked = false;
-    if (!correcting) { count(); return; }
-    const gen = ++row.gen;
-    if (!row.result) {
-      row.settled = gen;
+    if (!corrected) { count(); return; }
+    row.typed = false;
+    if (!row.reading) {
       row.pending = undefined;
-      row.out.textContent = 'Not read';
-      row.notes.textContent = '';
-      row.tick.disabled = true;
-      count();
+      row.asked = readRow(row, o.read);
       return;
     }
+    const gen = ++row.gen;
+    row.correction = gen;
     // (null: the box stays empty)
-    const p = show(row, row.result, false, gen, null).then(() => {
+    const p = show(row, row.reading, false, gen, null).then(() => {
       if (closed || row.gen !== gen || !row.emptied) return;
       row.tick.checked = false;
       count();
@@ -313,7 +316,8 @@ export function openReview(o: ReviewOptions): void {
       const r = await read(row.found.pixels);
       if (!closed && row.gen === gen) {
         // (a box emptied while it was read holds no typing to keep: it takes the new reading's SMILES)
-        const blank = !row.smiles.value.trim() && document.activeElement !== row.smiles;
+        const blank = !row.smiles.value.trim();
+        row.reading = r;
         await show(row, r, read === o.alt?.read, gen, blank ? row.smiles.value : boxThen);
         // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
         if (row.gen === gen && row.result === r) {
@@ -357,7 +361,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) { r.held = true; r.tick.checked = false; } count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) r.held = false;
+    for (const r of rows) if (r.checked?.problems.length && !r.typed) r.held = false;
     for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed && !busy(r)) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });
