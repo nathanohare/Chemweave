@@ -1157,7 +1157,10 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
   const made = [...before].filter(([k, v]) => v === null && k[0] === 'a').map(([k]) => Number(k.slice(1))).filter((id) => doc.atoms.has(id));
   if (!made.length) return;
   for (const s of [...doc.shapes.values()]) {
-    if (!s.holder || holderFrameOf(doc, s.id) === null) continue;
+    const frame = s.holder ? holderFrameOf(doc, s.id) : null;
+    if (frame === null) continue;
+    // (a box that is hidden or locked, or whose scheme is, stays: the structure is drawn over it)
+    if ([s, doc.shapes.get(frame)].some((x) => x?.hidden || x?.locked || x?.ole?.hidden)) continue;
     const b = shapeRect(s);
     const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);

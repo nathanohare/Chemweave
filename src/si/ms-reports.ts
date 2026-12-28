@@ -79,6 +79,8 @@ export interface ReportData {
   scans: number;
   /** Every intensity in its spectra is 0 or below. */
   noIntensity?: boolean;
+  /** For each of `mz`, whether its scan is of positive (1) or negative (-1) ions, as the file says (0: it doesn't). */
+  polarity?: number[];
 }
 
 export const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
@@ -140,6 +142,7 @@ export function summary(d: ReportData): string {
   // (spectra that gave no peak: every intensity in them is 0 or below, or they are too short or otherwise have no top to pick)
   if (!n && d.scans && d.noIntensity) return `${d.kind}: ${d.scans === 1 ? 'its spectrum has' : `its ${d.scans} spectra have`} no peak with any intensity, so no m/z values could be read from it.`;
   if (!n && d.scans) return `${d.kind}: no peaks could be found in its ${d.scans === 1 ? 'spectrum' : `${d.scans} spectra`}, so no m/z values could be read from it.`;
+  if (!n && d.noIntensity) return `${d.kind}: none of its peaks has any intensity, so no m/z values could be read from it.`;
   if (!n) return `${d.kind}: no m/z values found in it.`;
   let what = `${n} m/z value${n !== 1 ? 's' : ''}`;
   if (d.scans) {
@@ -435,9 +438,14 @@ export function mergePeaks(scans: [number[], number[]][], ppm = MERGE_PPM): [num
   return [outM, outI];
 }
 
-function spectraResult(kind: string, scans: [number[], number[]][], profiles: boolean[]): ReportData {
-  const [mz, inten] = mergePeaks(scans);
-  return data(kind, { mz, intensity: inten, scans: scans.length, profile: profiles.some(Boolean), ...(scans.length && scans.every(([m]) => m === NO_INTENSITY) ? { noIntensity: true } : {}) });
+/** The scans' peaks as one list; `signs`: whether each scan is of positive (1) or negative (-1) ions, 0 when not known. Scans of positive and of negative ions are never one list. */
+function spectraResult(kind: string, scans: [number[], number[]][], profiles: boolean[], signs: readonly number[] = []): ReportData {
+  const mz: number[] = [], inten: number[] = [], polarity: number[] = [];
+  for (const sign of new Set(scans.map((_s, i) => signs[i] ?? 0))) {
+    const [m, i] = mergePeaks(scans.filter((_s, k) => (signs[k] ?? 0) === sign));
+    append(mz, m); append(inten, i); append(polarity, m.map(() => sign));
+  }
+  return data(kind, { mz, intensity: inten, ...(polarity.some(Boolean) ? { polarity } : {}), scans: scans.length, profile: profiles.some(Boolean), ...(scans.length && scans.every(([m]) => m === NO_INTENSITY) ? { noIntensity: true } : {}) });
 }
 
 function base64Bytes(text: string): Uint8Array {
@@ -507,16 +515,18 @@ const attr = (attrs: string, name: string): string | null => {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs);
   return m ? (m[2] ?? m[3] ?? '') : null;
 };
+/** Whether a file's word for a scan's polarity ("+", "negative", "Positive Polarity") means positive (1) or negative (-1) ions; 0 for any other. */
+const signOf = (said: string): number => (/pos.*neg|neg.*pos|\+ ?[/,&] ?[-−]|[-−] ?[/,&] ?\+/i.test(said.slice(0, 200)) ? 0 : /^\s*(?:\+|pos)/i.test(said) ? 1 : /^\s*(?:[-−]|neg)/i.test(said) ? -1 : 0);
 const accessions = (text: string): Set<string> => new Set([...text.matchAll(/accession\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
 
 // ---------------------------------------------------------------- mzML
 
-const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128' };
+const MZML = { f32: 'MS:1000521', f64: 'MS:1000523', zlib: 'MS:1000574', mz: 'MS:1000514', inten: 'MS:1000515', level: 'MS:1000511', centroid: 'MS:1000127', profile: 'MS:1000128', negative: 'MS:1000129', positive: 'MS:1000130' };
 const NUMPRESS = ['MS:1002312', 'MS:1002313', 'MS:1002314', 'MS:1002746', 'MS:1002747', 'MS:1002748'];
 
 /** An mzML file's MS1 spectra; `most` is what all its packed arrays may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
 export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [], levels: (number | null)[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], signs: number[] = [], levels: (number | null)[] = [];
   // (parameters kept once in a group at the top and named by the spectra and arrays that have them: MSConvert and others write the usual ones so)
   const groups = new Map<string, string>();
   for (const g of elements(text, 'referenceableParamGroup')) { const id = attr(g.attrs, 'id'); if (id) groups.set(id, g.inner); }
@@ -526,12 +536,13 @@ export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
   for (const sp of elements(text, 'spectrum')) {
     const listAt = sp.inner.search(/<(?:[\w.-]+:)?binaryDataArrayList/);
     const own = listAt >= 0 ? sp.inner.slice(0, listAt) : sp.inner;
-    let level: number | null = null, profile: boolean | null = null;
+    let level: number | null = null, profile: boolean | null = null, sign = 0;
     for (const p of elements(withGroups(own), 'cvParam')) {
       const acc = attr(p.attrs, 'accession');
       if (acc === MZML.level) level = Math.trunc(Number(attr(p.attrs, 'value') || 1));
       else if (acc === MZML.centroid) profile = false;
       else if (acc === MZML.profile) profile = true;
+      else if (acc === MZML.positive || acc === MZML.negative) sign = acc === MZML.positive ? 1 : -1;
     }
     levels.push(level);
     if (level !== null && level !== 1) continue;
@@ -549,17 +560,18 @@ export function readMzml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
       const [m, i, prof] = scanPeaks(arrays.mz, arrays.i, profile);
       scans.push([m, i]);
       flags.push(prof);
+      signs.push(sign);
     }
   }
   if (!scans.length && levels.some((l) => l !== null && l !== 1)) throw new ReportReadError('This mzML file has no MS1 spectra (only MS/MS), so no found m/z can be read from it.');
-  return spectraResult('mzML', scans, flags);
+  return spectraResult('mzML', scans, flags, signs);
 }
 
 // ---------------------------------------------------------------- mzXML
 
 /** An mzXML file's MS1 spectra; `most` is what all its packed peak lists may unpack to together (MAX_UNPACKED_BYTES unless given, as in a test). */
 export function readMzxml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], signs: number[] = [];
   let levels = 0;
   // each <scan …> start and the <peaks> that follows it (a nested MS/MS scan has its own); an empty
   // scan's <peaks … /> closes itself
@@ -584,18 +596,23 @@ export function readMzxml(text: string, most = MAX_UNPACKED_BYTES): ReportData {
     const [pm, pi, prof] = scanPeaks(mz, inten, cen === null ? null : !(cen === '1' || cen === 'true'));
     scans.push([pm, pi]);
     flags.push(prof);
+    signs.push(signOf(attr(scan, 'polarity') ?? ''));
   }
   if (!scans.length && levels) throw new ReportReadError('This mzXML file has no MS1 scans, so no found m/z can be read from it.');
-  return spectraResult('mzXML', scans, flags);
+  return spectraResult('mzXML', scans, flags, signs);
 }
 
 // ---------------------------------------------------------------- mzData
 
 export function readMzdata(text: string): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], signs: number[] = [];
   for (const sp of elements(text, 'spectrum')) {
-    let level = 1;
-    for (const inst of elements(sp.inner, 'spectrumInstrument')) { const l = attr(inst.attrs, 'msLevel'); if (l) level = Math.trunc(Number(l)); }
+    let level = 1, sign = 0;
+    for (const inst of elements(sp.inner, 'spectrumInstrument')) {
+      const l = attr(inst.attrs, 'msLevel');
+      if (l) level = Math.trunc(Number(l));
+      for (const q of elements(inst.inner, 'cvParam')) if (/^polarity$/i.test(attr(q.attrs, 'name') ?? '')) sign = signOf(attr(q.attrs, 'value') ?? '');
+    }
     const arrays: Record<string, number[]> = {};
     for (const name of ['mzArrayBinary', 'intenArrayBinary']) {
       for (const holder of elements(sp.inner, name)) {
@@ -609,9 +626,10 @@ export function readMzdata(text: string): ReportData {
       const [m, i, prof] = scanPeaks(arrays.mzArrayBinary, arrays.intenArrayBinary, null);
       scans.push([m, i]);
       flags.push(prof);
+      signs.push(sign);
     }
   }
-  return spectraResult('mzData', scans, flags);
+  return spectraResult('mzData', scans, flags, signs);
 }
 
 // ---------------------------------------------------------------- MGF
@@ -648,14 +666,16 @@ function fullScan(level: number, precursor: number | null, charge: number, mz: n
  * when they are a full scan (fullScan: MSLEVEL, PEPMASS and CHARGE say).
  */
 export function readMgf(text: string): ReportData {
-  const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [];
+  const scans: [number[], number[]][] = [], flags: boolean[] = [], extra: number[] = [], signs: number[] = [], extraSigns: number[] = [];
+  let from = 0, sign = 0;
   let block: [number, number][] | null = null, precursor: number | null = null, level = 0, charge = 0;
   for (const line of text.split(/\r\n?|\n/)) {
     const s = line.trim(), upper = s.toUpperCase();
     const value = (): string => s.slice(s.indexOf('=') + 1);
-    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; }
+    if (upper === 'BEGIN IONS') { block = []; precursor = null; level = 0; charge = 0; sign = 0; from = extra.length; }
     else if (upper === 'END IONS') {
-      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); }
+      if (block?.length && fullScan(level, precursor, charge, block.map((b) => b[0]))) { const [m, i, prof] = scanPeaks(block.map((b) => b[0]), block.map((b) => b[1]), null); scans.push([m, i]); flags.push(prof); signs.push(sign); }
+      if (block) for (let i = from; i < extra.length; i++) extraSigns[i] = sign;
       block = null;
     } else if (block && upper.startsWith('PEPMASS=')) {
       const n = numbersIn(value());
@@ -664,12 +684,15 @@ export function readMgf(text: string): ReportData {
       level = Math.trunc(numbersIn(value())[0] ?? 0);
     } else if (block && upper.startsWith('CHARGE=')) {
       charge = chargeOf(value());
+      // ("1+ and 1-" says neither)
+      sign = /\+/.test(value()) && /[-−]/.test(value()) ? 0 : Math.sign(charge);
     } else if (block && s && (/\d/.test(s[0]) || s[0] === '.')) {
       const n = numbersIn(s);
       if (n.length >= 2) block.push([n[0], n[1]]);
     }
   }
-  const d = spectraResult('MGF', scans, flags);
+  const d = spectraResult('MGF', scans, flags, signs);
+  if (d.polarity || extraSigns.some(Boolean)) d.polarity = [...(d.polarity ?? d.mz.map(() => 0)), ...extra.map((_x, i) => extraSigns[i] ?? 0)];
   append(d.mz, extra);
   append(d.intensity, extra.map(() => NaN));
   return d;
@@ -898,7 +921,8 @@ export function readNetcdf(content: Uint8Array): ReportData {
     const [m, i, prof] = scanPeaks(mz.slice(start, start + counts[k]), inten.slice(start, start + counts[k]), profile);
     scans.push([m, i]); flags.push(prof);
   });
-  return spectraResult('netCDF (ANDI-MS)', scans, flags);
+  const sign = signOf(String(gatts.test_ionization_polarity ?? ''));
+  return spectraResult('netCDF (ANDI-MS)', scans, flags, scans.map(() => sign));
 }
 
 // ---------------------------------------------------------------- text reports
@@ -930,6 +954,8 @@ const inRange = (v: number): boolean => v >= MZ_RANGE[0] && v <= MZ_RANGE[1];
 const groupOf = (m: RegExpMatchArray): string => Object.entries(m.groups ?? {}).find(([, x]) => x !== undefined)?.[0] ?? '';
 
 // a table's intensity column (and, with scores and signals, the columns of other values a text table's header names)
+/** A column of errors, whose name may have a "%" or "relative" as an intensity's does: "Deviation (%)", "Relative error (ppm)". */
+const ERROR_HEADER = /err|diff|dev|delta|Δ|ppm|mda\b/i;
 const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%/i;
 // INTENSITY_HEADER's words plus score and signal; keep the two in step.
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
@@ -1287,39 +1313,86 @@ function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | n
   return both(joined) ? joined : null;
 }
 
+/** The words of a cell that only names a column of masses. */
+const NAME_WORDS = new Set(('m z mz mass masses exact accurate monoisotopic ion ions value values calc calcd calculated theor theo theory theoretical '
+  + 'expected found measured meas observed obs obsd exp exptl experimental expt da amu u predicted required requires target detected th '
+  + 'esi apci pos neg positive negative mode').split(' '));
+/** Whether a cell only names a column of masses ("Calculated m/z", "Found (Da)"), and says nothing else ("not found", "Target compounds"). */
+function namesMass(cell: string): boolean {
+  if (cell.length > 60) return false;
+  // (with the ion they are of, before or after: "Found [M+H]+", "[M+H]+ Calcd", "Calcd (M+H)+")
+  const text = cell.replace(/[[(]\d?M[^\][()]{0,30}[\])]\s?\d?[+⁺−⁻-]?/g, ' ');
+  if (!/^\s*[a-z]/i.test(text)) return false;
+  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => NAME_WORDS.has(w));
+}
+
+/** Where the numbers under the text row `r` end, at the next row with no number (at most 200 rows on); 0 when no number follows within three rows. */
+function tableEnd(rows: string[][], r: number, comma: boolean): number {
+  const some = (k: number): boolean => (rows[k] ?? []).some((c) => cellNumber(c, comma) !== null);
+  if (some(r)) return 0;
+  let k = r + 1;
+  const last = Math.min(rows.length, r + 200);
+  while (k < Math.min(last, r + 4) && !some(k)) k++;
+  if (!some(k)) return 0;
+  while (k < last && some(k)) k++;
+  return k;
+}
+
 /** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
 export function tableValues(rows: string[][], comma = false, kind = 'peak list'): ReportData | null {
-  let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null;
+  let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null, paired = false;
   /** The columns whose header says they are measured ("Measured m/z", "Found"), not only "m/z". */
   let namedMeasured = new Set<number>();
-  for (let r = 0; r < Math.min(50, rows.length); r++) {
-    const two = twoRowHeader(rows, r, comma), row = two ?? rows[r];
+  /** Whether a row (with the one after it) is a header naming a mass column: its columns are the ones read from there on. */
+  const readHeader = (r: number, end = rows.length): boolean => {
+    const later = headerAt !== null;
+    const two = twoRowHeader(rows.slice(r, Math.min(end, r + 202)), 0, comma), row = two ?? rows[r];
     if (two) r++;
-    const kinds = massKinds(row, rows.slice(r + 1, r + 201), comma);
-    if (kinds.some(Boolean)) {
-      const hasMeas = kinds.includes('meas');
-      namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
-      massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
-      const ic = row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)));
-      intenCol = ic >= 0 ? ic : null;
-      headerAt = r;
-      break;
-    }
-  }
+    const under = rows.slice(r + 1, Math.min(end, r + 201)), kinds = massKinds(row, under, comma);
+    if (!kinds.some(Boolean)) return false;
+    // (under a table, only names of masses with exact masses below them are another header: "not found", "Calculated compounds"
+    // and a title are none, nor is a row of units, "m/z" twice)
+    // (a column of which every mass is missing has no numbers; and "Found" alone in a row over two columns of masses is a title)
+    const below = (c: number): string => columnNumbers(under, c, comma), lone = row.filter((c) => c.trim()).length === 1;
+    if (later && (!kinds.every((k, c) => !k || (namesMass(row[c]) && ['exact', ''].includes(below(c)))) || !kinds.some((k, c) => k && below(c) === 'exact')
+      || (lone && massCols.some(([c]) => !kinds[c] && below(c) === 'exact'))
+      || (kinds.every((k) => !k || k === 'plain') && kinds.filter(Boolean).length > 1))) return false;
+    const hasMeas = kinds.includes('meas');
+    namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
+    massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
+    paired = massCols.some(([, k]) => k === 'calc');
+    // (one that names intensities before one that may, "%": and a score or an isotope fit is none)
+    const column = (is: (cell: string) => boolean): number => row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)) && !ERROR_HEADER.test(String(cell)) && !/fit|score|match|purity|confid|prob/i.test(String(cell)) && is(String(cell)));
+    const named = column((cell) => /intens|abund|\bint\b|counts|height|area/i.test(cell)), ic = named >= 0 ? named : column(() => true);
+    intenCol = ic >= 0 ? ic : null;
+    headerAt = r;
+    return true;
+  };
+  for (let r = 0; r < Math.min(50, rows.length); r++) if (readHeader(r)) break;
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   const intensity = new Map<number, number>();
-  const paired = massCols.some(([, k]) => k === 'calc');
+  /** Masses listed with no intensity beside them: a 0 beside the same mass in another table leaves none of them out. */
+  const bare = new Set<number>();
   if (headerAt !== null) {
-    for (const row of rows.slice(headerAt + 1)) {
+    for (let r = headerAt + 1; r < rows.length; r++) {
+      const row = rows[r];
+      // (a second table under the first, with a header of its own: "Calculated m/z" may stand where "Measured m/z" did)
+      if (row.some(namesMass) && (r > headerAt + 1 || cellKinds(row, comma).some((k) => k && k !== 'plain'))) {
+        const end = tableEnd(rows, r, comma);
+        if (end && readHeader(r, end)) { r = headerAt; continue; }
+      }
       const inten = intenCol !== null && intenCol < row.length ? cellNumber(row[intenCol], comma) : null;
       for (const [c, k] of massCols) {
         if (c >= row.length) continue;
         const v = cellNumber(row[c], comma);
         if (v === null || v <= 0) continue;
         if (k === 'calc') calculated.push(v);
-        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, inten); }
+        // (a mass listed twice has the larger of its intensities)
+        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, Math.max(inten, intensity.get(v) ?? inten)); else if (intenCol === null) bare.add(v); }
       }
     }
+    for (const v of bare) if ((intensity.get(v) ?? 1) <= 0) intensity.delete(v);
     return measured.length || calculated.length || plain.length ? tableResult(kind, measured, calculated, plain, intensity) : null;
   }
   const numeric: [number, number][][] = [];
@@ -1336,8 +1409,10 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   for (let c = 0; c < width; c++) if (same.filter((r) => inRange(r[c][0]) && r[c][1] >= 3).length >= 0.8 * same.length) { mzCol = c; break; }
   if (mzCol === null) return null;
   const ic = mzCol + 1 < width ? mzCol + 1 : null;
-  for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, r[ic][0]); }
-  return tableResult(kind, [], [], plain, intensity);
+  for (const r of same) { const v = r[mzCol][0]; plain.push(v); if (ic !== null) intensity.set(v, Math.max(r[ic][0], intensity.get(v) ?? r[ic][0])); }
+  // (a second column with no name and small numbers, or some below 0, may be errors in ppm: a 0 there says nothing of the peak)
+  const errors = ic !== null && !(maxOf(same.map((r) => r[ic][0])) >= 50 && same.every((r) => r[ic][0] >= 0));
+  return tableResult(kind, [], [], plain, intensity, errors);
 }
 
 /** Does a table have a header row naming an m/z column (as tableValues finds one)? */
@@ -1345,7 +1420,8 @@ function hasMassHeader(rows: string[][]): boolean {
   return rows.slice(0, 50).some((row) => expColumns(cellKinds(row, false)).some(Boolean));
 }
 
-function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>): ReportData {
+/** What a table's columns give. `errors`: its intensities may be errors in ppm, so a 0 among them leaves nothing out. */
+function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>, errors = false): ReportData {
   const values = [...measured, ...plain];
   const inten = values.map((v) => intensity.get(v) ?? NaN);
   if (values.length >= 30 && inten.every(Number.isFinite)) {
@@ -1356,7 +1432,11 @@ function tableResult(kind: string, measured: number[], calculated: number[], pla
       return d;
     }
   }
-  return textResult(kind, measured, calculated, plain, intensity);
+  // (a peak of no intensity is no peak, as in a spectrum: scanPeaks)
+  const seen = (v: number): boolean => errors || !((intensity.get(v) ?? NaN) <= 0), peaks = [measured.filter(seen), plain.filter(seen)];
+  const d = textResult(kind, peaks[0], calculated, peaks[1], intensity);
+  if (values.length && !peaks[0].length && !peaks[1].length) d.noIntensity = true;
+  return d;
 }
 
 /** A CSV/TSV/TXT file: a peak list (a table), or else a text report. */
@@ -1365,7 +1445,8 @@ export function readTableText(text: string): ReportData {
   const numeric = rows.filter((r) => r.length && r.every((c) => cellNumber(c, comma) !== null)).length;
   if (delimited || (numeric >= 3 && numeric >= 0.5 * rows.length)) {
     const d = tableValues(rows, comma, 'peak list');
-    if (d && d.mz.length) return d;
+    // (nor is one whose every peak has no intensity read again as text, which would give them as found)
+    if (d && (d.mz.length || d.noIntensity)) return d;
     // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
     // elsewhere, such as a "Found m/z: …" line under it)
     if (d && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
@@ -1588,6 +1669,10 @@ export function readXlsx(content: Uint8Array): ReportData {
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
   const tables: ReportData[] = [];
   const calcSheets: ReportData[] = [];
+  /** The sheets of peaks that all have no intensity: read as text below, they would give those as found. */
+  const silent = new Map<number, ReportData>();
+  /** One of those that is of the sample: beside it a simulated pattern is left out too. */
+  let quiet: ReportData | null = null as ReportData | null;
   /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
   const headed = new Set<ReportData>();
   /** The sheets that say they hold a simulated pattern: left out beside a sheet that has peaks. */
@@ -1599,15 +1684,18 @@ export function readXlsx(content: Uint8Array): ReportData {
   const numbers = names.size ? xlsxSheetNumbers(content) : [];
   for (const [i, rows] of sheets.entries()) {
     const d = tableValues(rows, false, 'Excel file');
-    const says = d && d.mz.length && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
+    const says = d && (d.mz.length || d.noIntensity) && sheets.length > 1 ? sheetKind(names.get(numbers[i]) ?? '', rows, d) : '';
     if (d && says) (says === 'simulated' ? simulated : aside).add(d);
+    if (d?.noIntensity) { silent.set(i, d); if (says !== 'simulated') quiet = d; }
     if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
-  if (simulated.size && simulated.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
+  if (quiet && tables.length && tables.every((d) => simulated.has(d))) return { ...quiet, calculated: calcOnly?.calculated ?? quiet.calculated };
+  // (counted among the sheets with peaks: a simulated one with no intensity at all is none of them)
+  if (tables.some((d) => simulated.has(d)) && tables.some((d) => !simulated.has(d))) tables.splice(0, tables.length, ...tables.filter((d) => !simulated.has(d)));
   // (the m/z of every sheet with a table of them, each sheet's found values kept as found; a list with no header only when no
   // sheet of the sample's has one)
   const own = tables.filter((d) => headed.has(d) && !aside.has(d));
@@ -1624,25 +1712,30 @@ export function readXlsx(content: Uint8Array): ReportData {
     return merged;
   }
   // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
-  const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
+  if (silent.size && silent.size === sheets.length) return calcOnly ? { ...calcOnly, noIntensity: true } : silent.get(0)!;
+  const each = sheets.filter((_rows, i) => !silent.has(i)).map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
   const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
   // is kept unless the text marks a value as found, by a label beside it: withCalculated)
-  return calcOnly ? withCalculated(prose, calcOnly) : prose;
+  const read = calcOnly ? withCalculated(prose, calcOnly) : prose;
+  return silent.size && !read.mz.length ? { ...read, noIntensity: true } : read;
 }
 
 // ---------------------------------------------------------------- picking the found m/z
 
-/** The report value used as the found m/z (see the top of this file); null when none is close enough. */
-export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: number): Match | null {
+/** Whether a report's value can be of an ion of this charge (0: any): one from a scan of ions of the other sign can't. */
+const ofCharge = (d: ReportData, i: number, charge: number): boolean => !charge || !d.polarity?.[i] || d.polarity[i] === Math.sign(charge);
+
+/** The report value used as the found m/z of an ion with `charge` (see the top of this file); null when none is close enough. */
+export function chooseMatch(reports: ReportData[], peaks: Peak[], tolerance: number, charge = 0): Match | null {
   let bestKey: number[] | null = null, best: Match | null = null;
   for (const rep of reports) {
     if (!rep.readable || !rep.mz.length) continue;
     for (const peak of peaks) {
       const window = peak.mz * tolerance * 1e-6;
-      for (const value of rep.mz) {
-        if (Math.abs(value - peak.mz) > window + 1e-12) continue;
+      for (const [i, value] of rep.mz.entries()) {
+        if (Math.abs(value - peak.mz) > window + 1e-12 || !ofCharge(rep, i, charge)) continue;
         const ppm = ((value - peak.mz) / peak.mz) * 1e6;
         const measured = isMeasured(rep, value);
         const key = [rep.aside?.has(r6(value)) ? 1 : 0, measured ? 0 : 1, peak.mono ? 0 : 1, Math.abs(ppm)];
@@ -1707,8 +1800,8 @@ export function differsMessage(value: Record<string, unknown>, match: Match | nu
 }
 
 /** The largest peaks of a data file near the expected m/z (from `below` under to `above` over it; all without one): [m/z, % of the largest], by m/z. */
-export function peaksNear(d: ReportData, centre: number | null, below = 2, above = 6, count = 10): [number, number][] {
-  let idx = d.mz.map((_, i) => i);
+export function peaksNear(d: ReportData, centre: number | null, charge = 0, below = 2, above = 6, count = 10): [number, number][] {
+  let idx = d.mz.map((_, i) => i).filter((i) => ofCharge(d, i, charge));
   if (centre !== null) idx = idx.filter((i) => d.mz[i] >= centre - below && d.mz[i] <= centre + above);
   if (!idx.length) return [];
   const inten = (i: number): number => (Number.isFinite(d.intensity[i]) ? d.intensity[i] : 0);

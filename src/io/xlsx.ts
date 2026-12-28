@@ -1183,7 +1183,8 @@ export class Axis {
  * Save a workbook as Excel's. With `macros` it is a macro-enabled workbook (.xlsm), carrying the
  * VBA project it was opened with, untouched.
  */
-export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[] } = {}): Promise<Uint8Array> {
+/** `opts.whole`: text longer than an Excel cell holds is kept whole, for a copy only Chemweave reads back. */
+export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[]; whole?: boolean } = {}): Promise<Uint8Array> {
   // a sheet name Excel refuses (however it was made) is put right in a copy, and the formulas that use it follow
   const fixes: [number, string][] = [];
   const names = book.sheets.map((s) => s.name);
@@ -1210,7 +1211,7 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   return writeBook(copy, deps, opts);
 }
 
-async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[] }): Promise<Uint8Array> {
+async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[]; whole?: boolean }): Promise<Uint8Array> {
   const pkg = new Package();
   const vba = opts.macros ? book.macros : null;
   // theme links in fonts kept from the file hold while the theme written is the file's (or, with none, Excel's own still)
@@ -1535,7 +1536,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           wrote = filedValue(v);
           body = `<c r="${ref}"${sAttr} t="e">${f}<v>${wrote}</v></c>`;
         } else {
-          wrote = excelCellText(v as string);
+          // (a formula's result is worked out again on reading: cut, so that many can't swell the copy)
+          wrote = opts.whole && !f ? v as string : excelCellText(v as string);
           body = f
             ? `<c r="${ref}"${sAttr} t="str">${f}<v>${xml(excelEscape(wrote))}</v></c>`
             : `<c r="${ref}"${sAttr} t="s"><v>${strings.index(wrote, chem, wrote === v ? runsOf(cell) : undefined, style)}</v></c>`;
@@ -2964,6 +2966,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const restored = { structures: 0, changed: 0 };
   /** The cells whose structure could be any of several with the same SMILES. */
   const unsureCells: string[] = [];
+  /** The cells that show what another program saved (each once); and each formula left out as it reads a cell cut away there (cutAway), with its cell. */
+  const changedCells = new Set<string>(), cutFormulas: string[] = [];
   /** Each sheet with a part of ours, and every sheet's values, for the formulas whose cells were cut away in Excel (cutAway). */
   const parts: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[] = [], raws: Map<number, Wrote>[] = [];
   const oleObjects: KeptSheetOle[] = [];
@@ -3549,7 +3553,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
         restored.structures += got.structures;
         restored.changed += got.changed;
-        for (const k of got.unsure) { unsure.add(k); unsureCells.push(`${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`); }
+        for (const k of got.changedAt) changedCells.add(cellOn(s, k));
+        for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
         parts.push({ s, ms, m: full, raw, put: got.put });
         // (a row shown in Excel meanwhile is no longer left out)
         if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
@@ -3567,7 +3572,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       } else if (savedStructures.size) {
         const got = restoreCopies(s, raw, savedStructures, HIDDEN, inArray, drawn);
         restored.structures += got.structures;
-        for (const k of got.unsure) { unsure.add(k); unsureCells.push(`${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`); }
+        for (const k of got.unsure) { unsure.add(k); unsureCells.push(cellOn(s, k)); }
       }
       // (a copy's SMILES typed over in Excel, still hidden under the copied picture: shown, and that picture goes, below)
       for (const k of wasHidden) {
@@ -3963,7 +3968,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const formulaHere = !!s.cell(r, c)?.input?.startsWith('=');
         if (mc && ((typedHere !== null && typedHere !== '' && !sameWrote(typedHere, mc.wrote)) || formulaHere)) { keptOver.add(o); keptOverTyped.add(o); o.over = true; return true; }
         s.setCell(r, c, { structure: makeStructure(contents), style: s.cell(r, c)?.style });
-        restored.changed++;
+        // (a cell whose text was cleared as well is counted already)
+        const cell = cellOn(s, keyOf(r, c));
+        if (!changedCells.has(cell)) restored.changed++;
+        changedCells.add(cell);
         oleNotes = added(oleNotes, said);
         return false;
       });
@@ -4048,7 +4056,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         ...(isOn(d.getAttribute('hidden')) ? { hidden: true } : {}),
       });
     }
-    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
+    const cut = cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
+    for (const { s, f } of cut) cutFormulas.push(`${cellOn(s, keyOf(f.r, f.c))} (${f.formula})`);
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
@@ -4192,10 +4201,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged: ${damagedKept.rules > 1 ? 'they' : 'it'} came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}, or ${damagedKept.rules > 1 ? 'were' : 'was'} left out where Excel has none.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
-  if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
+  if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved${changedCells.size ? `. ${restored.changed > 1 ? 'Cells' : 'Cell'}: ${firstOf([...changedCells], restored.changed)}` : ''}.`);
+  if (cutFormulas.length) {
+    const many = cutFormulas.length > 1;
+    warnings.push(`${cutFormulas.length} chemistry formula${many ? 's' : ''} ${many ? 'read' : 'reads'} a cell that was moved or changed in another program: ${many ? 'their cells show' : 'its cell shows'} the value that program saved, and the ${many ? 'formulas are' : 'formula is'} not kept. To have ${many ? 'one' : 'it'} back, type it again with that cell's new place: ${firstOf(cutFormulas, cutFormulas.length, 20)}.`);
+  }
   if (unsureCells.length) {
-    const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
-    warnings.push(`${unsureCells.length} structure${many ? 's' : ''} copied or moved in another program could be any of several with the same SMILES: ${first}${rest > 0 ? ` and ${rest} more` : ''} ${many ? 'show' : 'shows'} the SMILES instead, and a picture over ${many ? 'them' : 'it'} is kept.`);
+    const many = unsureCells.length > 1;
+    warnings.push(`${unsureCells.length} structure${many ? 's' : ''} copied or moved in another program could be any of several with the same SMILES: ${firstOf(unsureCells)} ${many ? 'show' : 'shows'} the SMILES instead, and a picture over ${many ? 'them' : 'it'} is kept.`);
   }
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
@@ -4640,6 +4653,13 @@ function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: num
   const c = move(p.from.col, p.from.colOff, dx + (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, dy + (p.h - p.w) / 2, rowPx, MAX_ROWS);
   return { ...p, from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, w: p.h, h: p.w };
 }
+
+/** A cell as a message names it. */
+const cellOn = (s: Sheet, k: number): string => `${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`;
+
+/** The first of a list for a message (five, or `most`), and how many more there are (of `all`, where not each is listed). */
+const firstOf = (list: readonly string[], all = list.length, most = 5): string => { const n = Math.min(most, list.length); return `${list.slice(0, n).join(', ')}${all > n ? ` and ${all - n} more` : ''}`; };
+
 
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;
 

@@ -84,6 +84,8 @@ export interface Tab {
   /** Opened from a Ketcher file named .json (ChemDoodle's extension too), so saved back to it as Ketcher. */
   ketJson?: boolean;
   /** A Word file (.docx) opened under an RTF or OpenDocument name: Save asks for a file, a .docx first, and never turns the original into a format that keeps less. */
+  /** The person has saved this workbook under a name that keeps no macros. */
+  macrosLeftOut?: boolean;
   wordInside?: boolean;
   /** The view was a slide or page fitted to the window: fit it again on coming back (the window may have changed size). */
   fitted?: boolean;
@@ -162,7 +164,9 @@ export interface WorkspaceHooks {
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
     /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
-    write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
+    /** `opts.sheet`: the sheet a CSV or SD file is of (one switched to meanwhile is not saved instead); `opts.whole`: a copy
+     * only Chemweave reads (recovery, restart, version history) keeps text longer than an Excel cell holds. */
+    write(book: Workbook, name: string, notes?: string[], opts?: { sheet?: Sheet; whole?: boolean }): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
   documents: {
@@ -279,6 +283,9 @@ export interface WorkspaceHooks {
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
 // (RTF and OpenDocument keep a document's structures only as pictures, and its fields as text, and leave its comments out)
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
+
+/** Whether saving the tab over its own file would leave out macros the person has not yet left out by saving it. */
+export const losesMacros = (tab: Tab): boolean => !!tab.book?.macros && !tab.macrosLeftOut && extensionOf(tab.name) !== XLSM.extension;
 
 /** What each kind of tab saves as (the first is the default). */
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
@@ -1969,7 +1976,8 @@ export class Workspace {
   /** Whether AutoSave can keep this tab saved: it has a file it saves to without losing anything. */
   canAutoSave(tab: Tab): boolean {
     // a drawing from Word is put back when the person says (each save rewrites the Word document's copy)
-    return this.savesInPlace(tab) && tab.ref.kind !== 'embedded' && !NO_AUTOSAVE.has(extensionOf(tab.name));
+    // (a workbook with macros is saved without them in any kind but .xlsm, so AutoSave leaves it alone)
+    return this.savesInPlace(tab) && tab.ref.kind !== 'embedded' && !NO_AUTOSAVE.has(extensionOf(tab.name)) && !losesMacros(tab);
   }
 
   /** Changes whenever the tab's contents change (for AutoSave and recovery copies). */
@@ -1988,9 +1996,10 @@ export class Workspace {
   }
 
   /** A copy of the tab in its own file type (drawings as .cdxml, sheets as .xlsx), changing nothing. */
-  async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
+  async copyOf(tab: Tab, whole = true): Promise<{ name: string; data: Uint8Array }> {
     const name = withExtension(tab.name, this.fullKind(tab));
-    const { data } = await this.encode(tab, name, false, true);
+    // (`whole` false: as Save would write it, for Round-Trip Check)
+    const { data } = await this.encode(tab, name, false, whole);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -2022,7 +2031,7 @@ export class Workspace {
     return stereoReady([this.docOf(tab)]);
   }
 
-  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false, sheet?: Sheet): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -2045,12 +2054,13 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
+      const showing = sheet ?? book.sheet;
       // (CSV and SD files hold no pictures)
       const told: string[] = VALUES_FILES.has(ext) || await this.labelsReady(tab) ? [] : [STEREO_LEFT_OUT];
-      const data = await this.hooks.sheets.write(book, name, told);
+      const data = await this.hooks.sheets.write(book, name, told, { sheet: showing, whole: copy });
       // CSV files keep only the values of the sheet showing, SD files its structures and values: said
       // here, asked about before writing when something is left out (writeOnce)
-      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}${ext === 'csv' ? 'values only' : 'structures and values only'}: save as .xlsx to keep formulas and formatting)`
+      const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${showing.name}", ` : ''}${ext === 'csv' ? 'values only' : 'structures and values only'}: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
       return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
@@ -2117,6 +2127,8 @@ export class Workspace {
 
   /** `replaced`: given the tabs whose file this save takes. `ends`: given what to call when it is over. `suggest`: the name the Save window offers. */
   private async saveAsNow(tab: Tab, said: string[], asWorkbook: boolean, replaced: Tab[], ends: (() => void)[], suggest = tab.name): Promise<boolean> {
+    // (the sheet showing as the save starts: a CSV or SD file is of it, whichever is showing by the time it is written)
+    const showing = tab.book?.sheet;
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
@@ -2159,7 +2171,7 @@ export class Workspace {
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
     // (another format chosen in the Save window than the one asked about is asked about on its own)
     const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end, showing);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2178,7 +2190,7 @@ export class Workspace {
   }
 
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, showing = tab.book?.sheet): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2196,8 +2208,8 @@ export class Workspace {
         // (Work on a Copy chosen while it waited: the copy has no file, so it is asked where to put it)
         // (nor is anyone asked about a tab closed meanwhile)
         else if (!this.savesInPlace(tab)) got = this.tabs.includes(tab) ? 'save-as' : false;
-        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own);
+        else got = await this.writeOnce(tab, tab.ref, tab.name, how, going, [], false, false, showing);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, showing);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
@@ -2224,7 +2236,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, showing = tab.book?.sheet): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2281,7 +2293,7 @@ export class Workspace {
       this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name, true);
+      enc = await this.encode(tab, name, true, false, showing);
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2316,7 +2328,9 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
-    const { savedAt, savedHow, ketJson, wordInside } = tab;
+    const { savedAt, savedHow, ketJson, wordInside, macrosLeftOut } = tab;
+    // (saved by hand without its macros: AutoSave may save it from here on)
+    if (tab.book?.macros && !auto) tab.macrosLeftOut = extensionOf(name) !== XLSM.extension;
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
@@ -2327,7 +2341,7 @@ export class Workspace {
     if (ref.kind !== 'none' && moved(ref)) {
       // (nor is the copy said to be saved, or to hold what the file does)
       if (tab.savedAt === at) Object.assign(tab, { savedAt, savedHow });
-      Object.assign(tab, { ketJson, wordInside });
+      Object.assign(tab, { ketJson, wordInside, macrosLeftOut });
       return saidMoved();
     }
     tab.stamp = stamp;

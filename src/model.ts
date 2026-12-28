@@ -590,6 +590,8 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
   firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
+  /** The drawing is going to be swapped for another: gives back what was first read of it, which is of the other no longer. */
+  forgetFirst?(): ReadonlyMap<string, string | null>;
   /** Changes whenever a label does. */
   readonly version?: number;
   /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
@@ -638,6 +640,12 @@ export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line
 export function carryStereo(out: Doc, info: StereoInfo | null): void {
   out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
   if (out.ownsStereo || !info?.firstOf) return;
+  const first = firstLabelsIn(out, info);
+  if (first) out.firstLabels = first;
+}
+
+/** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
+function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
@@ -646,7 +654,7 @@ export function carryStereo(out: Doc, info: StereoInfo | null): void {
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
-  if (first.size) out.firstLabels = first;
+  return first.size ? first : null;
 }
 
 export interface Bond {
@@ -3447,6 +3455,9 @@ export class Doc {
   loadFrom(other: Doc, own = false): void {
     // `own`: `other` is thrown away afterwards, so its things are taken rather than copied
     const take = <T>(e: T): T => (own ? e : clone(e));
+    // (another drawing: what was first read of the one before says nothing of it)
+    this.firstLabels = null;
+    this.ownStereo?.forgetFirst?.();
     this.style = { ...other.style };
     this.background = other.background;
     this.page = other.page && { ...other.page };
@@ -3485,8 +3496,16 @@ export class Doc {
    */
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
+    // (S) again after its wedge was changed)
+    // (those of things deleted or labelled by hand since stay: undo brings them back)
+    for (const d of [this, other]) if (d.ownStereo?.firstOf) {
+      const here = firstLabelsIn(d, d.ownStereo);
+      const now = new Map([...(d.firstLabels ?? []), ...(d.ownStereo.forgetFirst?.() ?? []), ...(here ?? [])]);
+      d.firstLabels = now.size ? now : null;
+    }
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash

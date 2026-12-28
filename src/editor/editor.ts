@@ -2402,7 +2402,12 @@ export class Editor {
       const walls = this.walls?.();
       if (walls) {
         if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
-        if (d.wallBox) to = clampMove(d.wallBox, to, walls);
+        if (d.wallBox) {
+          const kept = clampMove(d.wallBox, to, walls);
+          // (held back by the edge, it is not on the atom it was to join)
+          if (Math.hypot(kept.x - to.x, kept.y - to.y) > 1e-6) d.joinTo = undefined;
+          to = kept;
+        }
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
       // arrows and lone pairs stuck to what moves go along with it as it goes
