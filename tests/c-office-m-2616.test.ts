@@ -89,7 +89,7 @@ describe('alt text of drawings in Word and PowerPoint files', () => {
     for (const s of [null, 'CC', 'C[C@H](O)F |&1:1|', 'C[C@H](O)F |o1:1|', 'C[C@H](O)[C@H](O)F |&1:1,o2:3|', 'CC |Sg:n:0,1:n:ht|', 'CC.O |Sg:n:0,1:n:ht|', 'C[C@H](O)F |&1:1,Sg:n:0,1:n:ht|']) expect(isMadeAlt(structureAltText(s)), String(s)).toBe(true);
     // (a file of before those were said in words)
     expect(isMadeAlt('Chemical structure (SMILES): C[C@H](O)F |&1:1|')).toBe(true);
-    for (const s of ['Chemical structure (SMILES): CC used in step 2', 'Chemical structure (SMILES): CC, racemic sample']) expect(isMadeAlt(s), s).toBe(false);
+    for (const s of ['Chemical structure (SMILES): CC.', 'Chemical structure (SMILES): CC used in step 2', 'Chemical structure (SMILES): CC, racemic sample']) expect(isMadeAlt(s), s).toBe(false);
   });
   it('a drawing pasted into PowerPoint as a metafile keeps the one its structure has', async () => {
     const files = unzipSync(await saveDeck(new Doc())), E = 12700;
@@ -129,6 +129,8 @@ describe('Word and RTF files', () => {
   it('a part deleted from a field\'s instruction with Track Changes is no part of it', async () => {
     const field = async (inner: string) => { const { doc } = await readDocx(wordFile(`<w:p>${inner}</w:p>`)); return Object.values(doc.objects).map((o) => (o.kind === 'field' ? [o.instr, o.text] : [o.kind])); };
     expect(await field(FLD('begin') + I('EQ \\o(A') + DEL(I(',SECRET', 'delInstrText')) + I(',B)') + FLD('end'))).toEqual([['EQ \\o(A,B)', 'AB']]);
+    // (one with nothing else left, its characters not deleted, is still the field)
+    expect((await field(FLD('begin') + DEL(I(' PAGE ', 'delInstrText')) + FLD('separate') + '<w:r><w:t>3</w:t></w:r>' + FLD('end')))).toHaveLength(1);
     // (a field deleted whole keeps its own)
     expect((await field(DEL(FLD('begin') + I('EQ \\o(A,B)', 'delInstrText') + FLD('end'))))[0]?.[0]).toBe('EQ \\o(A,B)');
   });
@@ -242,6 +244,10 @@ describe('pictures of an embedded workbook\'s cells', () => {
     expect(parts(picture(10, 'CH2'.repeat(300)))).toBeLessThan(21_000);
     // (150 cells of three parts each: all of them)
     expect(parts(picture(10, 'CH2Cl2 wash'))).toBeGreaterThanOrEqual(450);
+    // (and a small cell beside a very long one)
+    const wb = new Workbook(), s = wb.sheets[0];
+    wb.edit('Fill', () => { s.setInput(0, 0, 'CH2'.repeat(10_900)); s.setInput(1, 0, 'CH2Cl2'); });
+    expect(parts(atob(cellsPicture(wb)!.src.split('base64,')[1]))).toBe(4);
   });
 });
 
@@ -249,6 +255,8 @@ describe('a complex\'s charge', () => {
   // (trifluoroacetate, one negative charge, written two ways: IUPAC Red Book 2005, IR-9 and table VII)
   it('counts TFA once, as it does O2CCF3', () => {
     expect([dimerUnit('[RuCl2(TFA)]2'), dimerUnit('[RuCl2(O2CCF3)]2')]).toEqual([true, true]);
+    // (four charges on palladium(II), three on copper(I): ions)
+    expect(['[Pd(OMe)(TFA)3]2-', '[Pd(SPh)(TFA)3]2-', '[CuCl(TFA)2]2-', '[CuCl2(TFA)]2-'].map(dimerUnit)).toEqual([false, false, false, false]);
     expect(dimerUnit('[PdCl2(TFA)2]2')).toBe(dimerUnit('[PdCl2(O2CCF3)2]2'));
   });
 });

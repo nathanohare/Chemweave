@@ -3413,7 +3413,7 @@ export class DocumentMode {
   private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted'): Promise<boolean> {
     const f = this.file;
     if (!f || !contents.length || !this.host.labelsAllow) return !!f;
-    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
+    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.hf?.page, f.box?.hf?.kind, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
     const at = place(), ed = f.textEd, picked = this.pickedObject();
     const replaced = new Set(usedObjects({ objects: f.t.objects, runs: rt.sliceRuns(ed.t.runs, ed.start, ed.end) }));
     if (picked !== null) replaced.add(picked);

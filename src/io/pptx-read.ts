@@ -2718,6 +2718,7 @@ class Reader {
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
     // (one another program put there: its drawing has none of its own)
     const others = el.localName === 'graphicFrame' && !chemdraw && !!alt && isChemDraw(el.getElementsByTagNameNS('*', 'oleObj')[0]?.getAttribute('progId') ?? '');
+    const savedHere = chemdraw || (el.localName === 'pic' && !!this.tagsOf(this.curPath, kid(el, 'nvPicPr', 'nvPr'))[TAG.cdxml]);
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
@@ -2727,8 +2728,8 @@ class Reader {
     } else if ((el.localName === 'pic' || chemdraw || others) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
       // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
-      if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (!alt && (chemdraw || (el.localName === 'pic' && !!this.tagsOf(this.curPath, kid(el, 'nvPicPr', 'nvPr'))[TAG.cdxml]))) {
+      if (shapes[0].alt !== own && (alt || savedHere)) doc.updateShape(shapes[0].id, { alt: own });
+    } else if (!alt && savedHere) {
       // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint;
       // a picture pasted there never had one, only its structures inside it)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });

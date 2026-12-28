@@ -215,8 +215,11 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // part of the text bold, red or raised, and the numbers of a formula lowered, as the grid shows them
       const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined, own = runs && runs.map((q) => q.text).join('') === text ? runs : undefined;
       const chem = typeof v === 'string' && showsChem(st?.chem, v, book.autoChem, runs);
-      const split = (own || chem) && lookParts > 0 && (lookChars -= text.length) >= 0 ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
-      const parts = split && (lookParts -= split.length) >= 0 ? split : null;
+      const split = (own || chem) && text.length <= lookChars ? lookPieces(text, { ...st, chem }, looksOf(text, own)) : null;
+      // (a cell past what is left is drawn plain, and leaves the room to those after it)
+      const parts = split && split.length <= lookParts ? split : null;
+      if (split) lookChars -= text.length;
+      if (parts) lookParts -= parts.length;
       /** The parts of one line of the text, which starts at `from` in it (a number's or a date's as it is fitted to its cell). */
       const lineParts = (line: string, from: number) => (parts ? cutPieces(parts, from, line.length) : st?.pos ? lookPieces(line, { ...st, chem: false }, []) : null);
       const faceOf = ({ bold, italic, font, size: pt, pos }: RunLook): CellStyle => ({ bold, italic, font, size: (pt ?? 11) * (pos === 'sub' || pos === 'sup' ? 0.7 : 1) });
