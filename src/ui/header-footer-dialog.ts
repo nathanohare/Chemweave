@@ -68,6 +68,22 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
       return { l, i };
     };
     const textBox = (v: string, placeholder = '') => { const i = el('input'); i.type = 'text'; i.value = v; i.placeholder = placeholder; return i; };
+    /**
+     * A box for a header or footer: one of several lines (from a PowerPoint file) gets a box of several lines, as
+     * a one-line box takes the breaks out. `text()`: what it says, the very text it was given while it is unchanged.
+     */
+    const linesBox = (v: string, placeholder = '') => {
+      const lines = v.split(/\r\n|[\n\r\v]/);
+      let box: HTMLInputElement | HTMLTextAreaElement = textBox(v, placeholder);
+      if (lines.length > 1) {
+        box = el('textarea', 'hf-lines');
+        box.rows = Math.min(6, lines.length);
+        box.value = lines.join('\n');
+        box.placeholder = placeholder;
+      }
+      const shown = box.value;
+      return { box, text: () => (box.value === shown ? v : box.value) };
+    };
     /** Today's date, kept up to date in a form, or fixed text: the radio buttons and boxes. */
     const dateBlock = (name: string, on: boolean, fmt: DateFormat | undefined, fixed: string | undefined) => {
       const box = el('div', 'hf-block');
@@ -104,7 +120,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const sd = dateBlock('hf-date', date || showsDate(plain, slide.layout, slide.hf), own.dateFormat, own.dateFixed);
     const num = check('Slide number', number || showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
     const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text centered at the bottom');
-    const footText = textBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');
+    const { box: footText, text: footSays } = linesBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');
     footText.addEventListener('input', () => { if (footText.value.trim()) foot.i.checked = true; });
     const footRow = el('div', 'hf-block');
     footRow.append(foot.l, footText);
@@ -120,13 +136,13 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const n0 = m.notesHF ?? defaultNotesHF();
     const nd = dateBlock('hf-ndate', n0.date, n0.dateFormat, n0.dateFixed);
     const hdr = check('Header', !!n0.header.trim() && !n0.headerOff, 'Text at the top left of each notes page and handout');
-    const hdrText = textBox(n0.header);
+    const { box: hdrText, text: hdrSays } = linesBox(n0.header);
     hdrText.addEventListener('input', () => { if (hdrText.value.trim()) hdr.i.checked = true; });
     const hdrRow = el('div', 'hf-block');
     hdrRow.append(hdr.l, hdrText);
     const page = check('Page number', n0.pageNumbers, 'The page\'s number at the bottom right');
     const nfoot = check('Footer', !!n0.footer.trim() && !n0.footerOff, 'Text at the bottom left');
-    const nfootText = textBox(n0.footer);
+    const { box: nfootText, text: nfootSays } = linesBox(n0.footer);
     nfootText.addEventListener('input', () => { if (nfootText.value.trim()) nfoot.i.checked = true; });
     const nfootRow = el('div', 'hf-block');
     nfootRow.append(nfoot.l, nfootText);
@@ -183,7 +199,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     const result = (scope: 'picked' | 'all'): HeaderFooterResult => {
       const notes: NotesHF = {
         // (unticked, the header and footer keep their text for later)
-        header: hdrText.value, footer: nfootText.value,
+        header: hdrSays(), footer: nfootSays(),
         ...(!hdr.i.checked && hdrText.value.trim() ? { headerOff: true } : {}),
         ...(!nfoot.i.checked && nfootText.value.trim() ? { footerOff: true } : {}),
         date: nd.on.checked, dateFormat: nd.format(), ...(nd.fixed().trim() ? { dateFixed: nd.fixed().trim() } : {}), pageNumbers: page.i.checked,
@@ -198,7 +214,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
       const fixed = sd.fixed().trim();
       const master: Master = {
         ...m,
-        footer: footText.value,
+        footer: footSays(),
         dateFormat: sd.format(),
         numberTitleSlides: !off,
         notesHF: notes,

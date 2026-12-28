@@ -1,0 +1,1 @@
+Fixed: SI Project ▸ Shared projects: when someone takes back their own change to something that is in the Trash already, the copies of two people can still be put together. The other copy's changes no longer came in.

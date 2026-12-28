@@ -51,7 +51,8 @@ export function proposeFigures(f: DocFile): Proposal[] {
     const scale = placed.w / Math.max(1e-6, own.w);
     const para = paraAt(text, off);
     const prev = out[out.length - 1];
-    const besides = last && prev && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
+    // (one made from a picture is a figure of its own, which keeps that picture)
+    const besides = last && prev && !o.fromPicture && !(t.objects[last.id] as typeof o).fromPicture && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
       && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim()
       // (side by side: on the same line of the page, so one wrapped onto the next line is not beside it)
       && placed.line === last.line;
