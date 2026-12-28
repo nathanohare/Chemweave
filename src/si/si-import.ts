@@ -446,7 +446,7 @@ const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a
  */
 function chargeNotCount(ion: string, q: string, after: string): boolean {
   const printed = /\d{2,4}\.\d{2,6}/.exec(after)?.[0];
-  const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.parseFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
+  const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.labeledFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
   const [charge, count] = printed ? [off(ion), off(ion + q)] : [Infinity, Infinity];
   return Math.min(charge, count) < 0.1 ? charge < count : !/[A-Za-z]1$/.test(ion);
 }
@@ -522,7 +522,7 @@ const HYPHEN_GROUP = rx(String.raw`(${CALCD_FOR})(?:[A-Z][a-z]?\d{0,3}){1,20}\((
 function ionCharges(textIn: string, adduct: string): string {
   // (a charge on the line after an atom's count, C10H18N22+, is told from the count by the adduct's, [M]2+)
   const n = /([2-9])\s?[•·]?\s?[+\-−–]\s?[•·]?\)?$/.exec(superToPlain(adduct.trim()))?.[1];
-  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
+  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:(?:[A-Z][a-z]?\d{0,3}){0,8}\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return plainGroups(text)
     // (an iodine or fluorine on a carbon, CH3CH(I)CH2NH3+: neither a note nor an oxidation state)
     .replace(/((?:^|[^A-Za-z]|[A-Z)\]\d])C(?:H[2₂]?)?)\(([FI])\)(?=[A-Z(\]])/g, '$1$2')
@@ -1223,7 +1223,7 @@ const NAMED_ANION = /(?:ium|\((?:0|[IV]{1,4})\)|\]) [\w(),'′’[\]-]{0,60}(?:a
 /** Elements among those whose compounds are no salts of a cation of theirs. */
 const NO_CATION = /^(?:selenium|tellurium|germanium|deuterium|medium)$/i;
 /** A name that ends with a common counterion. */
-const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
+const ENDS_COUNTERION = /(?:^|[\s(])(?:mono|di|tri|tetra|bis\(?)?(?:chloride|bromide|iodide|fluoride|cyanide|azide|(?:thio|iso|isothio)?cyanate|(?:trifluoro)?acetate|benzoate|formate|propionate|pivalate|(?:hydrogen)?(?:carbonate|sulfate|phosphate)|oxalate|nitrate|triflate|tosylate|mesylate|(?:trifluoromethane|methane|(?:p-|4-)?toluene)sulfonate|triflimide|bistriflimide|triflimidate|hydroxide|perchlorate|perrhenate|tetraphenylborate|tetrafluoroborate|hexafluoro(?:phosphate|antimonate|arsenate))\)?(?: (?:(?:hemi|sesqui|mono|di|tri|tetra|penta|hexa|hepta|octa|nona|deca)?hydrate|\(?(?:\d{1,2}|[1-9]\/\d)(?::\d{1,2}|[- ]?hydrate)\)?)|\s?[·•∙⋅]\s?(?:\d{0,2}|x|n)\s?H[2₂]O)?(?: \(?\d{1,3}[a-z]?\)?)?[.,]?$/i;
 /** Metals without a name in -ium, right before words that end with a counterion: "copper bis(phenanthroline) chloride", "zinc acetate dihydrate"; not a "tributyltin chloride". */
 const OTHER_METAL = /(?:^|[\s)\]-])(?:chromium|manganese|iron|cobalt|nickel|copper|zinc|molybdenum|silver|tungsten|platinum|gold)(?:\s?\((?:0|[IV]{1,4})\))?\s/i;
 /** What says that such a name is no salt's: a group bonded to the metal ("phenyl zinc bromide") or to what looks like the anion ("copper complex with ethyl acetate"), or a metal that is no part of the compound ("copper mediated aryl fluoride", "gold standard"). */
