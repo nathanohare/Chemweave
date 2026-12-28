@@ -334,7 +334,7 @@ function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element
     }
     spPr.appendChild(ln);
   }
-  add(levels.map((e) => kid(e, 'effectLst')).find((e) => e));
+  add(levels.map((e) => kid(e, 'effectLst') ?? kid(e, 'effectDag')).find((e) => e));
   add(levels.map((e) => kid(e, 'sp3d')).find((e) => e));
   return { spPr, style: styled < 0 ? null : kid(all[styled], 'style') };
 }
@@ -2718,18 +2718,22 @@ class Reader {
     // (what is hidden is saved without one: its own stays as the tags brought it back)
     if (!alt && /^(?:1|true)$/.test(c.getAttribute('hidden') ?? '')) return;
     const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
+    // (one another program put there: its drawing has none of its own)
+    const others = el.localName === 'graphicFrame' && !chemdraw && !!alt && !shapes[0]?.math && el.getElementsByTagNameNS('*', 'oleObj').length > 0;
+    const savedHere = chemdraw || (el.localName === 'pic' && !!this.tagsOf(this.curPath, kid(el, 'nvPicPr', 'nvPr'))[TAG.cdxml]);
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
       // (files of before the tags gave an element's number had an alt text in the tag alone for some shapes: not one taken off in PowerPoint)
       const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
       if (sh && sh.alt !== alt && (alt || !inTag())) doc.updateShape(sh.id, { alt });
-    } else if ((el.localName === 'pic' || chemdraw) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
+    } else if ((el.localName === 'pic' || chemdraw || others) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
       // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
-      if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (!alt && (el.localName === 'pic' || chemdraw)) {
-      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint)
+      if (shapes[0].alt !== own && (alt || savedHere)) doc.updateShape(shapes[0].id, { alt: own });
+    } else if (!alt && savedHere) {
+      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint;
+      // a picture pasted there never had one, only its structures inside it)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
       const own = contentsAlt({ atoms });

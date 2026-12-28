@@ -305,6 +305,8 @@ export interface CleanUpOption {
   depth?: Map<number, number | undefined>;
   /** Ring-fusion H-Dots and H-Dashes, turned over (dot for dash) in a mirror image so each keeps its configuration. */
   hDot?: Map<number, 'dot' | 'dash'>;
+  /** Atoms whose H-Dot or H-Dash says nothing as drawn (a ring turned in 3-D, a group moved since): taken off, or the flat drawing would give a configuration the drawing had none of. */
+  unmark?: number[];
 }
 
 const CLEAN_UP_TURNS = [
@@ -330,7 +332,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     copy.bulk(() => {
       for (const id of f) {
         const a = doc.atoms.get(id)!, m = stand.moves.get(id);
-        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}) });
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}), ...(stand.dots?.has(id) ? { hDot: stand.dots.get(id) } : {}) });
       }
       for (const b of bondsWithin(doc, f)) {
         const n = stand.bonds.get(b.id);
@@ -341,12 +343,16 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     for (const [id, n] of stand.bonds) { const b = doc.bonds.get(id); if (b && b.a1 !== n.a1) ends.set(id, [n.a1, n.a2]); }
     const depth = new Map<number, number | undefined>();
     for (const id of f) if (doc.atoms.get(id)!.depth !== undefined) depth.set(id, undefined);
+    const unmark = [...f].filter((id) => stand.unread?.has(id) && doc.atoms.get(id)!.hDot);
     // (the stand-in has no depths: a double bond whose E or Z the depths give, seen edge-on or
     // beside the chair or boat, is read here, from the drawing, and kept so; review of #795)
     const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
     const given = new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
       .filter((r) => r.deep).map((r) => [r.bid, r.was]));
-    return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+    return cleanUpOptions(copy, f, seeds, false, given).map((o) => (o.held ? {
+      // (left as drawn: the chair or boat itself, not the flat one it was tried from)
+      ...o, pos: new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }])), displays: new Map([...o.displays.keys()].map((id) => [id, doc.bonds.get(id)!.display])),
+    } : { ...o, ...(stand.dots ? { hDot: new Map([...stand.dots, ...(o.hDot ?? [])]) } : {}), ...(unmark.length ? { unmark } : {}), ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
   const ways = cleanUpWays(doc, f, seeds, given);
   if (!ways.length) return [];
@@ -437,7 +443,7 @@ export function turnOption(o: CleanUpOption, deg: number, mirror: boolean, label
   if (mirror) for (const [id, d] of displays) displays.set(id, o.stereo ? (o.stereo.has(id) ? turnedDisplay(d) : d) : turnedOverWedge(d));
   const depth = o.depth && mirror ? new Map([...o.depth].map(([id, z]) => [id, z === undefined ? undefined : -z])) : o.depth;
   const hDot = o.hDot && mirror ? new Map([...o.hDot].map(([id, h]) => [id, turnedHDot(h)])) : o.hDot;
-  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}) };
+  return { pos, displays, label, stereo: o.stereo, ...(o.ends ? { ends: o.ends } : {}), ...(depth ? { depth } : {}), ...(hDot ? { hDot } : {}), ...(o.unmark ? { unmark: o.unmark } : {}) };
 }
 
 function stereoLook(text: string | null, label: StereoLabel | undefined): string | [string, number, number, number, boolean] {
@@ -569,16 +575,21 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
   const puckeredAt = new Map<number, boolean>();
   for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if (b.a1 !== id || b.order !== 2 || !index.has(b.a2)) continue;
+    // (one drawn crossed says that its E or Z is not known, and stays crossed)
+    if (b.a1 !== id || b.order !== 2 || b.display === 'wavy' || !index.has(b.a2)) continue;
     const i = index.get(b.a1)!, j = index.get(b.a2)!;
     const ni = nbr[i].filter((x) => x !== j), nj = nbr[j].filter((x) => x !== i);
     if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
     const ri = Math.min(...ni), rj = Math.min(...nj);
-    const pic = sideSense(i, j, ri, rj, before);
+    // (an end whose first group is in line with the bond is read by its other one, across from it, as the engine reads it;
+    // with none off the line, by the first, however little it is off)
+    const straight = ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
+    const si = ni.find((x) => x === ri && !inLine(i, j, i, x)) ?? ni.find((x) => !inLine(i, j, i, x)) ?? ri, sj = nj.find((x) => x === rj && !inLine(i, j, j, x)) ?? nj.find((x) => !inLine(i, j, j, x)) ?? rj;
+    const pic = sideSense(i, j, si, sj, before) * (si === ri ? 1 : -1) * (sj === rj ? 1 : -1);
     // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or Z
     // in its depths; beside a chair or boat the depths come first, since the ring's tilt can show
     // the picture the other way round; review of #795)
-    const unclear = dist(before[i], before[j]) < 0.3 * L || ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
+    const unclear = dist(before[i], before[j]) < 0.3 * L || straight;
     const d3 = unclear || [i, j, ...ni, ...nj].some((k) => puckeredSixRing(doc, ids[k], puckeredAt)) ? sense3d(i, j, ri, rj) : 0;
     out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3 });
   }
@@ -641,8 +652,8 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     const inRing = ni.some((x) => side.includes(x));
     if (!was) {
       // drawn straight on: neither cis nor trans, so the end with one neighbour (not in a ring) is
-      // turned back into line with the double bond
-      if (inRing) continue;
+      // turned back into line with the double bond; in a ring of eight or more, where it can be either, the layout is not used
+      if (inRing) { if (ringSize(cov, i, j) >= 8) return null; continue; }
       const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
       if (end < 0) continue;
       const hang = carried(sideOf(end, r), sideOf(r, end));

@@ -7,7 +7,7 @@
 // that can't be read rank above every real atom.
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, firstKey, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { groupText, labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
@@ -735,9 +735,11 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
 }
 
 /** Bonds an element makes, for the stand-ins below. */
-const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Se: 2, F: 1, Cl: 1, Br: 1, I: 1 };
+const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Ge: 4, As: 3, Se: 2, Sn: 4, Sb: 3, Te: 2, Pb: 4, F: 1, Cl: 1, Br: 1, I: 1 };
 /** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
-const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'];
+const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Ge', 'As', 'Se', 'Br', 'Sn', 'Sb', 'Te', 'I', 'Pb']; // duplicate-ok: must be in the CIP order; the NMR list is the order of a model's features
+/** Those of them few structures have. */
+const RARE_PROBES: ReadonlySet<string> = new Set(['Ge', 'As', 'Sn', 'Sb', 'Te', 'Pb']);
 
 /** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
 export interface Ctab {
@@ -891,7 +893,19 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
   for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an element between each two in the CIP order that the structure has, B counted as one)
   const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
-  for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+  // (each of those between, where the structure has one with no stand-in there too, gallium or iron: the middle one may be on one side of it only)
+  const others = [...new Set(table.atoms.map((a) => a.sym))].filter((s) => s !== 'Og' && !PROBE_VALENCE[s]).map((s) => elementNumber(s) ?? 0);
+  for (let k = 1; k < present.length; k++) {
+    if (present[k] - present[k - 1] < 2) continue;
+    const between = PROBE_ORDER.slice(present[k - 1] + 1, present[k]), [lo, hi] = [present[k - 1], present[k]].map((i) => elementNumber(PROBE_ORDER[i])!);
+    if (others.some((z) => z > lo && z < hi)) for (const e of between) elements.add(e);
+    else {
+      // (the middle one of the common elements too, where another of those between is the middle one of all)
+      const common = between.filter((e) => !RARE_PROBES.has(e));
+      elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+      if (common.length) elements.add(common[((common.length + 1) >> 1) - 1]);
+    }
+  }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
     const sym = new Map<number, string>();

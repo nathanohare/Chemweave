@@ -65,13 +65,13 @@ const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3}(?:\.
 export const GAUGE_AFTER = /^ ?[)\]]? ?,? ?\(?(?:pressure\)?,? ?\(?)?(?:gauge|gage|g\b(?! ?\/))/i;
 /** A length's word after a comma, "3 mm, capillary", or its other side, "2 mm × 5 mm"; not "10 mm, short path", a still's pressure. */
 const LENGTH_NEXT = /^ ?(?:, ?(?:capillar(?:y|ies)|tub(?:e|ing)|cuvette|bore|diam(?:eter)?|i\.? ?d|o\.? ?d)(?![a-z])|[x×] ?\d)/i;
-/** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. Of a range its middle, or its first with a range of temperatures (`ranged`). */
-export function pressureAtStart(text: string, ranged = false): { mmHg: number; length: number } | null {
+/** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. Of a range its middle, or its first with a range of temperatures (`ranged`; 'end': its last). */
+export function pressureAtStart(text: string, ranged: boolean | 'end' = false): { mmHg: number; length: number } | null {
   const m = pressureIn(text.slice(0, 80));
   if (!m || m.index !== 0 || (/^mm\]?$/i.test(m[3]) && LENGTH_NEXT.test(text.slice(m[0].length)))) return null;
   const lo = toNum(m[1]), hi = m[2] === undefined ? lo : toNum(m[2]);
   const gauge = GAUGE_AFTER.test(text.slice(m[0].length));
-  return { mmHg: hi < lo || gauge ? NaN : (ranged ? lo : (lo + hi) / 2) * mmHgPer(m[3]), length: m[0].length };
+  return { mmHg: hi < lo || gauge ? NaN : (ranged === 'end' ? hi : ranged ? lo : (lo + hi) / 2) * mmHgPer(m[3]), length: m[0].length };
 }
 /** Words that a length in mm is of, before or after it: "capillary 3 mm", "3 mm tube". */
 const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|i\.? ?d|o\.? ?d|long|wide|length|width)\b/i;
@@ -79,8 +79,10 @@ const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|
 const STILL = /^[\s,;()]{0,4}(?:short[- ]path|(?:thin|falling|wiped)[- ]film)/i;
 /** And before it, "short path, 10 mm". */
 const STILL_BEFORE = /(?:short[- ]path|(?:thin|falling|wiped)[- ]film)(?:(?: (?:still|distillation|evaporator))[\s,;:()]{0,4}|[\s,;()]{0,4})$/i;
+/** The word right before it that says it is a pressure: "distillation column, pressure 10 mm". */
+const PRESSURE_NAMED = /\bpressure(?: of| is| was)?[\s:=,(]{0,3}$/i;
 /** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
-const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 60), m.index).replace(STILL_BEFORE, '').slice(-24)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 60).replace(STILL, '').slice(0, 16)) || /^ ?[x×] ?\d/i.test(text.slice(m.index + m[0].length)) || /\d ?(?:mm ?)?[x×] ?$/i.test(text.slice(Math.max(0, m.index - 12), m.index)));
+const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && !PRESSURE_NAMED.test(text.slice(Math.max(0, m.index - 20), m.index)) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 60), m.index).replace(STILL_BEFORE, '').slice(-24)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 60).replace(STILL, '').slice(0, 16)) || /^ ?[x×] ?\d/i.test(text.slice(m.index + m[0].length)) || /\d ?(?:mm ?)?[x×] ?$/i.test(text.slice(Math.max(0, m.index - 12), m.index)));
 /** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
 const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|cells?|cuvette|bore|diam(?:eter)?|i\.? ?d\.?|o\.? ?d\.?) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
 /** The sides of something, "2 mm × 5 mm", "2 × 5 mm"; not a power of ten that lost its raised digits, "1 x 102 mm", nor "2 x 1000 mm". */
@@ -96,7 +98,7 @@ const isLength = (text: string, m: RegExpExecArray): boolean => ofLength(text, m
  * The pressure in mmHg written right before a temperature, at the end of the text before it: "bp10 ", "at 10 mm Hg: ". After
  * another temperature (`later`) only with a colon, as "100 °C at 10 mm Hg, 250 °C" has the first one's there. Null when none.
  */
-export function pressureBefore(before: string, later: boolean, ranged = false): number | null {
+export function pressureBefore(before: string, later: boolean, ranged: boolean | 'end' = false): number | null {
   const t = before.slice(-80).replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)), sub = BP_SUBSCRIPT.exec(t);
   if (sub) return toNum(sub[1]);
   const raised = !later || /: ?$/.test(t) ? raisedBefore(t) : null;
@@ -112,12 +114,14 @@ export function pressureBefore(before: string, later: boolean, ranged = false): 
   return pressureAtStart(t.slice(m.index), ranged)?.mmHg ?? null;
 }
 /** A pressure written with a power of ten at the end of the text before a temperature: "1.0×10⁻³ mm Hg: ", "10⁵ Pa, ", "1.013×10^5 Pa: ". */
-const RAISED_BEFORE = /(?:(\d{1,4}(?:\.\d{1,4})?) ?[x×*·] ?|^|[^\w.])10 ?(?:\^ ?([-−–+]?\d{1,2})|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|([-−–+]\d{1,2})) ?\[?(mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|m?torr|[mµμu]?bar|barg|psi[ag]?|[hkM]?Pa|atm|microns?(?: ?Hg)?)(?![A-Za-z])([^;\d°]{0,20}?)[:,=]? ?$/i;
+const RAISED_BEFORE = /(?:(\d{1,4}(?:\.\d{1,8})?) ?[x×*·] ?|^|[^\w.])10 ?(?:\^ ?([-−–+]?\d{1,2})|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|([-−–+]\d{1,2})) ?\[?(mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|m?torr|[mµμu]?bar|barg|psi[ag]?|[hkM]?Pa|atm|microns?(?: ?Hg)?)(?![A-Za-z])([^;\d°]{0,20}?)[:,=]? ?$/i;
 /** That pressure in mmHg (NaN: a gauge pressure, or a unit not read), or null. */
 function raisedBefore(before: string): number | null {
   const m = RAISED_BEFORE.exec(before.slice(-80));
   // ("10-12 Torr" alone is a range, "1.0×10-3 Torr" a power of ten)
   if (!m || (m[4] && !m[1])) return null;
+  // (nor from inside a longer number)
+  if (m[1] && /[\d.,]$/.test(before.slice(-80).slice(0, m.index))) return NaN;
   if (/gauge|gage|\bg\b/i.test(m[6]) || /^[µμu]bar$/i.test(m[5])) return NaN;
   const power = (m[2] ?? m[4] ?? [...m[3]].map((c) => (c === '⁻' ? '-' : c === '⁺' ? '' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)))).join('')).replace(/[−–]/, '-');
   return Number(m[1] ?? 1) * 10 ** Number(power) * mmHgPer(m[5]);

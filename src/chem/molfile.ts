@@ -1846,7 +1846,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     const k = attach.get(id);
-    if (!a.hDot || stand?.unread?.has(id) || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
+    // (or one its flat stand-in has)
+    const hDot = stand?.dots?.get(id) ?? a.hDot;
+    if (!hDot || stand?.unread?.has(id) || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
     // (a carbon with an H: no label, or CH; and all its bonds written, none to an atom left out)
     if ((a.label && !/^(CH|HC)$/.test(a.label)) || doc.neighbors(id).length !== 3) continue;
     const mine = bonds.filter((b) => b.a === k || b.b === k);
@@ -1870,7 +1872,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // left unwritten rather than put on the middle bond of a fan, where it would read the other way)
     if (!pick) continue;
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
-    pick.stereo = a.hDot === 'dot' ? 6 : 1;
+    pick.stereo = hDot === 'dot' ? 6 : 1;
   }
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);
