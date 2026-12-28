@@ -29,6 +29,13 @@ describe('a power of ten with an en dash in the Knowledge Base', () => {
     expect(cellNumbers('')).toEqual([]);
   });
 
+  it('leaves a range of compound labels, and of portions, its dash', () => {
+    expect(['3e–3g', '3e–4b', '12e–12h, 14', '(3e–3g)'].map(cellNumbers)).toEqual([[3, 3], [3, 4], [12, 12, 14], [3, 3]]);
+    expect(['3e–5', '3e–3 g', '1.2e–3g', '3E–3g', '3e–3mg', '1e–3g/mL'].map((t) => cellNumbers(t)[0])).toEqual([3e-5, 3e-3, 1.2e-3, 3e-3, 3e-3, 1e-3]);
+    expect(['3 × 10–15 mL', '3 x 10–20 mg', '2 × 10–15 min'].map(cellNumbers)).toEqual([[3, 10, 15], [3, 10, 20], [2, 10, 15]]);
+    expect(['3 × 10–15', '3 × 10–5 mL', '3 × 10–15 M', '3 × 10–24 g'].map(cellNumbers)).toEqual([[3e-15], [3e-5], [3e-15], [3e-24]]);
+  });
+
   it('makes an imported column sort as numbers and copy as numbers', () => {
     const t = imported(['1.2E–5', '0.001', '2E–7', '']);
     expect(t.columns[1].numeric).toBe(true);
@@ -51,6 +58,7 @@ describe('Sort by Number in a document', () => {
   it('reads a power with a minus sign or an en dash', () => {
     expect(['1.2E-5', '1.2E−5', '1.2E–5', '−1.2e–5 M', '.5E–5'].map(firstNumber)).toEqual([1.2e-5, 1.2e-5, 1.2e-5, -1.2e-5, 0.5e-5]);
     expect(['3–4', '1E5–2E5', '2e', ''].map(firstNumber)).toEqual([3, 1e5, 2, null]);
+    expect(['3e–3g', 'Compounds 3e–4b', '3e–5', '1.2e–3g', '3e–3 g'].map(firstNumber)).toEqual([3, 3, 3e-5, 1.2e-3, 3e-3]);
     const doc = { runs: [{ text: '1.2E–5\n0.001\n2E−7' }] };
     expect(sortParagraphs(doc, 0, 2, { keys: [{ type: 'number' }] })?.runs.map((r) => r.text).join('')).toBe('2E−7\n1.2E–5\n0.001');
   });
