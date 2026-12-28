@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import * as ws from '../src/workspace';
-import { writeCmlFile, writeKetFile, writeMrvFile, writeRxnFile } from '../src/io/chem-formats';
+import { stepArrowNotes, writeCmlFile, writeKetFile, writeMrvFile, writeRxnFile } from '../src/io/chem-formats';
 
 const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
 const drawingFileLoses = (d: Doc, ext: string, ketJson = false): boolean => (ws as { drawingFileLoses?: (d: Doc, ext: string, k?: boolean) => boolean }).drawingFileLoses!(d, ext, ketJson);
@@ -41,6 +41,16 @@ describe('an arrow whose look an exchange file cannot keep', () => {
       expect(drawingFileLoses(reaction(look), 'ket'), JSON.stringify(look)).toBe(true);
       expect(drawingFileLoses(reaction(look), 'mrv'), JSON.stringify(look)).toBe(true);
     }
+  });
+
+  it('is said by Copy Reaction as RXN too, and never for the open head of a retrosynthetic arrow', () => {
+    const arrow = (look: Record<string, unknown>) => [...reaction(look).arrows.values()][0];
+    expect(stepArrowNotes(arrow({}))).toEqual([]);
+    for (const look of [{ noGo: true }, { line: 'dashed' }, { headType: 'hollow' }]) expect(stepArrowNotes(arrow(look)).join(' '), JSON.stringify(look)).toContain('written as a plain arrow');
+    expect(stepArrowNotes(arrow({ equilibrium: true, headStyle: 'halfLeft', tailStyle: 'halfLeft' })).join(' ')).toContain('equilibrium');
+    expect(main).toMatch(/const arrow = \(as === 'rxn' \? stepArrowNotes\(got\.step\.arrow\) : \[\]\)/);
+    expect(main.match(/\$\{lost\}\$\{left\}\$\{arrow\}`/g)).toHaveLength(2);
+    expect((writeKetFile(reaction({ shaftSpacing: 4, headType: 'angle' })).notes ?? []).join(' ')).not.toContain('plain arrow');
   });
 
   it('is said for an equilibrium, whose RXN and CML files keep only which species are which', () => {

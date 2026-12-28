@@ -3494,6 +3494,23 @@ const numberedLeftNote = (n: number, why = 'this file keeps no brackets') => (n 
 const plainArrowNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arrows`} written as ${n === 1 ? 'a plain arrow' : 'plain arrows'}: a no-go, dipole, dashed, bold or wavy arrow, and a hollow or open head, ${n === 1 ? 'is' : 'are'} not kept by this file (a CDXML file keeps ${n === 1 ? 'it' : 'them'})`] : []);
 /** A note for an equilibrium arrow in a file that holds which species are starting materials and products, and nothing of the arrow. */
 const equilibriumNote = (n: number) => (n ? ['the reaction being an equilibrium is left out (this file holds which species are the starting materials and which the products, and nothing of the arrow itself)'] : []);
+/**
+ * The kind of arrow these files keep (plain, retrosynthetic, equilibrium or resonance), and whether more was said by its look: an
+ * equilibrium arrow's own half heads, a resonance arrow's heads at both ends and a retrosynthetic one's open head are that kind.
+ */
+export function arrowHeld(r: Arrow): { kind: 'retro' | 'equilibrium' | 'resonance' | 'synthesis'; plain: boolean } {
+  const kind = r.shaftSpacing ? 'retro' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : 'synthesis';
+  // (a plain arrow drawn by the app itself may carry none of these: each missing one is the usual)
+  const headStyle = r.headStyle ?? 'full', tailStyle = r.tailStyle ?? 'none';
+  const heads = kind === 'equilibrium' ? headStyle !== 'halfLeft' && headStyle !== 'halfRight'
+    : kind === 'resonance' ? headStyle !== 'full' : headStyle !== 'full' || tailStyle !== 'none';
+  return { kind, plain: !!r.noGo || !!r.dipole || (r.line ?? 'solid') !== 'solid' || (kind !== 'retro' && (r.headType ?? 'solid') !== 'solid') || heads };
+}
+/** What an RXN file made of a step by hand (Copy Reaction as RXN) leaves out of its arrow, as Save As RXN says it. */
+export function stepArrowNotes(r: Arrow): string[] {
+  const { kind, plain } = arrowHeld(r);
+  return [...equilibriumNote(kind === 'equilibrium' ? 1 : 0), ...plainArrowNote(plain ? 1 : 0)];
+}
 /** A note for arrows a file holds no place for at all (CML: one outside a reaction). */
 const arrowsLeftNote = (n: number) => (n ? [`${n === 1 ? 'an arrow' : `${n} arrows`} outside the reaction left out (this file keeps an arrow only as a reaction)`] : []);
 /** A note for + signs a file holds no place for (CML: one outside a reaction). */
@@ -3651,14 +3668,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   for (const r of doc.arrows.values()) {
     if (r.sweep || r.bez?.length || r.from || r.to) continue;
     if (step && r === step.arrow) stepArrow = scene.arrows.length;
-    const kind = r.shaftSpacing ? 'retro' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : 'synthesis';
-    // (the scene holds the four kinds above and nothing else of an arrow's look: an equilibrium
-    // arrow's own half heads are that kind, a resonance arrow's heads at both ends are that kind)
-    // (a plain arrow drawn by the app itself may carry none of these: each missing one is the usual)
-    const headStyle = r.headStyle ?? 'full', tailStyle = r.tailStyle ?? 'none';
-    const heads = kind === 'equilibrium' ? headStyle !== 'halfLeft' && headStyle !== 'halfRight'
-      : kind === 'resonance' ? headStyle !== 'full' : headStyle !== 'full' || tailStyle !== 'none';
-    if (r.noGo || r.dipole || (r.line ?? 'solid') !== 'solid' || (r.headType ?? 'solid') !== 'solid' || heads) {
+    const { kind, plain } = arrowHeld(r);
+    if (plain) {
       arrowsPlain++;
       if (step && r === step.arrow) arrowsPlainInStep++;
     }
