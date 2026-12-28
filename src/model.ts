@@ -656,13 +656,22 @@ export function carryStereo(out: Doc, info: StereoInfo | null): void {
   if (first) out.firstLabels = first;
 }
 
+/**
+ * The key of what was first read of a label (Doc.firstLabels): the atom or bond, and the file's text for it, which a mirroring
+ * turns into the mirror image's ((Sa) becomes (Ra)): what the rules said of the one says nothing of the other.
+ */
+export function firstKey(kind: 'a' | 'b', id: number, x: { stereoLabel?: StereoLabel } | undefined): string {
+  const l = x?.stereoLabel;
+  return l?.fromFile && l.text !== undefined ? `${kind}${id}:${l.text}` : kind + id;
+}
+
 /** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
 function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
     const l = info.firstOf!(kind, x.id);
-    if (l !== undefined) first.set(kind + x.id, l);
+    if (l !== undefined) first.set(firstKey(kind, x.id, x), l);
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
