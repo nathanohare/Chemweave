@@ -22,6 +22,7 @@ import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, ra
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
+import { outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -353,6 +354,12 @@ function groupsFirst(label: string): [string, string] | null {
  * `q` the charge beside it.
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
+  // (halides that the metal has no place for, Co(NH3)5Cl3, as the structure is saved)
+  const spheres = charged || ext || q ? null : outerSphere(label);
+  if (spheres && spheres !== 'ambiguous') {
+    const parts = metalLabelParts(spheres.inner, true);
+    return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
+  }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = bareGroups(labelAsRead(label, false));
   if (named === null) return null;
@@ -632,7 +639,7 @@ function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; o
 export const takesTriiodide = (label: string): boolean => !!metalLabelParts(label)?.counter?.some((c) => c.name === 'I3');
 
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
-const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
+const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'terpy', 'tpy', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
 
 /** Whether a complex of these ligands, with `x` X among them, takes three iodides: metal(III), or Pt(IV) and Pd(IV); not Ni, Cu, Ag or the zinc group, seldom 3+. */
 const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l) || formulaRing(l)?.x === 0)

@@ -14,6 +14,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
+import { outerSphere } from './outer-sphere';
 import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { chargeText } from './formula';
 import { onContactsOnly } from './stereo';
@@ -318,6 +319,16 @@ function readComplexSalt(body: string): Species | null {
   return { body: as, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
 }
 
+/** An ammine, aqua or polypyridyl complex typed with no brackets and more halides than places, Co(NH3)6Cl3: its cation and the halides beside it (outerSphere). */
+function readSpheres(body: string): Species | null {
+  const s = outerSphere(body);
+  if (!s || s === 'ambiguous') return null;
+  const complex = readFormula(s.inner, s.charge, true), beside = s.ions.map((ion) => counterAnion(HALIDES.has(ion) ? ion : `(${ion})`)?.graph);
+  if (complex?.charge !== s.charge || !beside.every((g) => !!g)) return null;
+  const all = (g: MiniGraph) => joined([g, ...beside]);
+  return { body, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
+}
+
 const ELEMENT_NAMES: Record<string, string> = {
   He: 'helium', Ne: 'neon', Ar: 'argon', Kr: 'krypton', Xe: 'xenon', H: 'hydrogen', B: 'boron', C: 'carbon', N: 'nitrogen', O: 'oxygen', F: 'fluorine', Si: 'silicon', P: 'phosphorus', S: 'sulfur', Cl: 'chlorine', Br: 'bromine', I: 'iodine',
   Li: 'lithium', Na: 'sodium', K: 'potassium', Rb: 'rubidium', Cs: 'cesium', Ag: 'silver', Tl: 'thallium', Be: 'beryllium', Mg: 'magnesium', Ca: 'calcium', Sr: 'strontium', Ba: 'barium', Zn: 'zinc' };
@@ -617,6 +628,8 @@ function readFragment(body: string): Species | null {
 export interface ReadOptions {
   /** The box is set to Chemical: a group or atom on its own (OH, CH3, NO2, Cl) is read as the radical or atom it stands for. */
   fragments?: boolean;
+  /** The text came out of square brackets, which say that all of it is on the metal. */
+  boxed?: boolean;
 }
 
 /**
@@ -666,9 +679,11 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
   // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
   // and on. A reading that doesn't change the text is no reading)
+  // (what comes out of square brackets, a geometry in them too, [cis-Co(NH3)4Cl3], is all on the metal: outerSphere)
+  const boxedText = !!opts.boxed || raw.includes('['), how = boxedText ? { ...opts, boxed: true } : opts;
   const reread = (now: string): Species | null => {
     const text = now + (written ? chargeText(written) : '');
-    return text === raw || text === body ? null : readSpecies(text, opts);
+    return text === raw || text === body ? null : readSpecies(text, how);
   };
   // (a metal with one water, CrOH23+: Cr(OH2)³⁺, not two hydroxides)
   // (CuNH32⁺ and CuOH2²⁺, by their charge as it is raised; and not one that could be two ions, CuNH32+)
@@ -743,6 +758,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       const z = elementNumber(m[1])!;
       return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
     }
+    const spheres = boxedText ? null : readSpheres(body);
+    if (spheres) return spheres;
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
     // (with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
@@ -1280,6 +1297,8 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
   // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
   if (typed?.drawn) return typed.drawn.atoms.some((x) => x.dummy) ? null : typed.drawn;
+  // (an ammine's halides that it has no place for are ions beside it, Co(NH3)6Cl3)
+  if (read?.drawn && typeof outerSphere(a.label) === 'object' && outerSphere(a.label)) return read.drawn;
   const abbreviated = abbreviatedCation(a.label, read);
   const g = typed ? typed.graph : read && (!read.expected || abbreviated) && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)

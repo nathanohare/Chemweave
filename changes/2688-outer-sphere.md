@@ -1,0 +1,3 @@
+Fixed: Labels: an ammine, aqua or bipyridine complex typed with no square brackets and more halides than its metal has places for, Co(NH3)6Cl3, Ru(bpy)3Cl2 or Co(NH3)5(NO2)Cl2, is saved with those halides as ions beside it, as [Co(NH3)6]Cl3 is, not all bonded to the metal. So are the anions of Fe(phen)3SO4 and Co(NH3)6(ClO4)3.
+Fixed: Check Structure: a complex with more ligands than its metal usually has room for whose text doesn't say which are ions beside it, CoCl2(H2O)6, is marked, and asks for square brackets.
+Fixed: Labels: [Co(terpy)2]I3 is read as cobalt(III) with three iodides, as [Co(bpy)3]I3 is, not as cobalt(I) with a triiodide.
