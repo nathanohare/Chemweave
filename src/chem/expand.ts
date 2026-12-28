@@ -21,9 +21,9 @@ import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { extraMarks, groupSide, shownValence, sideBonds } from './molfile';
-import { onContactsOnly, wedgeEnd } from './stereo';
+import { contactBond, onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
-import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound } from './species';
+import { aloneGraph, contactAtom, ionAsLabel, isLoneCompound, readSpecies } from './species';
 import { labelWithoutCharge, radicalElectrons } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -202,6 +202,12 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   if (b && joinValence(b) > 1 && a.charge === 1 && a.label && !a.group && !double && oniumGraph(a.label, atomLabelGraph(a, 1))) return null;
   let smi = labelSmiles(a, double ? 2 : wide ? joinValence(b) : deg, deg, !b || joinValence(b) === 1);
   if (!smi || !b || !a.label || double) return smi;
+  // (a hydrogen bond to a solvent or reagent is to the atom that takes it, the O of THF, as the files have it: contactAtom)
+  // (one drawn to a letter of the label, the N of CH3CONH2, goes to that atom, below)
+  if (contactBond(b) && !(b.a1 === a.id ? b.beginAttach : b.endAttach) && isLoneCompound(a)) {
+    const lone = readSpecies(a.label, { fragments: true }), k = lone && !lone.drawn ? contactAtom(a.label, lone.graph) : 0;
+    if (k) return miniSmiles(fromAtom(lone!.graph, k));
+  }
   // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
   // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
   // the label is that atom already, so it is left as it is)
@@ -249,9 +255,10 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   return miniSmiles(fromAtom(lg, at0));
 }
 
-/** The atom of a lone cation's graph that its one hydrogen or ionic bond meets, DBUH's N with the +; 0 for any other. */
+/** The atom of a lone cation's or compound's graph that its one hydrogen or ionic bond meets, DBUH's N with the + or THF's O (contactAtom); 0 where it is the first. */
 function contactOf(doc: Doc, a: Atom, alone: MiniGraph): number {
-  return doc.degree(a.id) === 1 ? contactAtom(a.label ?? '', alone) : 0;
+  const b = doc.degree(a.id) === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
+  return b ? contactAtom(a.label ?? '', alone, b.a1 === a.id ? b.beginAttach : b.endAttach) : 0;
 }
 
 /** Where a graph's own first atom is in the SMILES written from its atom `k`. */

@@ -22,6 +22,7 @@ import { chargeAsUsual, numberFirst, chargeDigitAt, isDiazoAnion, plainSigns, ra
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { CARBOXYLATE, CHAIN_END, silylEnd, GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, metalLigand, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds, porphyrinAt, OXO_METALS, NITRIDO_METALS, peroxideAfter } from './elements';
 import { looseLigands, paddlewheelHalves } from './loose-ligands';
+import { isDiimine, outerSphere } from './outer-sphere';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, oxygenIsNext, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, joinsByLaterAtom, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -63,10 +64,19 @@ export interface LigandCount {
   auto: string;
   /** The type a hand-set one is kept by where that isn't `auto`: files saved when a contracted anion was still read as L. */
   setBy?: string;
+  /** The name a hand-set one is kept by where that isn't `name`: files saved when a written-out anion was still read as OAc, OMs or OPh. */
+  setAs?: string;
 }
 
 /** What a type set by hand for a ligand is kept by: its name and the type worked out for it. */
-export const ligandKey = (r: LigandCount): string => typeKey(r.name, r.setBy ?? r.auto);
+export const ligandKey = (r: LigandCount): string => typeKey(r.setAs ?? r.name, r.setBy ?? r.auto);
+
+/** The name a carboxylate, sulfonate or aryloxide written out in a metal's label had before it was named as it is typed; null for any other ligand. */
+function formerName(name: string): string | null {
+  if (/^OCO(?=[A-Z])/.test(name)) return 'OAc';
+  if (/^(?:SO3|O3S)(?=[A-Z])|[A-Za-z\d]SO3$/.test(name) && !/^O[A-Z]/.test(name) && name !== 'CF3SO3') return 'OMs';
+  return /^O.*C6H4/.test(name) ? 'OPh' : null;
+}
 
 export interface MetalCount {
   metal: number;
@@ -353,6 +363,12 @@ function groupsFirst(label: string): [string, string] | null {
  * `q` the charge beside it.
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
+  // (halides that the metal has no place for, Co(NH3)5Cl3, as the structure is saved)
+  const spheres = charged || ext || q ? null : outerSphere(label);
+  if (spheres && spheres !== 'ambiguous') {
+    const parts = metalLabelParts(spheres.inner, true);
+    return parts && { ...parts, counter: [...parts.counter, ...spheres.ions.map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 }))], sealed: true, charge: spheres.charge };
+  }
   // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
   const named = bareGroups(labelAsRead(label, false));
   if (named === null) return null;
@@ -617,12 +633,12 @@ function placesTaken(z: number, ligands: string[], orders: number[]): boolean {
 /** A bracketed complex's own ligands and what stands beside it, or null where they can't be told apart. */
 function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; orders: number[] }): LabelParts | null {
   let { counter } = boxed;
-  const { x } = labelSum(read.ligands, read.orders);
+  const { l, x } = labelSum(read.ligands, read.orders);
   // (two of an ion with a halide or another X on it, [Cp*RhCl]2(PF6)2, may be a dimer it bridges)
   if (boxed.count > 1 && x) return null;
   // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
   // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
-  if (boxed.iodides && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, x))) counter = [{ name: 'I3', minus: 1 }];
+  if (boxed.iodides && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, l, x))) counter = [{ name: 'I3', minus: 1 }];
   const sum = counter.reduce((t, c) => t + c.minus, 0);
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
@@ -632,11 +648,14 @@ function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; o
 export const takesTriiodide = (label: string): boolean => !!metalLabelParts(label)?.counter?.some((c) => c.name === 'I3');
 
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
-const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
+const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'dien', 'py', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
 
-/** Whether a complex of these ligands, with `x` X among them, takes three iodides: metal(III), or Pt(IV) and Pd(IV); not Ni, Cu, Ag or the zinc group, seldom 3+. */
-const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l) || formulaRing(l)?.x === 0)
-  && ([46, 78].includes(z) ? x === 1 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
+/**
+ * Whether a complex of these ligands, `l` pairs and `x` X, takes three iodides: metal(III), or Pt(IV) and Pd(IV) with all six places taken, [Pt(NH3)5Cl]I3
+ * and not the platinum(II) of [Pt(terpy)Cl]I3; not Ni, Cu, Ag or the zinc group, seldom 3+.
+ */
+const takesThreeIodides = (z: number, ligands: string[], l: number, x: number): boolean => ligands.every((name) => HARD_LIGANDS.has(name) || isDiimine(name) || formulaRing(name)?.x === 0)
+  && ([46, 78].includes(z) ? x === 1 && l === 5 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
 /**
  * A phosphine or an amine of tert-butyls or isopropyls alone in square brackets, whose first letters spell platinum or
@@ -710,6 +729,8 @@ const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BAr4', 'B
 /** Other anions written after a complex ion in its square brackets, [Co(NH3)6]Cl3 or [Cu(MeCN)4]OTf, and their charges: in the label's text these are ligands. */
 const SALT_ANIONS = new Map<string, number>([...[...COUNTER_ANIONS].map((x) => [x, 1] as const),
   ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'OH', 'CN', 'SCN', 'N3', 'HSO4', 'HCO3', 'ReO4', 'I3'].map((x) => [x, 1] as const),
+  // (acetate and trifluoroacetate written out: beside an OAc they are the same counterion)
+  ...['OCOCH3', 'O2CCH3', 'OOCCH3', 'OCOMe', 'O2CMe', 'OOCMe', 'OCOCF3', 'O2CCF3', 'OOCCF3'].map((x) => [x, 1] as const),
   ['SO4', 2], ['CO3', 2], ['S2O8', 2], ['PO4', 3]]);
 
 /** A complex in square brackets and what stands beside it (bracketedComplex). */
@@ -942,6 +963,13 @@ function nicknameAt(text: string): string | null {
   return null;
 }
 
+/**
+ * A pyridine written as a formula ending in its nitrogen, C5H5N, C5D5N or C5Me5N: what follows is
+ * on the metal, not on the ring's nitrogen (NiC5Me5NO is a Cp* and a nitrosyl, not a pyridine and
+ * an oxygen). One written from its nitrogen, NC5H5, ends in no N and is not one of these.
+ */
+const pyridineFormula = (head: string): boolean => head.endsWith('N') && formulaRing(head)?.hapto === undefined && !!formulaRing(head);
+
 /** The longest abbreviation (OAc, OTf, Me, CF3) that `text` starts with, by exact lookup, or null. */
 function knownGroupAt(text: string): string | null {
   // (as long as a ring's formula is read: NC5H3(CO2Me)2)
@@ -951,7 +979,7 @@ function knownGroupAt(text: string): string | null {
     // (a group ends where the next one or a count starts, not inside a word: Ph, not Pho…)
     if (/^[a-z]/.test(text.slice(len))) continue;
     if (head === 'Et2O' && oxygenIsNext(text.slice(4), 1)) continue;
-    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(head === 'C5H5N' && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu)/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
+    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(pyridineFormula(head) && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu|2C|CO(?:C|Me|Et|Ph)|C6|CH[23])/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
   }
   return null;
 }
@@ -1052,6 +1080,15 @@ function sideOnOxygen(z: number, n: number, x: number, electrons: number): 0 | 1
   if (n === 1 && electrons + 2 > 18) return x + 1 <= highest ? 1 : 0;
   return x + 2 * n <= highest ? 2 : 0;
 }
+
+/**
+ * Whether a ligand of this name is a porphyrin or another N₄ macrocycle of its kind (phthalocyanine),
+ * by the Ligand Library's own name for it. An iron one holds O₂ end-on and bent, Fe–O–O about 131° in
+ * Fe(PF)(1-MeIm)(O₂) (Bertini, Gray, Lippard and Valentine, Bioinorganic Chemistry, 1994, chapter 4,
+ * table 4.8), and its oxy complex is counted as the neutral ligand that describes it; the peroxides of
+ * titanium, manganese and molybdenum porphyrins, and a cobalt one's superoxide, are counted as before.
+ */
+const macrocycleO2 = (name: string): boolean => /porphyrin|phthalocyanine/i.test(ligandByAbbr(name)?.name ?? '');
 
 /** Whether an O2 that fits a transition metal neither as a peroxide nor as a superoxide is a neutral ligand: on a charged one; on a neutral metal, and on one of the main groups that has the electrons for it (`x`: the X of all its ligands, the O2 as X₂), [Al(O2)Cl2]−, it is a peroxide. */
 const neutralO2 = (z: number, charge: number, x: number): boolean => {
@@ -2031,15 +2068,20 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
   // (an O2 typed in a metal's label is a peroxide or a superoxide by all the metal's ligands, the drawn ones too)
   const dioxygen = new Map<number, 0 | 1 | 2>();
+  const endOn = new Set<number>();
   for (const [m, { peroxo, z, rows: own }] of oxygens) {
     // (with the charge and the ligands' types set by hand, where they are)
     const set = sanitizeEcount(doc.atoms.get(m)!.ecount) ?? {};
     const others = rows.get(m)!.filter((r) => !own.includes(r)).map((r) => { const t = r.mm ? null : parseType(set.types?.[ligandKey(r)] ?? ''); return t ? { ...r, ...t } : r; });
     const q = counted.get(m)! + (set.charge === undefined ? 0 : set.charge - drawn.get(m)!);
     const kind = sideOnOxygen(z, own.length, others.reduce((t, r) => t + r.x, q), (groupNumber(z) ?? 0) + others.reduce((t, r) => t + 2 * r.l + r.x + r.mm, 0) - q);
+    // (one O2 on a porphyrin or another such macrocycle is held end-on and bent, not side-on: it is
+    // counted neutral, the metal's state left as the macrocycle alone makes it, and the note says so)
+    const bent = own.length === 1 && !peroxo && !q && z === 26 && others.some((r) => macrocycleO2(r.name));
+    if (bent) endOn.add(m);
     // (where neither fits, as typed with that charge: a neutral ligand on a charged metal, else a peroxide)
-    const l = !kind && !peroxo && neutralO2(z, q, others.reduce((t, r) => t + r.x, 2 * own.length)) ? 1 : 0, x = kind || (l ? 0 : 2);
-    if (kind) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
+    const l = bent || (!kind && !peroxo && neutralO2(z, q, others.reduce((t, r) => t + r.x, 2 * own.length))) ? 1 : 0, x = bent ? 0 : kind || (l ? 0 : 2);
+    if (kind && !bent) dioxygen.set(m, kind === 2 && (peroxo || !q || own.length > 1) ? 0 : kind);
     for (const r of own) {
       if (r.x === x && r.l === l) continue;
       const e = electronsOf(l, x), type = typeCode(l, x, 0);
@@ -2063,6 +2105,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
     // (nor one whose type was set as an X's, while an acetate that gave L was there)
     for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
+    // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
+    if (settings.types) for (const r of rows.get(m)!) {
+      const was = r.mm || settings.types[ligandKey(r)] !== undefined ? null : formerName(r.name);
+      if (was && settings.types[typeKey(was, r.setBy ?? r.auto)] !== undefined && !rows.get(m)!.some((o) => o.name === was)) r.setAs = was;
+    }
     for (const r of rows.get(m)!) {
       const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;
@@ -2071,6 +2118,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       Object.assign(r, t, { type: own, neutral: e.neutral, ionic: e.ionic });
     }
     // (said once the types set by hand are in, so neither contradicts one)
+    if (endOn.has(m) && oxygens.get(m)!.rows.every((r) => r.l === 1 && !r.x)) notes.get(m)!.push('O₂ is counted as a neutral ligand, as on an iron porphyrin or phthalocyanine, so it leaves the iron the oxidation state its other ligands give it. For a superoxide, O₂⁻, or a side-on peroxide, O₂²⁻, set its type by hand.');
     const dioxygenX = dioxygen.get(m);
     if (dioxygenX && oxygens.get(m)!.rows.every((r) => !r.l && r.x === dioxygenX)) notes.get(m)!.push(dioxygenX === 2 ? 'O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.' : 'O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
     // (a positive atom giving X by its own bond has its + left out above, since that bond is its lone
@@ -2085,7 +2133,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // the same ligand more than once goes on one row
     const merged: LigandCount[] = [];
     for (const r of rows.get(m)!) {
-      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.setBy === r.setBy && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
+      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.setBy === r.setBy && x.setAs === r.setAs && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
       if (same) same.count++;
       else merged.push({ ...r });
     }

@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, withoutIons, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -147,7 +147,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = repeatGroups(doc)): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = repeatGroups(doc), madeOut?: RepeatExpansion | null): string {
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
   const groups = withoutIons(groupsIn);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
@@ -155,7 +155,9 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the
   // drawing kept beside it (libraryPart) keeps the brackets as drawn)
   const ions = placeSpecies(doc, s.ions);
-  const x = groups.length ? expandNumbered(doc, s.atoms, groups, undefined, ions) : null;
+  // (`madeOut`: drawn out by the caller already, with a budget for the whole file, so no file draws
+  // one structure out twice)
+  const x = madeOut !== undefined ? madeOut : groups.length ? expandNumbered(doc, s.atoms, groups, undefined, ions) : null;
   const species = speciesDrawnOut(ions, x);
   const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's

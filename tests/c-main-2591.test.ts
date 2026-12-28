@@ -109,8 +109,8 @@ describe('leaving the web page with a cell’s typing held by a data validation 
     const leave = () => {
       const e = { preventDefault: vi.fn() };
       // (the web version's, after the desktop's)
-      const src = part("window.addEventListener('beforeunload', (e) => {\n    // (a structure being drawn", '\n  });').replace("window.addEventListener('beforeunload', ", 'const leaving = (');
-      run<(e: object) => void>(src, 'leaving', { finishTab: noop, flushSettings: async () => {}, webReloading: false, keeper: { workKept: () => true, end: async () => {} }, siWebDirty: () => false, library: { busy: false }, diagnostics: { write: async () => {} }, ws })(e);
+      const src = part("window.addEventListener('beforeunload', (e) => {\n    // (a value typed in an SI project", '\n  });').replace("window.addEventListener('beforeunload', ", 'const leaving = (');
+      run<(e: object) => void>(src, 'leaving', { finishTab: noop, flushSettings: async () => {}, webReloading: false, keeper: { workKept: () => true, end: async () => {} }, siWebDirty: () => false, siMode: null, library: { busy: false }, diagnostics: { write: async () => {} }, ws })(e);
       return e.preventDefault.mock.calls.length;
     };
     expect(leave()).toBe(1);

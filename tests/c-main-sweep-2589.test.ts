@@ -50,7 +50,7 @@ describe('what the Assistant is told about the drawing', () => {
     expect(b).not.toContain('cxSmiles(x)?.smiles ?? x');
     expect(b).toContain("ofPolymer.size || !species.every((r) => r.smiles)\n        ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`");
     // (and every species read: one reaction SMILES, which counts its atoms across the whole reaction)
-    expect(b).toContain(': reactionSmiles({ reactants: part(\'Starting material\'), agents: part(\'Reagent\'), products: part(\'Product\') }, shared);');
+    expect(b).toContain(': reactionSmiles({ reactants: ofRole(\'Starting material\'), agents: ofRole(\'Reagent\'), products: ofRole(\'Product\') }, true);');
   });
 });
 

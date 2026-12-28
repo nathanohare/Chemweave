@@ -25,7 +25,8 @@ export function respelled(label: string): string | null {
     return phosphorus[2] ? `${phosphorus[1]}2PO${on}` : `P${phosphorus[1]}(O${on})2`;
   }
   const sulfur = THIOCYANATE.exec(label);
-  if (sulfur) return `${sulfur[1]}SCN`;
+  // (on silicon it is the isothiocyanate however it is typed, trimethylsilyl isothiocyanate)
+  if (sulfur) return /^(?:Si|TMS|TES|TIPS|TBS)/.test(sulfur[1]) ? `SCN${sulfur[1]}` : `${sulfur[1]}SCN`;
   // (a phosphine's tert-butyls, not a platinum with two butyls)
   const amine = /^PtBu2(N(?:Me|Et)2|NH2|NHMe|NHEt|Cl|Br|I|F|OH|Li|Na|K)$/.exec(label) ?? /^(Cl|Br|I|F|Li|Na|K)PtBu2$/.exec(label);
   if (amine) return `tBu2P${amine[1]}`;

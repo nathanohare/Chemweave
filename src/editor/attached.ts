@@ -969,6 +969,7 @@ export function attachFromTag(text: string | null): Attachment | undefined {
     if (v.outer === true && role === 'label') out.outer = true;
     if (v.keepText === true) out.keepText = true;
     if (v.formulaFallback === true) out.formulaFallback = true;
+    if (v.problem === true) out.problem = true;
     if ((v.align === 'left' || v.align === 'right') && (out.side === 'below' || out.side === 'above')) out.align = v.align;
     if (role === 'descriptors' && typeof v.sig === 'string' && v.sig) out.sig = v.sig;
     return out;

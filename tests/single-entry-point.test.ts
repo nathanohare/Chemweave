@@ -56,7 +56,7 @@ export const RULES: EntryRule[] = [
     raw: 'extractDrawing',
     scope: ['src/'],
     owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
-    known: { 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 3 },
+    known: { 'src/io/ole-kept.ts': 1, 'src/main.ts': 3 },
     why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile: a drawing reaches other programs by about ten paths, and the first fix covered the four menu exports (#1002)',
   },
   // (extractDrawing with a resonance hybrid's charge kept: the uses moved from the rule above, and no more)
@@ -68,6 +68,16 @@ export const RULES: EntryRule[] = [
     owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
     known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/main.ts': 3 },
     why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile (#1002): a copy of part of a drawing is held to the same rule by either name',
+  },
+  // (extractDrawing with the Single Bonds of an orbital left out of it kept: the uses moved from the rule above, and no more)
+  {
+    use: 'embedDrawingOf',
+    home: 'src/io/picture-embed.ts',
+    raw: 'drawingBeside',
+    scope: ['src/'],
+    owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
+    known: { 'src/io/pptx-write.ts': 3 },
+    why: 'hidden items went out in PowerPoint structure pictures (#1002): a drawing for a picture is held to the same rule by any name',
   },
   {
     use: 'genericNamesOf',

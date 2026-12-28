@@ -74,10 +74,16 @@ describe('the drawing is taken before the Save As window opens', () => {
     expect(src.slice(at)).not.toMatch(/\bdoc\b/);
     expect(src.slice(at)).not.toMatch(/\btab\.name\b/);
   });
-  it('Copy as SVG writes the drawing before it waits for the picture', () => {
+  it('Copy as SVG takes the drawing before it waits for the picture, and writes it after', () => {
     const src = fnSource('async function copySvgOfSelection(');
-    expect(src.indexOf('writeCdxml(')).toBeGreaterThan(-1);
-    expect(src.indexOf('writeCdxml(')).toBeLessThan(src.indexOf('await drawingSvgToShare('));
+    const wait = src.indexOf('await drawingSvgToShare(');
+    expect(wait).toBeGreaterThan(-1);
+    // (the drawing itself is taken before the wait: another tab can come to the front meanwhile)
+    expect(src.indexOf('embedDrawingOf(')).toBeLessThan(wait);
+    // (written afterward, with the stereo labels the picture shows carried onto it: the picture and
+    // the drawing inside it must never say different things, #2619)
+    expect(src.indexOf('carryStereo(')).toBeGreaterThan(wait);
+    expect(src.indexOf('writeCdxml(')).toBeGreaterThan(src.indexOf('carryStereo('));
   });
 });
 
