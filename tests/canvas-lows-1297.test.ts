@@ -596,7 +596,7 @@ describe('Check Figure for Journal ▸ "select the issue" says when structures a
     // (whether the issue touches something held: Lock Structures included, asked of the editor)
     // (the places asked about, which on a canvas slide are the window's, carried back to the canvas: tests/c-main-mediums-2589.test.ts)
     expect(body).toContain('editor.touchesHeld(at)');
-    expect(body).toContain('const at = v ? where.map((r) => onCanvasAt(r, v)) : where;');
+    expect(body).toContain('const at = v ? mine.map((r) => onCanvasAt(r, v)) : mine;');
     expect(body).toContain('That is locked or hidden');
     expect(body).toContain('That is part of a picture, chart or table');
   });
