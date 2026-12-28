@@ -5929,7 +5929,6 @@ function newSince<T extends { id: number }>(doc: Doc, m: Map<number, T>, mark: n
   return out;
 }
 
-
 /** Everything added to a drawing since `mark` turned `deg` degrees clockwise about `c`, text and shapes included. */
 function turnNew(doc: Doc, mark: number, c: Vec, deg: number): void {
   const ids = <T extends { id: number }>(m: Map<number, T>) => new Set(newSince(doc, m, mark).map((x) => x.id));

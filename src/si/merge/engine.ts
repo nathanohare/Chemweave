@@ -705,7 +705,10 @@ export class View {
     const all = this.s.versions(mine.key);
     for (let i = all.length - 1; i >= 0 && all[i].ord > mine.ord; i--) {
       const v = all[i];
-      if (v.entry?.who === this.who && !v.entry.decisions && !v.undo && !this.#out.has(v)) return l.find((h) => h !== mine && replaces(h, v)) ?? mine;
+      if (v.entry?.who !== this.who || v.entry.decisions || v.undo || this.#out.has(v)) continue;
+      // (their own decision where they made one, else another's)
+      const by = l.filter((h) => h !== mine && replaces(h, v));
+      return lastOf(by, this.who) ?? by[0] ?? mine;
     }
     return mine;
   }
