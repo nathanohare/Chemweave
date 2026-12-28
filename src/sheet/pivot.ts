@@ -100,6 +100,8 @@ export interface KeptPivot {
   made?: string[];
   /** The report shows some of those: laying it out from its source would lose them. */
   grouped?: boolean;
+  /** One of its values is shown as something not offered here (a running total, a rank): laying it out would show plain values. */
+  shows?: boolean;
   table: string;
   cache: KeptPivotCache;
   /** Its source and place as read. */
@@ -344,6 +346,9 @@ export interface PivotReport {
 
 const VALUES = 'Σ Values';
 
+/** The most cells a report's body is laid out with. */
+export const MAX_BODY = 5_000_000;
+
 /**
  * Lay out a PivotTable's report from its records. Records whose items are hidden (in any field,
  * the filters included) are left out before anything is added up.
@@ -427,6 +432,8 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   // Σ Values on rows adds its own lines inside the innermost row group
   const rowLines = linesFor(rowFields, onRows, true);
   const colLines = linesFor(colFields, onCols, false);
+  // (before every pair of them is looked up: thousands of items on both axes)
+  if (rowLines.length * colLines.length > MAX_BODY) return `${pt.name} would have ${rowLines.length.toLocaleString('en-US')} rows by ${colLines.length.toLocaleString('en-US')} columns, too many to calculate. Put fewer fields, or fields with fewer items, in Rows or Columns.`;
   const labelOf = (fields: number[], lvl: number, /** The item's key. */ t: string) => itemsOf.get(fields[lvl])?.get(t)?.label ?? keyText(t);
   for (const [lines, fields] of [[rowLines, rowFields], [colLines, colFields]] as const) {
     if (fields.some((f) => src.formats?.[f])) for (const l of lines) if (l.keys.length) l.labels = l.keys.map((t, lvl) => labelOf(fields, lvl, t));

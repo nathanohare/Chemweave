@@ -4,16 +4,17 @@
 // with what they point at outside themselves brought up to date: the cache's number, the cells
 // the report and its records are in now, and the workbook's number and differential formats.
 
+import { MAX_BLOCK } from '../sheet/args';
 import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
-import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import { PIVOT_CT, PIVOT_REL, SHOWS } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { isError, type Value } from '../sheet/values';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
-import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
+import { MAX_BODY, pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
 
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -63,6 +64,13 @@ function shownFields(t: Element): Set<number> {
 /** What a kept PivotTable is when compared or copied as JSON: what it said, without its parts. */
 function asPrint(this: KeptPivot): string { return this.print; }
 
+/** Does a value field show its values as something not offered here (a running total, a rank, the difference from another item)? */
+const showsOtherwise = (d: Element): boolean => {
+  const as = d.getAttribute('showDataAs') ?? 'normal';
+  // (Excel 2010's own, a rank or the percentage of a parent, are in an extension: [MS-XLSX] 2.4.27, pivotShowAs)
+  return !(SHOWS as string[]).includes(as) || every(d, 'dataField').some((x) => x !== d && x.hasAttribute('pivotShowAs'));
+};
+
 /** A PivotTable's parts as the file has them (`caches`: the ones read so far, by part, shared by its PivotTables). */
 export function keepPivot(pkg: PackageReader, table: Document, cache: Document, cachePath: string, pt: PivotTable, formats: PivotFormats, caches: Map<string, KeptPivotCache>): KeptPivot {
   let kept = caches.get(cachePath);
@@ -85,10 +93,10 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
     const id = el.getAttribute('dxfId');
     if (id && formats.dxfs[Number(id)] !== undefined) dxfs[id] = formats.dxfs[Number(id)];
   }
-  const made = madeInExcel(cache.documentElement), shown = shownFields(t);
+  const made = madeInExcel(cache.documentElement), shown = shownFields(t), shows = every(t, 'dataField').some(showsOtherwise);
   const names = kids(kid(cache.documentElement, 'cacheFields'), 'cacheField').map((f) => f.getAttribute('name') ?? '');
   return {
-    print: '', ...(made.size ? { made: [...made].map((i) => names[i]).filter(Boolean) } : {}), ...([...made].some((i) => shown.has(i)) ? { grouped: true } : {}),
+    print: '', ...(made.size ? { made: [...made].map((i) => names[i]).filter(Boolean) } : {}), ...([...made].some((i) => shown.has(i)) ? { grouped: true } : {}), ...(shows ? { shows: true } : {}),
     table: bare(table), cache: kept, source: pt.source, at: pt.at, numFmts, dxfs,
   };
 }
@@ -160,9 +168,12 @@ export function reportCut(pt: PivotTable, file: KeptPivot): boolean {
 
 /** Must a PivotTable just read keep its parts: does it have fields Excel made, or can't it be laid out here from its source as it is? */
 export function needsFile(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot): boolean {
-  if (file.made) return true;
+  if (file.made || file.shows) return true;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return true;
+  // (a source or a report larger than is worked out here)
+  const cells = (r: Range): number => (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  if (cells({ ...at.range, r2: Math.max(at.range.r1, Math.min(at.range.r2, at.sheet.lastRow)) }) > MAX_BLOCK || (pt.last && cells(pt.last) > MAX_BODY)) return true;
   // (its heading and first record are enough to know its fields)
   const src = sourceOf(blockValues(at.sheet, { ...at.range, r2: Math.min(at.range.r2, at.range.r1 + 1) }));
   if (typeof src === 'string') return true;
