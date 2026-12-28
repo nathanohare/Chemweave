@@ -18,6 +18,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 const deps: DocxDeps = {
   async picture() { return { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"/>', w: 80, h: 40 }; },
   async svgToPng() { return PNG; },
+  // no source needed: a stand-in for whatever the engine answers, only to see that it is written nowhere
   async smiles() { return 'c1ccccc1'; },
 };
 const DRAWING: Contents = { atoms: [], bonds: [], captions: [{ id: 1, x: 0, y: 0, runs: [{ text: 'OH' }], justify: 'left' }], arrows: [], shapes: [] };
