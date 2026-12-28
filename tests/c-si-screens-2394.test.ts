@@ -305,13 +305,17 @@ describe('the ribbon’s commands', () => {
     // (no source needed: made-up numbers; the value of the ion before stays until the fill is saved)
     valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
     Object.assign(inside(mode), { reportMatch: async () => ({ mz: 100.5, file: 'a.csv' }) });
-    const works = failing(p, 'compound.json'), tries = vi.spyOn(p, 'saveCompound');
+    const works = failing(p, 'compound.json'), save = p.saveCompound.bind(p), start = Date.now();
+    // (a save that takes longer to fail than the wait before the next try)
+    let later = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + later);
+    const tries = vi.spyOn(p, 'saveCompound').mockImplementation((x) => { later += 4000; return save(x); });
     inside(mode).paintReports(c);
     await tick(80);
     inside(mode).paintReports(c); await tick(20);
     expect(tries).toHaveBeenCalledTimes(1);
     works();
-    const now = Date.now(), clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 10_000);
+    later += 10_000;
     try { inside(mode).paintReports(c); await tick(80); } finally { clock.mockRestore(); }
     expect((valuesOf(c).hrms as Json).found).toContain('100.5');
   });

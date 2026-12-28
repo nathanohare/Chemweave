@@ -6139,8 +6139,9 @@ export class SiMode {
       if (!p.readOnly && !undone && !waits && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => {
-          this.fillFailed.set(c, { fill, at: Date.now() });
-          await this.saveFound(c, p);
+          this.fillFailed.set(c, { fill, at: Infinity });
+          // (the wait starts when the save has failed: one that fails slowly would be tried without end)
+          try { await this.saveFound(c, p); } catch (e) { this.fillFailed.set(c, { fill, at: Date.now() }); throw e; }
           this.fillFailed.delete(c);
         }, false, c, undefined, 'Edit', c.folder);
         return;

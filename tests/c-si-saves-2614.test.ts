@@ -75,6 +75,9 @@ describe('an SI project that another program changes meanwhile', () => {
     }
     // (the page that is off the list is still shown here)
     expect(data.items.map((x) => x.id)).toEqual([d, a, b]);
+    // (put somewhere by the person, it is in the list again)
+    await p.moveCompound(b, data.id, 0);
+    expect((await read(file)).compound_order).toEqual([b, d, a]);
   });
 
   it('saves nothing over project settings in a newer file format', async () => {
@@ -83,6 +86,17 @@ describe('an SI project that another program changes meanwhile', () => {
     await expect(p.changeSettings(['title'], () => { p.settings.title = 'Mine'; })).rejects.toThrow(/newer file format/);
     expect(await read('project.json')).toMatchObject({ format_version: 9, new_thing: 1 });
     expect([p.readOnly, p.settings.title]).toEqual([true, was]);
+  });
+
+  it('leaves no section half deleted or half added when the project is in a newer file format', async () => {
+    const { p, data, disk, outside } = await project(), files = (d = disk): string[] => [...d.files.keys()].filter((x) => x.startsWith('sections/')).sort(), had = files();
+    await outside('project.json', (x) => { x.format_version = 9; });
+    await expect(p.deleteSection(data.id)).rejects.toThrow(/newer file format/);
+    expect([files(), p.dataSections, p.readOnly]).toEqual([had, [data], true]);
+    const q = await project(), hadQ = files(q.disk);
+    await q.outside('project.json', (x) => { x.format_version = 9; });
+    await expect(q.p.addSection('text', 'Notes')).rejects.toThrow(/newer file format/);
+    expect([files(q.disk), q.p.readOnly]).toEqual([hadQ, true]);
   });
 
   it('says so when the flag reply being changed was changed by another program', async () => {
@@ -102,5 +116,7 @@ describe('an SI project that another program changes meanwhile', () => {
     await outside(FLAGS_FILE, (x) => { replies(x).shift(); });
     await p.removeFlagReply(at, 0);
     expect(replies(await read(FLAGS_FILE)).map((r) => r.text)).toEqual(['Two']);
+    // (nor is anything said of one that is not shown any more: a button pressed twice)
+    await p.removeFlagReply(at, 1);
   });
 });

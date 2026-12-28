@@ -405,8 +405,15 @@ export class SiProject {
   /** Changes to the project's structure (adding, moving, deleting pages and sections, reading it again) run one at a time. */
   private chain: Promise<unknown> = Promise.resolve();
 
+  private busy = false;
+  private overtaken = false;
   private exclusive<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(f, f);
+    const g = async (): Promise<T> => {
+      this.busy = true;
+      // (a newer file format found on the way: read-only once what was done is put back)
+      try { return await f(); } finally { this.busy = false; if (this.overtaken) this.readOnly = true; }
+    };
+    const run = this.chain.then(g, g);
     this.chain = run.catch(() => {});
     return run;
   }
@@ -948,9 +955,10 @@ export class SiProject {
   private checkFormat(format: unknown): void {
     if (typeof format !== 'number' || !(Math.floor(format) > FORMAT_VERSION)) return;
     this.savedFormat = Math.floor(format);
-    this.readOnly = true;
     const why = this.newerFormatSaid();
-    this.warnings.unshift(why);
+    if (!this.overtaken) this.warnings.unshift(why);
+    this.overtaken = true;
+    if (!this.busy) this.readOnly = true;
     throw new SiProjectError(`Your change was not saved: another program saved this project in a newer file format meanwhile. ${why}`);
   }
   private newerFormatSaid(): string {
@@ -974,6 +982,8 @@ export class SiProject {
 
   /** Pages shown here that another program took out of their list: a save doesn't put them back in it. */
   private unlisted = new WeakMap<object, Set<string>>();
+  /** A page the person puts in a list stands in it again, also when another program had taken it off. */
+  private listed(items: object, id: string): void { this.unlisted.get(items)?.delete(id); }
   /** An order of pages as another program has it: theirs that aren't shown here keep their places, and the ones here follow it. `was`: the list before that program changed it; one of it that is there no longer was taken off. */
   private takeOrder(items: { id: string }[], order: unknown, was?: unknown): void {
     const off = this.unlisted.get(items) ?? new Set<string>();
@@ -2850,7 +2860,7 @@ export class SiProject {
     await this.changeFlagFile((f) => { const l = f.threads[anchor]?.replies, i = this.replyAt(l, anchor, reply); if (l && i >= 0) { l.splice(i, 1); return ''; }
       // (deleted there too: nothing is left to do)
       const had = this.flagFile.threads[anchor]?.replies ?? [], shown = had[reply], like = (list: typeof had): number => list.filter((r) => r.by === shown?.by && r.at === shown?.at).length;
-      return like(l ?? []) >= like(had) ? REPLY_CHANGED : ''; });
+      return shown && like(l ?? []) >= like(had) ? REPLY_CHANGED : ''; });
   }
 
   /**
@@ -3388,6 +3398,7 @@ export class SiProject {
       c.sectionId = dst.section.id;
       c.schemeId = dst.scheme?.id ?? null;
       if (!dst.list.includes(c)) dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
+      this.listed(dst.list, c.id);
       if (dst.scheme) E.syncChildren(dst.scheme);
     };
     const [sectionWas, schemeWas] = [c.sectionId, c.schemeId];
@@ -3488,6 +3499,7 @@ export class SiProject {
     const to = this.dataSection(sectionId);
     const at = from.items.indexOf(k);
     if (at < 0) throw new SiProjectError('That scheme page is no longer where it was: nothing was moved.');
+    this.listed(to.items, k.id);
     const had = [...from.items], order = from.data.compound_order, hadTo = [...to.items], orderTo = to.data.compound_order;
     if (to === from) {
       from.items.splice(at, 1);
@@ -3561,6 +3573,7 @@ export class SiProject {
     re(this.texts);
     re(this.known);
     re(this.agreed);
+    re(this.wrote);
     for (const k of [...this.told.keys()]) if (k.startsWith(from + '/')) this.told.delete(k);
     re(this.present);
     // (an unreadable text file moved with its compound stays never written over; kept in lower case)
