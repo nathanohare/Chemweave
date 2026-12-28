@@ -91,19 +91,20 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
   });
   it('leaves a phosphine that would hold four groups as it was read', () => {
     // (a bracketed group that would give the phosphorus more than it holds leaves the label as
-    // it was read before: AuPtBu2(Ph)Cl and AuPtBu2(Me)2 are no four-coordinate phosphines)
-    expect(reads('AuPtBu2(Ph)Cl')).not.toBe(reads('Au(PtBu2Ph)Cl'));
+    // it was read before: AuPtBu2(Me)2 is no four-coordinate phosphine. The chloride of AuPtBu2(Ph)Cl is the gold's)
+    expect(reads('AuPtBu2(Ph)Cl')).toBe(reads('Au(PtBu2Ph)Cl'));
     expect(reads('AuPtBu2(Me)2')).not.toBe(reads('Au(PtBu2Me)Me'));
   });
   it('is read quickly when thousands of ethylenes are written on the metal', () => {
     // (before: the label was gone through from its start again for every group in brackets, so four
     // times as many took sixteen times as long; the test asks how the time grows with the label, so
     // it says the same thing on a busy machine as on a quiet one)
-    const took = (n: number): number => {
+    // (the quickest of five, so that one stall of the machine is not taken for growth; each a label of its own, as one read before is remembered)
+    const took = (n: number): number => Math.max(1, Math.min(...[0, 1, 2, 3, 4].map((k) => {
       const at = performance.now();
-      metalFormula(`Pt+${'(C2H4)'.repeat(n)}`);
-      return Math.max(1, performance.now() - at);
-    };
+      metalFormula(`Pt+${'(C2H4)'.repeat(n + k)}`);
+      return performance.now() - at;
+    })));
     expect(took(8000) / took(2000)).toBeLessThan(12);
     // (and the ethylenes are still read as ligands of their own, Zeise's salt among them)
     expect(labelGraph('KPtCl3(C2H4)', 0)).not.toBeNull();

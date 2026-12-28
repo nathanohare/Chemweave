@@ -1784,7 +1784,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
    */
   const readGroups = () => {
     // (a group holding a table among other things is a group of the drawing's own; only a table with its parts is the table's)
-    const plain = (g: Element) => g.nodeName === 'group'
+    // (asked once for each group: every object inside it asks, and the answer looks through them all)
+    const known = new Map<Element, boolean>();
+    const plain = (g: Element) => { let is = known.get(g); if (is === undefined) known.set(g, (is = plainGroup(g))); return is; };
+    const plainGroup = (g: Element) => g.nodeName === 'group'
       && !isTableGroup(g) && !kids(g).some((k) => k.nodeName === 'objecttag' && (k.getAttribute('Name') === GEO_TAG));
     const numbers = new Map<Element, number>();
     const numberOf = (g: Element) => { let n = numbers.get(g); if (n === undefined) numbers.set(g, (n = numbers.size + 1)); return n; };
