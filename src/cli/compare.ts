@@ -12,6 +12,7 @@ import { arrowPoints, shapeBox, turnsIn, type TurnOf } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
+import { shownFx } from '../render/picture-fx';
 import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis, comboAs, onSecondAxis } from '../sheet/chart';
 import { cellAlign, isCovered, tableSize } from '../table';
@@ -253,9 +254,21 @@ const eitherEnd = (kind: string, symbol?: unknown) => kind === 'line' || symbol 
 /** A picture's crop as text, to four places; '' when it takes nothing off (as having none does). */
 function cropOf(s: Shape): string {
   const c = s.crop;
-  if (!c || (!c.l && !c.t && !c.r && !c.b)) return '';
-  const r4 = (x: number) => Math.round(x * 10000) / 10000;
-  return [r4(c.l), r4(c.t), r4(c.r), r4(c.b)].join(' ');
+  if (!c) return '';
+  const sides = [c.l, c.t, c.r, c.b].map((x) => Math.round((x || 0) * 10000) / 10000);
+  return sides.some(Boolean) ? sides.join(' ') : '';
+}
+
+/** A picture's settings as text, their names in one order whichever file they were read from. */
+function settingsText(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+}
+
+/** A Picture Style as text: its line (black where no color is said), its rounded corners and its shadow; '' where there is none. */
+function pictureStyle(s: Shape): string {
+  const { line, lineColor, round, shadow } = s.look ?? {};
+  return [line ? `line ${r2(line)} ${col(lineColor) ?? '#000000'}` : '', round ? `rounded ${Math.round(round * 10000) / 10000}` : '', shadow ? `${shadow} shadow` : ''].filter(Boolean).join(', ');
 }
 
 function shapeDetails(s: Shape): Record<string, unknown> {
@@ -280,7 +293,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     // picture; a crop is a fraction of the picture, so it is compared to four places, and a crop
     // that takes nothing off is the same as none)
     // (and what else changes how it is drawn: the corrections and color of Picture Format, and the Picture Style)
-    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(cropOf(s) ? { crop: cropOf(s) } : {}), ...(s.fx ? { pictureFx: JSON.stringify(s.fx) } : {}), ...(s.look ? { pictureStyle: s.look } : {}) } : {}),
+    ...(s.kind === 'picture' ? { content: contentHash(s.src), ...(cropOf(s) ? { crop: cropOf(s) } : {}), ...(shownFx(s.fx) ? { pictureFx: settingsText(shownFx(s.fx)) } : {}), ...(pictureStyle(s) ? { pictureStyle: pictureStyle(s) } : {}) } : {}),
   };
 }
 

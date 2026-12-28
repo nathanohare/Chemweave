@@ -16,7 +16,12 @@ import { drawnObjects } from '../src/cli/compare';
 import { drawingOfMany } from '../src/cli/ops';
 import { carryOut, LiveSession } from '../src/live/link';
 import { inkMarks, readInkAnswer, INK_CUT_SHORT, type InkLine } from '../src/ai/ink-read';
-import { reopenWarning, tooBigToReopen, REOPEN_LIMIT_TEXT } from '../src/si/unpack-memory';
+import { packedTooBigToReopen, reopenWarning, tooBigToReopen, unpackToMemory, REOPEN_LIMIT_TEXT } from '../src/si/unpack-memory';
+import { chargedWithRepeats, groupedIonFragments, groupedIons } from '../src/chem/species';
+import { repeatGroups } from '../src/chem/polymer';
+import { copiedDrawing } from '../src/io/extract-drawing';
+import { zipSync } from 'fflate';
+import ts from 'typescript';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** The body of a function or object of main.ts, up to the line that closes it. */
@@ -48,6 +53,15 @@ describe('the command line’s drawing comparison', () => {
     expect(was.details?.crop).toBeUndefined();
     expect(now.details?.crop).toBe('0.3 0 0 0');
     expect(was.details?.content).toBe(now.details?.content);
+  });
+
+  it('takes a Picture Style read from two files for the same one', async () => {
+    const styled = async (more: Partial<Shape>) => { const d = new Doc(); d.edit('Draw', () => { d.addShape({ ...picture(), ...more } as never); }); return JSON.stringify(await drawnObjects(d, false)); };
+    // (the same settings, noted in another order; a black line said or not; a setting that is off)
+    expect(await styled({ look: { round: 0.1, line: 2, lineColor: '#000000' } })).toBe(await styled({ look: { line: 2, round: 0.1 } }));
+    expect(await styled({ look: { line: 0 } })).toBe(await styled({}));
+    expect(await styled({ fx: { bright: 0.2, contrast: 0.1 } as never })).toBe(await styled({ fx: { contrast: 0.1, bright: 0.2 } as never }));
+    expect(await styled({ look: { shadow: 'soft' } })).not.toBe(await styled({ look: { shadow: 'hard' } }));
   });
 
   it('sees a combo chart’s series moved to the second axis or drawn another way', () => {
@@ -123,9 +137,31 @@ describe('the Knowledge Base’s Draw window', () => {
   });
 
   it('takes the counterions typed and grouped with the structure for Use Selected', () => {
-    const sel = body('function selectionContents(');
-    expect(sel).toContain('const ions = new Set(groupedIons(from, atoms, editor.measure()).map((c) => c.id));');
-    expect(sel).toContain('captions: ions,');
+    const doc = new Doc();
+    const typed = (pick: number[]): string[] => {
+      const code = main.slice(main.indexOf('function selectionContents('), main.indexOf('\n}\n', main.indexOf('function selectionContents(')) + 3);
+      const deps = {
+        docActive: () => false, sheetActive: () => false, chosenStructures: () => pick.map((a) => doc.fragmentOf(a)), chemistryFrom: () => doc, chemistryLeft: (_d: Doc, f: Set<number>[]) => f,
+        repeatGroups, chargedWithRepeats, groupedIonFragments, groupedIons, editor: { measure: () => undefined }, copiedDrawing,
+      };
+      const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      const picked = (new Function(...Object.keys(deps), `${js}; return selectionContents;`)(...Object.values(deps)) as () => ReturnType<Doc['contents']>)();
+      return picked.captions.map((c) => c.runs[0].text);
+    };
+    const at = doc.edit('build', () => {
+      // (methylammonium chloride in one group, an acetate ion drawn apart, and methane grouped with a bromide typed beside it)
+      const n = doc.addAtom(0, 0, 7, { charge: 1, grp: 1 }).id, o = doc.addAtom(100, 0, 8, { charge: -1 }).id, c = doc.addAtom(200, 0, 6, { grp: 2 }).id;
+      doc.addBond(n, doc.addAtom(12, 0, 6, { grp: 1 }).id);
+      doc.addBond(o, doc.addAtom(112, 0).id);
+      doc.addCaption({ x: 30, y: 0, runs: [{ text: 'Cl−' }], grp: 1 });
+      doc.addCaption({ x: 230, y: 0, runs: [{ text: 'Br−' }], grp: 2 });
+      return { n, o, c };
+    });
+    expect(typed([at.n])).toEqual(['Cl−']);
+    // (with an anion picked too, the charges add up to none, and each structure has its own ions all the same)
+    expect(typed([at.n, at.o])).toEqual(['Cl−']);
+    // (a neutral structure has no counterions)
+    expect(typed([at.c])).toEqual([]);
   });
 });
 
@@ -142,10 +178,23 @@ describe('an SI project kept in the browser', () => {
     // (a save says so, and no recovery copy is kept of a project that could not be offered back)
     // (a save the person asked for says so; an AutoSave doesn't say it again and again)
     const save = body('async function saveSiWeb(');
-    expect(save).toContain("if (how === 'saved') { const tooBig = await webTooBig(st); if (tooBig) flash(tooBig.warning, 15000); }");
+    expect(save).toContain("if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }");
+    expect(save.match(/await webTooBig\(/g)).toHaveLength(2);
     const copy = body('async function copySiWebNow(');
-    expect(copy).toContain('const tooBig = await webTooBig(st);');
-    expect(copy).toContain('No recovery copy of ${st.name} is kept in this browser any more');
+    // (what is being typed is in the project before it is measured)
+    expect(copy.indexOf('await siMode?.saved(p)')).toBeGreaterThan(0);
+    expect(copy.indexOf('await siMode?.saved(p)')).toBeLessThan(copy.indexOf('await webTooBig(st)'));
+    // (and the file made of it is asked too, before it is kept)
+    expect(copy.indexOf('await webTooBig(st, bytes)')).toBeLessThan(copy.indexOf('/project.chemsi`, bytes)'));
+    expect(copy).toContain('No recovery copy of ${st.name} is kept in this browser: it holds');
+  });
+
+  it('measures the file it saved as opening it does', () => {
+    // (1000 bytes that packing makes no smaller: opening counts the larger of a file's two sizes)
+    const noise = Uint8Array.from({ length: 1000 }, (_, i) => (i * i * 7919 + i * 104729) >>> 3);
+    const packed = zipSync({ 'project.json': new Uint8Array(500), 'raw/data.bin': [noise, { level: 6 }], 'raw/': new Uint8Array(0) });
+    const sizes = (limit: number) => { try { unpackToMemory(packed, 'a.chemsi', 'a', { bytes: limit }); return false; } catch (e) { return /too much for the web version/.test(String(e)); } };
+    for (const limit of [1400, 1499, 1500, 1501, 1505, 1520, 1600]) expect(packedTooBigToReopen(packed, limit), String(limit)).toBe(sizes(limit));
   });
 
   it('keeps one recovery copy at a time, however long packing takes', () => {

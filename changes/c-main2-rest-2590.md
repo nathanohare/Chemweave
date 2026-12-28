@@ -1,7 +1,7 @@
 Fixed: The command line's stereo command refuses a stereo group numbered 1.2 instead of rounding it, so two groups meant to be apart are no longer written as one.
 Fixed: The command line's drawing comparison sees a picture cropped, corrected or styled differently as changed, instead of calling the two drawings the same.
 Fixed: The command line's drawing comparison sees a combo chart's series moved to the second axis, or switched between columns and a line, as changed.
-Fixed: Live Link reads the tab whose name was asked for, instead of one whose name has spaces around it.
+Fixed: Live Link reads a tab whose name has spaces round it when that name is asked for, instead of the one named the same without them.
 Fixed: Convert Ink with AI says when the words it read were too long to read whole, and no longer offers such an item as read for sure.
 Fixed: Chemistry ▸ Newman Projection is no longer offered for a hydrogen bond or an ionic contact, and says when the two atoms aren't joined in the 3-D model. The command line's figure tool follows the same rule.
 Fixed: Chemistry ▸ Compound Library ▸ Add Numbered from File reads the presentation's own slides while Slide Master view is open, instead of its layouts.

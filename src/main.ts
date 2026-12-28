@@ -12613,16 +12613,20 @@ function selectionContents(): Contents | string {
   const frags = chosenStructures();
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
   // (without a bond Shift+clicked out of the selection, as Copy)
-  const from = chemistryFrom(), atoms = new Set(chemistryLeft(from, frags).flatMap((f) => [...f]));
-  const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
+  const from = chemistryFrom(), parts = chemistryLeft(from, frags), atoms = new Set(parts.flatMap((f) => [...f]));
   // (the counterions grouped with the structure go with it, drawn out or typed, as they do
   // everywhere else a structure is looked up: a salt is searched for as the salt. Ungroup a
-  // counterion, or select the structure without it, to search for the structure alone.)
-  if (chargedWithRepeats(from, [...atoms], repeatGroups(from))) {
-    for (const g of groupedIonFragments(from, atoms)) for (const id of g) atoms.add(id);
-    for (const b of from.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
+  // counterion, or select the structure without it, to search for the structure alone. Each
+  // structure's own, as Find Structure has it (withSalts): two ions picked together are not one
+  // neutral structure, and a neutral structure has none.)
+  const ions = new Set<number>(), repeats = repeatGroups(from);
+  for (const part of parts) {
+    if (!chargedWithRepeats(from, [...part], repeats)) continue;
+    const salt = new Set(part);
+    for (const g of groupedIonFragments(from, salt)) for (const id of g) { salt.add(id); atoms.add(id); }
+    for (const c of groupedIons(from, salt, editor.measure())) ions.add(c.id);
   }
-  const ions = new Set(groupedIons(from, atoms, editor.measure()).map((c) => c.id));
+  const bonds = new Set([...from.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
   return copiedDrawing(from, { atoms, bonds, captions: ions, arrows: new Set(), shapes: new Set() }).contents();
 }
 
@@ -14282,6 +14286,9 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab, as); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
+  // (nor is what was read of the file that was there before, for a manuscript linked to it, this project)
+  siLinked.delete(p.key);
+  dropLinkedCopy(p.key);
   // (the manuscripts linked to it follow it to its new file: the place they held is the project's old one, and a project that was never saved held only its temporary working folder, which goes when it closes)
   const { followed, refused } = followSiSaveAs(oldKey, { path: p.key, title: p.title });
   if (followed) flash(followed === 1 ? 'The linked manuscript now links to the saved project.' : `${followed} linked manuscripts now link to the saved project.`, 6000);
@@ -14661,9 +14668,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       }
     }
     const changes = st.counter.changes;
+    let data: Uint8Array;
     try {
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      const data = await packWeb(st);
+      data = await packWeb(st);
       if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
       const at = chosen && ref.kind === 'handle' ? await readWebStamp(ref.handle) : null;
       if (at && !at.now && at.missing === false) { await showError(`${name} could not be read just now, so nothing was saved over it: another program may be saving there. Try again, or choose another name.`); return false; }
@@ -14687,7 +14695,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
       updateTitle();
       flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
       // (the copy is a project file like any other: said when this web version could not open it again)
-      if (how === 'saved') { const tooBig = await webTooBig(st); if (tooBig) flash(tooBig.warning, 15000); }
+      if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
       return true;
     }
     st.counter.saved = changes;
@@ -14711,7 +14719,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
     // (the project holds more than this web version can open again, though the desktop app can:
     // said after a save the person asked for, never after each AutoSave, as unpack-memory has it)
-    if (how === 'saved') { const tooBig = await webTooBig(st); if (tooBig) flash(tooBig.warning, 15000); }
+    if (how === 'saved') { const tooBig = await webTooBig(st, data); if (tooBig) flash(tooBig.warning, 15000); }
     return true;
   })();
   const plain = run.then((r) => r === true);
@@ -14735,12 +14743,13 @@ async function packWeb(st: SiWebState): Promise<Uint8Array> {
  * A web project that holds more than this browser can open again (unpack-memory's MAX_UNPACKED):
  * what to say about it after a save, and how much it may hold ("1 GB"); null when it doesn't. A
  * save is never refused for it, and neither is one on the desktop, which opens a project any size.
+ * `packed`: the file that was made of it, which says what is in it whatever changed in the project since.
  */
-async function webTooBig(st: SiWebState): Promise<{ warning: string; limit: string } | null> {
+async function webTooBig(st: SiWebState, packed?: Uint8Array): Promise<{ warning: string; limit: string } | null> {
   if (isTauri()) return null;
   try {
     const [{ reopenWarning, REOPEN_LIMIT_TEXT }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
-    const warning = reopenWarning(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+    const warning = reopenWarning(st.folder, packed ? [] : packSkips((await st.counter.entries('')).map((e) => e.name)), packed);
     return warning ? { warning, limit: REOPEN_LIMIT_TEXT } : null;
   } catch { return null; }
 }
@@ -14799,21 +14808,27 @@ async function copySiWebNow(t: Tab): Promise<void> {
   if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
   // (not while the question to save changes is open, nor for a project Don't Save was answered for: no copy of changes thrown away)
   if (saveQuestionOpen() || st.discarded) return;
+  // what is being typed is written to the project first, so that it is counted too
+  await siMode?.saved(p).catch(() => {});
+  const over = () => !st.counter.dirty || saveQuestionOpen() || !!st.discarded || siWebStates.get(p) !== st;
+  if (over()) return;
   const changes = st.counter.changes;
   const key = `si-recovery/${st.recoveryId}`;
   // (a copy this browser could not open again is no recovery: no new one is made, and the one
   // already kept is left where it is, since it holds earlier changes and can still be offered back)
-  const tooBig = await webTooBig(st);
-  if (tooBig) {
+  // (the folder first, which spares packing one this size, and then the file made of it)
+  let tooBig = await webTooBig(st);
+  if (over()) return;
+  const tell = (limit: string): void => {
     st.copied = changes;
-    if (!st.toldTooBig) { st.toldTooBig = true; flash(`No recovery copy of ${st.name} is kept in this browser any more: it holds more than ${tooBig.limit}, which is more than this web version can open again. Save it to a file to keep your changes (the desktop app opens a project this size).`, 15000); }
-    return;
-  }
-  st.toldTooBig = false;
+    if (!st.toldTooBig) { st.toldTooBig = true; flash(`No recovery copy of ${st.name} is kept in this browser: it holds more than ${limit}, which is more than this web version can open again. Save it to a file to keep your changes (the desktop app opens a project this size).`, 15000); }
+  };
+  if (tooBig) { tell(tooBig.limit); return; }
   try {
-    // what is being typed is written to the project first
-    await siMode?.saved(p).catch(() => {});
     const bytes = await packWeb(st);
+    tooBig = await webTooBig(st, bytes);
+    if (tooBig) { tell(tooBig.limit); return; }
+    st.toldTooBig = false;
     const kept = await siWebKept();
     // Write the display information first. Recovery can still use the project without it.
     await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString(), ...(st.folder.renamed.length ? { renamed: st.folder.renamed } : {}) }));
