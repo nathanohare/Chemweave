@@ -69,7 +69,7 @@ describe('an SD record with a numbered repeat group', () => {
     expect(b).toContain('const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }, false, undefined, undefined, repeatGroups(d), madeOut[i]) : null));');
     expect(b).toContain('const rw = await weighMolfiles(again.map((x) => x.mb), said);');
     // (and one whose group can't be drawn out is left out, as such a structure in a drawing is)
-    expect(b).toContain('const left = docs.map((d, i) => !!d && (leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())');
+    expect(b).toContain('const left = docs.map((d, i) => !!d && (refused[i] || leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())');
     expect(b).toContain('if (!r || !d || left[i]) return null;');
     // (counted as the structures Add Selected leaves out are, so it is said once and in the same words)
     expect(b).toContain("said.repeats = (said.repeats ?? 0) + left.filter(Boolean).length;");

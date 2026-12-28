@@ -129,11 +129,10 @@ describe('an SD record the file says repeats another way', () => {
     const b = main.slice(main.indexOf("  fromMolfiles: async (mbs, notes, said = { stopped: '' }) => {"), main.indexOf("  insert: (c) => insertCompound(c),"));
     // (head to head or either way, or a group the file holds and a drawing cannot: one unit's
     // numbers would be another compound's)
-    expect(b).toContain('|| !!counts[i].queryRepeats');
-    expect(b).toContain('|| ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));');
+    expect(b).toContain('const refused = docs.map((d, i) => !!d && (!!counts[i].queryRepeats || ((!!counts[i].queryJoins || flat[i].failed) && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]))));');
     // (one budget over the file's records, and the drawing made once and weighed)
     expect(b).toContain('const budget = { left: REPEAT_FILE_CAP };');
-    expect(b).toContain('const madeOut = docs.map((d, i) => (d && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));');
+    expect(b).toContain('const madeOut = docs.map((d, i) => (d && !refused[i] && groupsOf[i].length ? expandNumbered(d, [...d.atoms.keys()], groupsOf[i], budget) : null));');
     // (and what the file holds is counted from the records that were kept)
     expect(b).toContain('for (let i = 0; i < counts.length; i++) if (made[i]) addQueryCounts(query, counts[i]);');
   });
