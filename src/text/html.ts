@@ -575,8 +575,12 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const v = ownCopy(raw, 'html');
       if (v && opts.keepFonts) {
         // (read as runs are, so a size or font that isn't one is left out)
-        const given = (raw as { looks?: unknown }).looks;
-        const looks = Array.isArray(given) ? ownCopy({ runs: given.map((l: unknown) => ({ ...(l as object), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
+        // (one for each paragraph: no more of them are read than there are paragraphs, so that a
+        // hostile list can't be expanded into memory before it is checked)
+        const all = (raw as { looks?: unknown }).looks;
+        const given = Array.isArray(all) ? all.slice(0, Math.min(200_000, paraCount(rt.plainText(v.runs)))) : null;
+        // (only an object is spread: a long string would become a key for each character)
+        const looks = given ? ownCopy({ runs: given.map((l: unknown) => ({ ...(typeof l === 'object' && l && !Array.isArray(l) ? l : {}), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
         if (looks?.length) {
           let p = 0;
           v.runs = v.runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => {

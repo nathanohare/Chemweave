@@ -15,6 +15,8 @@ export interface ArrangeHooks {
    */
   apply(opts: ArrangeOptions): boolean | 'unchanged' | 'locked';
   undo(): void;
+  /** Keep the steps that can be redone: what it gives puts them back after `undo`. */
+  keepRedo?(): () => void;
 }
 
 interface Layout { kind: ArrangeKind; name: string; hint: string; svg: string }
@@ -98,6 +100,7 @@ export class ArrangeDialog {
 
     let kind: ArrangeKind | null = null;
     let applied = false;
+    const redoBack = this.hooks.keepRedo?.();
     const tiles = new Map<ArrangeKind, HTMLButtonElement>();
     const showOpts = () => {
       perLabel.hidden = kind !== 'rows' && kind !== 'snake';
@@ -142,7 +145,9 @@ export class ArrangeDialog {
     form.addEventListener('submit', (e) => { e.preventDefault(); keep = true; d.close(); });
     cancel.addEventListener('click', () => d.close());
     d.addEventListener('close', () => {
+      // (tried layouts leave nothing behind: what could be redone before can be redone again)
       if (!keep && applied) this.hooks.undo();
+      if (!keep) redoBack?.();
       d.remove();
     });
     document.body.append(d);
