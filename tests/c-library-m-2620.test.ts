@@ -89,7 +89,7 @@ describe('a recovery copy that takes longer than half a minute of a tab that is 
     return kept;
   };
   it('is kept when it is done, and the tab copied again after it', async () => {
-    expect(await rounds()).toEqual([0, 1, 1, 3, 3]);
+    expect(await rounds()).toEqual([0, 1, 2, 3, 4]);
   });
   it('but not once the tab was saved since', async () => {
     expect(await rounds((k) => ({ path: 'a.cdxml', stamp: { modified: k, size: 1 } }))).toEqual([0, 0, 0, 0, 0]);

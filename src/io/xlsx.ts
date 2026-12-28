@@ -3062,20 +3062,19 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const p of pics) {
           const target = pkg.rels(drawing!).get(p.embed)?.target;
           if (!target) continue;
-          const bySheet: SheetImages = images!.get(p.name) ?? new Map(), had = bySheet.get(si) ?? { all: new Set<string>(), n: 0, own: false, moved: false };
+          const bySheet: SheetImages = images!.get(p.name) ?? new Map(), had = bySheet.get(si) ?? { all: new Set<string>(), own: false, moved: false };
           // (a sort keeps a picture in its column: one of the sheet's own is there, and one only elsewhere may have been cut from another sheet)
           // (and another structure's then has its place: where none has, this may be a copy from another sheet, put in after the sheet's own was cleared)
           const from = kid(p.anchor, 'from'), at = from && anchorPos(from), was = home(si, el, p.name);
           if (at && was && at.col === was.c) { if (at.row === was.r || over.has(keyOf(was.r, was.c))) had.own = true; else had.moved = true; }
           had.all.add(target);
-          had.n++;
           images!.set(p.name, bySheet.set(si, had));
         }
       });
     }
     const here = images.get(name) ?? new Map() as SheetImages;
-    // (the only picture with its image, elsewhere in its column with its place empty: cut and pasted there)
-    const only = [...here.values()].reduce((n, x) => n + (x.all.has(image) ? x.n : 0), 0) === 1;
+    // (its image on no other sheet, elsewhere in its column with its place empty: cut and pasted there)
+    const only = [...here.values()].filter((x) => x.all.has(image)).length === 1;
     const isOwn = (x: ImagesOn | undefined): boolean => !!x && (x.own || (x.moved && only));
     let found: ModelCell | null = null;
     for (const [si, on] of here) {
@@ -3094,8 +3093,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     })) return null;
     return one;
   };
-  /** The images of a sheet's pictures of one name, how many pictures those are, and whether one is where the sheet's own would be, or only in its column. */
-  type ImagesOn = { all: Set<string>; n: number; own: boolean; moved: boolean };
+  /** The images of a sheet's pictures of one name, and whether one is where the sheet's own would be, or only in its column. */
+  type ImagesOn = { all: Set<string>; own: boolean; moved: boolean };
   type SheetImages = Map<number, ImagesOn>;
   let images: Map<string, SheetImages> | undefined;
   /** A saved sheet's structures, by the cell each was saved in. */
@@ -3576,9 +3575,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           for (const x of byHand) {
             const r = rowOf(x.k), c = colOf(x.k), cell = s.cell(r, c);
             if (!cell || cell.structure || cell.input !== x.input) continue;
-            const { runs: _runs, ...rest } = cell, runs = on ? x.plain : x.runs;
+            const { runs: _runs, ...rest } = cell, runs = on ? x.plain : x.runs, fitted = s.fittedRows.get(r);
             if (!on) s.setCell(r, c, { ...rest, style: tidy({ ...cell.style, chem: undefined }), ...(runs ? { runs } : {}) });
             else if (s.styleAt(r, c)?.chem !== false) s.setCell(r, c, { ...rest, style: { ...cell.style, chem: true }, ...(runs ? { runs } : {}) });
+            // (nothing its row was fitted to has changed)
+            if (fitted !== undefined) s.setFittedRow(r, fitted);
           }
         };
         styled(false);

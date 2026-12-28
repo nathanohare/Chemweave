@@ -6076,7 +6076,7 @@ export class Workbook {
   private sparseRows(s: Sheet, R: Range): Value[][] | null {
     const size = (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
     // (where the cells read are noted, each is asked for)
-    if (size < 200_000 || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
+    if (size < 2_000_000 || size < 8 * (s.cells.size + s.values.size) || this.cellsRead || this.watching) return null;
     const none: Value[] = [], out = new Array<Value[]>(R.r2 - R.r1 + 1).fill(none);
     out[0] = new Array<Value>(R.c2 - R.c1 + 1).fill(null);
     const put = (k: number) => {
@@ -6124,7 +6124,12 @@ export class Workbook {
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
         const sparse = this.sparseRows(s, R);
-        if (sparse) return sparse;
+        if (sparse) {
+          // (kept as others are, so that many formulas over it read it once and share its index)
+          const held = sparse.length + s.cells.size;
+          if (this.blocks.worthKeeping(s, R, held) && this.onlyTyped(s, R)) this.blocks.keep(s, R, sparse, held);
+          return sparse;
+        }
         const out: Value[][] = [];
         for (let row = r.r1; row <= r2; row++) {
           const line: Value[] = [];

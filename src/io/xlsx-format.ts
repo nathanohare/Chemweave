@@ -314,7 +314,7 @@ function readIconSet(is: Element | null): CfRule | null {
 const rangesOf = (sqref: string): Range[] => sqref.trim().split(/\s+/).map((s) => parseRange(s)).filter((r): r is Range => !!r);
 
 /** The most characters of XML kept for what this program doesn't show of the looks of a workbook's rules, counted for each rule that has them. */
-export const MAX_RULE_XML = 8_000_000;
+export const MAX_RULE_XML = 30_000_000;
 
 /** The conditional formatting of a worksheet, highest priority first. Rules this program can't hold are counted in `skipped`. */
 export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined, room: { left: number } = { left: MAX_RULE_XML }): { rules: CondFormat[]; skipped: number; cut: boolean } {

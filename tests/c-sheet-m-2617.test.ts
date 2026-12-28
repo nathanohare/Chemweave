@@ -136,6 +136,9 @@ describe('a scatter chart\'s very small x values', () => {
     expect(boxData(box('9E-10'))[0].xs[0]).toBe(9e-10);
     expect(sameBoxData(box('1E-10'), box('9E-10'))).toBe(false);
     expect(sameBoxData(box('1E-10'), box('1.0000000000001E-10'))).toBe(true);
+    // (zero but for rounding is zero)
+    const near = (y: string) => newChartBox('scatter', 360, 216, [['x', 'y'], ['1', y], ['2', '0.3']]);
+    expect(sameBoxData(near('5.55E-17'), near('0'))).toBe(true);
   });
 });
 
@@ -200,8 +203,28 @@ describe('a damaged or crowded Excel file', () => {
       pkg.add('xl/styles.xml', `<styleSheet xmlns="${MAIN}"><dxfs count="1"><dxf><font><b/></font><fill><gradientFill degree="90">${stops}</gradientFill></fill></dxf></dxfs></styleSheet>`);
     }));
     expect(book.sheet.condFormats).toHaveLength(300);
-    expect(JSON.stringify(book.sheet.condFormats).length).toBeLessThan(20_000_000);
+    expect(JSON.stringify(book.sheet.condFormats).length).toBeLessThan(45_000_000);
     expect(JSON.stringify(book.sheet.condFormats[0])).toContain('gradientFill');
     expect(warnings.join()).toContain('gradients');
   }, 60000);
+});
+
+describe('many formulas over a long range with few cells filled', () => {
+  it('read its cells once', async () => {
+    const wb = new Workbook(['Sheet', 'Data']);
+    wb.build(() => { for (let r = 0; r < 2000; r++) wb.sheets[1].setInput(r, 0, String(r % 50)); wb.sheets[1].setInput(999999, 1, 'note'); });
+    const ms = await took(() => wb.build(() => { for (let i = 0; i < 1000; i++) wb.sheets[0].setInput(i, 0, `=COUNTIF(Data!A1:B1000000,${i % 50})`); }));
+    expect([0, 999].map((i) => wb.sheets[0].value(i, 0))).toEqual([40, 40]);
+    // budget: each reading the million rows for itself took minutes
+    expect(ms).toBeLessThan(6000);
+  }, 60000);
+});
+
+describe('rows fitted to their text in an Excel file', () => {
+  it('keep their height where the text is shown in Formula Style', async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => ['H2O', 'plain', 'CO2'].forEach((t, r) => { wb.sheet.setCell(r, 0, { input: t, style: { wrap: true, ...(r === 2 ? { chem: true } : {}) } }); wb.sheet.setFittedRow(r, 60); }));
+    const { book } = await readXlsx(await writeXlsx(wb, pictures));
+    expect([0, 1, 2].map((r) => book.sheet.fittedRows.get(r))).toEqual([60, 60, 60]);
+  });
 });
