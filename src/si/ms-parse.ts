@@ -56,8 +56,9 @@ const NOT_NAMED = String.raw`(?!\s*(?:(?:isolated|${NMR}|GC|HPLC)\s+)?(?:yield|c
  * A text normalized for reading its values, where a true minus (U+2212) typed with a space before an ee's number is put against
  * it, "− 94% ee" and "ee − 94%": normalized, it is a hyphen, which there could be a list's mark or a dash between two values.
  */
-const TRUE_MINUS_BEFORE = new RegExp(String.raw`−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*ee\b)`, 'gi');
-const TRUE_MINUS_AFTER = new RegExp(String.raw`(\b(?:ee|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%${NOT_NAMED})`, 'gi');
+const TRUE_MINUS_BEFORE = /−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%\s*ee\b)/gi;
+// (it ends with NOT_NAMED)
+const TRUE_MINUS_AFTER = /(\b(?:ee|enantiomeric\s+excess)\s*(?:[<>≥≤]\s*)?)−[^\S\n\r]+(?=\d{1,3}(?:[.,]\d+)?\s*%(?!\s*(?:(?:isolated|(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR|GC|HPLC)\s+)?(?:yield|conv|pur(?:e|ity)|[de]e\b)))/gi;
 const normalizeValues = (text: unknown): string => normalize(String(text ?? '').replace(TRUE_MINUS_BEFORE, '-').replace(TRUE_MINUS_AFTER, '$1-'));
 
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide

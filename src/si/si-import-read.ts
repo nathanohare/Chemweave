@@ -74,14 +74,16 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * citations, 2–3, is none, also with a space after its dash; a plus makes none: 2+ and then citation 3.
  */
 const CHARGE = /^[•·]{0,2}\s?[2-9]\s?[•·]{0,2}\s?(?:[+⁺][•·]{0,2}|[\-−–⁻][•·]{0,2}(?!\s*\d))/;
-/** A charge right after, with a radical's dots: not a hyphen that joins a name, (OMe)₂-phenyl. */
-const CHARGE_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9([{])/;
 /**
  * What stands after a neutral group's lowered count, [C60]₂ 1439.9995: a number, punctuation, "found" or the adduct; not
  * a letter that goes on with the formula or adds to it, ]₂Na+.
  */
 export const NEUTRAL_END = String.raw`(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s+(?:$|[Ff]ound|[Rr]equires|m\/z|[\[(]\s?\d?M(?![a-z])|M(?![A-Za-z0-9])))`;
-const COUNT_NEXT = new RegExp(`${CHARGE_NEXT.source}|^${NEUTRAL_END}`);
+/**
+ * What follows a lowered count of a group: a charge right after, with a radical's dots (not a hyphen that joins a name, (OMe)₂-phenyl),
+ * or NEUTRAL_END.
+ */
+const COUNT_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9([{])|^(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s+(?:$|[Ff]ound|[Rr]equires|m\/z|[\[(]\s?\d?M(?![a-z])|M(?![A-Za-z0-9])))/;
 /** "calcd", after which the HRMS reader takes its formula: not an elemental analysis's. */
 const ION_CALCD = guarded(/\bcalc/i, (m, t) => !/(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i.test(t.slice(Math.max(0, m.index - 24), m.index)));
 /**

@@ -24,6 +24,7 @@ describe('HRMS: a lowered count after brackets', () => {
   });
   it('stores the formula and the calculated mass', () => {
     const c = newCompound();
+    // (no source needed: 120 × 12, how the unit of mass is defined, less an electron, 0.00055)
     parseData('HRMS (ESI) m/z: calcd for [C60]₂+ 1439.9995; found 1439.9991.', c);
     expect(c.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C120' });
     expect(c.hrms_calcd).toBe('1439.9995');

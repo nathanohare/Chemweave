@@ -80,6 +80,7 @@ describe('a structure that stands beside the reaction, its rings drawn one way b
     ['a fused ring', ['OC(=O)C1CCCC2CCCCC12', 'CO', 'COC(=O)c1cccc2ccccc12'], ['COC(=O)C1CCCC2CCCCC12', 'COC(=O)c1cccc2ccccc12', 'O'], [0, 0, 1], [1, 1]],
     ['a furan', ['OC(=O)C1CCCO1', 'CO', 'COC(=O)c1ccco1'], ['COC(=O)C1CCCO1', 'COC(=O)c1ccco1', 'O'], [0, 0, 1], [1, 1]],
     ['a pyrrole', ['OC(=O)C1CCCN1', 'CO', 'COC(=O)c1ccc[nH]1'], ['COC(=O)C1CCCN1', 'COC(=O)c1ccc[nH]1', 'O'], [0, 0, 1], [1, 1]],
+    // (no source needed: structures drawn for the test; which atoms go where is from the chapters above)
     ['an acetal', ['O=CC1CCCCC1', 'OCCO', 'C1COC(O1)c1ccccc1'], ['C1COC(O1)C1CCCCC1', 'C1COC(O1)c1ccccc1', 'O'], [0, 0, 1], [1, 2]],
     ['phenol beside cyclohexanol', ['CC(=O)O', 'Oc1ccccc1', 'OC1CCCCC1'], ['CC(=O)OC1CCCCC1', 'Oc1ccccc1', 'O'], [0, 1, 0], [1, 1]],
   ];

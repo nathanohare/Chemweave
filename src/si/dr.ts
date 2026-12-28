@@ -156,14 +156,14 @@ export function aloneInBrackets(text: string, at: number, end: number): boolean 
 
 /** A label, brackets with a ratio in them, what joins them to what comes next, and the ratio after them: "er (90:10, hexanes/iPrOH) = 97:3". */
 const OUTSIDE = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.?|(?:enantio|diastereo)meric\sratios?)(?![A-Za-z]))\s?([([](?:[^()[\]]|\([^()]{0,40}\)){1,160}[)\]])\s?((?:[=:]|of|(?:is|was)(?:\s(?:determined|found|measured)\s(?:to\sbe|as))?)\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?(?:[:/]|to)\s?\d{1,3}(?:[.,]\d{1,3})?){1,6})(?!\.?\d|\s?[%/:]|[A-Za-z])/gi;
-/** An eluent in a text: a solvent's name, or the word. */
+/** An eluent in a text: a solvent's name, or the word. (OTHER_NEXT ends with the same list: keep the two the same.) */
 const ELUENT_WORD = /hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent/i;
 /** What else says that a ratio in brackets is an eluent's: the column or the flow rate beside it, "er (90:10, Chiralpak AD-H) = 97:3". */
 const COLUMN_WORD = /Chiral(?:pak|cel)|mL\s?(?:\/\s?min|min)/i;
 /** What after a ratio says that it is one of another time, "5:1 before chromatography", "80:20 (crude)"; not of one written after it, "97:3 (crude: 80:20)". */
 const EARLIER_NEXT = /^\s?[([]?[^()[\].,;:]{0,20}\b(?:before(?!\sand\safter)|prior|crude)\b(?![^()[\].;]{0,40}\d\s?[:/]\s?\d)/i;
 /** What after a ratio says that it is of something else: "1:1 mixture of rotamers", "2:1 THF/H2O", "3:1 E/Z". */
-const OTHER_NEXT = new RegExp(String.raw`^\s?(?:(?:v/v|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?/\s?Z|Z\s?/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:${ELUENT_WORD.source}))`, 'i');
+const OTHER_NEXT = /^\s?(?:(?:v\/v|(?:inseparable\s)?mixture\sof|of)\s){0,2}(?:(?:amide\s|carbamate\s)?(?:rotamer|rotational|conform|tautomer|regioisomer)|E\s?\/\s?Z|Z\s?\/\s?E|(?:cis|trans|syn|anti|endo|exo)\s?[/:]|[\w-]{0,8}(?:hex|hept|pentane|PrOH|IPA|propanol|EtOAc|EtOH|ethanol|MeOH|MeCN|acetonitrile|CH3CN|CH2Cl2|DCM|MTBE|TBME|CO2|water|H2O|THF|dioxane|acetone|toluene|CHCl3|Et2O|\bether|petrol|PE\s?[/:]\s?EA|solvent|eluent))/i;
 /**
  * The text with a ratio after its label's brackets put before them, where the ratio in the brackets is the eluent's:
  * "er (90:10, hexanes/iPrOH) = 97:3" as "er = 97:3 (90:10, hexanes/iPrOH)" (as many characters).

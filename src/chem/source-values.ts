@@ -56,12 +56,11 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16}\.?(?:, (?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?){0,3},? n?or (?:any )?(?=melt|boil|dec|subl|explo)/i, '').replace(/^(?:decomp|explodes?|explosion|sublim|melt|boil)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
-/** How a word starts that says what a compound does as it is heated: "melts", "darkens", "turns brown". */
-const HAPPENS = 'melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly';
+// (both patterns list how a word starts that says what a compound does as it is heated, "melts", "darkens", "turns brown": keep the two lists the same)
 /** What is done or made with a solvent, at the end of the text before "with DEC": "azeotrope ", "is miscible ", "washed twice ", "solution ", "1:1 ", "in EC "; not "mixture darkens " or "reacts with water ". */
-const MIXED = new RegExp(String.raw`(?:\b(?:azeotrop|(?:im)?miscib|mix|blend|dilut|wash|rins|extract|tritur|(?:re)?crystalli[sz]|precipitat|co-?(?:distil|evaporat)|reflux|treat|react|solvat|satur|complex|compar|combin|(?:in)?compatib|solution|electroly|system|ratio|formulat|(?:trans)?esterif)[a-z]{0,12}(?: (?!with\b|${HAPPENS})[a-z]{1,12}){0,2}|\d ?: ?\d{1,3}|\b(?:EC|PC|DMC|EMC)) $`, 'i');
+const MIXED = /(?:\b(?:azeotrop|(?:im)?miscib|mix|blend|dilut|wash|rins|extract|tritur|(?:re)?crystalli[sz]|precipitat|co-?(?:distil|evaporat)|reflux|treat|react|solvat|satur|complex|compar|combin|(?:in)?compatib|solution|electroly|system|ratio|formulat|(?:trans)?esterif)[a-z]{0,12}(?: (?!with\b|melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly)[a-z]{1,12}){0,2}|\d ?: ?\d{1,3}|\b(?:EC|PC|DMC|EMC)) $/i;
 /** What a decomposition is told of, in the clause before "with DEC": nothing but "slowly ", a temperature or pressure, "mp 126 ", or what happens on heating. */
-const TOLD_OF = new RegExp(String.raw`^\W*(?:(?:[a-z]{2,14}ly|and|but|also|always|often|sometimes) )*$|\d ?(?:°|deg|[CFK]\b|mm(?!ol)|m?torr|[mhk]?pa\b|m?bar|atm)|(?:^|[^\d:/.])\d{2,4}(?:\.\d{1,2})? $|\b(?:[mb]\.?p\b|react|${HAPPENS})`, 'i');
+const TOLD_OF = /^\W*(?:(?:[a-z]{2,14}ly|and|but|also|always|often|sometimes) )*$|\d ?(?:°|deg|[CFK]\b|mm(?!ol)|m?torr|[mhk]?pa\b|m?bar|atm)|(?:^|[^\d:/.])\d{2,4}(?:\.\d{1,2})? $|\b(?:[mb]\.?p\b|react|melt|boil|distil|subl|explo|fus(?:es|ed|ion)|soften|sinter|shrink|heating|dark|black|brown|turn|chang|discolo|decolo|char|burn|ignit|foam|bubbl|effervesc|evol|gas|los[est]|dissolves|hydroly)/i;
 /** Is "with DEC" after the text `before` said of a decomposition, as far as that text tells? */
 const toldWith = (before: string): boolean => {
   const t = before.replace(/ ?\([^()]*\)/g, '');

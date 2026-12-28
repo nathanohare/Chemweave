@@ -596,17 +596,22 @@ function bondsFrom(part: string, right: boolean, others: boolean): number {
   if (!/C(?![a-z])/.test(chain) || (right && !/^\(?C(?![a-z])/.test(chain)) || !(oneBond(chain) || (others && /[NP]/.test(chain) && groupsOut(`(${chain})`)))) return NaN;
   return (right ? count : 0) + 1;
 }
-/** Any number of whole groups in brackets, (C6H5)2(CH(CH3)2), but not a chain's (CH2)5. */
-const GROUPS = String.raw`(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*`;
-/** A group in brackets on one of these atoms itself, N(CH3)3(OH) or (CH3)3(OH)N, not on a carbon beside it, CH2CH(OH)CH2N. */
-const onAtom = (atoms: string, group: string): RegExp => new RegExp(String.raw`(?:${atoms})(?![a-z])\d*${GROUPS}\(${group}\)|(?:^|\()${GROUPS}\(${group}\)\d*${GROUPS}(?:${atoms})(?![a-z])`);
-const ACID_OH = onAtom('N|P|As|S', 'OH');
-const ALKOXIDE = 'O(?:CH3|Me|C2H5|CH2CH3|Et)';
-const BORON_OH = onAtom('B', 'OH'), BORON_OR = onAtom('B', ALKOXIDE);
+// A group in brackets on the atom itself, N(CH3)3(OH) or (CH3)3(OH)N, not on a carbon beside it, CH2CH(OH)CH2N. Between the two come any
+// number of whole groups in brackets, (C6H5)2(CH(CH3)2), but not a chain's (CH2)5. (The three patterns differ only in the atom and the group.)
+/** An acid's OH, on N, P, As or S. */
+// redos-ok: at most 300 characters (condensedIon)
+const ACID_OH = /(?:N|P|As|S)(?![a-z])\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(OH\)|(?:^|\()(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(OH\)\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*(?:N|P|As|S)(?![a-z])/;
+// redos-ok: at most 300 characters (condensedIon)
+const BORON_OH = /B(?![a-z])\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(OH\)|(?:^|\()(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(OH\)\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*B(?![a-z])/;
+/** A methoxide or ethoxide on boron. */
+// redos-ok: at most 300 characters (condensedIon)
+const BORON_OR = /B(?![a-z])\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(O(?:CH3|Me|C2H5|CH2CH3|Et)\)|(?:^|\()(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*\(O(?:CH3|Me|C2H5|CH2CH3|Et)\)\d*(?:\((?!C[HF]2\))(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\d*)*B(?![a-z])/;
 /** The ion printed after "calcd for" as a formula with its groups in brackets, with no charge, labels or brackets round the whole; '' when it is none. */
 function condensedIon(line: string): string {
   const printed = plainGroups((afterCalcd(line) ?? '').replace(/^\(?\[(?!\d)|^\{/, '')).replace(/\[\d{1,3}([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])/g, '');
   let ion = /^[A-Za-z0-9()]+/.exec(printed)?.[0] ?? '';
+  // (no ion is printed this long; the patterns above take a while on a very long run of brackets)
+  if (ion.length > 300) return '';
   // (brackets round the whole: (C16H33N(CH3)3)+)
   while (!balanced(ion) && ion.endsWith(')')) ion = ion.slice(0, -1);
   if (!balanced(ion)) return '';
@@ -649,7 +654,7 @@ function baseOnBoron(line: string, name: string): string {
   if (!or) return oh ? 'OH' : '';
   const alkoxide = /\(O(CH3|Me)\)/.test(ion) ? 'OCH3' : 'OC2H5';
   // (a boronic acid keeps its two OH; an ester or a borinic acid took up the hydroxide)
-  return !oh || (/\(OH\)2/.test(ion) && !new RegExp(String.raw`\(${ALKOXIDE}\)\d`).test(ion)) ? alkoxide : 'OH';
+  return !oh || (/\(OH\)2/.test(ion) && !/\(O(?:CH3|Me|C2H5|CH2CH3|Et)\)\d/.test(ion)) ? alkoxide : 'OH';
 }
 /** A name that is a neutral compound's by its ending or its acid (an amine, an amide, a hydrochloride), so that its ion took up a proton. */
 function namesNeutral(name: string): boolean {
