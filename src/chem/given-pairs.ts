@@ -8,7 +8,7 @@ import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelAtomAt, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelJoinAt, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -179,8 +179,9 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
     const i = b.a1 === a.id ? b.beginAttach : b.endAttach;
-    // (a character past the first can be the first atom's too: the N of H2NCH2CH2NH3+)
-    const at = i && otherIsMetal(doc, b, a.id) ? labelAtomAt(a.label, ext, i, b.display === 'dative' ? 0 : b.order, true) : i;
+    // (a character past the first can be the first atom's too: the N of H2NCH2CH2NH3+; with several lines, each is read
+    // without the pairs of the label's later atoms, as the second N of H2NCH2CH2NH2)
+    const at = i && otherIsMetal(doc, b, a.id) ? labelJoinAt(a.label, ext, i, b.display === 'dative' ? 0 : b.order, (doc.adj.get(a.id)?.length ?? 0) > 1).k ?? 0 : i;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
     else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }
