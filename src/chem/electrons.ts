@@ -1589,7 +1589,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // a ring or π-bond bonded through its middle
     if (a.multi) {
-      eta(a.multi, toMetal.map(metalOf));
+      // (an ionic or hydrogen bond to it is a contact, not a ligand, as at any atom)
+      eta(a.multi, toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf));
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it

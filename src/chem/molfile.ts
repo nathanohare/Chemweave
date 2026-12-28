@@ -393,7 +393,12 @@ export function v3000Ctab(atoms: MAtom[], bonds: MBond[], extra: CtabExtra = {})
   return out.flatMap((t) => {
     const parts: string[] = [];
     let rest = t;
-    while (rest.length > 72) { parts.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
+    while (rest.length > 72) {
+      // (never between the two halves of a character outside the basic plane, which would be lost)
+      const at = /[\uD800-\uDBFF]/.test(rest[71]) && /[\uDC00-\uDFFF]/.test(rest[72]) ? 71 : 72;
+      parts.push(`M  V30 ${rest.slice(0, at)}-`);
+      rest = rest.slice(at);
+    }
     parts.push(`M  V30 ${rest}`);
     return parts;
   });

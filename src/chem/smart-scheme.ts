@@ -24,7 +24,7 @@ import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, shapeRect } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
-import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
+import { alongCurve, cycleCurves, fitEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
 import { moveItem, repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
 
@@ -1992,7 +1992,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   const items = schemeItems(doc, m), move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
   // (a species of the cycle written as text has its own place on it, and a species' label goes with it alone)
   for (const sl of read.slots) for (const it of [...sl.items, ...sl.labels]) if (it.caption !== undefined) for (const [ref, ids] of beside) if (ids.includes(it.caption)) beside.set(ref, ids.filter((id) => id !== it.caption));
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
+  const places = placesOn(e, read.slots.map((sl) => mid(sl.box)));
+  for (const [k, sl] of read.slots.entries()) { const c = mid(sl.box), p = places[k]; shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;
 }

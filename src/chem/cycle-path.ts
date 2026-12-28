@@ -142,6 +142,22 @@ export function ontoEllipse(e: Ellipse, p: Vec): Vec {
 /** The ellipse's own angle for a point on it. */
 const paramOf = (e: Ellipse, p: Vec) => Math.atan2((p.y - e.c.y) / e.ry, (p.x - e.c.x) / e.rx);
 
+/**
+ * Where a cycle's species, their middles `pts` in the order of its steps, go on the ellipse: each along the line from its
+ * middle, but when that isn't the order of the steps round it, they change places so that it is, or the
+ * arrow from one to the next would run through another. The first keeps its place.
+ */
+export function placesOn(e: Ellipse, pts: Vec[]): Vec[] {
+  const at = pts.map((p) => ontoEllipse(e, p)), ts = at.map((p) => paramOf(e, p)), n = pts.length;
+  const step = (k: number) => { const d = ts[(k + 1) % n] - ts[k]; return d - 2 * Math.PI * Math.round(d / (2 * Math.PI)); };
+  const steps = ts.map((_, k) => step(k)), dir = steps.reduce((x, y) => x + y, 0) >= 0 ? 1 : -1;
+  // (all the way round once, whatever the size of each step)
+  const on = (t: number) => { const d = dir * (t - ts[0]); return d - 2 * Math.PI * Math.floor(d / (2 * Math.PI)); };
+  if (ts.every((t, k) => !k || on(t) > on(ts[k - 1]))) return at;
+  const order = ts.map((_, k) => k).sort((a, b) => (a && b ? on(ts[a]) - on(ts[b]) : a - b));
+  return order.map((k) => at[k]);
+}
+
 /** The ellipse from angle t0 to t1 (either way round), as cubic pieces of a quarter turn at most. */
 function ellipseArc(e: Ellipse, t0: number, t1: number): Vec[] {
   const m = Math.max(1, Math.ceil(Math.abs(t1 - t0) / (Math.PI / 2) - 1e-9));

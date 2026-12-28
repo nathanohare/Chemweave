@@ -2698,6 +2698,11 @@ export class Doc {
 
   /** The newest undo step, as a token: compare it before and after an edit to see if one was made. */
   get topStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
+  /** The things the newest step put in (its keys, 'c5'), not those it only changed. */
+  lastMade(): string[] {
+    const e = this.undoStack[this.undoStack.length - 1];
+    return e ? [...e.before].filter(([k, was]) => !was && !!e.after.get(k)).map(([k]) => k) : [];
+  }
 
   /**
    * Note what the editor had highlighted before and after the newest step, so an undo or redo

@@ -114,6 +114,21 @@ const union = (a: Rect | null, b: Rect): Rect => (a ? { x1: Math.min(a.x1, b.x1)
 const centre = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 });
 const width = (r: Rect) => r.x2 - r.x1, height = (r: Rect) => r.y2 - r.y1;
 
+/** Roles set by hand without what is no longer in the drawing, a side with nothing left filled from `read`; null when neither side has anything left. */
+function byHand(step: StepRoles, there: (ref: string) => boolean, read: () => StepRoles): StepRoles | null {
+  const out: StepRoles = { ...step };
+  for (const k of ROLE_LISTS) if (step[k]) out[k] = step[k]!.filter(there);
+  if (!out.reactants.length && !out.products.length) return null;
+  if (isStep(out)) return out;
+  const now = read(), taken = new Set(ROLE_LISTS.flatMap((k) => out[k] ?? []));
+  const side = out.reactants.length ? 'products' : 'reactants';
+  out[side] = now[side].filter((ref) => !taken.has(ref));
+  return isStep(out) ? out : null;
+}
+
+/** Do the laid-out roles still name a starting material or product the step had (or are they read again from where things are)? */
+const sameSides = (was: StepRoles, now: StepRoles): boolean => now.reactants.some((x) => was.reactants.includes(x)) || now.products.some((x) => was.products.includes(x));
+
 /** Read the selected scheme: its nodes and steps, and whether they run in one line. */
 export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const bond = doc.style.bondLength;
@@ -139,7 +154,9 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
-    const kept = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref)) ? r.step! : null;
+    // (roles set by hand lose only what is gone: a side with nothing left is read again, the other stays as set)
+    const whole = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref));
+    const kept = whole ? r.step! : r.step?.manual && isStep(r.step) ? byHand(r.step, (ref) => !!find(ref), () => interpretArrow(r, items, bond)) : null;
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
     // (a curved arrow whose only starting material or product was deleted, read as Clean Up Cycle reads it)
@@ -385,6 +402,14 @@ class Layout {
 
   // ---------------------------------------------------------------- moving things
 
+  /** Text already put on a step: one that two steps share stays on the first, not moved by both. */
+  private onStep = new Set<Item>();
+  private putText(it: Item, d: Vec): void {
+    if (this.onStep.has(it)) return;
+    this.onStep.add(it);
+    this.shift(it, d);
+  }
+
   private shift(it: Item, d: Vec): void {
     const old = this.plan.shifts.get(it.ref) ?? { x: 0, y: 0 };
     this.plan.shifts.set(it.ref, add(old, d));
@@ -441,7 +466,7 @@ class Layout {
         const q = inFrame(f, it.box);
         const d = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
         const target = pt(f.length / 2 - (q.t1 + q.t2) / 2, d);
-        this.shift(it, sub(target, f.tail));
+        this.putText(it, sub(target, f.tail));
         cursor += q.s2 - q.s1 + spacing(this.bond).stack;
       }
     };
@@ -795,7 +820,7 @@ class Layout {
         // (a wide name beside a slanting stretch of the circle: further in, until its corners are clear of the arc too)
         const far = () => Math.hypot(Math.abs(c.x - cen.x) + width(it.box) / 2, Math.abs(c.y - cen.y) + height(it.box) / 2);
         if (inward) for (let t = 0; t < 40 && far() > R - from && dot(sub(c, cen), rad) > 0; t++) { c = sub(c, mul(rad, 0.1 * bond)); dist0 -= 0.1 * bond; }
-        this.shift(it, sub(c, centre(it.box)));
+        this.putText(it, sub(c, centre(it.box)));
         dist0 += (inward ? -1 : 1) * (2 * ext + spacing(bond).stack);
       }
       return Math.abs(dist0);
@@ -814,7 +839,7 @@ class Layout {
       for (let tries = 0; tries < 16 && hits(c); tries++) c = sub(c, mul(rad, 0.25 * bond));
       let y = c.y - bh / 2;
       for (const it of its) {
-        this.shift(it, sub({ x: c.x, y: y + height(it.box) / 2 }, centre(it.box)));
+        this.putText(it, sub({ x: c.x, y: y + height(it.box) / 2 }, centre(it.box)));
         y += height(it.box) + gapY;
       }
       return;
@@ -938,22 +963,36 @@ class Layout {
     let all: Rect | null = null;
     for (const r of this.whole.values()) all = union(all, r);
     let below = all!.y2 + 1.2 * bond;
+    const under = (l: Link, a: Rect, b: Rect) => {
+      const y = below + this.reach(l, right).above;
+      this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
+      below = y + this.reach(l, right).below + 1.2 * bond;
+    };
     for (const l of links) {
       const a = this.at.get(l.from)!, b = this.at.get(l.to)!;
-      if (back.has(l)) {
-        const y = below + this.reach(l, right).above;
-        this.straight(l, { x: centre(a).x, y }, { x: centre(b).x, y });
-        below = y + this.reach(l, right).below + 1.2 * bond;
-        continue;
-      }
+      if (back.has(l)) { under(l, a, b); continue; }
       const ca = centre(a), cb = centre(b);
       // a fork: every step out of a structure that leads to several starts at one point beside it
       const fan = forked && links.filter((x) => x.from === l.from && !back.has(x)).length > 1;
       const t0 = fan ? { x: a.x2 + g, y: ca.y } : leave(ca, cb, a, g), t1 = leave(cb, fan ? t0 : ca, b, g);
       if (dist(t0, t1) < bond) continue;
+      // (a step past a structure between its two, A to C beside A to B to C, goes round underneath too)
+      if ([...this.whole].some(([i, r]) => i !== l.from && i !== l.to && crossesBox(t0, t1, r, g / 2))) { under(l, a, b); continue; }
       this.straight(l, t0, t1);
     }
   }
+}
+
+/** Does the line from `p` to `q` pass through box r, or nearer to it than `pad`? */
+function crossesBox(p: Vec, q: Vec, r: Rect, pad: number): boolean {
+  let lo = 0, hi = 1;
+  for (const [from, d, a, b] of [[p.x, q.x - p.x, r.x1 - pad, r.x2 + pad], [p.y, q.y - p.y, r.y1 - pad, r.y2 + pad]]) {
+    if (Math.abs(d) < 1e-9) { if (from <= a || from >= b) return false; continue; }
+    const u = (a - from) / d, v = (b - from) / d;
+    lo = Math.max(lo, Math.min(u, v));
+    hi = Math.min(hi, Math.max(u, v));
+  }
+  return lo < hi - 1e-9;
 }
 
 /** Where the line from `p` (inside box r) to `q` leaves r grown by `pad`. */
@@ -1038,7 +1077,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
-      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
+      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual && sameSides(r.step, a.step) ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
       // (nor keep half heads or a retrosynthetic arrow's open (angle) head; a kind chosen by hand stays)
       const reset = !!a.sweep && (r.equilibrium || !!r.shaftSpacing || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle));

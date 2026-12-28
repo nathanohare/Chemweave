@@ -155,7 +155,7 @@ export function crossingGaps(doc: Doc, b: Bond, reach: number, crossing = crossi
 interface GapCache {
   watch: AtomWatch;
   /** Each bond's crossing bonds (ids), and its gaps for the last gap size asked for. */
-  bonds: Map<number, { crossing: number[]; half?: number; gaps?: [number, number][] }>;
+  bonds: Map<number, { crossing: number[]; half?: number; unseen?: string; gaps?: [number, number][] }>;
   /** Atom → bonds whose entry depends on a bond at that atom (one crossing them). */
   users: Map<number, Set<number>>;
   /** Every bond's entry was worked out at once since the drawing was last changed all over. */
@@ -254,7 +254,7 @@ function listedOf(doc: Doc, b: Bond): Bond[] {
   return (b.crossing ?? []).map((id) => doc.bonds.get(id)).filter((o): o is Bond => !!o && o.id !== b.id);
 }
 
-function entryOf(doc: Doc, b: Bond): { crossing: number[]; half?: number; gaps?: [number, number][] } {
+function entryOf(doc: Doc, b: Bond): { crossing: number[]; half?: number; unseen?: string; gaps?: [number, number][] } {
   const c = freshCache(doc);
   // (a line drawn from a metal to one atom of a hapto bond's ring is a bond made up for the drawing, with a negative id: no
   // edit names it, so freshCache drops all of them after any change; between changes it is kept like any other)
@@ -283,13 +283,16 @@ export function crossingBondsCached(doc: Doc, b: Bond): Bond[] {
   return entryOf(doc, b).crossing.map((id) => doc.bonds.get(id)!);
 }
 
-/** crossingGaps, kept until the drawing changes near the bond. */
-export function crossingGapsCached(doc: Doc, b: Bond, half: number, linesOf?: (o: Bond) => FrontLine[]): [number, number][] {
+/** crossingGaps, kept until the drawing changes near the bond. `drawn`: whether a bond shows (one in a hidden figure leaves no gap). */
+export function crossingGapsCached(doc: Doc, b: Bond, half: number, linesOf?: (o: Bond) => FrontLine[], drawn?: (o: Bond) => boolean): [number, number][] {
   const e = entryOf(doc, b);
-  if (e.half !== half || !e.gaps) {
+  // (a figure is hidden and shown again with no change to its atoms: which bonds show is asked each time)
+  const unseen = drawn && (e.crossing.length || b.crossing?.length) ? [...e.crossing, ...(b.crossing ?? [])].filter((id) => { const o = doc.bonds.get(id); return !!o && !drawn(o); }) : [];
+  if (e.half !== half || !e.gaps || (e.unseen ?? '') !== unseen.join()) {
     e.half = half;
+    e.unseen = unseen.join();
     // (a near miss a file listed leaves a gap too, with nothing crossing outright)
-    e.gaps = e.crossing.length || b.crossing?.length ? crossingGaps(doc, b, half, e.crossing.map((id) => doc.bonds.get(id)!), linesOf) : [];
+    e.gaps = e.crossing.length || b.crossing?.length ? crossingGaps(doc, b, half, e.crossing.map((id) => doc.bonds.get(id)!), unseen.length ? (o) => (unseen.includes(o.id) ? [] : linesOf?.(o) ?? [{ a: doc.atoms.get(o.a1)!, b: doc.atoms.get(o.a2)!, extra: 0 }]) : linesOf) : [];
   }
   return e.gaps;
 }
