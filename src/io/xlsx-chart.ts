@@ -940,7 +940,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
     const rights = new Set(found.filter(isRight).map(groupAxis)), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
     xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
     yAx = lefts[0] ?? valAxes.find((a) => !rights.has(a)) ?? null;
-    y2Ax = rights[0] ?? null;
+    y2Ax = [...rights][0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
   const legendEl = kid(ch, 'legend');
   const pos = val(legendEl, 'legendPos');
