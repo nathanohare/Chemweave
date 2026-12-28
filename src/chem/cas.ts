@@ -11,7 +11,7 @@
 //      Identifier Resolver), when PubChem doesn't know the number.
 // No list of CAS RNs ships with the program: CAS asks for a licence to publish them.
 
-import { differentIsomers, leftOutStereo } from './left-out-stereo';
+import { differentIsomers, leftOutStereo, unshownIsomer } from './left-out-stereo';
 import { askedAs, foundAsText, isCas, pubchemByCas, pubchemCasOf, PubChemError, type Fetch, type FoundAs } from './pubchem';
 import { cactusSmiles, CactusError } from './cactus';
 
@@ -182,7 +182,7 @@ export function libraryCasCompound<T extends CasLibCompound>(lib: readonly T[], 
 }
 
 /** Is the library compound drawn as the very same isomer, not only one the drawings can't tell from it (a trans drawn at 155°)? */
-export const sameIsomerDrawn = (c: CasLibCompound, molfile: string): boolean => !molfile || leftOutStereo(molfile) === (c.molfile ? leftOutStereo(c.molfile) : '') && !leftOutStereo(molfile).includes('?');
+export const sameIsomerDrawn = (c: CasLibCompound, molfile: string): boolean => !molfile || leftOutStereo(molfile) === (c.molfile ? leftOutStereo(c.molfile) : '') && !leftOutStereo(molfile).includes('?') && !unshownIsomer(molfile);
 
 /** What a structure's CAS RN is kept by this session: its SMILES, and which isomer it is drawn as where the SMILES doesn't say. */
 export function casKey(smiles: string, molfile = ''): string {
@@ -191,9 +191,9 @@ export function casKey(smiles: string, molfile = ''): string {
 }
 
 export const ISOMER_NOTE = 'This was looked up by SMILES, which doesn\'t tell isomers like this apart. Check that it is the number of this one.';
-/** A note for an answer found by SMILES alone, of a structure whose isomer the SMILES doesn't say. */
+/** A note for an answer found by SMILES alone, of a structure whose isomer the SMILES doesn't say, whether the drawing shows it or is too crooked to. */
 export function isomerNote(note: string, molfile = ''): string {
-  return molfile && leftOutStereo(molfile) ? [note, ISOMER_NOTE].filter(Boolean).join(' ') : note;
+  return molfile && (leftOutStereo(molfile) || unshownIsomer(molfile)) ? [note, ISOMER_NOTE].filter(Boolean).join(' ') : note;
 }
 
 /** What a lookup needs from the rest of the program. */
