@@ -99,6 +99,8 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
     // (whichever bracket the ligand is in, and an ammonia, a water or a phosphite as well)
     for (const [one, other] of [['HPtBu(NH3)2', 'HPt(Bu)(NH3)2'], ['HPtBu(OH2)2', 'HPt(Bu)(OH2)2'], ['HPtBu(P(OMe)3)2', 'HPt(Bu)(P(OMe)3)2'], ['HPtBu(Cl)(PMe3)2', 'HPt(Bu)(Cl)(PMe3)2']]) expect(reads(one), one).toBe(reads(other));
     // (a phosphide with two groups can sit on the phosphorus: a diphosphane)
+    // (an isocyanide and phosphines with fluorinated groups give a pair as well, so they are platinum's: Crabtree, 6th ed., sections 4.1 and 4.2)
+    for (const own of ['CNtBu', 'P(C6F5)3', 'PPh2C6F5', 'P(CF3)3', 'P(C6H4OMe)3']) expect(reads(`HPtBu(${own})`), own).toBe(reads(`HPt(Bu)(${own})`));
     expect(reads('HPtBu(PPh2)')).toBe(fromSmiles('CC(C)(C)PP(c1ccccc1)c1ccccc1'));
     // (a phosphine whose own groups are all written stays one)
     expect(reads('HPtBu3')).toBe(reads('(HPtBu3)'));
@@ -168,6 +170,8 @@ describe('a file made of a drawing with a label that is an ion of its own', () =
       expect(got.map(ends), label).toEqual(['O-Cu', 'O-Cu']);
       expect(new Set(got).size, label).toBe(2);
     }
+    // (and with sodium or calcium, as with the charge typed)
+    for (const z of [11, 20]) expect(coordination('SO4', [z, z], 'solid', false, { charge: -2 }).map(ends), String(z)).toEqual(coordination('SO4^2-', [z, z]).map(ends));
     // (an arrow into the ion of a metal, a donor's on the molybdenum of molybdate, ends at that metal)
     const into = new Doc();
     into.edit('Draw', () => { into.addBond(into.addAtom(0, 0, 7).id, into.addAtom(20, 0, 6, { label: 'MoO4^2-' }).id, 1, 'dative'); });
@@ -438,6 +442,31 @@ describe('a square planar complex drawn with its charges apart', () => {
     // (drawn either way, the same pair of compounds comes out with the same marks)
     expect(marks(true, true)).toBe(marks(true, false));
     expect(marks(false, true)).toBe(marks(false, false));
+  });
+
+  it('tells cis from trans when nitro ligands are beside the charge on the metal', () => {
+    /** cis or trans [M(NO2)2Cl2] with `charge` on the metal and each nitro group drawn out. */
+    const marks = (z: number, charge: number, cis: boolean): string => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const m = doc.addAtom(0, 0, z, { charge }).id;
+        const at = [[20, 0], [-20, 0], [0, 20], [0, -20]] as const;
+        (cis ? ['Cl', 'N', 'N', 'Cl'] : ['Cl', 'Cl', 'N', 'N']).forEach((k, i) => {
+          const [x, y] = at[i], a = doc.addAtom(x, y, k === 'Cl' ? 17 : 7, k === 'N' ? { charge: 1 } : {}).id;
+          doc.addBond(m, a, 1, 'solid');
+          if (k !== 'N') return;
+          doc.addBond(a, doc.addAtom(x * 1.5 + y * 0.8, y * 1.5 + x * 0.8, 8).id, 2);
+          doc.addBond(a, doc.addAtom(x * 1.5 - y * 0.8, y * 1.5 - x * 0.8, 8, { charge: -1 }).id, 1);
+        });
+      });
+      return leftOutStereo(toMolfile(doc, doc.atoms.keys()).molblock);
+    };
+    // (platinum(II), palladium(II) and gold(III) are square planar, and each nitrite and chloride brings one −:
+    // Housecroft and Sharpe, Inorganic Chemistry, 5th ed., Pearson 2014, sections 22.11 and 22.12)
+    for (const [z, charge] of [[78, -2], [46, -2], [79, -1]] as const) {
+      expect(marks(z, charge, true), String(z)).not.toBe('');
+      expect(marks(z, charge, true), String(z)).not.toBe(marks(z, charge, false));
+    }
   });
 
   it('counts a ligand once when its O or S has the plus', () => {

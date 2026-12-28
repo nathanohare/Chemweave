@@ -1209,8 +1209,11 @@ export function bracketedComplex(label: string): string | null {
   return m && isMetal(elementNumber(m[1]) ?? 0) && !GROUP_LIKE.has(m[1]) && !startsAsGroup(label) ? m[0] : null;
 }
 
-/** A ligand that gives a metal a pair and that no phosphorus holds, as it is written in brackets of its own: CO, NH3, py, dppe, SMe2 or a phosphite. */
-const GIVES_PAIR = /^(?:CO|NCMe|NCCH3|MeCN|CH3CN|NCPh|PhCN|CN|NC|dpp[a-z]|dcpe|dmpe|cod|COD|bpy|bipy|phen|py|C2H4|AsPh3|SMe2|OH2|H2O|NH3|NMe3|NEt3|PH3|PF3|P\(O[A-Za-z\d]{1,12}\)3)$/;
+/** A ligand that gives a metal a pair and that no phosphorus holds, as it is written in brackets of its own: CO, NH3, py, dppe, SMe2, an isocyanide CNtBu, a carbene IMes or a phosphite. */
+const GIVES_PAIR = /^(?:CO|NCMe|NCCH3|MeCN|CH3CN|NCPh|PhCN|CN|NC|dpp[a-z]|dcpe|dmpe|cod|COD|bpy|bipy|phen|py|C2H4|(?:As|Sb)Ph3|SMe2|SEt2|tht|THT|thf|THF|dmso|DMSO|DMAP|lut|pic|S?I(?:Mes|Pr)|(?:CN|NC)-?(?:(?:[nits]-?)?Bu|(?:[ni]-?)?Pr|Me|Et|Ph|Cy|Bn|Ad|Ar|Xyl|Xy|Mes|Dipp|R)|OH2|H2O|NH3|NMe3|NEt3|PH3|PF3|P\(O[A-Za-z\d]{1,12}\)3)$/;
+
+/** A phosphine's formula with the fluorinated and numbered groups its reader doesn't know, C6F5, CF3 and C6H4OMe, as a phenyl: P(C6F5)3 as P(Ph)3, PPh2C6F5 as PPh2(Ph). */
+const plainAryls = (own: string): string => own.replace(/\(?(?:(?:[omp]-|[2-6](?:,[2-6]){0,4}-)?C6[HF]\d(?:Me|OMe|F|Cl|CF3|NMe2|SO3H)?\d?|C6H5|C6H11|CF3|C2F5|CH3|C2H5|CH2Ph)\)?(?=[(\dA-Z]|$)/g, '(Ph)');
 
 /**
  * Whether a label is a platinum hydride with a butyl and its other ligands in brackets, HPtBu(PMe3)2, HPtBu(NH3)2 or
@@ -1223,7 +1226,7 @@ export function platinumHydride(label: string): boolean {
   let depth = 0, from = 0;
   for (let i = head[0].length; i < label.length; i++) { // bounded: the label's own characters
     if (label[i] === '(' && depth++ === 0) from = i + 1;
-    else if (label[i] === ')' && --depth === 0 && i - from <= 40) { const own = label.slice(from, i); if (GIVES_PAIR.test(own) || isPhosphine(own)) return true; }
+    else if (label[i] === ')' && --depth === 0 && i - from <= 40) { const own = label.slice(from, i); if (GIVES_PAIR.test(own) || isPhosphine(plainAryls(own))) return true; }
     if (depth < 0) return false;
   }
   return false;

@@ -71,11 +71,11 @@ function squarePlanar(m: Mol, metal: number): boolean {
   // ligand says it gave the pair, whether the minus is on the metal, Pt2−(NH3+)2Cl2, or the complex
   // is a cation and the metal is drawn without one, [Pt(NH3+)2(py+)2]2+)
   // (each ligand once: the O of an aqua ligand drawn O+ is counted by its line already; and a plus with its minus beside it,
-  // a nitro's N+, is the ligand's own and says nothing about the pair)
+  // a nitro's N+, is the ligand's own and says nothing about the pair: such a ligand, NO2 or NH2BH3, takes an electron as a halide does)
   const plus = m.nbrs[metal].reduce((n, { to, order }) => {
     if (order !== 1 || takes.has(to) || !(m.atoms[to].charge > 0)) return n;
     const beside = m.nbrs[to].reduce((t, x) => t + (x.to !== metal ? Math.min(0, m.atoms[x.to].charge) : 0), 0);
-    return n + Math.max(0, m.atoms[to].charge + beside);
+    return n + (beside < 0 ? 1 : 0) + Math.max(0, m.atoms[to].charge + beside);
   }, 0);
   return ion !== undefined && takes.size + charge + plus === ion;
 }
