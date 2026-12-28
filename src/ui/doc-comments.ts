@@ -63,7 +63,8 @@ const columnWidth = (narrow: boolean, extra: ColumnCard[]): number => Math.max(n
 /** The document with these comments' marks taken off its text, its cells' and notes' text too: a new comment takes a freed number. */
 function unmarkedEverywhere(t: DocText, ids: number[]): DocText {
   const off = (runs: TextRun[]): TextRun[] => ids.reduce(unmarkComment, runs);
-  return mapInnerTexts({ ...t, runs: off(t.runs) }, (x) => (x.runs.some((r) => r.cmt) ? { ...x, runs: off(x.runs) } : x));
+  // (not headers and footers, which hold no comments: protection compares those as they are)
+  return mapInnerTexts({ ...t, runs: off(t.runs) }, (x, where) => (where !== 'header' && x.runs.some((r) => r.cmt) ? { ...x, runs: off(x.runs) } : x));
 }
 
 export class DocComments {
