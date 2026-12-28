@@ -2,7 +2,7 @@
 // After an edit only the structures that changed are worked out again, and results are kept
 // by molfile, so moving a structure, undoing or pasting a copy costs nothing.
 
-import { Doc, AtomWatch, StereoInfo } from '../model';
+import { Doc, AtomWatch, StereoInfo, firstKey } from '../model';
 import { toMolfile } from './molfile';
 import { mayHaveStereo, StereoTags } from './stereo';
 import { flatStandIn } from './ring-views';
@@ -77,15 +77,19 @@ export class LiveStereo implements StereoInfo {
     if (this.watch.all) return true;
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
     if (d === undefined) return true;
-    const key = kind + id;
+    const key = this.key(kind, id);
     if (!this.first.has(key)) this.first.set(key, this.doc.firstLabels?.has(key) ? this.doc.firstLabels.get(key)! : d);
     return this.first.get(key) === d;
   }
 
   /** (A drawing swapped in brings what was first read of it: Doc.firstLabels.) */
   firstOf(kind: 'a' | 'b', id: number): string | null | undefined {
-    const key = kind + id;
+    const key = this.key(kind, id);
     return this.first.has(key) ? this.first.get(key) : this.doc.firstLabels?.get(key);
+  }
+
+  private key(kind: 'a' | 'b', id: number): string {
+    return firstKey(kind, id, kind === 'a' ? this.doc.atoms.get(id) : this.doc.bonds.get(id));
   }
 
   forgetFirst(): ReadonlyMap<string, string | null> {

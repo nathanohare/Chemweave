@@ -5,7 +5,7 @@
 // known is painted again when they come (onStereoWorkedOut), and a file is written after waiting
 // for them (stereoReady).
 
-import { Doc, type Atom, type Bond, type Contents, type StereoInfo } from '../model';
+import { Doc, type Atom, type Bond, type Contents, type StereoInfo, firstKey } from '../model';
 import type { DocStyle } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { LiveStereo, STEREO_BATCH, stereoJobOf, stereoKey, type StereoJob, type StereoRunner } from './live-stereo';
@@ -134,17 +134,21 @@ class OffScreenStereo implements StereoInfo {
 
   constructor(private doc: Doc) {}
 
-  private wants(kind: 'a' | 'b', x: Atom | Bond | undefined): boolean { return !!x && wants(x, !!this.doc.firstLabels?.has(kind + x.id)); }
+  private wants(kind: 'a' | 'b', x: Atom | Bond | undefined): boolean { return !!x && wants(x, !!this.doc.firstLabels?.has(firstKey(kind, x.id, x))); }
 
   /** As LiveStereo's, for a copy of its drawing; a label from a file that nothing is known of stands as it is. */
   asFirst(kind: 'a' | 'b', id: number): boolean {
-    const first = this.doc.firstLabels;
-    if (!first?.has(kind + id)) return true;
+    const first = this.doc.firstLabels, key = this.key(kind, id);
+    if (!first?.has(key)) return true;
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
-    return d === undefined || d === first.get(kind + id);
+    return d === undefined || d === first.get(key);
   }
 
-  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.doc.firstLabels?.get(kind + id); }
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.doc.firstLabels?.get(this.key(kind, id)); }
+
+  private key(kind: 'a' | 'b', id: number): string {
+    return firstKey(kind, id, kind === 'a' ? this.doc.atoms.get(id) : this.doc.bonds.get(id));
+  }
 
   atom(id: number): string | null | undefined {
     if (!this.wants('a', this.doc.atoms.get(id))) return undefined;
