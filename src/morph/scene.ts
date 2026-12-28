@@ -458,7 +458,9 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const dots = radicalDotSpots(doc, a, lay?.boxes ?? [], size, false, chargeWay ? [chargeWay] : []).map((p) => ({ text: DOT, dx: p.x - a.x - w / 2, dy: p.y - a.y + ds * DOT_MIDDLE, size: ds, spot: { x: p.x - a.x, y: p.y - a.y } }));
     if (dots.length) out.dots = dots;
   }
-  if (a.hDot && !lay) out.hDot = { kind: a.hDot === 'dot' ? 'dot' : 'dash', lw: doc.style.lineWidth * (a.s ?? 1), over: hDotOver(doc, a) };
+  // (Show C and its H writes that hydrogen, which the mark stands for: the still drawing holds the
+  // mark and draws no dot, and the animation follows it, renderer.ts drawAtom)
+  if (a.hDot && !a.showCarbon && !lay) out.hDot = { kind: a.hDot === 'dot' ? 'dot' : 'dash', lw: doc.style.lineWidth * (a.s ?? 1), over: hDotOver(doc, a) };
   if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
   return out;

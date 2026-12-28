@@ -22,6 +22,9 @@ export function leftOutAt(list: string, at: number, to: number): string {
 /** What stands before or after a number that is a coupling's or a frequency's: "J = 8.000000000", "8.000000000 Hz", "101.000000000 MHz". */
 const NAMED = /=\s{0,3}[-−–]?$/, UNIT = /^\s{0,3}-?\s{0,3}[kMG]?Hz(?![A-Za-z])/i;
 
+/** The equals sign of a list's heading, no coupling's: "δ = 128.400000000", "δC (ppm) = ", also with the δ cut off, " = ". */
+const HEADING_EQUALS = /δ\s{0,3}[HC]?\s{0,3}(?:\(?ppm\)?\s{0,3})?=\s{0,3}[-−–]?$/, CUT_EQUALS = /^\s{0,3}[HC]?\s{0,3}(?:\(?ppm\)?\s{0,3})?=\s{0,3}[-−–]?$/;
+
 /** The digits of a number rounded to two decimals, half up, by its written digits, with one decimal at least: "128.400000000" as "128.4", "5.000000000" as "5.0". */
 function rounded(whole: string, decimals: string): string {
   const cents = Number(whole + decimals.slice(0, 2).padEnd(2, '0')) + (decimals.charCodeAt(2) >= 53 ? 1 : 0);
@@ -38,11 +41,12 @@ export function shortenLongNumbers(list: string, long: LongNumber[]): string {
     const before = list.slice(Math.max(0, at - 12), at), end = at + typed.length;
     // (part of a longer number, "1.2.128400000", or of a name)
     if (/[A-Za-z_]$/.test(before) && !/δ\s?[HC]$/.test(before) && !(at < 5 && /^\s{0,3}[HC]$/.test(before)) || /\d\.$/.test(before) || (list[end] === '.' && /\d/.test(list[end + 1] ?? ''))) return typed;
-    if (NAMED.test(before) || UNIT.test(list.slice(end, end + 12))) return typed;
+    const heading = HEADING_EQUALS.test(before) || (at <= 12 && CUT_EQUALS.test(before));
+    if ((NAMED.test(before) && !heading) || UNIT.test(list.slice(end, end + 12))) return typed;
     const point = typed.indexOf('.'), whole = (point < 0 ? typed : typed.slice(0, point)).replace(/^0+(?=\d)/, '');
     if (whole.length > 5) return typed;
     // (a registry or batch number is no shift: "0000128-37-0", "batch 0000128")
-    if (point < 0 && (!STARTS_ITEM.test(before) || /^-\d/.test(list.slice(end, end + 2)))) return typed;
+    if (point < 0 && ((!heading && !STARTS_ITEM.test(before)) || /^-\d/.test(list.slice(end, end + 2)))) return typed;
     const short = point < 0 ? whole : rounded(whole, typed.slice(point + 1));
     const minus = /(?:^|[^\d\s])\s{0,3}([-−–])$/.exec(before)?.[1] ? '−' : '';
     long.push({ typed: minus + typed, short: minus + short });

@@ -6,7 +6,7 @@
 
 import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, structures, unreadNote, type Drawing } from './ops';
-import { writeNew, FileExists, extensionNote, convertFile } from './files';
+import { writeNew, FileExists, extensionNote, convertFile, writtenFiles } from './files';
 import { callApp } from './live';
 import { setStereoLook } from '../chem/stereo-look';
 import { STEREO_PROPS, view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
@@ -123,7 +123,7 @@ const TOOLS: Tool[] = [
       if (!outArg === !dirArg) throw new Error('Give either "output" or "output_dir".');
       const format = outFormat(args, outArg);
       await needFile(input);
-      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), png: await pngArgs(args) });
+      const r = await convertFile(input, { format, ...(outArg ? { output: resolve(outArg) } : { outDir: resolve(dirArg) }), overwrite: args.overwrite === true, used: new Map(), wrote: writtenFiles(), png: await pngArgs(args) });
       const lines = [...r.wrote.map((w) => `Wrote ${w} (${format}).`), ...r.notes.map((n) => `Note: ${n}`), ...r.problems.map((p) => p.replace(/\(ask to overwrite to replace it\)/, '(pass "overwrite": true to replace it)'))];
       if (!r.wrote.length) throw new Error(lines.join('\n') || 'Nothing was written.');
       return lines.join('\n');

@@ -37,6 +37,12 @@ export function ionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   return q === -1 ? { ...a, label: body, charge: -1 } : q === -2 ? { ...a, label: `${body}2−`, charge: 0 } : null;
 }
 
+/** Whether an atom has two bonds or more, each a single line or an arrow from it, and one of them at least to a metal. */
+function bridgesMetal(doc: Doc, a: Atom): boolean {
+  const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative');
+  return own.length > 1 && own.every((b) => b.order === 1 && (b.display !== 'dative' || b.a1 === a.id)) && own.some((b) => otherIsMetal(doc, b, a.id));
+}
+
 /** Whether an atom's only bond is a single line, or a dative one, to a metal (a hydrogen bond or an ionic contact beside it is no bond of its own, as in carboxylateOnMetal). */
 function onOneMetal(doc: Doc, a: Atom): boolean {
   const own = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) || b.display === 'dative'), b = own[0];
@@ -68,7 +74,10 @@ export function oxyanionOnMetal(doc: Doc, drawn: Atom): Atom | null {
   if (!drawn.label || drawn.group || drawn.isotope || drawn.radical || drawn.charge > 0 || drawn.label.length > 40 || NICKNAMES[drawn.label.trim()]) return null;
   const text = drawn.label.normalize('NFKC').replace(/[[\]()^\s]/g, '').replace(/[-–]/g, '−'), m = /^([A-Z][A-Za-z]{0,2}O[34])(.*)$/.exec(text), ion = m && OXYANIONS.get(m[1]);
   if (!ion && /N2/.test(text)) return diazoOnMetal(doc, drawn);
-  if (!m || !ion || bracketsUnbalanced(drawn.label) || !onOneMetal(doc, drawn)) return null;
+  if (!m || !ion || bracketsUnbalanced(drawn.label)) return null;
+  // (between two metals or more, or a metal and a carbon, with its charge beside it: as with its charge typed, SO42−, whose oxygens the lines meet, oxoanionOxygens)
+  if (!m[2] && drawn.charge === -ion[1] && m[1] !== 'ClO4' && bridgesMetal(doc, drawn)) return { ...drawn, label: `${m[1]}${ion[1] > 1 ? ion[1] : ''}−`, charge: 0 };
+  if (!onOneMetal(doc, drawn)) return null;
   // (aluminum and gallium with one line would take hydrogens for the bond: as typed, it is said to be unread)
   if ((m[2] || drawn.charge) && onAluminum(doc, drawn)) return null;
   const [spelled, q] = ion, typed = m[2] === `${q > 1 ? q : ''}−` || m[2] === '−'.repeat(q);
