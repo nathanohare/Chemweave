@@ -1660,7 +1660,8 @@ export class Editor {
   private startGroupScale(d: Drag, grp: number): void {
     const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
     // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, go with it)
-    for (const id of [...sel.atoms]) for (const x of doc.fragmentOf(id)) if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x);
+    const seen = new Set<number>();
+    for (const id of [...sel.atoms]) if (!seen.has(id)) for (const x of doc.fragmentOf(id)) { seen.add(x); if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x); }
     const box = selectionBox(doc, sel, this.measure());
     if (!box) return;
     const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
@@ -6400,7 +6401,8 @@ export class Editor {
     const L = this.doc.style.bondLength;
     for (const id of frames) {
       const s = this.doc.shapes.get(id);
-      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked) continue;
+      // (a hidden or locked plate, as every ordinary press passes over it)
+      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked || !this.shapePickable(id)) continue;
       const at = plateFromBox(shapeBox(s), s.plate, L).at;
       const spot = tlcSpotAt(s.plate, at, L, p);
       if (spot) return { frame: id, ...spot, at };
@@ -10093,10 +10095,12 @@ export class Editor {
   /**
    * After Redo: a text box it brought back empty (Add Caption, then Undo before anything was
    * typed) is open for typing again, as Add Caption left it, rather than an empty box nobody sees;
-   * left empty again, it goes with its step as it would have then.
+   * left empty again, it goes with its step as it would have then. Not one that only moved or changed in that step, nor
+   * one put in with other things: closing it would take all of that back.
    */
   reopenRedone(applied: string[] = this.doc.lastApplied): void {
-    const id = applied.filter((k) => k[0] === 'c').map((k) => Number(k.slice(1)))
+    const made = new Set(this.doc.lastMade());
+    const id = applied.filter((k) => k[0] === 'c' && made.has(k) && made.size === 1).map((k) => Number(k.slice(1)))
       .find((c) => { const cap = this.doc.captions.get(c); return !!cap && !cap.ph && !plainText(cap.runs).trim(); });
     if (id !== undefined && !this.captionEd?.isOpen) this.typeInto(id);
   }
@@ -10129,7 +10133,8 @@ export class Editor {
    * no selected bracket has one.
    */
   bracketPartnerState(): 'select' | 'deselect' | null {
-    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined);
+    // (a hidden or locked half can't be picked through the other)
+    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined && (this.sel.shapes.has(x) || this.shapePickable(x)));
     if (!mates.length) return null;
     return mates.every((m) => this.sel.shapes.has(m)) ? 'deselect' : 'select';
   }
@@ -10139,7 +10144,7 @@ export class Editor {
     const state = this.bracketPartnerState();
     if (!state) return;
     const sel = { ...this.sel, shapes: new Set(this.sel.shapes) };
-    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined) sel.shapes.add(m); }
+    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined && this.shapePickable(m)) sel.shapes.add(m); }
     else {
       // keep the half that was clicked: the one first in the selection
       const keep = new Set<number>();

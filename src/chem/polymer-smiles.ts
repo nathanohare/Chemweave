@@ -8,6 +8,7 @@ import type { Vec } from '../geom';
 import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
+import { v30Lines } from './molfile-header';
 import { expandNumbered, groupsRound, ionLabel, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
 import type { PlacedSpecies } from './species';
 
@@ -243,13 +244,6 @@ function joinMolfiles(list: readonly string[]): string | null {
   return ['', '', '', '  0  0  0     0  0            999 V3000', ...out.flatMap(v30Lines), 'M  END', ''].join('\n');
 }
 
-/** One line of a V3000 molfile, in pieces of at most 80 characters with a "-" where it goes on. */
-function v30Lines(text: string): string[] {
-  const out: string[] = [];
-  let rest = text;
-  while (rest.length > 72) { out.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
-  return [...out, `M  V30 ${rest}`];
-}
 
 /**
  * The pieces of a polymer (each one's SMILES and its molfile) as one SMILES. Two with and/or stereo

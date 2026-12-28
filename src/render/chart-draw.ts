@@ -859,6 +859,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
+      // (an area's edges run on from one another, a negative value taking the next edge down: stackEnds)
+      if (kind === 'area') { growY(0); for (const d of data) { const v = d.ys[j]; pos += Number.isFinite(v) ? v : 0; growY(pos); } continue; }
       // (on a log axis each piece's end too: the axis can't start at 0, so it must reach down to the first piece's top)
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);

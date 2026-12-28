@@ -27,7 +27,7 @@ import { metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium, unboxed } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
-import { reagentPieces } from './stoichiometry';
+import { reagentPieces, type ReagentPiece } from './stoichiometry';
 import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import type { RepeatGroup } from './polymer';
@@ -1002,11 +1002,16 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   if (r.species || r.why !== 'arrow') return r.species;
   const text = chemText(c.runs).trim(), whole = readSpecies(text);
   // ("2 Cl−": as many of the ion)
-  const known = whole ?? countedIon(text) ?? countedIon(withoutPhase(text));
-  if (known) return known;
+  const counted = whole ?? countedIon(text);
+  if (counted) return counted;
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
-  const [piece, next] = reagentPieces(text);
+  // (a counted ion's conditions after it are left off, "2 Cl− (aq) at 25 °C, 2 h", but not another reagent)
+  // (one with an amount or more in brackets, "PdCl2 (dppf)", or another counted ion, is a reagent too)
+  const [piece, ...rest] = reagentPieces(text), next = rest[0], amount = (p: ReagentPiece) => p.equiv !== undefined || p.conc !== undefined;
+  const another = (p: ReagentPiece) => { const name = withoutPhase(p.name); return amount(p) || !!readSpecies(name.replace(/ ?\([^()]{1,60}\)$/, '')) || !!readReagent(name) || !!ionWithCount(name); };
+  const ion = (piece && amount(piece)) || rest.some(another) ? null : countedIon(withoutPhase(text));
+  if (ion) return ion;
   return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }
 
