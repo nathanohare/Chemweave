@@ -4,7 +4,7 @@
 // to be drawn. Here it goes by the bonds: the product cut at the new bond has to be the two reactants,
 // atom for atom, and the atoms then pair the same way however they are drawn or numbered.
 
-import type { MScene } from './scene';
+import { orderOf, sameOrder, type MScene } from './scene';
 import { linearSumAssignment } from './assign';
 import { motion, type NodeMap } from './match';
 
@@ -30,7 +30,7 @@ class Graph {
   el(k: string): string { return this.sc.nodes.get(k)!.el; }
   /** The element without its isotope. */
   z(k: string): string { return this.el(k).split('^')[0]; }
-  order(p: string, q: string): number { const b = this.sc.bondBetween(p, q); return (b && this.sc.bonds.get(b)?.order) || 0; }
+  order(p: string, q: string): number { return orderOf(this.sc, p, q); }
   nbr(k: string): string[] { return this.sc.nbr.get(k)!; }
   /** The atoms reached from `k` without crossing the bond k–`not`. */
   side(k: string, not: string): Set<string> {
@@ -38,7 +38,7 @@ class Graph {
     for (const p of queue) for (const q of this.nbr(p)) if (!seen.has(q) && !(p === k && q === not)) { seen.add(q); queue.push(q); }
     return seen;
   }
-  /** All the bond orders of a molecule added up: the same however its double bonds are drawn, and more for an unsaturated one. */
+  /** All the bond orders of a molecule added up: the same however its double bonds are drawn (a circle in a ring too), and more for an unsaturated one. */
   orders(ks: Keys): number { let sum = 0; for (const k of ks) for (const q of this.nbr(k)) if (k < q) sum += this.order(k, q); return Math.round(sum); }
   /** Is it a carbon, sulfur or phosphorus with a double bond to O or S (C=O, S=O)? */
   acyl(k: string): boolean { return ['6', '15', '16'].includes(this.z(k)) && this.nbr(k).some((q) => ['8', '16'].includes(this.z(q)) && this.order(k, q) === 2); }
@@ -91,7 +91,7 @@ function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, str
 /** The bonds among A's atoms `as` that have another order in B. */
 function otherOrders(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   let n = 0;
-  for (const p of as) for (const q of A.nbr(p)) if (p < q && as.has(q) && A.order(p, q) !== B.order(m.get(p)!, m.get(q)!)) n++;
+  for (const p of as) for (const q of A.nbr(p)) if (p < q && as.has(q) && !sameOrder(A.sc, p, q, B.sc, m.get(p)!, m.get(q)!)) n++;
   return n;
 }
 

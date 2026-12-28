@@ -1,0 +1,2 @@
+Fixed: Canvas: Animate Reaction and Map Atoms keep a structure that doesn't react with itself when its aromatic rings are drawn with a circle or dashed bonds on one side of the arrow and with double bonds on the other. They took a benzene ring drawn with a circle for a cyclohexane, so in a step that makes an ester or acetal the starting materials could turn into that structure.
+Fixed: Canvas: Map Atoms gives a structure redrawn across an equivalency sign the same numbers when only one of the two drawings has circles in its rings.
