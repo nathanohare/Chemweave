@@ -255,20 +255,35 @@ fn seg_name(n: &str) -> String {
 /// copies by those very names (build/ from a saved file, snapshots/ from a snapshot).
 const OWN_FOLDERS: &[&str] = &["build", "snapshots"];
 
-/// The names a project keeps its own things under at its top, whether or not the project holds
-/// them yet: a file moved in from beside the project's folder is never given one of these, or it
-/// would stand where the project's own front matter, sections or settings go (unpack-memory.ts
-/// PROJECT_TOPS).
 /// What a rename note puts between the two paths: no file name can hold it, so the paths are
 /// always told apart, however a name is spelled (src/si/ids.ts RENAME_MARK).
 pub const RENAME_MARK: &str = "\u{0}";
 
-const PROJECT_TOPS: &[&str] = &["project.json", "references.json", "flags.json", "sections", "front", "manuscript", "trash"];
+/// The names a project keeps its own things under at its top, whether or not the project holds
+/// them yet: a file moved in from beside the project's folder is never given one of these, or it
+/// would stand where the project's own front matter, sections or settings go (unpack-memory.ts
+/// PROJECT_TOPS).
+const PROJECT_TOPS: &[&str] = &[
+    "project.json",
+    "references.json",
+    "dictionary.txt",
+    "chemweave-custom-text.json",
+    "chemweave-flags.json",
+    "chemweave-preview-format.json",
+    "chemweave-styles.json",
+    "chemweave-history.json",
+    "chemweave-history",
+    "agents.md",
+    "sections",
+    "front",
+    "manuscript",
+    "trash",
+];
 
 /// The tail of a Word snapshot's name (snapshot-docx.ts SNAPSHOT_TAIL), which a project file leaves out.
 const SNAPSHOT_TAIL: &str = " (Snapshot).docx";
 /// The name a Word snapshot is given where the project's title gives none (snapshot-docx.ts SNAPSHOT_FALLBACK).
-const SNAPSHOT_FALLBACK: &str = "SI (Snapshot).docx";
+const SNAPSHOT_FALLBACK: &str = "SI Snapshot.docx";
 
 /// Whether the project file would leave a name out at the project's top: another project file, or
 /// a Word snapshot, which is made again from the project. Moving such a file into the project
@@ -621,9 +636,13 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let _ = w.set_modified(t);
         }
     }
+    // (looked up in the notes in order, so many renamed folders beside many renamed files take no time to speak of)
+    let mut in_order: Vec<String> = renamed.clone();
+    in_order.sort_unstable();
     for (orig_path, final_path) in folder_notes {
         let under = format!("{orig_path}/");
-        if !renamed.iter().any(|n| n.starts_with(&under)) {
+        let at = in_order.partition_point(|n| n.as_str() < under.as_str());
+        if !in_order.get(at).is_some_and(|n| n.starts_with(&under)) {
             let note = format!("{orig_path}/{RENAME_MARK}{final_path}/");
             if noted.insert(note.clone()) {
                 renamed.push(note);
@@ -2724,14 +2743,14 @@ mod tests {
         {
             let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
             let o = SimpleFileOptions::default();
-            for (name, text) in [("My SI/project.json", "{}"), ("My SI/notes.md", "notes"), ("readme.txt", "read me"), ("extra/data.csv", "a,b"), ("notes.md", "beside"), ("build/left.txt", "dropped at every save"), ("__MACOSX/My SI/._project.json", "finder"), (".DS_Store", "finder")] {
+            for (name, text) in [("My SI/project.json", "{}"), ("My SI/notes.md", "notes"), ("readme.txt", "read me"), ("extra/data.csv", "a,b"), ("notes.md", "beside"), ("build/left.txt", "dropped at every save"), ("__MACOSX/My SI/._project.json", "finder"), (".DS_Store", "finder"), ("chemweave-flags.json", "beside"), ("SI Snapshot.docx", "word")] {
                 z.start_file(name, o).unwrap();
                 z.write_all(text.as_bytes()).unwrap();
             }
             z.finish().unwrap();
         }
         let into = base.join("w").join("My SI");
-        let (root, renamed, _left) = unpack(&file, &into, cfg!(windows)).unwrap();
+        let (root, renamed, left) = unpack(&file, &into, cfg!(windows)).unwrap();
         assert_eq!(root, into.join("My SI"));
         // (each one moved into the project's own folder, a name already there told apart)
         assert_eq!(std::fs::read_to_string(root.join("readme.txt")).unwrap(), "read me");
@@ -2742,6 +2761,10 @@ mod tests {
         // (and the person is told where they went)
         assert!(renamed.iter().any(|n| n == "readme.txt\u{0}My SI/readme.txt"), "{renamed:?}");
         assert!(renamed.iter().any(|n| n == "notes.md\u{0}My SI/_notes.md"), "{renamed:?}");
+        // (a name the project keeps its own things under is told apart, though the project has none yet)
+        assert_eq!(std::fs::read_to_string(root.join("_chemweave-flags.json")).unwrap(), "beside");
+        // (and a Word snapshot of a project with no title, which the save would drop, is left there and said)
+        assert_eq!(left, ["SI Snapshot.docx"]);
         // (a folder of the app's own name is told apart, since the save leaves that name out)
         assert_eq!(std::fs::read_to_string(root.join("_build/left.txt")).unwrap(), "dropped at every save");
         // (what a zip made in the Finder puts beside the folder is not the person's, and is left where it is)

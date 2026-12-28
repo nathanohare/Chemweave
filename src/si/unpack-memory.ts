@@ -74,7 +74,11 @@ const OWN_FOLDERS: readonly string[] = ['build', 'snapshots'];
  * yet: a file moved in from beside the project's folder is never given one of these, or it would
  * stand where the project's own front matter, sections or settings go (si_file.rs PROJECT_TOPS).
  */
-const PROJECT_TOPS: readonly string[] = ['project.json', 'references.json', 'flags.json', 'sections', 'front', 'manuscript', 'trash'];
+export const PROJECT_TOPS: readonly string[] = [
+  'project.json', 'references.json', 'dictionary.txt', 'chemweave-custom-text.json',
+  'chemweave-flags.json', 'chemweave-preview-format.json', 'chemweave-styles.json', 'chemweave-history.json',
+  'chemweave-history', 'agents.md', 'sections', 'front', 'manuscript', 'trash',
+];
 
 /**
  * Which of OWN_FOLDERS a project file holds at its project's top, and the folder that top is in
@@ -358,15 +362,25 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   for (const [p, note] of renamed) if (under(p)) folder.renamed.push(note);
   // (a renamed folder whose files all kept their own names: said as the folder itself, once, and
   // not where a file in it is named in a note already)
+  // (looked up in the notes in order, so many renamed folders beside many renamed files take no time to speak of)
+  const inOrder = renamed.map(([, note]) => note).sort(byCode);
   for (const [from, to] of folderRenames.values()) {
     if (!under(to)) continue;
     // (a note of a file in it starts with that folder's own old path, as the desktop app has it)
-    if (renamed.some(([, note]) => note.startsWith(`${from}/`))) continue;
+    if (inOrder[firstFrom(inOrder, `${from}/`)]?.startsWith(`${from}/`)) continue;
     const note = renameNote(`${from}/`, `${to}/`);
     if (!noted.has(note)) { noted.add(note); folder.renamed.push(note); }
   }
   folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
+}
+
+const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** The place of the first of `list`, in order, that is not before `s`. */
+function firstFrom(list: readonly string[], s: string): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < s) lo = mid + 1; else hi = mid; } // bounded: halved each time
+  return lo;
 }
 
 /** Where the project's folder is among a zip's paths: "" (the top), "<folder>/" (the one folder at the top with a project.json), or null (none). */

@@ -13,7 +13,17 @@ import * as ts from 'typescript';
 import { zipSync, strToU8, type Zippable } from 'fflate';
 import { renameNote, shownRename, splitRename } from '../src/si/ids';
 import { renamedNote } from '../src/si/packed';
-import { unpackToMemory } from '../src/si/unpack-memory';
+import { PROJECT_TOPS, unpackToMemory } from '../src/si/unpack-memory';
+import { FLAGS_FILE } from '../src/si/flag-threads';
+import { CUSTOM_TEXT_FILE } from '../src/si/custom-text';
+import { PREVIEW_FORMAT_FILE } from '../src/si/preview-format';
+import { SI_STYLES_FILE } from '../src/si/si-styles';
+import { DICTIONARY_FILE } from '../src/si/dictionary';
+import { AI_NOTES_FILE } from '../src/si/ai-guide';
+import { HISTORY_DIR, HISTORY_FILE } from '../src/si/merge/items';
+import { MANUSCRIPT_DIR } from '../src/si/ms-check';
+import { PROJECT_FILE, REFERENCES_FILE, SECTIONS_DIR, TRASH_DIR } from '../src/si/project';
+import { SNAPSHOT_FALLBACK, SNAPSHOT_TAIL } from '../src/si/snapshot-docx';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** The body of a function of main.ts, up to the line that closes it. */
@@ -147,5 +157,35 @@ describe('Reload Project waiting for the saves around it', () => {
     const web = fn('async function reloadSiWeb(');
     expect(web).toContain('if (!sameStamp(stamp, await stampOf(ref))) {');
     expect(web).toContain('was saved again while it was being reloaded, so the project was left as it is.');
+  });
+});
+
+describe('a file moved in from beside the project', () => {
+  const rust = readFileSync(join(__dirname, '..', 'src-tauri/src/si_file.rs'), 'utf8').replace(/\r\n/g, '\n');
+  it('is never given a name the project keeps its own things under', () => {
+    const own = [PROJECT_FILE, REFERENCES_FILE, DICTIONARY_FILE, CUSTOM_TEXT_FILE, FLAGS_FILE, PREVIEW_FORMAT_FILE, SI_STYLES_FILE, HISTORY_FILE, HISTORY_DIR, AI_NOTES_FILE, SECTIONS_DIR, 'front', MANUSCRIPT_DIR, TRASH_DIR].map((x) => x.toLowerCase());
+    expect([...PROJECT_TOPS].sort()).toEqual([...own].sort());
+    // (the desktop app's list is the same one)
+    const listed = /const PROJECT_TOPS: &\[&str\] = &\[([^\]]*)\]/.exec(rust)![1];
+    expect([...listed.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual([...PROJECT_TOPS]);
+    const folder = unpackToMemory(zipSync({ 'My SI/project.json': strToU8('{}'), [FLAGS_FILE]: strToU8('beside') }), 'My SI.chemsi');
+    expect(folder.files.has(FLAGS_FILE)).toBe(false);
+    expect(folder.files.has(`_${FLAGS_FILE}`)).toBe(true);
+  });
+  it('is known for a Word snapshot by the names the app gives one', () => {
+    expect(rust).toContain(`const SNAPSHOT_FALLBACK: &str = "${SNAPSHOT_FALLBACK}";`);
+    expect(rust).toContain(`const SNAPSHOT_TAIL: &str = "${SNAPSHOT_TAIL}";`);
+  });
+  it('and its note take no time to speak of in a file of many renamed folders and files', () => {
+    // (each folder renamed for its colon, and each file for its own: compared pair by pair, twice as many took four times as long)
+    const took = (n: number): number => {
+      const z: Zippable = { 'project.json': strToU8('{}') };
+      for (let i = 0; i < n; i++) { z[`a:${i}/x.txt`] = strToU8('x'); z[`b/c:${i}.txt`] = strToU8('x'); }
+      const bytes = zipSync(z, { level: 0 }), at = performance.now();
+      expect(unpackToMemory(bytes, 'My SI.chemsi').renamed.length).toBeGreaterThanOrEqual(2 * n);
+      return Math.max(1, performance.now() - at);
+    };
+    took(500);
+    expect(took(8000) / took(1000)).toBeLessThan(30);
   });
 });
