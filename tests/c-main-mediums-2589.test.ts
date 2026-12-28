@@ -33,7 +33,7 @@ describe('descriptors that could not be calculated again', () => {
   it('say why instead of keeping the numbers of the structure as it was', () => {
     const b = fn('async function refreshDescriptors(');
     expect(b).toContain('const { r, refused, ex, why } = await weighed(atoms, groups);');
-    expect(b).toContain('runs: textRuns(why)');
+    expect(b).toContain('runs: [{ ...look, text: why }]');
     expect(b).toContain('problem: true');
     // (and the numbers come back, with the mark taken off, once the structure can be weighed again)
     expect(b).toContain('problem: undefined');
@@ -45,7 +45,10 @@ describe('descriptors that could not be calculated again', () => {
     expect(fn('async function weighed(')).toContain('why: r?.engineFailed ? undefined : r?.error');
     expect(fn('async function weighed(')).toContain('const noAnswer = !!w?.r.engineFailed ||');
     // (and a box showing a reason is looked at again, though the structure is as it was)
-    expect(b).toContain('if (!atoms.size || (current && !a.problem)) continue;');
+    expect(b).toContain('if (!atoms.size || (current && !a.problem)) {');
+    // (and what was remembered about a structure that could not be weighed is dropped once its
+    // numbers are its own again, as Undo can put them back)
+    expect(b).toContain('if (atoms.size) descriptorFailed.get(doc.contentsKey)?.delete(c.id);');
   });
 
   it('are calculated again by the signature, which the mark does not change', () => {
@@ -63,10 +66,10 @@ describe('an SD record with a numbered repeat group', () => {
   it('is weighed drawn out, and left out where it cannot be drawn out', () => {
     const b = fn('  fromMolfiles: async (mbs, notes, said = { stopped: \'\' }) => {');
     // (the record drawn out, as the Analysis panel weighs it, weighed again in its place)
-    expect(b).toContain('const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }) : null));');
+    expect(b).toContain('const weighAs = docs.map((d, i) => (d && !left[i] && hasNumbered(d, [...d.atoms.keys()], groupsOf[i]) ? saltMolfile(d, { atoms: [...d.atoms.keys()], ions: [] }, false, undefined, undefined, repeatGroups(d), madeOut[i]) : null));');
     expect(b).toContain('const rw = await weighMolfiles(again.map((x) => x.mb), said);');
     // (and one whose group can't be drawn out is left out, as such a structure in a drawing is)
-    expect(b).toContain('const left = docs.map((d) => !!d && numberedLeft(d, [...d.atoms.keys()]));');
+    expect(b).toContain('const left = docs.map((d, i) => !!d && (leftNumbered(madeOut[i], groupsOf[i], d.atoms.keys())');
     expect(b).toContain('if (!r || !d || left[i]) return null;');
     // (counted as the structures Add Selected leaves out are, so it is said once and in the same words)
     expect(b).toContain("said.repeats = (said.repeats ?? 0) + left.filter(Boolean).length;");
@@ -78,7 +81,7 @@ describe('the journal check on a canvas slide', () => {
     // (the window the page it checked was drawn through, which the page itself says, not a guess at the keyframe)
     expect(main).toContain('figureView = viewOfPart(at.part, deck.size);');
     expect(fn('function viewOfPart(')).toContain('k: size.w / Math.max(1e-6, v.x2 - v.x1)');
-    expect(main).toContain('const at = v ? where.map((r) => onCanvasAt(r, v)) : where;');
+    expect(main).toContain('const at = v ? mine.map((r) => onCanvasAt(r, v)) : mine;');
     expect(main).toContain('const sel = editor.touching(at);');
     expect(main).toContain('editor.touchesHeld(at)');
     // (and a fix that would land elsewhere is left to be made on the canvas, with the reason it would)
@@ -87,7 +90,7 @@ describe('the journal check on a canvas slide', () => {
 
   it('is told which window a keyframe page was drawn through, and whether its parts had moved', () => {
     const ce = readFileSync('src/deck/canvas-export.ts', 'utf8').replace(/\r\n/g, '\n');
-    expect(ce).toContain('part: { uid, index: 0, count: 0, view: keyRect(k, size), moved: !!(shifts.length || first.held.length || moving.length) },');
+    expect(ce).toContain('part: { uid, index: 0, count: 0, key: stop.key, view: keyRect(k, size), moved: !!(shifts.length || first.held.length)');
     // (and they are worked out for the figure check, not written to a PowerPoint file)
     expect(readFileSync('src/io/pptx-write.ts', 'utf8')).toContain('const { keep, view: _view, moved: _moved, ...where } = s.part;');
     expect(main).toContain('doc: x.doc, part: x.part }));');

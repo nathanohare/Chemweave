@@ -316,6 +316,9 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // (a + sign between the species is the file's own: an RXN or CML file writes one for each)
   const plusText = (c: { runs: readonly { text: string }[] }) => { const t = c.runs.map((r) => r.text).join('').trim(); return t === '+' || t === '＋'; };
   if (!keepsText && [...doc.captions.values()].some((c) => !(oneStep && plusText(c)))) return true;
+  // (Marvin and Ketcher files write a caption as plain text: a caption tied to a structure, whose
+  // descriptors or ID it shows and which the app keeps up to date, loses that tie)
+  if (keepsText && [...doc.captions.values()].some((c) => c.attach || c.results)) return true;
   if ((!keepsArrows && doc.arrows.size > 0) || (oneStep && doc.arrows.size > 1)) return true;
   // (an arrow none of them write: curved, bent, elbowed, or glued to a structure)
   if ([...doc.arrows.values()].some((a) => a.sweep || a.bez?.length || a.elbow || a.from || a.to)) return true;
@@ -323,7 +326,11 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // group are kept, as an SRU, by the files that write repeat units, so those two are not shapes left out)
   const kept = new Set<number>();
   // (a bracket marked with an ion's charge repeats nothing, and is written by none of them: withoutIons)
-  if (type !== CML && type !== CDJSON) for (const g of withoutIons(repeatGroups(doc))) { if (g.text) { kept.add(g.label.id); kept.add(g.other.id); } }
+  // (an empty pair holds nothing to repeat and is written by none of them; a Marvin or Ketcher file
+  // writes a repeat unit alone, so a group of one is not written there either: repeatsToWrite, docToScene)
+  if (type !== CML && type !== CDJSON) for (const g of withoutIons(repeatGroups(doc))) {
+    if (g.text && g.inner.length && !((type === MRV || type === KET) && g.count === 1)) { kept.add(g.label.id); kept.add(g.other.id); }
+  }
   if ([...doc.shapes.values()].some((x) => !kept.has(x.id))) return true;
   // (and what the writer itself says it couldn't keep, which is what it knows best: a quadruple, ionic
   // or partial bond, a multicentre bond, enhanced stereo, a repeat label the file has no room for, a
@@ -2044,7 +2051,7 @@ export class Workspace {
     return stereoReady([this.docOf(tab)]);
   }
 
-  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false, keepKind = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -2085,7 +2092,9 @@ export class Workspace {
       const data = await this.hooks.documents.write(text, name, notes);
       return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: saveNoteWith(documentSaveNote(name, hasChangesAnywhere(text)), notes), ...pictureNoteOf(notes) };
     }
-    const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
+    // (`keepKind`: a copy of the tab under a name of the workspace's choosing is the same file kind,
+    // so a Ketcher tab stays Ketcher; without it a Save As to another .json name is ChemDoodle JSON)
+    const exchange = ext === 'json' && tab.ketJson && (name === tab.name || copy || keepKind) ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
@@ -2200,7 +2209,7 @@ export class Workspace {
   }
 
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void, keepKind = false): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2216,7 +2225,7 @@ export class Workspace {
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked, own, keepKind);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
@@ -2243,7 +2252,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false, keepKind = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2291,7 +2300,7 @@ export class Workspace {
       this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name, true);
+      enc = await this.encode(tab, name, true, false, keepKind);
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
@@ -2391,7 +2400,8 @@ export class Workspace {
           while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(first, taken); }
           taken.add(name);
           try {
-            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new'))) return false;
+            // (keepKind: the name is the workspace's, so the file is written as what the tab holds, Ketcher JSON included)
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new', undefined, true))) return false;
             written = true;
           } catch (e) {
             if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }
