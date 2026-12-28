@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { heldGroups } from '../src/chem/move-structure';
 import { copiedIds } from '../src/io/extract-drawing';
 import { bracketRegions, repeatGroups, unpairedRepeats } from '../src/chem/polymer';
 
@@ -44,11 +45,18 @@ describe('a hidden repeat bracket and a shown structure (coordinators #2691)', (
     doc.bulk(() => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { ole: { id: 1, hidden: true } } as never); });
     expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([3]);
   });
-  it('does not copy the hidden brackets with a shown structure', () => {
+  it('still moves, copies and deletes hidden brackets with their structure', () => {
     const { doc, open, close } = bracketed();
+    for (const id of [open, close]) change(doc, id, true);
     const sel = { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
     expect([...copiedIds(doc, sel).shapes].sort()).toEqual([open, close].sort());
-    for (const id of [open, close]) change(doc, id, true);
-    expect([...copiedIds(doc, sel).shapes]).toEqual([]);
+    expect(heldGroups(doc).map((g) => g.shapes.sort())).toEqual([[open, close].sort()]);
+    expect(repeatGroups(doc)).toEqual([]);
+  });
+  it('reads the same across a bond half hidden, whichever way the bond runs', () => {
+    const { doc } = bracketed();
+    const ids = [...doc.atoms.keys()];
+    doc.bulk(() => doc.updateAtom(ids[0], { ole: { id: 1, hidden: true } } as never));
+    expect(repeatGroups(doc).map((g) => g.crossing.length)).toEqual([1]);
   });
 });

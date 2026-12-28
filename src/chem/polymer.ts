@@ -69,8 +69,18 @@ export const withoutIons = (groups: readonly RepeatGroup[]): RepeatGroup[] => gr
  * never belongs to a shown structure: brackets pair, cross bonds and hold atoms only among items of their own visibility.
  * So a shown structure reads as it would with what is hidden taken out, and a polymer hidden whole keeps its groups.
  */
-const hiddenShape = (s: Shape): boolean => !!s.hidden || !!s.ole?.hidden;
-const hiddenAtom = (doc: Doc, id: number): boolean => !!doc.atoms.get(id)!.ole?.hidden || figureHeld(doc).hidden.atoms.has(id);
+let counting = false;
+/**
+ * Read with what is hidden counted as if it showed: for what goes with a structure (moved, scaled, restyled, copied or
+ * deleted with it), where hidden brackets must stay round it, unlike in what the structure is said to be.
+ */
+export function countingHidden<T>(read: () => T): T {
+  const was = counting;
+  counting = true;
+  try { return read(); } finally { counting = was; }
+}
+const hiddenShape = (s: Shape): boolean => !counting && (!!s.hidden || !!s.ole?.hidden);
+const hiddenAtom = (doc: Doc, id: number): boolean => !counting && (!!doc.atoms.get(id)!.ole?.hidden || figureHeld(doc).hidden.atoms.has(id));
 const sameShown = (doc: Doc, s: Shape, id: number): boolean => hiddenAtom(doc, id) === hiddenShape(s);
 
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
@@ -86,14 +96,15 @@ interface Across { bonds: ReadonlySet<number>; structures: ReadonlySet<number> }
 const across = new WeakMap<Doc, { stamp: string; of: Map<number, Across>; roots: Map<number, number> }>();
 function bondsAcross(doc: Doc, s: Shape): Across {
   let memo = across.get(doc);
-  if (memo?.stamp !== doc.stamp) across.set(doc, memo = { stamp: doc.stamp, of: new Map(), roots: new Map() });
+  const state = counting ? `${doc.stamp}*` : doc.stamp;
+  if (memo?.stamp !== state) across.set(doc, memo = { stamp: state, of: new Map(), roots: new Map() });
   const known = memo.of.get(s.id);
   if (known) return known;
   const [p, q] = spineOf(s), bonds = new Set<number>(), structures = new Set<number>();
   const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
   for (const b of doc.bonds.values()) {
     const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
-    if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q) || !sameShown(doc, s, b.a1)) continue;
+    if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q) || !sameShown(doc, s, b.a1) || !sameShown(doc, s, b.a2)) continue;
     bonds.add(b.id);
     if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
     structures.add(memo.roots.get(b.a1)!);
@@ -149,11 +160,12 @@ function faceEachOther(doc: Doc, a: Shape, b: Shape): boolean {
  * A pair split by brackets added one at a time between its halves, a closing one and then an opening one, is two groups now: its halves pair by where they are.
  */
 function drawnPairs(doc: Doc): Map<number, Shape> {
-  const byNumber = new Map<number, Shape[]>();
+  // (by number and visibility: a hidden bracket with a shown pair's number doesn't stop them pairing)
+  const byNumber = new Map<string, Shape[]>();
   for (const s of doc.shapes.values()) {
     if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined) continue;
-    const at = byNumber.get(s.bracketPair);
-    if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
+    const key = `${s.bracketPair} ${hiddenShape(s)}`, at = byNumber.get(key);
+    if (at) at.push(s); else byNumber.set(key, [s]);
   }
   const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(doc, a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
   const paired = new Set(pairs.flatMap((p) => [p.a.id, p.b.id]));
@@ -331,7 +343,7 @@ export function unpairedRepeatText(s: Shape): string {
 /** An atom of each bond a bracket is drawn across: one bracket may cut more than one structure. */
 export function cutBondAtoms(doc: Doc, s: Shape): number[] {
   const [p, q] = spineOf(s);
-  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q) && sameShown(doc, s, b.a1)).map((b) => b.a1);
+  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q) && sameShown(doc, s, b.a1) && sameShown(doc, s, b.a2)).map((b) => b.a1);
 }
 
 /**
@@ -395,7 +407,7 @@ export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pair
       seen.add(bid);
       const bond = doc.bonds.get(bid) as Bond;
       const outer = bond.a1 === id ? bond.a2 : bond.a1;
-      if (inSet.has(outer)) continue;
+      if (inSet.has(outer) || !sameShown(doc, s, outer)) continue;
       const p = doc.atoms.get(id)!, q = doc.atoms.get(outer)!;
       const spine = crosses(p, q, a[0], a[1]) ? 0 : crosses(p, q, b[0], b[1]) ? 1 : 0;
       crossing.push({ bond: bid, inner: id, spine });

@@ -7,7 +7,11 @@ import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
 import { heldGroups, repeatBracketsOf } from './move-structure';
-import { lipDirection, repeatGroupOf, repeatGroups, type RepeatGroup } from './polymer';
+import { countingHidden, lipDirection, repeatGroupOf as groupOfShown, repeatGroups as shownGroups, type RepeatGroup } from './polymer';
+
+// (brackets keep fitting round their structure whether or not they are hidden)
+const repeatGroups = (d: Doc): RepeatGroup[] => countingHidden(() => shownGroups(d));
+const repeatGroupOf = (d: Doc, s: Parameters<typeof groupOfShown>[1]): RepeatGroup | null => countingHidden(() => groupOfShown(d, s));
 
 /** A structure's new layout: its atoms' places, and what else changes on its atoms and bonds. */
 export interface Relaid { atoms: [number, Partial<Atom>][]; bonds: [number, Partial<Bond>][] }

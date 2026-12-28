@@ -7,7 +7,7 @@
 
 import { Doc, type Contents } from '../model';
 import type { Vec } from '../geom';
-import { repeatGroups } from './polymer';
+import { countingHidden, repeatGroups } from './polymer';
 import { hydrogensOfGroups } from './ring-views';
 import { moveItemShape, type Item } from './reaction';
 
@@ -22,7 +22,8 @@ export function heldGroups(doc: Doc): HeldGroup[] {
   const told = known.get(doc);
   if (told) return told.filter((g) => g.shapes.every((id) => doc.shapes.has(id)) && g.atoms.every((id) => doc.atoms.has(id)));
   if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
-  return repeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
+  // (hidden brackets go with their structure too)
+  return countingHidden(() => repeatGroups(doc)).filter((g) => g.inner.length).map((g) => ({
     shapes: [...new Set([g.label.id, g.other.id])],
     inner: g.inner,
     atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
