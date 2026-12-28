@@ -6,7 +6,7 @@
 // and a rule marked "stop" keeps the rules below it off the cells it matches.
 
 import type { Range } from './refs';
-import { keyOf, inRange, MAX_ROWS, MAX_COLS } from './refs';
+import { colOf, keyOf, inRange, rowOf, MAX_ROWS, MAX_COLS } from './refs';
 import { Value, isError, compareValues, sigFigs15 } from './values';
 
 /** How one end (or the middle) of a scale or bar is set. */
@@ -81,6 +81,8 @@ export interface CfHost {
   value(row: number, col: number): Value;
   /** The value of a formula for a cell (formula rules), or null when it can't be worked out. */
   formulaAt(formula: string, home: { row: number; col: number }, row: number, col: number): Value;
+  /** The cells of a range that hold something, by key, in order; null when they are too much of it for a list to be quicker. */
+  usedIn?(r: Range): number[] | null;
 }
 
 /** The cell a rule's formula is written for: the top-left corner of all its ranges, whichever is listed first. */
@@ -218,17 +220,35 @@ const EMPTY_CELLS_FORMULA = 10000;
 /** Whether workOutLooks cuts a range to the cells in use (see cellsOf). */
 const cutToUse = (r: Range, empties: number): boolean => !empties || r.r2 >= MAX_ROWS - 1 || r.c2 >= MAX_COLS - 1 || (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) > empties;
 
+/** The most cells of one range that are each looked at. */
+const MANY_CELLS = 2_000_000;
+
+/** Is a range larger than that, once it is cut to the cells in use? */
+const tooMany = (r: Range, lastRow: number, lastCol: number, empties: number): boolean =>
+  cutToUse(r, empties) && Math.max(0, Math.min(r.r2, lastRow) - r.r1 + 1) * Math.max(0, Math.min(r.c2, lastCol) - r.c1 + 1) > MANY_CELLS;
+
+/** Whether workOutLooks leaves out the empty cells among those in use of some rule that can mark them. */
+export const looksUpEmpties = (rules: CondFormat[], lastRow: number, lastCol: number): boolean =>
+  rules.some(({ rule, ranges }) => (rule.kind === 'formula' || emptyCellLookOf(rule)) && ranges.some((r) => tooMany(r, lastRow, lastCol, rule.kind === 'formula' ? EMPTY_CELLS_FORMULA : EMPTY_CELLS_CHEAP)));
+
 /**
  * The cells of a list of ranges, cut to the cells in use. With `empties` (the most cells, for a
  * rule that can mark an empty cell), a range given cell by cell (A1:E10, not whole rows or
  * columns) no larger than that is taken whole, so its empty cells past the last one in use count
  * too. (The empty cells past the cut, on whole rows and columns, are emptyCellLook's.)
+ * A range still larger than MANY_CELLS then, as a cell far from the others makes it, gives only the cells
+ * that hold something; its empty ones are emptyCellLook's too (looksUpEmpties).
  */
-function* cellsOf(ranges: Range[], lastRow: number, lastCol: number, empties = 0): Generator<[number, number]> {
+function* cellsOf(ranges: Range[], host: CfHost, lastRow: number, lastCol: number, empties = 0): Generator<[number, number]> {
   const seen = new Set<number>();
   for (const r of ranges) {
     const whole = cutToUse(r, empties);
     const r2 = whole ? Math.min(r.r2, lastRow) : r.r2, c2 = whole ? Math.min(r.c2, lastCol) : r.c2;
+    const used = host.usedIn && tooMany(r, lastRow, lastCol, empties) ? host.usedIn({ r1: r.r1, c1: r.c1, r2, c2 }) : null;
+    if (used) {
+      for (const k of used) if (!seen.has(k)) { seen.add(k); yield [rowOf(k), colOf(k)]; }
+      continue;
+    }
     for (let row = r.r1; row <= r2; row++) {
       for (let col = r.c1; col <= c2; col++) {
         const k = keyOf(row, col);
@@ -299,7 +319,7 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
   for (const cf of rules) {
     const rule0 = cf.rule;
     const empties = emptyCellLookOf(rule0) ? EMPTY_CELLS_CHEAP : rule0.kind === 'formula' ? EMPTY_CELLS_FORMULA : 0;
-    const cells = [...cellsOf(cf.ranges, lastRow, lastCol, empties)];
+    const cells = [...cellsOf(cf.ranges, host, lastRow, lastCol, empties)];
     if (!cells.length) continue;
     const values = cells.map(([r, c]) => host.value(r, c));
     const nums = values.map(numOf);

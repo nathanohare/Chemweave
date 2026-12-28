@@ -528,7 +528,8 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: Readon
   }
   while (counts.length > 1) { const inner = counts.pop()!; for (const [z, n] of inner) add(counts[counts.length - 1], z, n); }
   const ownMetals = counts[0];
-  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i)).filter((i) => {
+  // (nor is an alkali metal's cation beside the complex, the Na⁺ of NaCo(CO)4)
+  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i) && !(d.atoms[i].charge === 1 && groupNumber(d.atoms[i].z) === 1)).filter((i) => {
     const n = ownMetals.get(d.atoms[i].z) ?? 0;
     if (n > 0) { ownMetals.set(d.atoms[i].z, n - 1); return false; }
     return true;
