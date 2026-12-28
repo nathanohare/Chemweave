@@ -5689,7 +5689,7 @@ async function cleanUpChoices(): Promise<void> {
   const preview = (k: number, turn: number, mirror: boolean) => {
     const d = extractDrawing(doc, sel);
     const laid = pickOf(k, turn, mirror).map((o): Relaid => ({
-      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
+      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.unmark?.includes(id) ? { hDot: undefined } : o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
     // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
@@ -13269,8 +13269,13 @@ function siMenu(): MenuItem | null {
     const name = t.si!.title;
     items.push({ label: name.length > 44 ? name.slice(0, 42).trimEnd() + '…' : name, run: () => {}, disabled: true, title: name });
     for (const sec of sections) {
-      const hit = number ? sec.ids.get(number) : undefined;
-      items.push({ label: sec.name, key: hit ? `as ${number}` : 'new compound', title: hit ? `Put this structure on ${number}’s page (its structure is replaced)` : 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id, hit, number) });
+      const hits = (number ? sec.ids.get(number.toLowerCase()) : undefined) ?? [];
+      if (!hits.length) items.push({ label: sec.name, key: 'new compound', title: 'A new compound page at the end of this section, with this structure', run: () => void addStructureToSi(t, sec.id) });
+      // (an ID on several pages: each page to choose from, by its place and name)
+      hits.forEach((hit, i) => {
+        const page = hits.length > 1 ? `${number} (${i + 1} of ${hits.length}${hit.name ? `: ${hit.name.length > 40 ? hit.name.slice(0, 38).trimEnd() + '…' : hit.name}` : ''})` : number!;
+        items.push({ label: sec.name, key: `as ${page}`, title: `Put this structure on ${hits.length > 1 ? `the page of ${page}` : `${number}’s page`} (its structure is replaced)`, run: () => void addStructureToSi(t, sec.id, hit.id, page) });
+      });
     }
   }
   if (items.length) items.push(null);
@@ -13291,6 +13296,7 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     // (one that can't be read now is not replaced unseen: '' is a page that showed none)
     const was = there && await tab.si?.readStructure(there).catch(() => '');
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
+    if (!there) { flash(`${number} is no longer in “${title}”.`, 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
     if (await mode.replaceFromCanvas(tab, replace, got[0].molfile, was)) {

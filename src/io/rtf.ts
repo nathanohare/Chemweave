@@ -95,6 +95,8 @@ interface CharState {
   deleted?: boolean; revised?: boolean; authDel?: number; auth?: number; dttmDel?: number; dttm?: number;
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
+  /** In a shape's own picture (its pib property). */
+  inPib?: boolean;
   /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
   flatNote?: boolean;
   /** In a group of shapes (\\shpgrp). */
@@ -267,7 +269,7 @@ interface NoteState {
   body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef; noSect: boolean };
 }
 interface ShapeState {
-  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture as its properties give it (pib), its turn, and whether it is hidden. */ pib?: RtfReader['pict']; rot?: number; hidden?: boolean; /** A picture was read in its result. */ shown?: boolean;
+  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture as its properties give it (pib), its turn and flips, and whether it is hidden. */ pib?: RtfReader['pict']; rot?: number; flipH?: boolean; flipV?: boolean; hidden?: boolean; /** A picture was read in its result. */ shown?: boolean;
   /** A picture shape's cropping (its cropFromLeft... properties), as fractions of the picture's size. */
   crop?: { l?: number; t?: number; r?: number; b?: number };
 }
@@ -443,7 +445,7 @@ function dttmDate(n: number | undefined): string {
 }
 
 /** A picture shape's cropping properties (RTF 1.9.1, Drawing Object Properties; [MS-ODRAW] 2.3.23, Blip properties): 65536ths of the picture cut off each side. */
-const SHAPE_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom', 'rotation', 'fHidden']);
+const SHAPE_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom', 'rotation', 'fFlipH', 'fFlipV', 'fHidden']);
 
 /** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
 const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
@@ -925,7 +927,7 @@ class RtfReader {
       }
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
-    if (d === 'pict' && parent !== 'pict') { if (this.shape && this.stack.some((x) => x.dest === 'pib')) { this.shape.pib ??= this.pict; this.pict = null; } else this.endPicture(); }
+    if (d === 'pict' && parent !== 'pict') { if (this.shape && this.stack[this.stack.length - 1]?.inPib) { this.shape.pib ??= this.pict; this.pict = null; } else this.endPicture(); }
     if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
@@ -1682,7 +1684,7 @@ class RtfReader {
     // a shape property (RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}): only a picture's cropping is read
     if (st.dest === 'sp' || st.dest === 'sn' || st.dest === 'sv') {
       if (w === 'sn' && st.dest === 'sp') st.dest = 'sn';
-      else if (w === 'sv' && st.dest === 'sp' && this.spName.trim() === 'pib' && this.shape && !this.shape.hadText) st.dest = 'pib';
+      else if (w === 'sv' && st.dest === 'sp' && this.spName.trim() === 'pib' && this.shape && !this.shape.hadText) { st.dest = 'pib'; st.inPib = true; }
       else if (w === 'sv' && st.dest === 'sp') st.dest = SHAPE_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
       else if (w === 'bin') this.skipBin(n);
       else if (w === 'uc') st.uc = n ?? 1;
@@ -2263,6 +2265,8 @@ class RtfReader {
     const sh = this.shape;
     if (!sh || !SHAPE_PROPS.has(name) || !Number.isFinite(v)) return;
     if (name === 'rotation') { sh.rot = v; return; }
+    if (name === 'fFlipH') { sh.flipH = v !== 0; return; }
+    if (name === 'fFlipV') { sh.flipV = v !== 0; return; }
     if (name === 'fHidden') { sh.hidden = v !== 0; return; }
     const side = ({ cropFromLeft: 'l', cropFromTop: 't', cropFromRight: 'r', cropFromBottom: 'b' } as const)[name as 'cropFromLeft'];
     (sh.crop ??= {})[side] = Math.max(0, v / 65536);
@@ -2314,8 +2318,17 @@ class RtfReader {
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
     const o: Extract<DocObject, { kind: 'picture' }> = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(px ? { px } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
     const sh = this.shape;
-    // (as large as its shape, up to the most a picture is read as; a turned one keeps its own size, as its shape's box is the turned one's)
-    if (ofShape && sh && !sh.rot && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    // (as large as its shape, up to the most a picture is read as; half a turn leaves the box as it is; one turned by another angle keeps its own size, as its shape's box is the turned one's)
+    if (ofShape && sh && !(((sh.rot ?? 0) / 65536) % 180) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    // (a quarter turn: the shape's box is that of the picture turned)
+    if (ofShape && sh?.rot && (sh.rot / 65536) % 180 && !((sh.rot / 65536) % 90) && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; }
+    // (its shape's turn, in 65536ths of a degree, and flips: the picture its properties hold is as it was before them, one read as the shape's result is not)
+    if (ofShape && sh) {
+      const rot = Math.round(((((sh.rot ?? 0) / 65536) % 360 + 360) % 360) * 100) / 100;
+      if (rot && rot < 360) o.rot = rot;
+      if (sh.flipH) o.flipH = true;
+      if (sh.flipV) o.flipV = true;
+    }
     if (sh) sh.shown = true;
     this.place(o, this.outerLook());
   }
@@ -4240,7 +4253,7 @@ class RtfWriter {
     const runsOf = splitParagraphs(t.runs), ends = endRevs(t.runs);
     const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
-    const paras = laidParas(own);
+    const paras = laidParas(own, ownParagraph(t));
     let out = '';
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);
