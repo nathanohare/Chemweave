@@ -331,8 +331,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
-  // (text with line breaks put in at the start of a paragraph: what the paragraph's marks are of is below it now, as after Enter there)
-  if (atStart && b === a && breaks > 0 && !insertedParas && end < text.length && text[end] !== '\n' && (base.marks || base.xe || base.ta)) {
+  // (text with line breaks put in at the start of a paragraph: what the paragraph's marks are of is below it now, as after Enter there; a line break alone is Enter's own to say: Shift+Enter keeps them)
+  if (atStart && b === a && breaks > 0 && inserted !== '\n' && !insertedParas && end < text.length && text[end] !== '\n' && (base.marks || base.xe || base.ta)) {
     const { marks: _m, xe: _x, ta: _t, ...bare } = mid[0];
     mid[0] = bare;
     mid[breaks] = withMarksOf(mid[breaks], base);
