@@ -267,15 +267,15 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
 const typedPart = (input: string): string => (input.startsWith("'") ? input.slice(1) : input);
 
 /** The cells that hold the words looked for, in the order Find Next visits them. */
-export function findCells(s: Sheet, o: FindOptions, within: Range | null = null): { r: number; c: number }[] {
+export function findCells(s: Sheet, o: FindOptions, within: Range | readonly Range[] | null = null): { r: number; c: number }[] {
   if (!o.text) return [];
   const test = findMatcher(o).test;
   const keys = new Set<number>(o.lookIn === 'notes' ? s.notes.keys() : [...s.cells.keys(), ...s.values.keys()]);
   // property columns' cells that are worked out are in values; a filter or chart doesn't matter here
-  const hits: { r: number; c: number }[] = [];
+  const hits: { r: number; c: number }[] = [], areas: readonly Range[] | null = within && ('r1' in within ? [within] : within);
   for (const k of keys) {
     const r = rowOf(k), c = colOf(k);
-    if (within && !inRange(within, r, c)) continue;
+    if (areas && !areas.some((R) => inRange(R, r, c))) continue;
     const m = s.mergeAt(r, c);
     if (m && (m.r1 !== r || m.c1 !== c)) continue;
     const text = searchedText(s, r, c, o.lookIn);

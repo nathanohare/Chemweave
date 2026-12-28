@@ -25,7 +25,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, contentOf, mergedAcross } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
@@ -2499,8 +2499,11 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (this.refusesStructure(s, r, c)) return;
+    const was = contentOf(s.cell(r, c));
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
+    // (typed in meanwhile: what is there now stays)
+    if (contentOf(s.cell(r, c)) !== was) { this.host.flash(`The structure was not pasted: ${cellName(r, c)} was changed meanwhile.`, 9000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for, if it still can)
     if (this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
@@ -3440,12 +3443,17 @@ export class SheetMode {
     }, R, false, () => target)) return;
     if (!whole || covers) this.host.flash([whole ? '' : TOO_MANY_PIECES, covers ? VALUES_UNDER : ''].filter(Boolean).join(' '), 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
+    let pictures = 0;
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
+      // (a picture placed in a cell is in its workbook's file, and stays: it can't go along)
+      const stay = sh.keysIn(cutClip.range).flatMap((k) => { const c = sh.cells.get(k); return c?.rich ? [[k, { ...c }] as const] : []; });
+      pictures = stay.length;
       sh.clear(cutClip.range, 'all');
+      for (const [k, c] of stay) sh.setCell(rowOf(k), colOf(k), c);
       // (its merged cells and rules went along too)
       if (b.extras) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
     })) {
-      this.host.flash('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.', 6000);
+      this.host.flash(`Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.${pictures ? ` ${pictures === 1 ? 'The picture placed in a cell stays' : 'The pictures placed in cells stay'} there: ${pictures === 1 ? 'it' : 'they'} can’t go to another workbook.` : ''}`, pictures ? 9000 : 6000);
     }
     if (cutClip) { this.clip = null; v.copied = null; }
     const ended = this.endedCut;

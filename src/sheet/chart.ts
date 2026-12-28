@@ -865,20 +865,37 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   return chart.series.map((s, i) => {
     // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
     // sourceLinked, ECMA-376 Part 1, 21.2.2)
-    const linked = !!s.labels && !s.labelFmt, fmts: (string | undefined)[] = [];
+    const linked = !!s.labels && !s.labelFmt;
+    let fmts: (string | undefined)[] = [];
     const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
     const ofX = chart.kind === 'scatter' && !!s.labelX;
     look.over = false;
     let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? []).map(toNum);
     // (not shared where each series notes the formats of its own x cells)
     let c = s.x && !look.over ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
-    const sizes = chart.kind === 'bubble' && s.size && !look.over ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as, look) ?? []).map(toNum) : [];
+    let sizes = chart.kind === 'bubble' && s.size && !look.over ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as, look) ?? []).map(toNum) : [];
     const e = s.errors, byCells = e?.kind === 'cells' && !look.over;
-    const plus = byCells ? (refValues(wb, e.plus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : [];
-    const minus = byCells && e.minus ? (refValues(wb, e.minus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : plus;
+    let plus = byCells ? (refValues(wb, e.plus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : [];
+    let minus = byCells && e.minus ? (refValues(wb, e.minus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : plus;
     // (a series that is past the limit has no numbers and no categories, rather than some of them)
     const cut = look.over;
     if (cut) { ys = []; if (c) c = countOf(0); }
+    // (a point whose x and y are in different rows, one of them hidden, is left out whole: with the hidden cells of each left
+    // out on their own, every x after it would go with the y of another point)
+    if (!cut && c && s.x && isXY(chart.kind) && !chart.showHidden && (leaveOut || wb.sheets.some((x) => x.hiddenRows.size || x.hiddenCols.size))) {
+      const gone = (f: string | undefined) => (f && refRead(wb, f, home, true, undefined, (_, at, row, col) => at.hiddenRows.has(row) || at.hiddenCols.has(col) || !!leaveOut?.get(at)?.has(row), look)) || [];
+      const x0 = gone(s.x), y0 = gone(s.y), size0 = sizes.length ? gone(s.size) : [], plus0 = byCells ? gone(e.plus) : [], minus0 = byCells && e.minus ? gone(e.minus) : plus0;
+      const all = [x0, y0, size0, plus0, minus0].filter((l) => l.length);
+      if (!look.over && x0.some((_, k) => all.some((l) => k < l.length && l[k] !== x0[k]))) {
+        const kept = <T>(list: T[], own: boolean[]): T[] => { let j = 0; return own.flatMap((hid, k) => { if (hid) return []; const v = list[j++]; return all.some((l) => l[k]) || j > list.length ? [] : [v]; }); };
+        ys = kept(ys, y0);
+        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0) };
+        fmts = kept(fmts, ofX ? x0 : y0);
+        sizes = kept(sizes, size0);
+        [plus, minus] = [kept(plus, plus0), kept(minus, minus0)];
+      }
+      look.over = false;
+    }
     const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}) };
     const xv = !!c, { cats } = d;
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over

@@ -89,6 +89,7 @@ export const sourceText = (sheet: Sheet, r: Range): string => refersTo(sheet.nam
 export function reportOf(wb: Workbook, s: Sheet, pt: PivotTable): PivotReport | string {
   // (laid out from its records, its groups and calculated fields would be gone)
   if (filePivot(pt)?.grouped) return `${pt.name} has grouped or calculated fields from Excel, which can't be refreshed here. Refresh it in Excel.`;
+  if (filePivot(pt)?.shows) return `${pt.name} has values shown as something Excel calculates (a running total, a rank, a difference), which can't be refreshed here. Refresh it in Excel.`;
   const src = readSource(wb, pt, s);
   if (typeof src === 'string') return src;
   return layoutPivot(pt, src);
@@ -120,7 +121,8 @@ export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): Pivo
 
 /** What laying a PivotTable out here took away of what Excel made for it (null when nothing). */
 export const excelFieldsNote = (pt: PivotTable): string | null =>
-  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.` : null);
+  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.`
+    : pt.file?.shows ? `${pt.name} shows plain values now, not the running total, rank or difference it had from Excel. Undo brings that back.` : null);
 
 /** The cells a report fills at a PivotTable's place. */
 export function reportRange(pt: PivotTable, rep: PivotReport): Range {

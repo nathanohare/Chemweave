@@ -201,6 +201,9 @@ function fitData(args: Arg[]): { y: number[]; xs: number[][]; k: number } | Cell
   return ERR.ref('Known x values and known y values must have matching dimensions');
 }
 
+/** The most columns of x values LINEST and LOGEST fit: the sums of each with each other grow with their square. */
+const MAX_PREDICTORS = 1000;
+
 const linest = (log: boolean): FnDef => ({
   min: 1, max: 4,
   fn: (args) => {
@@ -209,6 +212,7 @@ const linest = (log: boolean): FnDef => ({
     const constant = optBool(args, 2, true), stats = optBool(args, 3, false);
     if (isError(constant)) return constant;
     if (isError(stats)) return stats;
+    if (d.k > MAX_PREDICTORS) return ERR.num(`More than ${MAX_PREDICTORS.toLocaleString('en-US')} columns of x values`);
     let y = d.y;
     if (log) {
       if (y.some((v) => v <= 0)) return ERR.num('LOGEST needs y values above 0');

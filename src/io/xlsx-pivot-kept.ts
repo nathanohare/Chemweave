@@ -7,7 +7,7 @@
 import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
-import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
+import { PIVOT_CT, PIVOT_REL, SHOWS } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { isError, type Value } from '../sheet/values';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
@@ -63,6 +63,13 @@ function shownFields(t: Element): Set<number> {
 /** What a kept PivotTable is when compared or copied as JSON: what it said, without its parts. */
 function asPrint(this: KeptPivot): string { return this.print; }
 
+/** Does a value field show its values as something not offered here (a running total, a rank, the difference from another item)? */
+const showsOtherwise = (d: Element): boolean => {
+  const as = d.getAttribute('showDataAs') ?? 'normal';
+  // (Excel 2010's own, a rank or the percentage of a parent, are in an extension: [MS-XLSX] 2.4.27, pivotShowAs)
+  return !(SHOWS as string[]).includes(as) || every(d, 'dataField').some((x) => x !== d && x.hasAttribute('pivotShowAs'));
+};
+
 /** A PivotTable's parts as the file has them (`caches`: the ones read so far, by part, shared by its PivotTables). */
 export function keepPivot(pkg: PackageReader, table: Document, cache: Document, cachePath: string, pt: PivotTable, formats: PivotFormats, caches: Map<string, KeptPivotCache>): KeptPivot {
   let kept = caches.get(cachePath);
@@ -85,10 +92,10 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
     const id = el.getAttribute('dxfId');
     if (id && formats.dxfs[Number(id)] !== undefined) dxfs[id] = formats.dxfs[Number(id)];
   }
-  const made = madeInExcel(cache.documentElement), shown = shownFields(t);
+  const made = madeInExcel(cache.documentElement), shown = shownFields(t), shows = every(t, 'dataField').some(showsOtherwise);
   const names = kids(kid(cache.documentElement, 'cacheFields'), 'cacheField').map((f) => f.getAttribute('name') ?? '');
   return {
-    print: '', ...(made.size ? { made: [...made].map((i) => names[i]).filter(Boolean) } : {}), ...([...made].some((i) => shown.has(i)) ? { grouped: true } : {}),
+    print: '', ...(made.size ? { made: [...made].map((i) => names[i]).filter(Boolean) } : {}), ...([...made].some((i) => shown.has(i)) ? { grouped: true } : {}), ...(shows ? { shows: true } : {}),
     table: bare(table), cache: kept, source: pt.source, at: pt.at, numFmts, dxfs,
   };
 }
@@ -160,7 +167,7 @@ export function reportCut(pt: PivotTable, file: KeptPivot): boolean {
 
 /** Must a PivotTable just read keep its parts: does it have fields Excel made, or can't it be laid out here from its source as it is? */
 export function needsFile(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot): boolean {
-  if (file.made) return true;
+  if (file.made || file.shows) return true;
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return true;
   // (its heading and first record are enough to know its fields)

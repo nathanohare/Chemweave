@@ -5,7 +5,7 @@
 
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
-import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
+import { CellError, ERR, Value, compareValues, isError, maxOf, sigFigs15, toBool, toNumber, toText } from './values';
 import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS, partOf } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
@@ -685,7 +685,16 @@ const FUNCTIONS: Record<string, FnDef> = {
       if (!(f instanceof LambdaValue)) return needLambda('MAP', f);
       const from = args.slice(0, -1);
       // (each value knows its cell, as in Excel: MAP(A5:A9, LAMBDA(c, ROW(c))))
-      return lift(from, (vals, i, j) => lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host));
+      const place = (vals: Value[], i: number, j: number) => lambdaValue(f, [...vals], from.map((a) => (isBlock(a) ? cellIn(a, a.h === 1 ? 0 : i, a.w === 1 ? 0 : j) : undefined)), host);
+      // (over a whole column or row, one answer stands for all its empty cells, unless the LAMBDA asks where each is)
+      const h = maxOf(from.map((a) => (isBlock(a) ? a.h : 1)), 1), w = maxOf(from.map((a) => (isBlock(a) ? a.w : 1)), 1);
+      if ((h < MAX_ROWS && w < MAX_COLS) || !asksWhere(f.body)) return lift(from, place);
+      if (h * w > MAX_ROWS) return ERR.num('Too many cells for a LAMBDA that uses the place of each');
+      return array(Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_x, j) => place(from.map((a) => {
+        if (!isBlock(a)) return a as Value;
+        const ii = a.h === 1 ? 0 : i, jj = a.w === 1 ? 0 : j;
+        return ii < a.h && jj < a.w ? at(a, ii, jj) : ERR.na('Outside the smaller array');
+      }), i, j))));
     },
   },
   // REDUCE(start, array, LAMBDA(total, value)): one total carried through every value
@@ -711,6 +720,20 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
 };
+
+/** The functions whose answer goes by where a cell is, not only by what it holds. */
+const PLACED = new Set(['ROW', 'COLUMN', 'OFFSET', 'CELL', 'INDIRECT']);
+
+/** Does a formula ask where a cell is, by one of those? */
+function asksWhere(n: Node): boolean {
+  switch (n.t) {
+    case 'fn': return PLACED.has(n.name.toUpperCase()) || n.args.some(asksWhere);
+    case 'neg': case 'pct': case 'at': return asksWhere(n.x);
+    case 'bin': return asksWhere(n.l) || asksWhere(n.r);
+    case 'call': return asksWhere(n.f) || n.args.some(asksWhere);
+    default: return false;
+  }
+}
 
 const needLambda = (name: string, got: Arg): CellError => (isError(got) && !(got instanceof LambdaValue) && !isBlock(got) ? got : ERR.value(`${name}'s last argument is a LAMBDA, such as LAMBDA(x, x*2)`));
 
@@ -993,7 +1016,7 @@ function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   const R = resolvedRange(r, host);
   if (isError(R)) return R;
   if (row) {
-    if (R.r1 === R.r2 || R.r2 - R.r1 >= 100000) return R.r1 + 1;
+    if (R.r1 === R.r2) return R.r1 + 1;
     return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => [R.r1 + i + 1]));
   }
   if (R.c1 === R.c2) return R.c1 + 1;

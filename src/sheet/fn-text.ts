@@ -1,7 +1,7 @@
 // Text functions as Excel has them: LEFT, RIGHT, MID, FIND, SEARCH, SUBSTITUTE, REPLACE, TEXT,
 // VALUE, CONCAT, TEXTJOIN and TEXTSPLIT.
 
-import { Arg, FnDef, MAX_ARRAY, array, flat, isBlock, numArg, omitted, optBool, optNumber, scalar, textArg } from './args';
+import { Arg, FnDef, MAX_ARRAY, array, flat, isBlock, numArg, omitted, optBool, optNumber, pastHeld, scalar, textArg, at } from './args';
 import { wildcardFinder } from './fn-criteria';
 import { formatValue } from './numfmt';
 import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './values';
@@ -9,6 +9,26 @@ import { CellError, ERR, Value, isError, maxOf, toNumber, toText } from './value
 /** Excel's longest text in a cell. */
 const MAX_TEXT = 32767;
 const tooLong = (): CellError => ERR.value('The text is longer than a cell can hold');
+
+/**
+ * Every value of an array worked out from whole columns or rows (A:A&"x"), row by row, where the ones past the cells in
+ * use have text too; null where they have none, and for any other argument. An error where they are more than a cell can hold.
+ */
+function pastText(a: Arg): Value[] | CellError | null {
+  if (!isBlock(a) || !a.beyond) return null;
+  let n = 0;
+  for (const p of pastHeld(a)) {
+    const v = at(a, p.i, p.j), t = toText(v);
+    if (isError(t)) return a.block.flat().find((x): x is CellError => isError(x)) ?? t;
+    n += t.length * p.n;
+  }
+  if (!n) return null;
+  if (n > MAX_TEXT) return tooLong();
+  const out: Value[] = [];
+  // budget: the text past the cells in use fits in a cell, so few places are left there
+  for (let i = 0; i < a.h; i++) for (let j = 0; j < a.w; j++) out.push(at(a, i, j));
+  return out;
+}
 
 const cut = (args: Arg[], from: 'left' | 'right'): Value => {
   const s = textArg(args, 0);
@@ -172,10 +192,14 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
     min: 1, max: 253,
     fn: (args) => {
       let s = '';
-      for (const a of args) for (const v of flat(a)) {
-        const t = toText(v);
-        if (isError(t)) return t;
-        s += t;
+      for (const a of args) {
+        const all = pastText(a);
+        if (isError(all)) return all;
+        for (const v of all ?? flat(a)) {
+          const t = toText(v);
+          if (isError(t)) return t;
+          s += t;
+        }
       }
       return s.length > MAX_TEXT ? ERR.value('The text is longer than a cell can hold') : s;
     },
@@ -237,7 +261,9 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
         if (k > 0) { s += run((count - 1) % L, k); count += k; }
       };
       for (const a of args.slice(2)) {
-        if (every && isBlock(a)) {
+        const all = pastText(a);
+        if (isError(all)) return all;
+        if (every && !all && isBlock(a)) {
           for (let i = 0; i < Math.min(a.h, a.block.length); i++) {
             const row = a.block[i];
             for (let j = 0; j < Math.min(a.w, row.length); j++) {
@@ -250,7 +276,7 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
             if (s.length > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
           }
           empties((a.h - Math.min(a.h, a.block.length)) * a.w);
-        } else for (const v of flat(a)) {
+        } else for (const v of all ?? flat(a)) {
           const t = toText(v);
           if (isError(t)) return t;
           if (skip && t === '') continue;

@@ -212,7 +212,12 @@ function flatten(o: Record<string, unknown>, into: Map<string, unknown>, prefix 
   for (const [k, v] of Object.entries(o)) {
     const name = prefix ? `${prefix}.${k}` : k;
     if (v && typeof v === 'object' && !Array.isArray(v) && depth < 4) flatten(v as Record<string, unknown>, into, name, depth + 1);
-    else into.set(name, v);
+    else {
+      // (a field named "a.b" beside a field b inside an a: a column each, the later one numbered)
+      let own = name;
+      for (let n = 2; into.has(own); n++) own = `${name}.${n}`;
+      into.set(own, v);
+    }
   }
 }
 
@@ -560,7 +565,8 @@ function applyStep(t: QTable, s: QueryStep): QTable {
     case 'split': {
       const i = colIndex(t, s.col);
       if (!s.by) throw new StepError('Give the character to split at.');
-      const n = s.mode === 'each' ? Math.max(1, s.n ?? splitCount(t, s.col, s.by)) : 2;
+      // (as many as when it was set, so its columns stay, and more where a value has more pieces now, rather than lose them)
+      const n = s.mode === 'each' ? Math.max(1, s.n ?? 1, splitCount(t, s.col, s.by)) : 2;
       const pieces = t.rows.map((r) => {
         if (isBlank(r[i])) return Array(n).fill(null) as Value[];
         const text = textOf(r[i]);

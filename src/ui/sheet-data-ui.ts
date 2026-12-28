@@ -312,11 +312,16 @@ export class SheetData {
     return [...wb.sheets.slice(i), ...wb.sheets.slice(0, i)].filter((x) => !x.dashboard);
   }
 
+  /** The blocks selected (with Ctrl+click too), where they are more than one cell: a search of the sheet stays in them. */
+  private searchedIn(s: Sheet): Range[] | null {
+    const areas = this.view.areas().map((R) => pickedCells(s, R));
+    return areas.length > 1 || areas[0].r1 !== areas[0].r2 || areas[0].c1 !== areas[0].c2 ? areas : null;
+  }
+
   /** Every match, sheet by sheet (only within the selection when several cells are selected and searching one sheet). */
   private matches(): { s: Sheet; r: number; c: number }[] {
     const v = this.view;
-    const sel = pickedCells(v.sheet!, v.sel.range);
-    const within = this.lastFind.within === 'sheet' && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) ? sel : null;
+    const within = this.lastFind.within === 'sheet' ? this.searchedIn(v.sheet!) : null;
     return this.sheetsSearched().flatMap((s) => findCells(s, this.lastFind, s === v.sheet ? within : null).map((h) => ({ s, ...h })));
   }
 
@@ -328,10 +333,8 @@ export class SheetData {
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
     if (v.sheet !== s) return;
     // keep a selected block selected while stepping through it, as Excel does
-    const sel = pickedCells(s, v.sel.range);
-    if (sel.r1 !== sel.r2 || sel.c1 !== sel.c2) {
-      if (r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2) { v.select(sel, { r, c }, v.sel.anchor); return; }
-    }
+    const areas = this.searchedIn(s), at = areas?.findIndex((R) => inRange(R, r, c)) ?? -1;
+    if (areas && at >= 0) { v.select(areas[at], { r, c }, at ? { r, c } : v.sel.anchor, true, areas.filter((_, k) => k !== at)); return; }
     v.selectCell(r, c);
   }
 

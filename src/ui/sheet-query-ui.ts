@@ -19,6 +19,7 @@ import { ToolWindow } from './tool-window';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { MAX_BLOCK } from '../sheet/args';
 import { contentsIn } from '../sheet/cell-holds';
 import { whyAway } from './sheet-away';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
@@ -202,6 +203,8 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
   const [kind, ...rest] = item.split(':');
   const name = rest.join(':');
   const values = (s: Sheet, r1: number, c1: number, r2: number, c2: number): Value[][] => {
+    // (a cell far away makes the block of the cells in use far larger than what they hold)
+    if ((r2 - r1 + 1) * (c2 - c1 + 1) > MAX_BLOCK) throw new Error(`${s.name} has cells in use as far as ${cellName(r2, c2)}, too many to read. Delete the cells far from the data, or load a table of the workbook instead.`);
     const rows: Value[][] = [];
     for (let r = r1; r <= r2; r++) {
       const line: Value[] = [];
