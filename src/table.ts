@@ -249,19 +249,29 @@ export function spanOf(t: TableData, r: number, c: number): number {
   const g = owners(t)[r];
   const me = g?.[c];
   if (!me || me.r !== r || me.c !== c) return 1;
-  let k = c + 1;
-  while (k < g.length && g[k] === me) k++;
-  return k - c;
+  let n = SPANS.get(me);
+  if (n === undefined) {
+    let k = c + 1;
+    while (k < g.length && g[k] === me) k++;
+    SPANS.set(me, (n = k - c));
+  }
+  return n;
 }
+// (counted once for each merged cell: every edge of a tall one asks)
+const SPANS = new WeakMap<object, number>(), ROW_SPANS = new WeakMap<object, number>();
 
 /** How many rows a cell covers, merged down into the rows under it (documents; 1 for a covered cell). */
 export function rowSpanOf(t: TableData, r: number, c: number): number {
   const g = owners(t);
   const me = g[r]?.[c];
   if (!me || me.r !== r || me.c !== c) return 1;
-  let k = r + 1;
-  while (k < g.length && g[k][c] === me) k++;
-  return k - r;
+  let n = ROW_SPANS.get(me);
+  if (n === undefined) {
+    let k = r + 1;
+    while (k < g.length && g[k][c] === me) k++;
+    ROW_SPANS.set(me, (n = k - r));
+  }
+  return n;
 }
 
 /** The cell that shows at a place: itself, or the spanning cell that covers it. */
