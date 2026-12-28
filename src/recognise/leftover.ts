@@ -197,18 +197,35 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
   // width apart on the same line
   if (unit > 0) {
     const glyph = (m: Mark) => m.x2 - m.x1 < 0.9 * unit && m.y2 - m.y1 < 0.9 * unit;
-    for (let grew = true; grew;) {
-      grew = false;
-      for (let i = 0; i < marks.length; i++) {
-        if (gone[i] || !glyph(marks[i])) continue;
-        const m = marks[i];
-        for (let j = 0; j < marks.length; j++) {
-          if (!gone[j] || !glyph(marks[j]) || !(marks[j].byLabel || marks[j].on < marks[j].pixels.length)) continue;
-          const o = marks[j];
+    // (those still there, by the square of the picture their middle is in: a letter's width apart and none wider, two
+    // that join are in the same square or in two side by side, so a page of specks isn't compared each with each)
+    const size = 1.3 * unit, across = Math.ceil(W / size) + 1;
+    const squareOf = (m: Mark): [number, number] => [Math.floor((m.x1 + m.x2) / 2 / size), Math.floor((m.y1 + m.y2) / 2 / size)];
+    const squares = new Map<number, number[]>();
+    const from: Mark[] = [];
+    marks.forEach((m, i) => {
+      if (!glyph(m)) return;
+      if (gone[i]) { if (m.byLabel || m.on < m.pixels.length) from.push(m); return; }
+      const [x, y] = squareOf(m), k = y * across + x, here = squares.get(k);
+      if (here) here.push(i); else squares.set(k, [i]);
+    });
+    // bounded: each mark is put on the list once, as it goes
+    while (from.length) {
+      const o = from.pop()!, [x, y] = squareOf(o);
+      for (let sy = y - 1; sy <= y + 1; sy++) for (let sx = Math.max(0, x - 1); sx <= Math.min(across - 1, x + 1); sx++) {
+        const k = sy * across + sx, here = squares.get(k);
+        if (!here) continue;
+        const left = here.filter((i) => {
+          const m = marks[i];
           const dx = Math.max(0, o.x1 - m.x2, m.x1 - o.x2);
           const overlap = Math.min(o.y2, m.y2) - Math.max(o.y1, m.y1);
-          if (dx <= 0.3 * unit && overlap >= 0.3 * Math.min(o.y2 - o.y1 + 1, m.y2 - m.y1 + 1)) { gone[i] = 1; m.byLabel = true; grew = true; break; }
-        }
+          if (!(dx <= 0.3 * unit && overlap >= 0.3 * Math.min(o.y2 - o.y1 + 1, m.y2 - m.y1 + 1))) return true;
+          gone[i] = 1;
+          m.byLabel = true;
+          from.push(m);
+          return false;
+        });
+        if (left.length < here.length) squares.set(k, left);
       }
     }
   }

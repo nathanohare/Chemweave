@@ -41,6 +41,7 @@ import {
   toRelative,
   type MoSpec,
 } from '../design/mo';
+import { mixingMatters } from './mo-mix';
 import { newDSplitPlate, newPlate, type PlateData } from '../design/plates';
 import { radioArrowKeys, rovingTabStop } from './radio-keys';
 
@@ -622,7 +623,7 @@ export function askMo(
 
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     addInfo($('h2'), 'On the canvas, orbital levels can be dragged up or down, clicked to add or remove electrons, and double-clicked to rename.');
-    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂. This option requires both atoms to have more than one orbital.');
+    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂. This option requires two atoms whose p orbitals both take part, so not LiF.');
 
     const canvas = $<HTMLCanvasElement>('.plate-preview');
     canvas.hidden = !preview;
@@ -659,12 +660,10 @@ export function askMo(
       leftSel.value = sides.left;
       rightSel.value = sides.right;
 
-      const A = MO_ATOMS.find((a) => a.id === sides.left);
-      const B = MO_ATOMS.find((a) => a.id === sides.right);
-      const canMix = !isMol && !isCustom && !!A && !!B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1;
+      const canMix = !isMol && !isCustom && mixingMatters(sides.left, sides.right);
       mixRow.hidden = isMol || isCustom;
       mixInp.disabled = !canMix;
-      mixInp.checked = sides.mixing;
+      mixInp.checked = canMix && sides.mixing;
 
       const counts = moCounts(spec.levels);
       elecInp.max = String(2 * counts.moOrbitals);

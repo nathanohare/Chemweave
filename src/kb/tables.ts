@@ -215,6 +215,26 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
+/** Coupling constants as a report gives them: "J = 7.1 Hz", "3J(H,H) = 8.0, 1.5 Hz". Without Hz, the first number only: what comes after a comma may be a shift. */
+const COUPLINGS = /\d?J[^=;\d][^=;]{0,11}=\s*|\d?J(?:\d,\d)?\s*=\s*/g;
+const COUPLED = /^\d+(?:\.\d+)?(?:(?:\s*(?:,|and|&|–)\s*\d+(?:\.\d+)?){0,8}\s*Hz)?/;
+
+/** A shift cell's text without the numbers beside its shifts: coupling constants, counts of hydrogens or carbons (3H, 2 H, 1C), a spectrometer's MHz, and those in a formula (CDCl3, C6D6, DMSO-d6). */
+function onlyShifts(t: string): string {
+  let out = '', from = 0;
+  for (const m of t.matchAll(COUPLINGS)) {
+    if (m.index < from) continue;
+    const at = m.index + m[0].length;
+    out += t.slice(from, m.index);
+    from = at + (COUPLED.exec(t.slice(at, at + 200))?.[0].length ?? 0);
+  }
+  return (out + t.slice(from))
+    .replace(/\d+(?:\.\d+)?\s?M?Hz(?![\p{L}\d])/gu, ' ')
+    // (a whole number: 7.26 H is a shift, and its hydrogen)
+    .replace(/(^|[^\d.])\d+(?:\s?H|C)(?![\p{L}\d])/gu, '$1 ')
+    .replace(/([A-Za-z]-?)\d+(?![\d.])/g, '$1 ');
+}
+
 /** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning
  *  both, a lone number a point. */
 export function cellShiftRanges(c: Cell): [number, number][] {
@@ -223,7 +243,7 @@ export function cellShiftRanges(c: Cell): [number, number][] {
   const out: [number, number][] = [];
   // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
   // one after a space, "7.26 −0.50", is a minus)
-  for (const m of inFull(c).replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+  for (const m of onlyShifts(inFull(c)).replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
     const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);

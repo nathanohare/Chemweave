@@ -269,6 +269,9 @@ export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; b
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
+  // (one the reader gave no place is in its SMILES only)
+  const lost = (g.smilesAtomCount ?? 0) - atoms.length;
+  if (lost > 0) problems.push(`${lost === 1 ? 'An atom was' : `${lost} atoms were`} read without a place in the picture, so ${lost === 1 ? 'it isn’t' : 'they aren’t'} drawn; compare the drawing with the picture.`);
   const unsolved = new Set<number>();
   const kekule = kekulize(atoms, bonds, unsolved);
   if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');

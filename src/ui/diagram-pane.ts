@@ -23,6 +23,7 @@ import {
   moCounts, moMolecule, moParts, moPeriod, moSides, parseMarkup, pickMolecule, setSides,
   type MoSpec,
 } from '../design/mo';
+import { mixingMatters } from './mo-mix';
 import {
   D_GEOMETRIES, dReadout, dSplitChemWarning, ionD, lfseMarkup, setDSplit, spinMatters, splitLevels, supDigits,
   type DGeometry, type DSplit,
@@ -96,9 +97,30 @@ function isSawhorse(d: NonNullable<Shape['newman']>): boolean {
 function moCanMix(mo: MoSpec): boolean {
   if (moMolecule(mo.molecule)) return false;
   const sides = moSides(mo);
-  const A = MO_ATOMS.find((a) => a.id === sides.left);
-  const B = MO_ATOMS.find((a) => a.id === sides.right);
-  return !!A && !!B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1;
+  return mixingMatters(sides.left, sides.right);
+}
+
+/** How many decimals a number is written with. */
+const decimalsOf = (v: number): number => {
+  const [, dec = '', pow = '0'] = /^-?\d+(?:\.(\d+))?(?:e([-+]\d+))?$/.exec(String(v)) ?? [];
+  return Math.max(0, dec.length - Number(pow));
+};
+
+/**
+ * An energy in another unit (times `ratio`): with as many decimals, three or more, as give back the number it came from, so
+ * a small one isn't made 0 and a change of unit and back changes nothing.
+ */
+function inUnit(v: number, ratio: number): number {
+  const got = v * ratio, near = 0.5 * 10 ** -Math.max(3, decimalsOf(v)) * ratio;
+  let out = got;
+  for (let d = 3; d <= 15; d++) { out = Number(got.toFixed(d)); if (Math.abs(out - got) < near) break; }
+  return out;
+}
+
+/** Whether species `k` has the only energies of the diagram: without it nothing would be drawn. */
+function lastEnergy(d: EnergyData, k: number): boolean {
+  const has = (own: boolean) => d.paths.some((p) => p.points.some((q, i) => (i === k) === own && q.g !== null && isFinite(q.g)));
+  return has(true) && !has(false);
 }
 
 /** Convert an `EnergyData`'s finite energies when switching between kcal/mol, kJ/mol and eV. */
@@ -121,7 +143,7 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
         return { ...pt, g: round3((pt.eh - refEh) * toK) };
       }
       if (pt.g !== null && isFinite(pt.g)) {
-        return { ...pt, g: round3(pt.g * ratio) };
+        return { ...pt, g: inUnit(pt.g, ratio) };
       }
       return { ...pt };
     });
@@ -132,9 +154,10 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
   return { unit: nextUnit, paths };
 }
 
-/** Parse a typed energy string (accepting Unicode minus `−` / `–` and decimal comma). */
-function parseEnergyInput(raw: string): { valid: boolean; value: number | null; incomplete: boolean } {
-  const s = raw.trim().replace(/[−–]/g, '-').replace(/,/g, '.');
+/** Parse a typed energy string (accepting Unicode minus `−` / `–` and decimal comma). `done`: typing is over, so "12." is 12. */
+function parseEnergyInput(raw: string, done = false): { valid: boolean; value: number | null; incomplete: boolean } {
+  let s = raw.trim().replace(/[−–]/g, '-').replace(/,/g, '.');
+  if (done && /\d\.$/.test(s)) s = s.slice(0, -1);
   if (!s) return { valid: true, value: null, incomplete: false };
   if (s === '-' || s === '+' || s === '.' || s === '-.' || s === '+.' || /\.$/.test(s)) {
     return { valid: false, value: null, incomplete: true };
@@ -1031,7 +1054,7 @@ export class DiagramPane {
         valIn.placeholder = '0.0';
         valIn.setAttribute('aria-label', `Energy ${k + 1}`);
         const commitEnergy = (final: boolean) => {
-          const parsed = parseEnergyInput(valIn.value);
+          const parsed = parseEnergyInput(valIn.value, final);
           if (!parsed.valid) {
             if (final && !parsed.incomplete) valIn.classList.add('unread');
             return;
@@ -1082,6 +1105,7 @@ export class DiagramPane {
             if (!cur) return;
             const curN = Math.max(0, ...cur.paths.map((p) => p.points.length));
             if (curN <= 2) return;
+            if (lastEnergy(cur, k)) return;
             // (energies read from files stay measured from the same species, though it is the one removed)
             const paths = cur.paths.map(({ zero: _zero, ...p }, j) => {
               const points = p.points.filter((_, idx) => idx !== k);
@@ -1490,6 +1514,11 @@ export class DiagramPane {
         if (valIn && valIn !== keepFocused) {
           valIn.value = pt?.g !== null && pt?.g !== undefined && isFinite(pt.g) ? String(pt.g) : '';
           valIn.classList.remove('unread');
+        }
+        const del = this.el.querySelector<HTMLButtonElement>(`button[data-dp-act="remove-species"][aria-label="Remove species ${k + 1}"]`);
+        if (del) {
+          del.disabled = lastEnergy(d, k);
+          del.title = del.disabled ? 'A diagram needs at least one energy' : 'Remove species';
         }
       }
       this.syncEnergySettingsFly(d, keepFocused);

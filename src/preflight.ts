@@ -304,6 +304,8 @@ const invisible = (c: string | undefined) => { const ch = channels(c); return !!
 /** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
  *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
+  // (an SVG has no pixels: its size in them says nothing of how sharp it prints)
+  if (/^data:image\/svg/i.test(it.src)) return null;
   if (!it.px || !(it.px.w > 0) || !(it.w > 0)) return null;
   const c = it.crop;
   const keepW = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;

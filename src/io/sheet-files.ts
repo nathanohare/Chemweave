@@ -386,6 +386,9 @@ export function readSdf(
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
     const head = ['Structure', ...(named ? ['Name'] : []), ...fields];
+    /** Each item's columns: a record looks up its own few, not every item the file has. */
+    const columns = new Map<string, number[]>();
+    fields.forEach((f, i) => { const at = i + (named ? 2 : 1), had = columns.get(f); if (had) had.push(at); else columns.set(f, [at]); });
     // (the headers and titles are names, kept as literal text: a field named 2024 or 1/2, or a
     // title 00123, is not read as a number, a date or a formula)
     head.forEach((h, c) => { s.setInput(0, c, textInput(h)); });
@@ -406,18 +409,13 @@ export function readSdf(
       // (a record that can't be read at all is counted once, as unreadable, not also as not laid out flat)
       if (!contents) failed++;
       else if (more.flatFailed?.[i]) flatLost++;
-      let c = 1;
-      if (named) { if (rec.title) s.setInput(r, c, textInput(rec.title)); c++; }
+      if (named && rec.title) s.setInput(r, 1, textInput(rec.title));
       // (each item in the next of its header's columns, in the order the record gives them)
-      const left = new Map<string, string[]>();
-      for (const [k, v] of rec.data) { const l = left.get(k); if (l) l.push(v); else left.set(k, [v]); }
       const next = new Map<string, number>();
-      for (const f of fields) {
-        const n = next.get(f) ?? 0;
-        next.set(f, n + 1);
-        const v = left.get(f)?.[n];
-        if (v !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
-        c++;
+      for (const [k, v] of rec.data) {
+        const n = next.get(k) ?? 0, c = columns.get(k)?.[n];
+        next.set(k, n + 1);
+        if (c !== undefined && v !== '') s.setInput(r, c, sdfInput(v.includes('\n') ? v : v.trim()));
       }
     });
     s.setFrozen(1, 0);
