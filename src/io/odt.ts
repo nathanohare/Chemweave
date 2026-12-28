@@ -3001,9 +3001,9 @@ class OdtWriter {
       out += lists.enter(ps, p);
       // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
       if (tb?.kind === 'bib') {
-        // (the paragraph's bookmarks, and the page or section it begins, go at the start of the first entry)
+        // (the paragraph's bookmarks, and the page, column or section it begins, go at the start of the first entry)
         const entries = await this.bibEntries(only[0]);
-        const { pageBreak: _page, section: _section, ...rest } = ps;
+        const { pageBreak: _page, colBreak: _column, section: _section, ...rest } = ps;
         const name = this.paraStyle(ps, 'Standard'), after = entries.length > 1 ? this.paraStyle(rest, 'Standard') : name;
         let marks = this.bookmarksXml(ps);
         for (const [k, e] of entries.entries()) { out += `<text:p text:style-name="${k ? after : name}">${marks}${e}</text:p>`; marks = ''; }

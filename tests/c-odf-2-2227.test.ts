@@ -10,6 +10,7 @@ import { newDocument, runStyleOf, type DocText } from '../src/document/document'
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { listMarkers, ownSchemeId } from '../src/text/paragraphs';
 import * as rt from '../src/richtext';
+import { blankRef } from '../src/document/references';
 import type { ParaStyle, TableData, TextRun } from '../src/model';
 
 const NS = 'office style text table drawing:draw xsl-fo-compatible:fo svg-compatible:svg'.split(' ').map((k) => { const [n, p] = k.split(':'); return `xmlns:${p ?? n}="urn:oasis:names:tc:opendocument:xmlns:${n}:1.0"`; }).join(' ') + ' xmlns:xlink="http://www.w3.org/1999/xlink"';
@@ -92,6 +93,10 @@ describe('a column break in an .odt file', () => {
     expect(readOdt(await writeOdt(t)).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true, false]);
     const tb: DocText = { ...t, runs: [{ ...N, text: 'one\n' }, { ...N, obj: 1, text: '\uFFFC' }], paras: [{}, { colBreak: true }], objects: { 1: { kind: 'table', table: { cols: [80], lines: 'grid', rows: [[cell('a')]] } } } };
     expect(readOdt(await writeOdt(tb)).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true]);
+    // (a bibliography of its own: before its first entry only)
+    const refs = ['r1', 'r2', 'r3'].map((id) => ({ ...blankRef(), id, title: id }));
+    const bib = { ...t, references: refs, runs: [{ ...N, text: 'one' }, { ...N, obj: 1, text: '\uFFFC' }, { ...N, obj: 2, text: '\uFFFC' }, { ...N, text: '\n' }, { ...N, obj: 3, text: '\uFFFC' }], paras: [{}, { colBreak: true }], objects: { 1: { kind: 'cite', refs: ['r1', 'r2'] }, 2: { kind: 'cite', refs: ['r3'] }, 3: { kind: 'bib' } } } as unknown as DocText;
+    expect(readOdt(await writeOdt(bib)).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true, false, false]);
     // (a style can switch its parent's off)
     const auto = para('Col', 'fo:break-before="column"') + para('No', 'fo:break-before="auto"', 'style:parent-style-name="Col"');
     expect(readOdt(odt(P('one') + P('two', 'Col') + P('three', 'No'), { auto })).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true, false]);
@@ -148,6 +153,10 @@ describe('a reference to a caption that is opened as text', () => {
     // (in a link, all of it is in the link)
     const linked = readOdt(odt(P('<text:a xlink:href="https://example.org/"><text:sequence-ref text:ref-name="none" text:reference-format="category-and-value"><text:span text:style-name="B">Figure</text:span> 7</text:sequence-ref></text:a>'), { auto: styles })).doc;
     expect(linked.runs.map((r) => [r.text, r.link])).toEqual([['Figure', 'https://example.org/'], [' 7', 'https://example.org/']]);
+    // (a row that repeats one of very many pieces is cut as one with all their looks is, not by its few words)
+    const pieces = Array.from({ length: 2000 }, (_, n) => `<text:span${n % 2 ? ' text:style-name="B"' : ''}>x</text:span>`).join('');
+    const { warnings } = readOdt(odt(`<table:table><table:table-column/><table:table-row table:number-rows-repeated="900"><table:table-cell>${P(`<text:sequence-ref text:ref-name="none" text:reference-format="category-and-value">${pieces}</text:sequence-ref>`)}</table:table-cell></table:table-row></table:table>`, { auto: styles }));
+    expect(warnings.join(' ')).toContain('Tables holding too much text');
   });
 });
 
