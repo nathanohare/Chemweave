@@ -10,7 +10,7 @@
 // by hand keeps its new place, and the arrows to and from it follow it.
 
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
-import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
+import { add, arcCenter, cross, dist, dot, mul, sub, type Rect, type Vec } from '../geom';
 import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
@@ -24,7 +24,7 @@ import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, shapeRect } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
-import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
+import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, placesOn, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
 import { moveItem, repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
 
@@ -1157,7 +1157,10 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
   const made = [...before].filter(([k, v]) => v === null && k[0] === 'a').map(([k]) => Number(k.slice(1))).filter((id) => doc.atoms.has(id));
   if (!made.length) return;
   for (const s of [...doc.shapes.values()]) {
-    if (!s.holder || holderFrameOf(doc, s.id) === null) continue;
+    const frame = s.holder ? holderFrameOf(doc, s.id) : null;
+    if (frame === null) continue;
+    // (a box that is hidden or locked, or whose scheme is, stays: the structure is drawn over it)
+    if ([s, doc.shapes.get(frame)].some((x) => x?.hidden || x?.locked || x?.ole?.hidden)) continue;
     const b = shapeRect(s);
     const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);
@@ -1992,8 +1995,26 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   const items = schemeItems(doc, m), move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
   // (a species of the cycle written as text has its own place on it, and a species' label goes with it alone)
   for (const sl of read.slots) for (const it of [...sl.items, ...sl.labels]) if (it.caption !== undefined) for (const [ref, ids] of beside) if (ids.includes(it.caption)) beside.set(ref, ids.filter((id) => id !== it.caption));
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
-  refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
+  const mids = read.slots.map((sl) => mid(sl.box));
+  let places = placesOn(e, mids);
+  const gap = data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap;
+  // (species that changed places can be too large for their new ones: the ellipse grows until each has room beside the next)
+  if (places.some((p, k) => dist(p, ontoEllipse(e, mids[k])) > 1e-6)) {
+    const room = 2 * gap + doc.style.bondLength;
+    const crowded = (k: number) => places.some((_, j) => {
+      if (j <= k) return false;
+      const a = read.slots[k].box, b = read.slots[j].box;
+      return Math.abs(places[k].x - places[j].x) < (a.x2 - a.x1 + b.x2 - b.x1) / 2 + room && Math.abs(places[k].y - places[j].y) < (a.y2 - a.y1 + b.y2 - b.y1) / 2 + room;
+    });
+    // bounded: at most 40 steps, to about 45 times the size
+    for (let i = 0; i < 40 && places.some((_, k) => crowded(k)); i++) {
+      places = places.map((p) => add(e.c, mul(sub(p, e.c), 1.1)));
+      e.rx *= 1.1;
+      e.ry *= 1.1;
+    }
+  }
+  for (const [k, sl] of read.slots.entries()) { const c = mid(sl.box), p = places[k]; shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
+  refitCycle(doc, read, gap, e, undefined, !!data.reagentArrows);
   return true;
 }
 

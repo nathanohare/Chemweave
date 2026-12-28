@@ -597,18 +597,14 @@ export class CompoundLibraryWindow {
     // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
     const list: StructureIn[] = [];
-    const given = new Map<string, SdDetails[]>();
+    const given: SdDetails[] = [];
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
       const { label, name } = sdLabelAndName(r.title, (...keys) => item(r, ...keys));
       list.push({ ...s, label: label || undefined, name: name || undefined });
-      // (the same compound in two records: what each gives is kept, not only the last record's)
-      const here = { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) };
-      const before = given.get(s.smiles);
-      if (before) before.push(here); else given.set(s.smiles, [here]);
+      given.push({ cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) });
     });
-    const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
     // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
     // (one left out because only one unit of it is drawn is said by its own reason, as Add Selected says it)
     const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed - (said.repeats ?? 0);
@@ -624,14 +620,27 @@ export class CompoundLibraryWindow {
     if (!got && notes.length) this.host.flash(notes.join(' '), 9000);
     // the CAS numbers, notes, other names and tags of those just added (by what was added, not by
     // what is selected: a search may hide some of them)
+    // (each record's to the compound it became, by the isomer drawn too: cisplatin and transplatin have one SMILES)
+    const became = new Map<string, LibCompound[]>(), isomer = keptIsomers();
     const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
+    // (in the library's order, as it looks for them itself: one drawn as neither isomer is the first)
+    for (const c of this.lib.now.compounds) if (ids.has(c.id)) { const l = became.get(c.smiles); if (l) l.push(c); else became.set(c.smiles, [c]); }
+    // (the same compound in two records: what each gives is kept, not only the last record's)
+    const all = new Map<string, SdDetails[]>();
+    list.forEach((s, i) => {
+      const like = became.get(s.smiles) ?? [], c = like.length > 1 ? like[sameIsomer(like.map((x) => x.molfile), s.molfile, isomer)] : like[0];
+      if (!c) return;
+      const before = all.get(c.id);
+      if (before) before.push(given[i]); else all.set(c.id, [given[i]]);
+    });
+    const extra = new Map([...all].map(([id, x]) => [id, mergeAllDetails(x)]));
     const now = Date.now();
     // (the library as it was when nothing is filled in, so an import that adds nothing new is no change: nothing saved, nothing marked modified)
     this.lib.change((l) => {
       let changed = false;
       const compounds = l.compounds.map((c) => {
-        const x = extra.get(c.smiles);
-        if (!x || !ids.has(c.id)) return c;
+        const x = extra.get(c.id);
+        if (!x) return c;
         const filled = fillDetails(c, x, now);
         if (filled !== c) changed = true;
         return filled;

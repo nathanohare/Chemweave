@@ -707,15 +707,18 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
   return false;
 }
 
-/** Whether a description is one made for a structure (structureAltText), not a person's alt text. */
-export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): |or scheme\s*$))/.test(t);
+/**
+ * Whether a description is one made for a structure (structureAltText), not a person's alt text: the whole of it, as one with words
+ * added in Word or PowerPoint is a person's. (Files of before the stereo groups were said in words can have them as a CXSMILES does.)
+ */
+export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?:\(SMILES\): [^\s;,]*[^\s.,;](?: \|[^|]*\|)?(?:, (?:with some stereocenters racemic or relative|racemic|relative configuration))?(?:, (?:(?:with )?a polymer with each repeat unit written once|(?:including a )?polymer \(each repeat unit written once\)))?|or scheme)\s*$)/.test(t);
 /**
  * Alt text for a picture of structures: their SMILES, so screen readers, search and other
  * programs can get the chemistry back. A CXSMILES's and/or stereo groups (|&1:1|, a racemate) are
  * said in words after the plain SMILES, so a screen reader doesn't read out bars and colons:
  * "racemic" or "relative configuration" when one group holds every stereocenter, otherwise
  * "with some stereocenters racemic or relative". A polymer's repeat groups (|Sg:n:1,2:n:ht|) are said too:
- * the plain SMILES has each unit once, and would be read as a small molecule ("with a polymer" beside other species).
+ * the plain SMILES has each unit once, and would be read as a small molecule ("including a polymer" beside other species).
  */
 export function structureAltText(smiles: string | null): string {
   if (!smiles) return 'Chemical structure or scheme';
@@ -729,6 +732,6 @@ export function structureAltText(smiles: string | null): string {
   const words = !kinds.has('o') && !kinds.has('&') ? ''
     : !whole ? 'with some stereocenters racemic or relative'
     : kinds.has('&') ? 'racemic' : 'relative configuration';
-  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'with ' : ''}a polymer with each repeat unit written once` : '';
+  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'including a polymer' : 'polymer'} (each repeat unit written once)` : '';
   return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}${units}`;
 }

@@ -22,6 +22,7 @@ import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, pickMolecule, setElectrons, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
+import { mixingMatters } from './mo-mix';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
@@ -1028,8 +1029,7 @@ export class StylePanel {
       this.select('Right', opts, sides.right, (v) => set(setSides(mo, { right: v })), group);
     }
     this.help(`${molecule ? 'The central atom\'s valence orbitals are on the left and the outer atoms\' group orbitals, named by their symmetry, on the right. ' : ''}Drag a level up or down. Click a level to add an electron (a full level empties). Double-click a name to change it; right-click to add or delete a level. Custom lets you set ${molecule ? 'the' : 'a side\'s'} levels manually.`);
-    const A = MO_ATOMS.find((a) => a.id === sides.left), B = MO_ATOMS.find((a) => a.id === sides.right);
-    if (!molecule && A && B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1) {
+    if (!molecule && mixingMatters(sides.left, sides.right)) {
       this.check('π Below σ', sides.mixing, (v) => set(setSides(mo, { mixing: v })), 'With s–p mixing the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it σ is lower, as in O₂ and F₂.');
     }
     // the molecule's electrons: type how many and fill them in lowest first

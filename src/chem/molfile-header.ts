@@ -27,3 +27,16 @@ export function fitsV2000(v: number): boolean {
   const t = molCoord(v);
   return t.length <= 10 && !t.includes('e');
 }
+
+/** One line of a V3000 molfile, in pieces of at most 80 characters with a "-" where it goes on (BIOVIA CTfile Formats, 2020). */
+export function v30Lines(text: string): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > 72) {
+    // (never between the two halves of a character outside the basic plane, which would be lost)
+    const at = /[\uD800-\uDBFF]/.test(rest[71]) && /[\uDC00-\uDFFF]/.test(rest[72]) ? 71 : 72;
+    out.push(`M  V30 ${rest.slice(0, at)}-`);
+    rest = rest.slice(at);
+  }
+  return [...out, `M  V30 ${rest}`];
+}

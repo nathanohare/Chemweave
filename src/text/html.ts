@@ -575,8 +575,12 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const v = ownCopy(raw, 'html');
       if (v && opts.keepFonts) {
         // (read as runs are, so a size or font that isn't one is left out)
-        const given = (raw as { looks?: unknown }).looks;
-        const looks = Array.isArray(given) ? ownCopy({ runs: given.map((l: unknown) => ({ ...(l as object), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
+        // (one for each paragraph: no more of them are read than there are paragraphs, so that a
+        // hostile list can't be expanded into memory before it is checked)
+        const all = (raw as { looks?: unknown }).looks;
+        const given = Array.isArray(all) ? all.slice(0, Math.min(200_000, paraCount(rt.plainText(v.runs)))) : null;
+        // (only an object is spread: a long string would become a key for each character)
+        const looks = given ? ownCopy({ runs: given.map((l: unknown) => ({ ...(typeof l === 'object' && l && !Array.isArray(l) ? l : {}), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
         if (looks?.length) {
           let p = 0;
           v.runs = v.runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => {
@@ -775,9 +779,24 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     return p;
   };
 
+  /** The first of a node and those after it beside it that is a line break or has text, kept for each node passed: thousands of empty tags in a row are gone through once. */
+  const firstWith = (kept: WeakMap<Node, { at: Node | null }>, comments: boolean) => (n: Node | null): Node | null => {
+    const passed: Node[] = [];
+    let s = n, got: { at: Node | null } | undefined;
+    for (; s; s = s.nextSibling) {
+      got = kept.get(s);
+      if (got) break;
+      passed.push(s);
+      if (s.nodeName === 'BR' || ((comments || s.nodeType !== 8) && (s.textContent ?? '').trim())) { got = { at: s }; break; }
+    }
+    got ??= { at: null };
+    for (const x of passed) kept.set(x, got);
+    return got.at;
+  };
+  const withText = firstWith(new WeakMap(), true), shownText = firstWith(new WeakMap(), false);
   /** Is there text after this node in its block (a line break at the very end of a paragraph shows nothing)? */
   const textAfter = (n: Node): boolean => {
-    for (let s = n.nextSibling; s; s = s.nextSibling) if ((s.textContent ?? '').trim() || s.nodeName === 'BR') return true;
+    if (withText(n.nextSibling)) return true;
     const up = n.parentElement;
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
@@ -827,14 +846,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
   const blockNext = (n: Node): boolean => {
     for (let at: Node | null = n; at; at = at.parentNode) {
       if (at !== n && at.nodeType === 1 && BLOCKS.has((at as Element).tagName.toUpperCase())) return true;
-      for (let s: Node | null = at.nextSibling; s; s = s.nextSibling) {
-        if (s.nodeName === 'BR') return false;
-        if (s.nodeType === 8 || !(s.textContent ?? '').trim()) continue;
-        // (a tag that starts with a block)
-        let k: Node | null = s;
-        while (k && k.nodeType === 1 && !BLOCKS.has((k as Element).tagName.toUpperCase())) { k = k.firstChild; while (k && k.nodeName !== 'BR' && (k.nodeType === 8 || !(k.textContent ?? '').trim())) k = k.nextSibling; }
-        return k?.nodeType === 1;
-      }
+      const s = shownText(at.nextSibling);
+      if (!s) continue;
+      if (s.nodeName === 'BR') return false;
+      // (a tag that starts with a block)
+      let k: Node | null = s;
+      while (k && k.nodeType === 1 && !BLOCKS.has((k as Element).tagName.toUpperCase())) k = shownText(k.firstChild);
+      return k?.nodeType === 1;
     }
     return true;
   };
