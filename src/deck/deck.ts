@@ -2048,6 +2048,11 @@ export class Deck {
 
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
+  /** Doc.keepRedo for the deck and the drawing it shows. */
+  keepRedo(): () => void {
+    const kept = [...this.redoList], top = this.undoList[this.undoList.length - 1], host = this.host.keepRedo();
+    return () => { if (this.undoList[this.undoList.length - 1] === top) { this.redoList = kept; host(); } };
+  }
   /** Developer ▸ Command Log: the newest undo step, to count the steps a command makes (stepsSince). */
   get topStep(): object | undefined { return this.undoList[this.undoList.length - 1]; }
   /** How many undo steps were made since `token` (topStep then) was the newest; -1 when it has gone (undone). */
