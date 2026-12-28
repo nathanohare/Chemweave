@@ -11,7 +11,7 @@ import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { copiedParas, cleanPara, editParas, fitParas, indentPatch, itemPatches, listPatch, wholeItems, paraAt, paraCount, paraRange, paraShared, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, indentPatch, itemPatches, listPatch, wholeItems, paraAt, paraCount, paraRange, wholeParas, paraShared, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -93,6 +93,8 @@ export class TextEditing {
   composing: string | null = null;
   /** Whether a run is only the anchor of something that isn't in the text (ink on a document's pages): the caret goes past it, and Backspace, Delete and typing over part of a paragraph leave it. */
   isAnchor: ((r: TextRun) => boolean) | null = null;
+  /** Which paragraphs are a table, contents or list of their own, that no line goes on from (documents: ownParagraph). */
+  alone: (() => (p: number) => boolean) | null = null;
   /** Called after every change. */
   onChange: (kind: ChangeKind) => void = () => {};
   /** Called after text is typed (chemistry formatting hooks in here). */
@@ -214,6 +216,11 @@ export class TextEditing {
   /** First and last paragraph the selection touches (not one it only reaches the start of, as after Shift+Down, unless the whole text is selected). */
   selectedParas(): [number, number] {
     return this.parasIn(this.start, this.end);
+  }
+
+  /** The paragraphs selected, each whole: with the lines Shift+Enter made in it (documents), which a paragraph's settings are for. */
+  wholeSelected(): [number, number] {
+    return wholeParas(fitParas(this.t.paras, paraCount(this.text)), ...this.selectedParas(), this.alone?.());
   }
 
   private parasIn(start: number, end: number): [number, number] {
@@ -417,7 +424,7 @@ export class TextEditing {
     const style = this.typingStyle();
     const before = this.t;
     // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
-    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
+    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > this.start && !!(ps.marks || ps.xe || ps.ta);
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     // (with Track Changes on they have gone down already: withMarksBelow)
@@ -812,10 +819,11 @@ export class TextEditing {
     return sameRunsByValue(this.t.runs, out) ? this.t.runs : out;
   }
 
-  /** Change the selected paragraphs' formatting (one undo step). */
+  /** Change the selected paragraphs' formatting (one undo step); a page or column break goes before the lines the selection is in only, not before each line of their paragraphs. */
   setSelectedParas(patch: Partial<ParaStyle>, kind = 'para'): void {
-    const [a, b] = this.selectedParas();
-    this.setParas(a, b, patch, kind);
+    const [a, b] = this.wholeSelected(), [first, last] = this.selectedParas();
+    const { pageBreak: _page, colBreak: _col, ...rest } = patch;
+    this.setEachPara(a, b, (_p, i) => (i < first || i > last ? rest : patch), kind);
   }
 
   /** Change the paragraphs from `first` to `last`. */
@@ -836,7 +844,7 @@ export class TextEditing {
    */
   align(j: Justify): void {
     const n = paraCount(this.text);
-    const [a, b] = this.selectedParas();
+    const [a, b] = this.wholeSelected();
     let paras = fitParas(this.t.paras, n);
     let justify = this.t.justify;
     if (a === 0 && b === n - 1) {
@@ -886,7 +894,7 @@ export class TextEditing {
 
   /** Space before and after the selected paragraphs (points). */
   paraSpacing(patch: { spaceBefore?: number; spaceAfter?: number }): void {
-    const [a, b] = this.selectedParas();
+    const [a, b] = this.wholeSelected();
     this.setParas(a, b, patch, 'spacing');
   }
 

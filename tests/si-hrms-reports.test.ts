@@ -76,7 +76,8 @@ describe('HRMS report files in a project', () => {
     const saved = JSON.parse(new TextDecoder().decode(f.files.get(`${C2D}/compound.json`)!)) as { values: { hrms: Json } };
     expect(saved.values.hrms.reports).toEqual([{ file: 'peaks 2d.csv', kind: 'file' }]);
     expect(saved.values.hrms.found).toBe('179.0233');
-    expect(saved.values.hrms.found_from).toEqual({ file: 'peaks 2d.csv', mz: 179.02329 });
+    // (no source needed: the peak in the made-up report above)
+    expect(saved.values.hrms.found_from).toEqual({ file: 'peaks 2d.csv', mz: 179.02329, measured: false });
     // a second copy of the same name is kept beside it
     expect(await p.addHrmsReport(c, 'peaks 2d.csv', new Uint8Array(csv))).toBe('peaks 2d (2).csv');
     await p.removeHrmsReport(c, 'peaks 2d (2).csv');

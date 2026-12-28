@@ -196,7 +196,9 @@ const ADDITIVE = /^(?:H2O|water|TFA|CF3CO2H|CF3COOH|AcOH|CH3CO2H|CH3COOH|H2SO4|(
 const perVolume = (part: string): string => part.replace(/(%|\d)\s{0,3}\(?(?:v\/v|w\/w|w\/v|vol\.?|by\s{1,3}volume)\)?(?![A-Za-z])/gi, '$1');
 /** Whether a part of a header is a solvent and no more than how much of it there is or what is in it: "acetone", "0.1 M in CH2Cl2", "neat",
  *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
-function whollySolvent(part: string): boolean {
+function whollySolvent(given: string): boolean {
+  // (its temperature is no amount: "water (25 °C)")
+  const part = given.replace(/\s{0,3}\(\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3}\)\s{0,3}$/i, '');
   const t = perVolume(part.trim()).replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
   // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)

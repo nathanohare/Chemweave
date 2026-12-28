@@ -404,7 +404,7 @@ export class Session {
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
       if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return isOff?.() ? off() : { ...got, saved: false, sawCopies: true };
       // (nothing new for it: not read nor written, so the folder has nothing to send, nor to make a second version of)
-      if (this.made && !copies.names.length && this.made.stamp === this.stamp && this.isSure(this.stamp) && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
+      if (this.made && !copies.names.size && this.made.stamp === this.stamp && this.isSure(this.stamp) && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
         if (isOff?.()) return off();
         await this.tidy(this.whole(this.history, null)).catch(() => {});
         return { ...got, saved: true, sawCopies: true };
@@ -425,7 +425,11 @@ export class Session {
       this.stamp = stamp; this.readAt = stamp === at?.stamp ? read : wrote; this.history = history;
       this.shared = new Set(this.state.entries.map((e) => e.id));
       this.made = { stamp, count: this.shared.size };
-      for (const name of copies.names) await this.store.putAway(name).catch(() => {});
+      for (const [name, read] of copies.names) {
+        // (one the synchronized folder wrote again since it was read stays, for the next save to take in)
+        const now = await this.store.readCopy(name).catch(() => null);
+        if (now && isSameFiles(now, read)) await this.store.putAway(name).catch(() => {});
+      }
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
       return { ...got, saved: true, sawCopies: true };
@@ -804,9 +808,9 @@ export class Session {
     }
   }
 
-  /** Second versions of the project file that the synchronized folder made: what is in them, too. `names`: those that are in the history now. */
-  private async takeCopies(): Promise<{ got: Got; names: string[] }> {
-    const names: string[] = [];
+  /** Second versions of the project file that the synchronized folder made: what is in them, too. `names`: those that are in the history now, as they were read. */
+  private async takeCopies(): Promise<{ got: Got; names: Map<string, Files> }> {
+    const names = new Map<string, Files>();
     const got = await this.taking(true, async (problems) => { for (const name of await this.store.copies()) {
       if (!/^(-| \()/.test(name)) continue;
       const whos = [this.who, ...this.state.entries.map((e) => e.who)], isKnown = isConflictCopy(name, whos);
@@ -824,11 +828,11 @@ export class Session {
       if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); else this.notCopies.set(name, this.now().getTime() + COPY_AGAIN_MS); continue; }
       // (the computer that made it may have changed nothing before that is known here: then it says so itself)
       if (!isKnown && !isConflictCopy(name, its.history.state.entries.map((e) => e.who))) { this.notCopies.set(name, Infinity); continue; }
-      if (this.merge(its.history, its.blobs, name, problems)) names.push(name);
+      if (this.merge(its.history, its.blobs, name, problems)) names.set(name, files);
     } });
     // (a clash in the working copy while the copies were being read belongs to them: it is said again only when they are read again)
     const problems = got.problems.map((p): Problem => (p.what === 'names' && !p.where ? { ...p, ofCopy: true } : p));
-    return { got: { ...got, problems }, names: problems.some((p) => p.where === '') ? [] : names };
+    return { got: { ...got, problems }, names: problems.some((p) => p.where === '') ? new Map() : names };
   }
 
   /** Copies read and of no use, by when they may be read again (Infinity: their own history says they never are). */

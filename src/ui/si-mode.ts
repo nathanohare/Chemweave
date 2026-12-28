@@ -72,7 +72,7 @@ import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
-import { displayId, cellKey, type IdReport } from '../si/compound-ids';
+import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
@@ -104,7 +104,7 @@ import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
 import { allWarnings, chargeCountHint, compoundHrms, hrmsCalc, hrmsSpecies, hrmsTolerance, isDismissed, monoisotopic, outOfTolerance, parseNumber, ppmText, ID_KEY, ION_LABEL_KEY, printedIonLabel, suggestedSaltAdduct, type SiWarning } from '../si/checks';
-import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
+import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY, chooseMatch, foundIsFromReport, updateFound, withFilledFrom, vendorRawKind, type Match, type ReportData } from '../si/ms-reports';
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
@@ -1280,7 +1280,9 @@ export class SiMode {
 
   /** The Live Preview, when it is on and shown on this page (it folds itself away on the Dashboard and the lists). */
   private async previewShown(): Promise<SiPreview | null> {
-    return this.liveOn && !this.pane.classList.contains('si-live-off') ? this.livePreview() : null;
+    const pv = this.liveOn && !this.pane.classList.contains('si-live-off') ? await this.livePreview() : null;
+    // (not while it still has the project of the tab left)
+    return pv && pv.holds(this.project) ? pv : null;
   }
 
   /** Why a command for the Live Preview can't be done now. */
@@ -1427,7 +1429,8 @@ export class SiMode {
     const pv = this.preview;
     if (!p) return;
     if (!pv || !this.liveOn) { this.host.flash('Turn on View ▸ Live Preview and click in the text where you want to attach the comment.'); return; }
-    if (!(await pv.ready())) return;
+    if (!(await pv.ready()) || this.project !== p) return;
+    if (!pv.holds(p)) { this.host.flash('The Live Preview is not up to date yet: wait a moment, then try again.'); return; }
     let on = pv.commentTarget();
     // (text of a compound's that has no field row on the SI page, such as its own typed text: on its name)
     if (on && 'compound' in on && on.field !== 'name') {
@@ -2557,6 +2560,15 @@ export class SiMode {
     // (no project shows: no project's words are spelled right, and the next project shown reads its own)
     if (!this.tab) { setSiDictionary(null); this.dictFor = null; return; }
     this.use(this.tab.si!);
+    // (the Live Preview still holds the other project until this one is compiled, which may fail: not shown, nor typed into)
+    if (this.preview && !this.preview.holds(this.tab.si)) {
+      this.preview.lock('The Live Preview is not up to date yet: wait a moment, then type.');
+      const L = this.live;
+      L.shown = '';
+      L.host.hidden = true;
+      L.empty.hidden = false;
+      L.empty.textContent = 'Updating…';
+    }
     this.shownKey = '';
     this.refresh();
     void this.loadDictionary();
@@ -2932,12 +2944,19 @@ export class SiMode {
     };
   }
 
-  /** The Data sections of an SI tab's project, with the compound each ID would land on (for "as 2b"). */
-  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, string> }[] {
+  /** The Data sections of an SI tab's project, with the compounds that show each ID (by normalizeId; for "as 2b"): more than one when the ID table gives it twice. */
+  dataSectionsOf(tab: Tab): { id: string; name: string; ids: Map<string, { id: string; name: string }[]> }[] {
     const p = tab.si;
     if (!p) return [];
     const report = p.idReport();
-    return p.dataSections.map((s) => ({ id: s.id, name: s.name, ids: new Map(compoundsOf(s).map((c) => [displayId(report, c.id), c.id])) }));
+    return p.dataSections.map((s) => {
+      const ids = new Map<string, { id: string; name: string }[]>();
+      for (const c of compoundsOf(s)) {
+        const shown = normalizeId(displayId(report, c.id)), same = ids.get(shown);
+        if (same) same.push({ id: c.id, name: printedName(c) }); else ids.set(shown, [{ id: c.id, name: printedName(c) }]);
+      }
+      return { id: s.id, name: s.name, ids };
+    });
   }
 
   /** A structure drawn on a Canvas, as a new compound page at the end of a Data section (null: it couldn't be saved). */
@@ -5494,6 +5513,10 @@ export class SiMode {
       if (!spectra && !blank) doc = addFlagComments(doc, got.sources, got.blocks, p, { withResolved: SiMode.showResolved, anchors: flags.anchors, raw: true, labels: flags.labels });
       if (!blank) {
         const pv = await this.livePreview();
+        // (typing in the other project's text, still being saved there: this one is shown after it)
+        if (!pv.holds(p)) { L.host.hidden = true; await pv.flush().catch(() => {}); }
+        if (this.project !== p) return;
+        L.host.hidden = false;
         const ro = p.readOnly;
         pv.show({
           compiled: { ...got, doc }, flags, key, owner: p, editable: !spectra && !ro, gen, keepSpace: spectra,
@@ -5503,6 +5526,8 @@ export class SiMode {
         // (a comment just added: its card opened, once this compile has it)
         if (this.pendingFlag && [...flags.anchors.values()].includes(this.pendingFlag)) { pv.showFlag(this.pendingFlag); this.pendingFlag = null; }
         L.shown = key;
+        // (the other project's text is still there, its typing not saved yet: tried again)
+        if (!pv.holds(p)) { L.shown = ''; L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'Updating…'; this.liveSoon(2000); }
         this.showZoom(!!this.tab);
       }
       const n = got.notes.length;
@@ -5515,6 +5540,8 @@ export class SiMode {
       L.state.textContent = '⚠ Not updated';
       L.notice.hidden = true;
       L.state.title = e instanceof Error ? e.message : String(e);
+      // (nothing of this project was shown yet: the other project's pages stay hidden)
+      if (this.project === p && (L.host.hidden || (this.preview && !this.preview.holds(p)))) { L.host.hidden = true; L.empty.hidden = false; L.empty.textContent = 'The preview could not be made.'; }
       // (what is shown is out of date: the next page chosen compiles again, not only moves over the old one)
       this.liveDirty = true;
       L.shown = '';
@@ -5900,9 +5927,13 @@ export class SiMode {
       const sp = hrmsSpecies(this.factsOf(c, p), value);
       peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
-    if (!peaks?.length) return null;
+    if (!peaks?.length) {
+      // (its structure could not be read, or the chemistry engine gave nothing for it: no reason to clear a value)
+      const mol = p.hasStructure(c) ? this.kept(p).mols.get(c.id) : null;
+      return mol === '' || (mol && (this.factsFailed.has(mol) || this.facts.get(mol)?.error)) ? undefined : null;
+    }
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file), p)));
-    return chooseMatch(reports, peaks, hrmsTolerance(p.settings), charge);
+    return chooseMatch(withFilledFrom(reports, value), peaks, hrmsTolerance(p.settings), charge);
   }
 
   /**
@@ -5916,7 +5947,12 @@ export class SiMode {
     const value = v as Json;
     if (!reportItems(c).length && !(FOUND_FROM_KEY in value)) return false;
     const m = await this.reportMatch(c, p);
-    if (m === undefined) return false;
+    if (m === undefined) {
+      // (nothing can be checked now, but a value whose report was removed goes with it)
+      const from = foundIsFromReport(value) ? String((value[FOUND_FROM_KEY] as Json).file) : null;
+      if (from === null || reportItems(c).some((i) => String(i.file) === from)) return false;
+      return updateFound(value, null) !== '';
+    }
     this.kept(p).reportMatches.set(c.id, m);
     const before = JSON.stringify(value);
     updateFound(value, m);
@@ -6877,7 +6913,8 @@ export class SiMode {
       // (nor in its place once reports were taken out or put in: that can be the other one's)
       const isMoved = list.length !== lines.filter((x) => !x.isGone).length, isOthers = (k: number): boolean => hasTwin && !!partText(list[k].label);
       const only = named.includes(at) && !(isMoved && isOthers(at)) ? at : named.length === 1 && !isOthers(named[0]) ? named[0] : -1;
-      const same = list[at] && isIt(list[at]) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
+      // (one that got an ID in its place is this line's, whatever other report says the same)
+      const same = (list[at] && isIt(list[at])) || (only === at && !isMoved) ? at : list.findIndex(isIt), i = same >= 0 ? same : only;
       f(list, i);
       return p.setValue(c, 'nmr', list);
     };
@@ -8400,7 +8437,7 @@ export class SiMode {
       case 'new-comment': await this.newComment(); return;
       case 'comment-prev': case 'comment-next': {
         const pv = this.preview;
-        const list = pv && this.liveOn ? pv.comments.placed() : [];
+        const list = pv && this.liveOn && pv.holds(this.project) ? pv.comments.placed() : [];
         if (!pv || !list.length) { this.host.flash(this.liveOn ? 'No flags or comments in the Live Preview.' : 'Turn on View ▸ Live Preview to go through the flags and comments.'); return; }
         const at = list.findIndex((x) => x.id === pv.comments.active);
         const next = cmd === 'comment-next' ? (at + 1) % list.length : (at <= 0 ? list.length : at) - 1;

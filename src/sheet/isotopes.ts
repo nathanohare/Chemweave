@@ -9,6 +9,7 @@
 import { isotopePattern, peakWindow, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
+import { writtenIon } from './cell-text';
 import { chargeAtEnd, hasWildcard, withoutCharge } from '../chem/formula';
 import { CellError, ERR, isError, type Value } from './values';
 import { colIndex, parseCellRef } from './refs';
@@ -110,10 +111,10 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
 
 /**
  * The element counts of a formula and its charge: C8H11N4O2+ is +1, C4H12N2 2+ (a space before a
- * charge bigger than one) is +2.
+ * charge bigger than one) is +2, and so is Ca2+, read as the cell shows it (cell-text.ts).
  */
 export function formulaWithCharge(text: string): { counts: Map<string, number>; charge: number } | null {
-  const t = text.trim().replace(/[−–]/g, '-'), c = chargeAtEnd(t);
+  const t = text.trim().replace(/[−–]/g, '-'), c = writtenIon(t) ?? chargeAtEnd(t);
   const counts = formulaCounts((c?.body ?? t).trim());
   if (!counts) return null;
   return { counts, charge: c ? (c.sign === '+' ? 1 : -1) * (c.size ? Number(c.size) : 1) : 0 };
