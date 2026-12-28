@@ -168,12 +168,17 @@ function ateOver(a: Atom, bonds: number): OverValent | null {
   // (one whose groups leave it room, Me2Al on two carbons, is not this warning's)
   return own >= max && used > max ? { atom: 0, z: head.z, used, max, h: 0 } : null;
 }
-/** Whether an N or O with one bond too many gives the label's own metal its lone pair by it, as the molfile writer writes it: the NH3 of NH3PtCH2 and H3NPtCl. */
-function givesInLabel(label: string, ext: number, o: OverValent): boolean {
+/**
+ * Whether an N or O with one bond too many gives the label's own metal its lone pair by it, as the molfile writer writes it: the NH3
+ * of NH3PtCH2 and H3NPtCl. `giving`: the atoms that do, kept for the label's other atoms (a long label's were worked out again for each).
+ */
+function givesInLabel(label: string, ext: number, o: OverValent, giving: { atoms?: ReadonlySet<number> }): boolean {
   if ((o.z !== 7 && o.z !== 8) || o.used - o.max !== 1) return false;
-  const g = labelGraph(label, ext);
-  if (!g?.atoms.some((x) => isMetal(x.z))) return false;
-  return !!givenPairs(g, label, { files: true, ext })?.bonds.some((b) => b.order === 9 && b.a === o.atom);
+  if (!giving.atoms) {
+    const g = labelGraph(label, ext), paired = g?.atoms.some((x) => isMetal(x.z)) ? givenPairs(g, label, { files: true, ext }) : null;
+    giving.atoms = new Set(paired?.bonds.flatMap((b) => (b.order === 9 ? [b.a] : [])));
+  }
+  return giving.atoms.has(o.atom);
 }
 const GROUP_13_METALS: ReadonlySet<number> = new Set([13, 31, 49, 81]);
 
@@ -355,10 +360,11 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
       // (a listed compound on its own, NH4Cl or HNO3, has too many bonds only when its text is read atom by atom)
       const lone = !bonds && !a.group && onContactsOnly(doc, a.id) && isLoneCompound(a);
+      const giving = {};
       const over = a.group || lone ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence; nor has a P with five bonds of its own)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o)), ...(later?.over ?? []),
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => (o.atom !== 0 || o.used - o.max > ((o.z === 15 && o.used - headExt >= o.max) || ((o.z === 6 || o.z === 14 || (o.z === 7 && o.max > 3) || (o.z === 16 && o.max > 5)) && ((ext === bonds && realBonds.length === 1) || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1))) ? 0 : toMetal)) && !givesInLabel(a.label!, headExt, o, giving)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
           // and no room for a bond to a carbon)
           ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);

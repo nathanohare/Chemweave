@@ -77,7 +77,10 @@ describe('a label of a metal or a group read from either end', () => {
       return Math.max(1, performance.now() - at);
     };
     // (four times the groups took sixteen times as long; now it takes about four times as long)
-    expect(took(8000) / took(2000)).toBeLessThan(12);
+    // (the least of three each, in turn, so that one pause isn't taken for growth)
+    const few: number[] = [], many: number[] = [];
+    for (let r = 0; r < 3; r++) { few.push(took(2000)); many.push(took(8000)); }
+    expect(Math.min(...many) / Math.min(...few)).toBeLessThan(12);
     // (one short enough to read is read as the same chain written without the brackets)
     expect(labelGraph('(CH2)20C6H4', 1)?.atoms.length).toBe(labelGraph('CH2'.repeat(20) + 'C6H4', 1)?.atoms.length);
   });
@@ -92,7 +95,10 @@ describe('a label of a metal or a group read from either end', () => {
       return Math.max(1, performance.now() - at);
     };
     // (four times the groups took sixteen times as long; now it takes about four times as long)
-    expect(took(8000) / took(2000)).toBeLessThan(12);
+    // (the least of three each, in turn, so that one pause isn't taken for growth)
+    const few: number[] = [], many: number[] = [];
+    for (let r = 0; r < 3; r++) { few.push(took(2000)); many.push(took(8000)); }
+    expect(Math.min(...many) / Math.min(...few)).toBeLessThan(12);
     // (one short enough is still drawn out)
     expect(reads('Pd' + 'CH2'.repeat(10))).toBe(reads('Pd(CH2)10'));
   });
@@ -253,7 +259,10 @@ describe('a drawing with a line from every atom of a chain to one metal', () => 
       return Math.max(1, performance.now() - at);
     };
     // (four times the atoms took sixteen times as long; now it takes about four times as long)
-    expect(took(8000) / took(2000)).toBeLessThan(12);
+    // (the least of three each, in turn, so that one pause isn't taken for growth)
+    const few: number[] = [], many: number[] = [];
+    for (let r = 0; r < 3; r++) { few.push(took(2000)); many.push(took(8000)); }
+    expect(Math.min(...many) / Math.min(...few)).toBeLessThan(12);
   });
 });
 
