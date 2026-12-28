@@ -1001,7 +1001,7 @@ export class NmrPanel {
    * @param again the list was checked before and the prediction changed (the solvent, or a CH2's two protons told apart): the same view stays, no word about an empty list
    */
   private async runCheck(i: number, d: HTMLElement, again = false): Promise<void> {
-    const st = this.checkState(i, true)!, s = this.shown.get(i);
+    const st = this.checkState(i, true)!, s = this.shown.get(i), was = st.checked;
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) st.text = ta.value;
     if (!s) return;
@@ -1021,8 +1021,8 @@ export class NmrPanel {
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
     }
     // (a newer prediction of this structure came meanwhile: its own check follows)
-    // (or the paste box was opened: it stays open, with what is typed in it)
-    if (again && (this.shown.get(i) !== s || st.editing)) return;
+    // (or the paste box was opened: it stays open, with what is typed in it; and a list checked since stays)
+    if (again && (this.shown.get(i) !== s || st.editing || st.checked !== was)) return;
     st.results = made;
     st.checked = text;
     st.solvent = s.solvent;

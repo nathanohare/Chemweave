@@ -376,6 +376,12 @@ const unsettled = new WeakSet<Doc>();
 let unsettledTimes = 0;
 /** How often that has happened, for a command that changes drawings kept in slides, cells or documents: more than before it means one of them. */
 export const timesUnsettled = (): number => unsettledTimes;
+/** Say that a drawing's repeat brackets may not go round the right atoms now, for a command that puts brackets round atoms of its own (drawCopies). */
+export function markBracketsUnsettled(doc: Doc): void {
+  unsettled.add(doc);
+  unsettledTimes++;
+}
+
 /** Whether that happened in this drawing since it was last asked, for the command that did it to say so (BRACKETS_UNSETTLED). */
 export const bracketsUnsettled = (doc: Doc): boolean => unsettled.delete(doc);
 export const BRACKETS_UNSETTLED = 'Check the repeat brackets: they may not go round the right atoms now.';

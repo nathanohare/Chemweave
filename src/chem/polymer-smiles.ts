@@ -30,7 +30,12 @@ export interface PolymerForm {
 /** A polymer's SMILES (a CXSMILES with its repeat groups), its repeat unit's (several, with a dot between them), and that unit with the end groups, each on its own (what a search reads). */
 export interface PolymerSmiles { smiles: string; unit: string; parts: string }
 
-/** Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a count. */
+/**
+ * Whether a structure has a polymer's repeat group: one labeled with a letter or a range, not a
+ * count. A molecule of its own drawn inside the brackets, a solvent or a counterion beside the
+ * chain, is no polymer: the repeat group has to be one of this structure's (unitOf), with a bond of
+ * its own crossing a bracket.
+ */
 export function isPolymer(atoms: Iterable<number>, groups: readonly RepeatGroup[]): boolean {
   if (!groups.some((g) => g.count === null)) return false;
   const ids = new Set(atoms);
