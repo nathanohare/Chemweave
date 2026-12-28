@@ -363,6 +363,16 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
 }
 
 /**
+ * One species' SMILES for a reaction, where whose naming its and/or groups follow has to be said:
+ * `own` means they are numbered as that species' own (a polymer written on its own), not as the
+ * drawing names them across the reaction.
+ */
+export interface SpeciesSmiles {
+  smiles: string;
+  own?: boolean;
+}
+
+/**
  * A reaction SMILES from each species' SMILES. A species given as CXSMILES with enhanced stereo
  * (C[C@H](N)C(=O)O |&1:1|, as the engine writes one with an and/or group) has its extras moved
  * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
@@ -371,7 +381,7 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
  * the same name in two species is one group). A polymer's repeat groups (Sg:n:1,2:n:ht) are kept too, their
  * atoms counted on. Extras of any other kind are left out (the engine writes only enhanced stereo here).
  */
-export function reactionSmiles(parts: ReactionParts<string>, shared = false): string {
+export function reactionSmiles(parts: ReactionParts<string | SpeciesSmiles>, shared = false): string {
   let offset = 0;
   const next = { '&': 0, o: 0 };
   // (`shared`: the species' groups are named across the reaction already, as the drawing names
@@ -379,13 +389,17 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
   const across = new Map<string, string>();
   // (the fields in the order first met; one a: field for every absolute centre)
   const fields: { name: string; ids: number[] }[] = [], units: string[] = [];
-  const side = (list: string[]) => list.map((t) => {
+  const side = (list: (string | SpeciesSmiles)[]) => list.map((e) => {
+    const t = typeof e === 'string' ? e : e.smiles;
+    // (this one's groups are numbered as its own, so they are renamed whatever the others do: a
+    // polymer written on its own no longer takes the whole reaction's groups apart)
+    const itsOwn = typeof e !== 'string' && !!e.own;
     const cx = cxSmiles(t);
     const smiles = cx ? cx.smiles : t.trim();
     if (cx) {
       for (const [, atoms, label] of cx.extras.matchAll(/(?:^|,)Sg:n:(\d{1,6}(?:,\d{1,6}){0,5000}):([\w-]{1,24}):ht(?=,|$)/g)) units.push(`Sg:n:${atoms.split(',').map((i) => +i + offset).join(',')}:${label}:ht`);
       // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-      const own = shared ? across : new Map<string, string>();
+      const own = shared && !itsOwn ? across : new Map<string, string>();
       let cur: number[] | null = null;
       for (const tok of cx.extras.split(',')) {
         const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);

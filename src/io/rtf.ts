@@ -28,6 +28,7 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
 import { equationText } from './phonetic';
+import { MOST_UNPACKED_IN_ALL, unpackBudget } from './inflate-capped';
 import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
@@ -202,6 +203,8 @@ const OBJECT_PICTURE_NOTE = 'Embedded objects (such as spreadsheets or equations
 const OBJECT_TEXT_NOTE = 'Embedded objects (such as spreadsheets or equations) came in as the text they showed: they can\'t be edited as objects, and saving keeps only the text.';
 const OBJECT_LOST_NOTE = 'Some embedded objects (such as spreadsheets or equations) had no picture that can be shown here and were left out.';
 const objectNote = (o: { shown: boolean; picture: boolean }): string => (o.picture ? OBJECT_PICTURE_NOTE : o.shown ? OBJECT_TEXT_NOTE : OBJECT_LOST_NOTE);
+/** Said when a bitmap in a Windows Metafile is too large to work out, or the file's pictures have taken all the room there is for them. */
+const WMF_LARGE_NOTE = 'Some pictures in the older Windows Metafile (WMF) format were too large to unpack: they show as gray boxes, and are saved back unchanged.';
 /** Said when a picture is a Windows Metafile (WMF), kept but not drawn here (as docx-read's). */
 const WMF_NOTE = 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet: they show as gray boxes, and are saved back unchanged.';
 /** Said when a table's cells could not be lined up by their edges. */
@@ -498,6 +501,8 @@ class RtfReader {
   private fontCp = new Map<number, number>();
   /** The file's code page for \'hh characters (\ansicpg; Windows-1252 when it says none). */
   private cp = 1252;
+  /** What the bitmaps in this file's Windows Metafiles may take in all, read 6 bytes a pixel (dibInWmf). */
+  private wmfBudget = unpackBudget(MOST_UNPACKED_IN_ALL);
   /** The paragraph being read began after a line break (\line): a soft line of the one before. */
   private soft = false;
   /** The shape property being read (\sn, \sv). */
@@ -2292,7 +2297,13 @@ class RtfReader {
     if (meta) {
       // (a Windows metafile that holds an enhanced one, or a bitmap alone, is read as that; any other is kept as it is)
       const emf = type === 'wmf' ? emfInWmf(bytes) : bytes;
-      const dib = type === 'wmf' && !emf ? dibInWmf(bytes) : null;
+      // (a bitmap drawn whole on the page is worked out as the picture, as CDXML's are, but what
+      // every such picture of the file takes is kept to one budget: 6 bytes a pixel read, about
+      // what it takes while it is worked out, so a file of many large ones can't hold the window
+      // for a minute. Past it, those pictures are left out and said once.)
+      const dib = type === 'wmf' && !emf
+        ? dibInWmf(bytes, Math.min(50e6, Math.max(0, this.wmfBudget.left) / 6), (pixels) => { this.wmfBudget.left -= pixels * 6; }, () => { this.warnings.add(WMF_LARGE_NOTE); })
+        : null;
       const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
       const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
       if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
