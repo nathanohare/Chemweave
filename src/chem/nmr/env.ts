@@ -97,18 +97,20 @@ function naturalMass(el: string): number {
 
 /**
  * Which atoms are alike for grouping (NMR rows, proton groups), given each atom's last envCode:
- * the code, told apart further by the isotope labels within MAX_RADIUS bonds when the structure has
- * any. envCodes leaves isotopes out, as the shift tables are keyed without them; but the two CH2 of
- * FCC[18F] couple differently (19F only), so they must not be one group. A label naming the most
- * abundant isotope ([19F], [12C]) counts as no label.
+ * the code, told apart further by the isotope labels and the E and Z double bonds within MAX_RADIUS bonds
+ * when the structure has any. envCodes leaves both out, as the shift tables are keyed without them; but the
+ * two CH2 of FCC[18F] couple differently (19F only), as do the ends of the E and the Z half of a diene, so
+ * they must not be one group. A label naming the most abundant isotope ([19F], [12C]) counts as no label.
  */
 export function groupKeys(g: EnvGraph, last: string[]): string[] {
   const mass = g.atoms.map((a) => (a.iso && a.iso !== naturalMass(a.el) ? a.iso : 0));
-  if (!mass.some((m) => m)) return last;
+  const ez = g.atoms.map(() => '');
+  for (const b of g.bonds) if (b.o === 2 && b.ez) { ez[b.u] += b.ez; ez[b.v] += b.ez; }
+  if (!mass.some((m) => m) && !ez.some(Boolean)) return last;
   const adj = adjacency(g);
   const bondLabel = bondLabels(g, bondRings(g, adj));
-  // (the isotopes alone, spread one bond a round, so atoms far from any label stay as they were)
-  let cur = mass.map(String);
+  // (the isotopes and double bonds alone, spread one bond a round, so atoms far from any label stay as they were)
+  let cur = mass.map((m, i) => `${m}${[...ez[i]].sort().join('')}`);
   for (let r = 1; r <= MAX_RADIUS; r++) {
     cur = cur.map((s, i) => hash52(`${s}(${adj[i].map(({ n, bond }) => bondLabel[bond] + cur[n]).sort().join(',')})`));
   }

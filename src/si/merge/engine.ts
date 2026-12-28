@@ -72,8 +72,11 @@ export interface Entry {
   restored?: string;
   /** The entry (its ID) that it takes back, or some of it. */
   undid?: string;
-  /** What its author says about it, or about someone else's change (`about`: the registers it is of). */
-  note?: { text: string; about: string[] };
+  /**
+   * What its author says about it, or about someone else's change (`about`: the registers it is of;
+   * `on`: the card under Reviewed it was written on, so that everyone sees it there and nowhere else).
+   */
+  note?: { text: string; about: string[]; on?: string };
 }
 
 export interface Conflict {
