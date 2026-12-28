@@ -291,8 +291,9 @@ export function crossingGapsCached(doc: Doc, b: Bond, half: number, linesOf?: (o
   if (e.half !== half || !e.gaps || (e.unseen ?? '') !== unseen.join()) {
     e.half = half;
     e.unseen = unseen.join();
+    const hid = new Set(unseen);
     // (a near miss a file listed leaves a gap too, with nothing crossing outright)
-    e.gaps = e.crossing.length || b.crossing?.length ? crossingGaps(doc, b, half, e.crossing.map((id) => doc.bonds.get(id)!), unseen.length ? (o) => (unseen.includes(o.id) ? [] : linesOf?.(o) ?? [{ a: doc.atoms.get(o.a1)!, b: doc.atoms.get(o.a2)!, extra: 0 }]) : linesOf) : [];
+    e.gaps = e.crossing.length || b.crossing?.length ? crossingGaps(doc, b, half, e.crossing.map((id) => doc.bonds.get(id)!), hid.size ? (o) => (hid.has(o.id) ? [] : linesOf?.(o) ?? [{ a: doc.atoms.get(o.a1)!, b: doc.atoms.get(o.a2)!, extra: 0 }]) : linesOf) : [];
   }
   return e.gaps;
 }

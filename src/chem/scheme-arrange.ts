@@ -127,7 +127,11 @@ function byHand(step: StepRoles, there: (ref: string) => boolean, read: () => St
 }
 
 /** Do the laid-out roles still name a starting material or product the step had (or are they read again from where things are)? */
-const sameSides = (was: StepRoles, now: StepRoles): boolean => now.reactants.some((x) => was.reactants.includes(x)) || now.products.some((x) => was.products.includes(x));
+const sameSides = (was: StepRoles, now: StepRoles, find: (ref: string) => Item | undefined): boolean => {
+  // (a structure by whichever of its atoms names it)
+  const same = (a: string[], b: string[]) => a.some((x) => b.some((y) => x === y || (!!find(x) && find(x) === find(y))));
+  return same(now.reactants, was.reactants) || same(now.products, was.products);
+};
 
 /** Read the selected scheme: its nodes and steps, and whether they run in one line. */
 export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
@@ -156,7 +160,9 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
     // (roles set by hand lose only what is gone: a side with nothing left is read again, the other stays as set)
     const whole = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref));
-    const kept = whole ? r.step! : r.step?.manual && isStep(r.step) ? byHand(r.step, (ref) => !!find(ref), () => interpretArrow(r, items, bond)) : null;
+    // (one whose only starting material or product was deleted too: at a curved arrow's end, as Clean Up Cycle reads it)
+    const curved = !!(r.sweep || r.bez?.length);
+    const kept = whole ? r.step! : r.step?.manual ? byHand(r.step, (ref) => !!find(ref), () => (curved ? rolesOf({ ...r, step: { ...r.step!, manual: undefined } }, items, bond, doc) : interpretArrow(r, items, bond))) : null;
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
     // (a curved arrow whose only starting material or product was deleted, read as Clean Up Cycle reads it)
@@ -963,12 +969,13 @@ class Layout {
     let all: Rect | null = null;
     for (const r of this.whole.values()) all = union(all, r);
     let below = all!.y2 + 1.2 * bond;
-    const reached = new Map<number, Set<number>>();
+    const reached = new Map<number, Set<number>>(), out = new Map<number, number[]>();
+    for (const l of links) if (!back.has(l)) { const o = out.get(l.from); if (o) o.push(l.to); else out.set(l.from, [l.to]); }
     const leads = (from: number, to: number): boolean => {
       let on = reached.get(from);
       if (!on) {
         reached.set(from, (on = new Set([from])));
-        for (const i of on) for (const l of links) if (l.from === i && !back.has(l)) on.add(l.to);
+        for (const i of on) for (const n of out.get(i) ?? []) on.add(n);
       }
       return on.has(to);
     };
@@ -987,7 +994,7 @@ class Layout {
       if (dist(t0, t1) < bond) continue;
       // (a step past a structure on another way between its two, A to C beside A to B to C, goes round underneath too;
       // one that only brushes the next product of a fork goes straight on to its own)
-      if ([...this.whole].some(([i, r]) => i !== l.from && i !== l.to && leads(l.from, i) && leads(i, l.to) && crossesBox(t0, t1, r, g / 2))) { under(l, a, b); continue; }
+      if ([...this.whole].some(([i, r]) => i !== l.from && i !== l.to && crossesBox(t0, t1, r, g / 2) && leads(l.from, i) && leads(i, l.to))) { under(l, a, b); continue; }
       this.straight(l, t0, t1);
     }
   }
@@ -1087,7 +1094,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
-      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual && sameSides(r.step, a.step) ? { manual: true } : {}) } };
+      const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual && sameSides(r.step, a.step, find) ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
       // (nor keep half heads or a retrosynthetic arrow's open (angle) head; a kind chosen by hand stays)
       const reset = !!a.sweep && (r.equilibrium || !!r.shaftSpacing || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle));

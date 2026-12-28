@@ -1593,7 +1593,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const on = toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf);
       if (!on.length) continue;
       // (its charge is counted against a metal it is on, not one it only touches)
-      for (const r of a.multi) if (!on.includes(near.get(r)!)) near.set(r, on[0]);
+      // (as drawn too, where it was added up by the nearest metal)
+      for (const r of a.multi) {
+        if (on.includes(near.get(r)!)) continue;
+        if (!anion(doc.atoms.get(r)!)) { count(drawn, near.get(r), -chargeAt(r)); count(drawn, on[0], chargeAt(r)); }
+        near.set(r, on[0]);
+      }
       eta(a.multi, on);
       continue;
     }

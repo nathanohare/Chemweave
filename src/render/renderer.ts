@@ -1642,7 +1642,7 @@ export class Renderer {
     const nrm = perp(dir);
     const gap = doubleBondGap(st);
     // a bond behind a bond that crosses it has a gap there
-    const gaps = crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o), (o) => atomDrawn(doc, o.a1));
+    const gaps = crossingGapsCached(doc, b, w.marginWidth + w.lineWidth / 2, (o) => this.frontLines(doc, o), (o) => atomDrawn(doc, o.a1) || atomDrawn(doc, o.a2));
     const pq = sub(q, p), pq2 = dot(pq, pq) || 1;
     const along = (x: Vec) => dot(sub(x, p), pq) / pq2;
     // Square or part-round ends (a setting): thin lines are cut square, each free end gets its
@@ -1676,7 +1676,8 @@ export class Renderer {
       // a scrap left between a gap and the bond's end (or between two gaps) would show as a dot
       const scrap = (2 * st.lineWidth) / (len(sub(c, a)) || 1);
       const piece = (t0: number, t1: number) => { if (t1 - t0 < scrap) return; seg(path, at(t0), at(t1), t0 > 0 || capA, t1 < 1 || capC); };
-      for (const [g0, g1] of gaps) {
+      // (from a to c, so from the last gap back for a line drawn backwards)
+      for (const [g0, g1] of fc < fa ? [...gaps].reverse() : gaps) {
         let t0 = (g0 - fa) / (fc - fa), t1 = (g1 - fa) / (fc - fa);
         if (t0 > t1) [t0, t1] = [t1, t0];
         if (t1 <= from || t0 >= 1) continue;

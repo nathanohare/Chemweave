@@ -15,7 +15,7 @@ import { cleanUpCycle, makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { fusions3d, template3d } from '../src/chem/fuse3d';
 import { toMolfile, v3000Molfile } from '../src/chem/molfile';
 import { followPins, makePin } from '../src/chem/pins';
-import { plainMeasure } from '../src/chem/reaction';
+import { plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { fillRings } from '../src/chem/ring-fill';
 import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
 import { reagentSpecies, speciesFormula } from '../src/chem/species';
@@ -87,6 +87,9 @@ describe('a counted ion with its phase and another reagent after it', () => {
     // (conditions after it are no reagent)
     expect(over('2 Cl− (aq) at 25 °C, 2 h')).toMatch(/Cl2/);
   });
+  it('is not read alone with another counted ion, a reagent with more in brackets, or an amount after it', () => {
+    for (const t of ['2 Cl− (aq), 2 K+', '2 Cl− (aq) in water, NaH (60%)', '2 Cl− (aq), PdCl2 (dppf)', '2 Cl− (aq) in water (2 equiv)']) expect(over(t), t).toBeNull();
+  });
 });
 
 describe('a contact to the middle of a ring', () => {
@@ -117,13 +120,18 @@ describe('a contact to the middle of a ring', () => {
         for (const [display, y] of bonds) { fes.push(doc.addAtom(100, y, 26).id); doc.addBond(mid, fes[fes.length - 1], 1, display); }
       });
       const got = countElectrons(doc, fes[0]);
+      drawn = fes.map((id) => got.find((x) => x.metal === id)!.charge);
       return fes.map((id) => { const c = got.find((x) => x.metal === id)!; return [c.oxidation, c.electrons]; });
     };
+    let drawn: number[] = [];
     // iron(0) has 8 valence electrons, and Cp⁻ gives 6 to iron(0): Hartwig, Organotransition Metal Chemistry, 2010, ch. 1
     expect(count([['ionic', 140]])).toEqual([[0, 8]]);
     expect(count([['hydrogen', 140]])).toEqual([[0, 8]]);
     expect(count([['ionic', 140], ['solid', 60]])).toEqual([[0, 8], [0, 14]]);
+    // (and the charge box shows the ring's − on the same metal)
+    expect(drawn).toEqual([0, -1]);
     expect(count([['solid', 60], ['ionic', 140]])).toEqual([[0, 14], [0, 8]]);
+    expect(drawn).toEqual([-1, 0]);
   });
 });
 
@@ -198,6 +206,24 @@ describe('Clean Up Cycle on a drawn cycle with two species swapped', () => {
     doc.edit('Clean Up Cycle', () => { expect(cleanUpCycle(doc, m, id)).toBe(true); });
     for (const [k, t] of turns().entries()) expect(Math.abs(t - was[k])).toBeLessThan(5);
   });
+  it('leaves room between species too wide for each other\'s places', () => {
+    const doc = new Doc(), m = plainMeasure(doc), step = { short: '', name: '', inn: '', out: '' };
+    let id = 0;
+    doc.edit('cycle', () => {
+      const made = buildCycle(doc, m, { loops: [{ stations: ['A', 'B', 'C', 'D', 'E', 'F'], steps: Array(6).fill(step), middle: '' }], joins: [] } as Parameters<typeof buildCycle>[2], { names: 'short' } as Parameters<typeof buildCycle>[3], { x: 400, y: 400 });
+      id = makeSmart(doc, m, { ...none(), captions: new Set(made.captions), arrows: new Set(made.arrows) }, { layout: 'cycle' })!;
+    });
+    const slots = () => readSmart(doc, m, id)!.slots, cap = (k: number) => slots()[k].items[0].caption!;
+    const [b, c] = [cap(1), cap(2)], p = slots().map((sl) => sl.box);
+    doc.edit('Swap', () => {
+      const go = (x: number, from: number, to: number) => { const at = doc.captions.get(x)!; doc.updateCaption(x, { x: at.x + p[to].x1 - p[from].x1, y: at.y + p[to].y1 - p[from].y1 }); };
+      go(b, 1, 2); go(c, 2, 1);
+    });
+    doc.edit('Longer', () => { for (const x of [b, c]) doc.updateCaption(x, { runs: [{ text: 'a species with a very, very long name, longer than its cycle is wide' }] }); });
+    doc.edit('Clean Up Cycle', () => { expect(cleanUpCycle(doc, m, id)).toBe(true); });
+    const boxes = slots().map((sl) => sl.box);
+    boxes.forEach((x, i) => boxes.slice(i + 1).forEach((y, j) => expect(x.x1 < y.x2 && y.x1 < x.x2 && x.y1 < y.y2 && y.y1 < x.y2, `${i} ${i + 1 + j}`).toBe(false)));
+  });
 });
 
 describe('a loop that shares more than half of another', () => {
@@ -234,6 +260,25 @@ describe('Arrange Scheme with roles set by hand', () => {
     const m = plainMeasure(doc);
     applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'line' })!);
     expect(doc.arrows.get(r)!.step).toMatchObject({ reactants: ['a' + far], products: ['a' + b], manual: true });
+  });
+  it('keeps the other side when its only product is deleted, and roles that name a structure by another of its atoms', () => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    let r = 0, far = 0, b = 0, near = 0;
+    doc.edit('Draw', () => {
+      far = pair(doc, 0, 200); pair(doc, 0, 0); near = pair(doc, 120, 0); b = pair(doc, 300, 300);
+      // (each by its second atom)
+      r = arrow(doc, 20, 0, 100, 0, roles(['a' + (far + 1)], ['a' + (b + 1)], { manual: true }));
+    });
+    const lay = () => applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'line' })!);
+    lay();
+    expect(doc.arrows.get(r)!.step).toMatchObject({ manual: true });
+    doc.undo();
+    doc.edit('Delete', () => { for (const x of doc.fragmentOf(b)) doc.removeAtom(x); });
+    expect(doc.arrows.get(r)!.step!.products).toEqual([]);
+    lay();
+    const st = doc.arrows.get(r)!.step!;
+    expect(doc.fragmentOf(Number(st.reactants[0].slice(1)))).toContain(far);
+    expect([st.reactants.length, st.products, st.manual]).toEqual([1, ['a' + near], true]);
   });
 });
 
@@ -272,6 +317,21 @@ describe('Arrange Scheme as a tree with a direct step past another structure', (
     const r = doc.arrows.get(direct)!, y = doc.atoms.get(b)!.y;
     expect(Math.min(r.tail.y, r.head.y)).toBeGreaterThan(y + 5);
     expect(r.head.x).toBeGreaterThan(r.tail.x);
+  });
+  it('keeps that step\'s starting material and product, not set by hand, with nothing over the arrow', () => {
+    const doc = new Doc();
+    let direct = 0, a = 0, d = 0;
+    doc.edit('Draw', () => {
+      a = pair(doc, 0, 0); d = pair(doc, 200, 0);
+      const b = pair(doc, 100, 60);
+      arrow(doc, 10, 10, 90, 55, roles(['a' + a], ['a' + b]));
+      arrow(doc, 110, 55, 190, 10, roles(['a' + b], ['a' + d]));
+      direct = arrow(doc, 20, 0, 180, 0, roles(['a' + a], ['a' + d]));
+    });
+    const m = plainMeasure(doc);
+    applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'tree' })!);
+    expect(doc.arrows.get(direct)!.tail.y).toBeGreaterThan(doc.atoms.get(a)!.y + 5);
+    expect(rolesOf(doc.arrows.get(direct)!, schemeItems(doc, m), L, doc)).toMatchObject({ reactants: ['a' + a], products: ['a' + d], above: [], below: [] });
   });
   it('leaves the arrows of a fork going to their own products', () => {
     const doc = new Doc(), tops: number[] = [], rs: number[] = [];
@@ -470,6 +530,25 @@ describe('a hydrogen, wavy or hollow wedged bond crossed in front', () => {
   it('has a gap there, as a plain bond has', () => {
     for (const display of ['solid', 'hydrogen', 'wavy', 'hollowWedge', 'wavyWedge'] as const) expect(inkAt(crossed(display).doc), display).toBe(false);
     for (const display of ['hollowWedge', 'wavyWedge'] as const) expect(inkAt(crossed(display, 2).doc), `double ${display}`).toBe(false);
+  });
+  it('has one at each of two bonds that cross it', () => {
+    const doc = new Doc();
+    doc.bulk(() => {
+      doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(160, 100).id, 1, 'hollowWedge');
+      for (const x of [120, 145]) doc.updateBond(doc.addBond(doc.addAtom(x, 70).id, doc.addAtom(x, 130).id)!.id, { z: 1000 } as Partial<Bond>);
+    });
+    /** Is a line along the bond drawn over x? */
+    const over = (x: number) => recordPicture(doc)!.items.some((it) => {
+      if (it.kind !== 'path') return false;
+      let at = { x: 0, y: 0 };
+      return (it.segs as Seg[]).some((s) => {
+        if (s.k === 'Z') return false;
+        const from = at;
+        at = { x: s.x, y: s.y };
+        return s.k !== 'M' && Math.abs(at.x - from.x) > 1 && Math.min(from.x, at.x) < x && Math.max(from.x, at.x) > x;
+      });
+    });
+    expect([110, 120, 132, 145, 155].map(over)).toEqual([true, false, true, false, true]);
   });
   it('is drawn on both sides of it', () => {
     for (const display of ['hydrogen', 'wavy', 'hollowWedge', 'wavyWedge'] as const) {
