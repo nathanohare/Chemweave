@@ -3,10 +3,9 @@
 // Speed of the work behind each mode, without a browser: `npm run bench:core`. These run in
 // Node with jsdom, so the numbers are for comparing one version of the code with another, not
 // for what a person sees (bench/baseline.mjs times the real app in Chromium).
-// `npm run bench:core -- --outputJson bench/results/core.json` keeps the numbers;
-// `--compare <that file>` shows what changed since.
+// `node scripts/bench-run.mjs bench/results/core.json` keeps the numbers.
 
-import { bench, describe } from 'vitest';
+import * as vitest from 'vitest';
 import { Doc } from '../src/model';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -36,6 +35,28 @@ import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { JSDOM } from 'jsdom';
 
+// Vitest 5 runs a benchmark from inside a test; Vitest 4 had a bench function of its own. The speed check times the branch a
+// pull request merges into with this file too, so it runs on both (the 4 half goes once main has Vitest 5).
+type Bench = (name: string, fn: () => unknown, options?: { iterations?: number; warmupIterations?: number }) => void;
+function group(name: string, setup: (bench: Bench) => void | Promise<void>): void {
+  const four = (vitest as unknown as { bench?: Bench }).bench;
+  vitest.describe(name, () => {
+    if (four) return setup(four);
+    const listed: Parameters<Bench>[] = [];
+    // (set up as the file is read, as under 4, so what is in memory while each is timed stays the same)
+    const register = () => {
+      // (the test's name is the group's: scripts/bench-gate.mjs names each measure by it)
+      vitest.test(name, async (context) => {
+        const { bench: register5 } = context as unknown as { bench: (n: string, fn: () => unknown) => { run(options: object): Promise<unknown> } };
+        // (500 ms a measure, Vitest 4's time: 5 gives each twice that)
+        for (const [n, fn, options] of listed) await register5(n, fn).run({ time: 500, ...options });
+      }, 600_000);
+    };
+    const made = setup((...args) => { listed.push(args); });
+    return made ? made.then(register) : register();
+  });
+}
+
 const L = 14.4;
 const measure = (t: string, size: number) => t.length * size * 0.5;
 
@@ -50,7 +71,7 @@ function rings(n: number): Doc {
   return doc;
 }
 
-describe('drawing (1,000 rings, 6,000 atoms)', () => {
+group('drawing (1,000 rings, 6,000 atoms)', (bench) => {
   const doc = rings(1000);
   const text = writeCdxml(doc, { name: 'bench' });
   bench('save CDXML', () => { writeCdxml(doc, { name: 'bench' }); }, { iterations: 5 });
@@ -58,7 +79,7 @@ describe('drawing (1,000 rings, 6,000 atoms)', () => {
   bench('crossing gaps for every bond, from scratch', () => { for (const b of doc.bonds.values()) crossingGaps(doc, b, 2); }, { iterations: 5 });
 });
 
-describe('sheet (20,000 formulas)', () => {
+group('sheet (20,000 formulas)', (bench) => {
   const book = () => {
     const wb = new Workbook(['Data']);
     const s = wb.sheets[0];
@@ -83,7 +104,7 @@ describe('sheet (20,000 formulas)', () => {
   bench('open .xlsx', async () => { bytes ??= await writeXlsx(wb, pictures); await readXlsx(bytes); }, { iterations: 3 });
 });
 
-describe('document (60,000 words)', () => {
+group('document (60,000 words)', (bench) => {
   const d = newDocument();
   const n = runStyleOf(d.styles.Normal);
   const para = 'The crude product was purified by flash chromatography on silica gel (CH2Cl2/MeOH) to give 3a as a white solid. ';
@@ -142,7 +163,7 @@ function siFolder(n: number): MemoryFolder {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const RDKit: any = await createRequire(import.meta.url)('@rdkit/rdkit')();
 
-describe('SI project (300 compounds)', async () => {
+group('SI project (300 compounds)', async (bench) => {
   const folder = siFolder(300);
   const p = await SiProject.open(folder);
   // (each structure's facts worked out once: the chemistry engine is timed below)
@@ -189,7 +210,7 @@ function chainMolfile(n: number): string {
   return [...head, ...atoms, ...bonds, 'M  END', ''].join('\n');
 }
 
-describe('chemistry engine (long chains)', () => {
+group('chemistry engine (long chains)', (bench) => {
   // (450 atoms: below where the chemistry engine runs out of stack writing SMILES, so the code
   // being merged into, which has no guard for that, takes the same path and the two compare)
   const chain = chainMolfile(450);
@@ -200,7 +221,7 @@ describe('chemistry engine (long chains)', () => {
   bench('13C symmetry classes of a 1,000-atom chain', () => { symmetryClasses(atoms, bonds); }, { iterations: 3, warmupIterations: 1 });
 });
 
-describe('slides (100 slides)', () => {
+group('slides (100 slides)', (bench) => {
   const deck = new Deck();
   for (let i = 0; i < 100; i++) {
     deck.insertSlide(i, 'blank', (d) => {
@@ -249,7 +270,7 @@ function structures(n: number): Doc {
   return doc;
 }
 
-describe('big drawing (2,000 structures, 14,000 atoms)', () => {
+group('big drawing (2,000 structures, 14,000 atoms)', (bench) => {
   const doc = structures(2000);
   const text = writeCdxml(doc, { name: 'bench' });
   const first = doc.atoms.keys().next().value!;
@@ -275,7 +296,7 @@ function bigMolecule(n = 600): Doc {
   return doc;
 }
 
-describe('big molecule (600 atoms)', () => {
+group('big molecule (600 atoms)', (bench) => {
   const doc = bigMolecule();
   const text = writeCdxml(doc, { name: 'bench' });
   bench('save CDXML (600-atom molecule)', () => { writeCdxml(doc, { name: 'bench' }); }, { iterations: 5 });
@@ -294,7 +315,7 @@ function bigLog(): string {
   return parts.join('');
 }
 
-describe('Gaussian log (43 MB)', () => {
+group('Gaussian log (43 MB)', (bench) => {
   const log = bigLog();
   bench('read a 43 MB Gaussian log', () => { readQmOutput(log, 'big.log'); }, { iterations: 3, warmupIterations: 1 });
 });

@@ -5,10 +5,18 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 // @ts-expect-error (a plain JavaScript module of the scripts)
-import { ALLOWANCE, ALLOWANCES, BENCH_FILE_HASH, BUDGET_FLOOR_MS, FACTOR_RANGE, INSTANT_MS, STEP_LIMITS, TYPICAL_MS, budgetsFor, machineFactor, overBudget, slowerThanBase } from '../scripts/bench-gate.mjs';
+import { ALLOWANCE, ALLOWANCES, BENCH_FILE_HASH, BUDGET_FLOOR_MS, FACTOR_RANGE, INSTANT_MS, STEP_LIMITS, TYPICAL_MS, budgetsFor, machineFactor, measures, overBudget, slowerThanBase } from '../scripts/bench-gate.mjs';
 
 const TYPICAL = TYPICAL_MS as Record<string, number>;
 const scaled = (by: number) => Object.fromEntries(Object.entries(TYPICAL).map(([k, t]) => [k, t * by]));
+
+describe('speed reports', () => {
+  it('reads the same measures from Vitest 5 and from Vitest 4, which the branch merged into may still have', () => {
+    const four = { files: [{ groups: [{ fullName: 'bench/core.bench.ts > a group', benchmarks: [{ name: 'save', min: 2, mean: 3 }] }] }] };
+    const five = { testResults: [{ assertionResults: [{ title: 'a group', benchmarks: [{ name: 'a group > a group', tasks: [{ name: 'save', latency: { min: 2, mean: 3 } }] }] }, { title: 'no benchmarks' }] }] };
+    for (const report of [four, five]) expect(measures(report)).toEqual([{ group: 'a group', name: 'save', min: 2, mean: 3 }]);
+  });
+});
 
 describe('speed budgets', () => {
   it('fails a measure over its budget, and one whose measure is gone', () => {
@@ -104,7 +112,7 @@ describe('speed budgets', () => {
     const src = readFileSync('bench/core.bench.ts', 'utf8');
     const missing = Object.keys(TYPICAL).filter((k) => {
       const [group, name] = k.split(' / ');
-      return !src.includes(`describe('${group}'`) || !src.includes(`bench('${name}'`);
+      return !src.includes(`group('${group}'`) || !src.includes(`bench('${name}'`);
     });
     expect(missing, 'typical times in scripts/bench-gate.mjs TYPICAL_MS with no measure of that name').toEqual([]);
   });
@@ -114,7 +122,7 @@ describe('speed budgets', () => {
     const measures: string[] = [];
     let group = '';
     for (const line of readFileSync('bench/core.bench.ts', 'utf8').split('\n')) {
-      const d = line.match(/^describe\('([^']+)'/);
+      const d = line.match(/^group\('([^']+)'/);
       if (d) group = d[1];
       const b = line.match(/^\s*bench\('([^']+)'/);
       if (b) measures.push(`${group} / ${b[1]}`);

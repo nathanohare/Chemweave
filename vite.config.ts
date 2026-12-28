@@ -82,10 +82,14 @@ export default defineConfig({
   // docs/ holds the README pictures; the picture scripts write there while the page is open, so don't reload it
   server: { port: 5173, strictPort: true, watch: { ignored: ['**/docs/**'] } },
   build: {
-    // the oldest web engine the app runs on: Safari 15.4 (macOS 12.3's apps, older iPads)
-    target: ['es2022', 'safari15.4'],
+    // the oldest web engine the app runs on: Safari 15.4 (macOS 12.3's apps, older iPads). Vite 8 rewrites every
+    // class field and #private member for a "safari15.4" script target (6,000 more WeakMaps and helper calls), though
+    // Safari 15 reads them. What 15.4 can't read of ES2022 is the class static block, which "safari16" rewrites too;
+    // scripts/check-old-webkit.mjs fails the build if one gets through. The style sheets are still made for 15.4.
+    target: ['es2022', 'safari16'],
+    cssTarget: 'safari15.4',
     assetsInlineLimit: 0,
-    rollupOptions: {
+    rolldownOptions: {
       // the app, and the audience's window for presenter view
       input: { app: 'index.html', audience: 'audience.html' },
       output: { entryFileNames: `[name]${STAMP}.js`, assetFileNames: assetFileName, chunkFileNames: `[name]${STAMP}.js` },
@@ -99,7 +103,7 @@ export default defineConfig({
   css: { postcss: { plugins: [colorMixFallback()] } },
   // ("-run": without a build stamp, a worker and the chunk holding its ?worker&url address would otherwise
   // share a name and one would overwrite the other)
-  worker: { format: 'iife', rollupOptions: { output: { entryFileNames: `[name]-run${STAMP}.js` } } },
+  worker: { format: 'iife', rolldownOptions: { output: { entryFileNames: `[name]-run${STAMP}.js` } } },
   // Tests run on UTC, as on the Checks machines, so tests with clock times (Word comment dates)
   // give the same answer on a computer in any time zone. A test about time zones sets its own.
   // The real-file suites (tests/real-files.ts) are counted when skipped, and the count printed at the end.

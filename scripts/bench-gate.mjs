@@ -97,7 +97,7 @@ export const ALLOWANCES = {
   'document (60,000 words) / save .docx': 2.3, // 1.4 × 29 / 17.5
 };
 /** The hash of bench/core.bench.ts (sha-256, line ends as \n) that TYPICAL_MS is for: see TYPICAL_MS. */
-export const BENCH_FILE_HASH = '22a29e05280edb0dbac8018db67149b1336beda6425977a966e8f3420679a2fc';
+export const BENCH_FILE_HASH = '0750923f4d869d944f81f52dc88afcd8bd4a80627106d990430f76dbe9f6090d';
 /** Under this a measure is instant on any machine: its budget is never lower, and it doesn't count towards the machine factor. */
 export const INSTANT_MS = 20;
 /** Over a budget (above INSTANT_MS) by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */
@@ -182,14 +182,22 @@ export function budgetsFor(factor, typical = TYPICAL_MS) {
   return Object.fromEntries(Object.entries(typical).map(([k, t]) => [k, Math.max(INSTANT_MS, t * factor * (ALLOWANCES[k] ?? ALLOWANCE))]));
 }
 
+/**
+ * Each measure in a benchmark report, as { group, name, min, mean } (ms): Vitest 5's JSON report (a test for each group of
+ * core.bench.ts), or Vitest 4's --outputJson, which the branch merged into still writes until it has 5.
+ */
+export function measures(report) {
+  if (report.files) return report.files.flatMap((file) => file.groups.flatMap((g) => g.benchmarks.map((b) => ({ group: g.fullName.split(' > ').pop(), name: b.name, min: b.min, mean: b.mean }))));
+  return report.testResults.flatMap((file) => file.assertionResults.flatMap((t) => (t.benchmarks ?? []).flatMap((s) => s.tasks.map((b) => ({ group: t.title, name: b.name, min: b.latency.min, mean: b.latency.mean })))));
+}
+
 const read = (list) => {
   const out = {};
   for (const f of list.split(','))
-    for (const file of JSON.parse(fs.readFileSync(f, 'utf8')).files)
-      for (const g of file.groups) for (const b of g.benchmarks) {
-        const k = `${g.fullName.split(' > ').pop()} / ${b.name}`;
-        out[k] = Math.min(out[k] ?? Infinity, b.min);
-      }
+    for (const { group, name, min } of measures(JSON.parse(fs.readFileSync(f, 'utf8')))) {
+      const k = `${group} / ${name}`;
+      out[k] = Math.min(out[k] ?? Infinity, min);
+    }
   return out;
 };
 /** The measures over their budget (by more than BUDGET_FLOOR_MS, for budgets above INSTANT_MS): [{ k, now, budget }]. A budget whose measure is missing is reported too. */

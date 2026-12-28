@@ -4,6 +4,7 @@
 // all to bench/results/<date>-<commit>.json. With a file name after it
 // (`npm run bench:baseline -- bench/results/older.json`) it also prints what changed since then.
 // SKIP_BUILD=1 uses the dist/ already there. Set CHROMIUM_PATH if Playwright's own Chromium is missing.
+import { measures } from '../scripts/bench-gate.mjs';
 import { spawn, execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -36,9 +37,8 @@ console.log('node: bench/core.bench.ts…');
 const coreFile = path.join(root, 'bench/results/.core.json');
 fs.mkdirSync(path.dirname(coreFile), { recursive: true });
 try {
-  run('npx', ['vitest', 'bench', '--run', 'bench/core.bench.ts', '--outputJson', coreFile]);
-  for (const f of JSON.parse(fs.readFileSync(coreFile, 'utf8')).files)
-    for (const g of f.groups) for (const b of g.benchmarks) result.core[`${g.fullName.split(' > ').pop()} / ${b.name}`] = +b.mean.toFixed(2);
+  run('node', ['scripts/bench-run.mjs', coreFile]);
+  for (const b of measures(JSON.parse(fs.readFileSync(coreFile, 'utf8')))) result.core[`${b.group} / ${b.name}`] = +b.mean.toFixed(2);
 } catch (e) { result.core.error = String(e.message).slice(0, 500); }
 fs.rmSync(coreFile, { force: true });
 

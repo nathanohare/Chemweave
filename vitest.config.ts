@@ -7,4 +7,4 @@ import TimedSequencer from './tests/setup/timed-sequencer';
 
 // include: only this repository's own tests and benchmarks. A path given to Vitest is matched anywhere in a file's path,
 // so without it tests/x.test.ts also runs the copy in a worktree kept inside the folder (.claude/worktrees/).
-export default mergeConfig(viteConfig, defineConfig({ test: { include: ['tests/**/*.test.{ts,tsx,mts,js,mjs}'], benchmark: { include: ['bench/**/*.bench.ts'] }, sequence: { sequencer: TimedSequencer } } }));
+export default mergeConfig(viteConfig, defineConfig({ test: { include: ['tests/**/*.test.{ts,tsx,mts,js,mjs}'], benchmark: { include: ['bench/**/*.bench.ts'], suppressExportGetterWarnings: true }, sequence: { sequencer: TimedSequencer } } }));
