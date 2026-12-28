@@ -206,6 +206,6 @@ describe('a count before a raised minus', () => {
   it('is drawn lowered where it counts atoms', () => {
     const drawn = (label: string) => labelPieces(label, undefined).map((p) => (p.sub ? '_' : p.sup ? '^' : '') + p.text).join('');
     // no source needed: the digit is drawn as it is read
-    expect(['O2⁻', 'S2⁻', 'N2⁻', 'Fe3⁺', 'O2−', 'S2²⁻', 'P3⁻', 'Se2⁻'].map(drawn)).toEqual(['O_2^−', 'S_2^−', 'N_2^−', 'Fe^3+', 'O^2−', 'S_2^2−', 'P^3−', 'Se^2−']);
+    expect(['O2⁻', 'S2⁻', 'N2⁻', 'S3⁻', 'Fe3⁺', 'O2−', 'S2²⁻', 'P3⁻', 'Se2⁻'].map(drawn)).toEqual(['O_2^−', 'S_2^−', 'N_2^−', 'S_3^−', 'Fe^3+', 'O^2−', 'S_2^2−', 'P^3−', 'Se^2−']);
   });
 });

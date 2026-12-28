@@ -788,11 +788,13 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const q = shared || alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw, !!nb && !gives) ? 0 : a.charge ?? 0;
   const ring = q > 0 && !nb && a.label ? metalAfterRing(a.label, raw.atoms.map((p) => elementNumber(p.sym) ?? 0)) : -1;
   const site = labelChargeSite(raw, f, q, dummy, 0, ring < 0 ? undefined : ring);
+  // (at the far end of the chain only: the trisulfide's middle S has its two bonds)
+  const far = (i: number) => i !== f && raw.bonds.filter((b) => (b[0] === i || b[1] === i) && b[0] !== dummy && b[1] !== dummy).length < 2;
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
     const charge = p.chg + (i === site.at ? q : 0);
-    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(shared && i !== f ? { radical: 'doublet' as const } : {}), ...((alone || written) && p.rad ? { radical: p.rad === 1 ? 'singlet' : p.rad === 2 ? 'doublet' : 'triplet' } : {}), ...(a.color ? { color: a.color } : {}) }).id);
+    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(shared && far(i) ? { radical: 'doublet' as const } : {}), ...((alone || written) && p.rad ? { radical: p.rad === 1 ? 'singlet' : p.rad === 2 ? 'doublet' : 'triplet' } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
   // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
   // is placed mirrored so each centre keeps its configuration (@ or / marks in a nickname's SMILES)

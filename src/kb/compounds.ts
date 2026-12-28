@@ -274,8 +274,16 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (h.unit === 'F' || h.unit === 'K') {
     const next = hits[hits.indexOf(h) + 1];
     // (not the next reading, "473.15 K at 760 mm Hg; 30 °C at 5 mm Hg": one at another pressure, or a far one that is not in brackets)
-    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(p.slice(h.end, next.at)) && !(next.mmHg !== null && h.mmHg !== null && next.mmHg !== h.mmHg)
-      && (/^\s*\(/.test(p.slice(h.end, next.at)) || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 10)) h = next;
+    const sep = next ? p.slice(h.end, next.at) : '';
+    if (next && next.unit === 'C' && /^[\s(),;=/]*(?:[<>]\s*)?$/i.test(sep) && !(next.mmHg !== null && h.mmHg !== null && next.mmHg !== h.mmHg)
+      && (/^\s*\(/.test(sep) || Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 10)) {
+      if (next.unread) {
+        // (in brackets it is this same reading, at a pressure that can't be read; after it, another one)
+        if (/^\s*\(/.test(sep) && h.mmHg === null) return { value: null, note: noteText(t) };
+      } else if (next.mmHg !== null || h.mmHg === null) h = next;
+      // (a pressure said for the first only is its °C's too, when that is the same temperature; else it is not known to be this reading)
+      else if (Math.abs(toCelsius(h.a, h.unit) - toCelsius(next.a, next.unit)) <= 2.5) h = { ...next, mmHg: h.mmHg, mmHgEnd: h.mmHgEnd };
+    }
   }
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone

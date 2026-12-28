@@ -67,7 +67,18 @@ export function idsAfterPaste(name: string, had: TableIds, from: string[][], to:
   const give = (kind: string, there: readonly string[], count: number, isPasted: (i: number) => boolean, was: (i: number) => number | null, says: (i: number) => unknown, isNamed: (i: number) => boolean): string[] => {
     const out = Array.from({ length: count }, (_, i) => (isPasted(i) || i >= there.length ? '' : there[i])), used = new Set(out);
     for (let i = 0; i < count; i++) if (!out[i]) { const k = was(i); if (k !== null && !used.has(there[k])) used.add((out[i] = there[k])); }
-    for (let i = 0; i < count; i++) if (!out[i]) { let id = isNamed(i) ? '' : freshId(); for (let salt = 0; !id || used.has(id) || there.includes(id); salt++) id = `p${hashText(JSON.stringify([name, kind, says(i), salt]))}`; used.add((out[i] = id)); }
+    // (lines that say the same go on from the last one's salt: from 0 again, thousands of them would take minutes)
+    const next = new Map<string, number>(), taken = new Set(there);
+    for (let i = 0; i < count; i++) if (!out[i]) {
+      let id = isNamed(i) ? '' : freshId();
+      if (!id || used.has(id) || taken.has(id)) {
+        const said = says(i), key = JSON.stringify(said);
+        let salt = next.get(key) ?? 0;
+        do id = `p${hashText(JSON.stringify([name, kind, said, salt++]))}`; while (used.has(id) || taken.has(id));
+        next.set(key, salt);
+      }
+      used.add((out[i] = id));
+    }
     return out;
   };
   const headed = at.r < heads, cols = headed ? columnsOf(from, to, n, m, [heads, heads]) : Array.from({ length: m }, (_, j) => (j < n ? j : null));
