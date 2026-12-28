@@ -133,10 +133,13 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     out.steps++;
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, is paired by how it is made, as Animate Reaction
     // pairs it: the bonds kept are as many whichever C–O bond breaks)
-    const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : isomersApart(A, B, chemMap(doc, A, B, hint, new Map(cfg.pairs ?? [])), new Set(cfg.pairs?.map(([a]) => a)));
-    // (how the step was made is worked out only for structures of a size the search can take, as the
-    // hint is: on a polymer the two rules walk every fragment again for every leaving group)
-    const known = cfg.pairs?.length || A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
+    // (how the step was made, and which isomer is which, are worked out only for structures of a size
+    // the search can take, as the hint is: on a polymer the rules walk every fragment again for every
+    // leaving group)
+    const large = A.nodes.size * B.nodes.size > MADE_LIMIT || Math.max(A.nodes.size, B.nodes.size) > MADE_SIDE;
+    const mapped = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
+    const own = large || (cfg.exact && cfg.pairs) ? mapped : isomersApart(A, B, mapped, new Set(cfg.pairs?.map(([a]) => a)));
+    const known = cfg.pairs?.length || large ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
     const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
