@@ -1,4 +1,4 @@
-Fixed: Spreadsheet: Delete Sheet Rows (Columns) with a whole column (row) also selected deletes only the rows (columns) picked, not every one.
+Fixed: Spreadsheet: Delete Sheet Rows (Columns) with a whole column (row) also selected deletes only the rows (columns) selected, not every one.
 Fixed: Spreadsheet: with Header Row off, a typed quantity takes its unit from the table's column name, not from a heading above the table.
 Fixed: Spreadsheet: deleting very many separate rows at once no longer freezes the window.
 Fixed: Spreadsheet: Cut and Paste no longer puts cells over part of a data table.
