@@ -11,7 +11,7 @@ export type PubChemState =
   | { kind: 'busy' }
   | { kind: 'none' } // PubChem hasn't got this structure
   | { kind: 'error'; message: string }
-  | { kind: 'found'; c: Compound; as?: FoundAs };
+  | { kind: 'found'; c: Compound; as?: FoundAs; /** What to check: found by SMILES, which doesn't tell a complex's isomers apart. */ note?: string };
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -42,7 +42,7 @@ export function pubchemHtml(state: PubChemState, i: number): string {
   const measured = values('Melting point', c.meltingPoint) + values('Boiling point', c.boilingPoint) + values('Density', c.density);
   return `<div class="pubchem">
     <details class="pc" open><summary${measured ? ' data-info="Measured values as each source reports them."' : ''}>PubChem</summary>
-    ${state.as === 'drawn' ? `<p class="warn small">${esc(foundAsText(state.as))}</p>` : ''}<table>
+    ${state.note ? `<p class="warn small">${esc(state.note)}</p>` : ''}${state.as === 'drawn' ? `<p class="warn small">${esc(foundAsText(state.as))}</p>` : ''}<table>
       <tr><th>Name</th><td class="pc-name">${esc(c.title) || '<span class="muted">—</span>'}</td></tr>
       ${iupac}
       <tr><th>CAS</th><td>${c.cas.length ? c.cas.slice(0, 3).map(esc).join(', ') : '<span class="muted">none listed</span>'}</td></tr>
@@ -60,11 +60,11 @@ export function pubchemHtml(state: PubChemState, i: number): string {
 }
 
 /** The caption a PubChem button puts under the structure, or null when there's nothing to put. */
-export function pubchemRuns(kind: 'pcname' | 'pccas' | 'pchaz', c: Compound, as?: FoundAs): TextRun[] | null {
+export function pubchemRuns(kind: 'pcname' | 'pccas' | 'pchaz', c: Compound, as?: FoundAs, note?: string): TextRun[] | null {
   // (under a racemate, the enantiomer's name, number or hazards say whose they are)
   const whose = as === 'drawn' ? ' (enantiomer)' : '';
   if (kind === 'pcname') return c.title ? [{ text: c.title + whose }] : null;
-  if (kind === 'pccas') return c.cas.length ? [{ text: `CAS RN ${c.cas[0]}${whose}` }] : null;
+  if (kind === 'pccas') return c.cas.length ? [{ text: `CAS RN ${c.cas[0]}${whose}${note ? ' (check isomer)' : ''}` }] : null;
   const h = c.hazards;
   if (!h.signal && !h.statements.length) return null;
   const lines = h.statements.map((s) => `${s.code} ${s.text}`);
