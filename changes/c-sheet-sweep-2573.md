@@ -2,9 +2,9 @@ Fixed: Spreadsheet: Paste Values of whole rows copied from a sheet with a cell f
 Fixed: Spreadsheet: after a query is refreshed with its columns in another order, a formula typed in the Total Row (=B3-B2) goes on reading the same columns, and the notes on the Total Row stay.
 Fixed: Spreadsheet: a query step that splits a column at each delimiter makes another column when a refresh brings values with more pieces, instead of leaving the last pieces out.
 Fixed: Spreadsheet: a formula over a very large empty block (=SUM(A1:XFD1048576) with a cell in the last corner) shows #NUM! instead of using up all memory, and a query of such a sheet says that it has too many cells.
-Fixed: Spreadsheet: conditional formatting on a large block with few cells filled in no longer stops the program.
+Fixed: Spreadsheet: conditional formatting on a large block with few cells filled in no longer stops Chemweave.
 Fixed: Spreadsheet: a PivotTable with thousands of items on both its rows and its columns says that it would be too large, instead of using up all memory.
-Fixed: Spreadsheet: LINEST and LOGEST with more than 1,000 columns of x values show #NUM! at once, instead of stopping the program for half a minute.
+Fixed: Spreadsheet: LINEST and LOGEST with more than 1,000 columns of x values show #NUM! at once, instead of stopping Chemweave for half a minute.
 Fixed: Spreadsheet: Find and Replace All with several blocks selected with Ctrl+click stay in those blocks, instead of changing the whole sheet.
 Fixed: Spreadsheet: cutting cells and pasting them into another workbook leaves a picture placed in a cell where it was and says so, instead of deleting it.
 Fixed: Spreadsheet: looking up compounds on PubChem skips the cells of hidden columns, as it does those of hidden rows.
