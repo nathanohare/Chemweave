@@ -139,7 +139,7 @@ export function setOlderApart(f: FlagFile, open: (compound: string, field: strin
     const old = t.resolved, on = old ? parseAnchor(a) : null, now = on?.kind === 'note' ? f.notes[a] : undefined;
     if (!old || on?.kind !== 'note' || !now || !isOne(old.flag, now) || old.flag.comment === now.comment || on.note !== apartId(now)) continue;
     any = true;
-    if (old.flag.comment.trim() && !t.replies.some((x) => x.text === old.flag.comment && x.by === old.by && x.at === old.at)) t.replies.push({ text: old.flag.comment, by: old.by, at: old.at });
+    if (old.flag.comment.trim() && !t.replies.some((x) => x.text === old.flag.comment && x.by === old.flag.by && x.at === old.flag.at)) t.replies.push({ text: old.flag.comment, by: old.flag.by, at: old.flag.at });
     delete t.resolved;
   }
   for (const [main, t] of Object.entries(f.threads)) {
@@ -147,7 +147,7 @@ export function setOlderApart(f: FlagFile, open: (compound: string, field: strin
     if (!old || at?.kind !== 'compound' || !now || isOne(old.flag, now)) continue;
     any = true;
     // (after both were written: the open one's once the other was resolved. With a time that can't be read, or before both: with both)
-    const [from, until, since] = [old.flag.at, old.at, now.at].map((x) => Date.parse(x)), isAfter = (r: FlagNote, x: number): boolean => !(Date.parse(r.at) < x), forOld = (r: FlagNote): boolean => (r.to === undefined ? isAfter(r, from) && !(isAfter(r, since) && Date.parse(r.at) > until) : r.to === old.flag.at), forNow = (r: FlagNote): boolean => (r.to === undefined ? isAfter(r, since) : r.to !== old.flag.at || r.to === now.at);
+    const [from, until, since] = [old.flag.at, old.at, now.at].map((x) => Date.parse(x)), isAfter = (r: FlagNote, x: number): boolean => !(Date.parse(r.at) < x), named = (r: FlagNote): boolean => r.to !== undefined && (r.to === old.flag.at || r.to === now.at), forOld = (r: FlagNote): boolean => (named(r) ? r.to === old.flag.at : isAfter(r, from) && !(isAfter(r, since) && Date.parse(r.at) > until)), forNow = (r: FlagNote): boolean => (named(r) ? r.to === now.at : isAfter(r, since));
     const answers = t.replies.filter((r) => forOld(r) || !forNow(r)), left = t.replies.filter((r) => forNow(r) || !forOld(r));
     if (!notes) { notes = new Map(); for (const [a, x] of Object.entries(f.threads)) { const on = x.resolved ? parseAnchor(a) : null; if (on?.kind === 'note') { const k = compoundAnchor(on.id, on.field), l = notes.get(k); if (l) l.push(x); else notes.set(k, [x]); } } }
     // (a copy that flagged the field again has put it in one already)
