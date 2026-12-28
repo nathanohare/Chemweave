@@ -118,8 +118,8 @@ describe('a label of a metal with its groups spelled before the donor atom', () 
       return Math.max(1, performance.now() - at);
     };
     expect(took(8000) / took(2000)).toBeLessThan(12);
-    // (and the ethylenes are still read as ligands of their own)
-    expect(labelGraph('KPtCl3(C2H4)', 0)).toBeNull();
+    // (and the ethylenes are still read as ligands of their own, Zeise's salt among them)
+    expect(labelGraph('KPtCl3(C2H4)', 0)).not.toBeNull();
     expect(reads('Pt(C2H4)Cl2')).toBe(reads('PtCl2(C2H4)'));
   });
   it('is read quickly when thousands of halides are written on the metal', () => {
