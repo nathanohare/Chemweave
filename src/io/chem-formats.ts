@@ -2609,8 +2609,8 @@ const DISPLAY: Record<FStereo, BondDisplay> = { wedge: 'wedge', hash: 'hashWedge
  * How a bond read from a file is drawn. An "either" double bond is drawn crossed only where it could
  * be E or Z (each end bonded to something else; a label's S=O written out is not), and only with
  * `either`: for a real file someone opened or pasted, not the chemistry engine's molfile for a
- * SMILES or one kept in an SI project, which marks every double bond the SMILES leaves open so (the command line's
- * and MCP draw ask for it: addMolfile's `either`).
+ * SMILES or one kept in an SI project, which marks every double bond the SMILES leaves open so (what draws a SMILES or
+ * a name asks for it: addMolfile's `either`).
  */
 function bondDisplay(m: FMol, b: FBond, either: boolean, byAtom: Map<number, number[]>): BondDisplay {
   if (b.dative) return 'dative';
@@ -2982,7 +2982,7 @@ export interface SceneStats { atoms: number; bonds: number; arrows: number; text
  * Draw a scene as a new drawing in `style`, scaled so its bonds are the style's length and put at
  * the page's top left (or round the origin when there's no page). `fromFile`: the scene is a real file's (opened, pasted, an SD record), whose "either" double bonds are drawn crossed.
  */
-export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = null, opts: { fromFile?: boolean } = {}): { doc: Doc; stats: SceneStats } {
+export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = null, opts: { fromFile?: boolean; /** As addMolfile's. */ either?: boolean } = {}): { doc: Doc; stats: SceneStats } {
   const doc = new Doc();
   doc.style = { ...style };
   doc.page = page;
@@ -3034,7 +3034,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       const byAtom = bondsByAtom(m.bonds);
       for (const b of m.bonds) {
         if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
+        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!(opts.fromFile || opts.either), byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.faceGuessed ? { faceGuessed: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);

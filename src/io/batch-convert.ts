@@ -196,7 +196,7 @@ function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true, 
   // (atoms with no place in the file (no coordinates) are counted, as opening the file says them)
   if (lost) lost.atoms += scene.leftOut ?? 0;
   try {
-    const d = sceneToDoc(scene, style, null, { fromFile }).doc;
+    const d = sceneToDoc(scene, style, null, { fromFile, either: true }).doc;
     if (query && d.atoms.size) addQueryCounts(query, scene);
     return d.atoms.size ? d : null;
   } catch {

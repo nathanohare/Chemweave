@@ -6,6 +6,7 @@ import { numberFirst } from './typed-charge';
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { carboxylateBeside, oneCharge } from '../label-charge';
 import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula, valenceOfBonds } from './elements';
+import { paddlewheelHalf } from './loose-ligands';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { bracketsUnbalanced, L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, labelJoinAt, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -363,6 +364,18 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         for (const i of cl) for (const m of rh) {
           if (!d.bonds.some((b) => (b.a === i && b.b === m) || (b.a === m && b.b === i))) d.bonds.push({ a: i, b: m, order: 9 });
         }
+      }
+    }
+    // (each carboxylate of Rh2(OAc)4 holds one metal by its C–O and gives the other a pair of its C=O: labels.ts, paddlewheelHalf)
+    if (!NICKNAMES[body] && paddlewheelHalf(body)) {
+      const metals = d.atoms.flatMap((a, i) => (metal(i) && !a.dummy ? [i] : [])), near = (i: number) => bonds.filter((b) => b.a === i || b.b === i);
+      for (const b of bonds) {
+        const o = b.order !== 2 ? -1 : g.atoms[b.a].z === 8 ? b.a : g.atoms[b.b].z === 8 ? b.b : -1;
+        const held = o < 0 ? [] : near(other(b, o)).map((x) => other(x, other(b, o))).filter((k) => k !== o && g.atoms[k].z === 8).flatMap((k) => near(k).map((x) => other(x, k)).filter(metal));
+        if (held.length !== 1 || metals.length !== 2) continue;
+        d.bonds.push({ a: o, b: metals.find((k) => k !== held[0])!, order: 9 });
+        given.add(o);
+        changed = true;
       }
     }
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the

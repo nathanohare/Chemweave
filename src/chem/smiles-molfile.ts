@@ -5,7 +5,7 @@ import { elementNumber, groupNumber } from './elements';
 import { smilesGraph, hasMacrocycle } from './engine-guard';
 
 /** The parts of RDKit's JavaScript molecule this needs. */
-interface EngineMol { is_valid(): boolean; set_new_coords(useCoordGen?: boolean): boolean; get_molblock(): string; get_v3Kmolblock(): string; delete(): void }
+interface EngineMol { is_valid(): boolean; set_new_coords(useCoordGen?: boolean): boolean; get_molblock(): string; get_v3Kmolblock(): string; get_stereo_tags?(): string; delete(): void }
 
 /**
  * The engine writes a CXSMILES's * as the atom list "NOT [H]" when the extras give it no label; a
@@ -53,6 +53,30 @@ function pairsFromDonors(molblock: string): string {
 }
 
 /**
+ * The engine's molfile with every double bond the SMILES leaves open marked "either". The engine marks one itself, but not
+ * beside a double bond whose E or Z is given, the second of C/C=C/C=CC, which would be read from its layout as E: such a
+ * bond has a descriptor in the molfile read back and none in the SMILES.
+ */
+function openBondsMarked(rdkit: { get_mol(s: string): EngineMol | null }, mol: EngineMol, molblock: string, smiles: string): string {
+  if (!/[/\\]/.test(smiles) || !mol.get_stereo_tags) return molblock;
+  const bonds = (m: EngineMol): [number, number][] => ((JSON.parse(m.get_stereo_tags!()) as { CIP_bonds?: [number, number, string][] }).CIP_bonds ?? []).map(([a, b]) => [a + 1, b + 1]);
+  const drawn = rdkit.get_mol(molblock);
+  try {
+    if (!drawn?.is_valid()) return molblock;
+    const said = new Set(bonds(mol).map(([a, b]) => `${Math.min(a, b)} ${Math.max(a, b)}`));
+    for (const [a, b] of bonds(drawn)) {
+      if (said.has(`${Math.min(a, b)} ${Math.max(a, b)}`)) continue;
+      const pair = (x: string, y: string) => `(?:${x}${y}|${y}${x})`, v2 = (k: number) => String(k).padStart(3);
+      molblock = molblock.replace(new RegExp(`^(${pair(v2(a), v2(b))}  2)  0`, 'm'), '$1  3')
+        .replace(new RegExp(`^(M {2}V30 \\d+ 2 (?:${a} ${b}|${b} ${a}))$`, 'm'), '$1 CFG=2');
+    }
+    return molblock;
+  } finally {
+    drawn?.delete();
+  }
+}
+
+/**
  * A molfile for a SMILES, laid out by the engine (CoordGen, except for a macrocycle); null when it can't be read. A CXSMILES (RDKit
  * reads its extras) is written as V3000, which keeps its enhanced stereo (and, or, abs groups),
  * and keeps its own coordinates when it has them.
@@ -72,7 +96,7 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
       }
       if (!laid) mol.set_new_coords(false);
     }
-    return pairsFromDonors(cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock());
+    return pairsFromDonors(openBondsMarked(rdkit, mol, cx ? starsAsR(mol.get_v3Kmolblock()) : mol.get_molblock(), smiles));
   } finally {
     mol.delete();
   }

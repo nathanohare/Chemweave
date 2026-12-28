@@ -120,3 +120,33 @@ export function differentIsomers(a: string | undefined, b: string | undefined): 
     return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
   });
 }
+
+/**
+ * Does a molfile have a metal that could be either of two isomers, cis or trans, fac or mer, whose drawing doesn't show which: a square planar
+ * one with no ligand of its four there three times, or one with six and none there five times, drawn crooked or as a hexagon? Not two
+ * donors of one chelate ring beside two others the same, which can only be cis.
+ */
+export function unshownIsomer(molblock: string): boolean {
+  const m = readMol(molblock);
+  if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return false;
+  const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) ? [i] : []));
+  const marks = metals.length ? ligandMarks(m) : null;
+  if (!marks) return false;
+  return metals.some((i) => {
+    const near = m.nbrs[i], n = near.length;
+    if ((n === 4 && !squarePlanar(m, i)) || near.some(({ to }) => sideOn(m, i, to)) || opposites(m, i, marks) !== null) return false;
+    const counts = new Map<string, number>();
+    for (const { to } of near) counts.set(marks[to], (counts.get(marks[to]) ?? 0) + 1);
+    return Math.max(...counts.values()) <= n - 2 && !(n === 4 && near.some(({ to }) => near.some((x) => x.to !== to && joinedOffMetal(m, i, to, x.to))));
+  });
+}
+/** Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to seven? */
+function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
+  const seen = new Set([metal, from]);
+  let at = [from];
+  for (let step = 0; step < 5 && at.length; step++) {
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
+    if (at.includes(to)) return true;
+  }
+  return false;
+}
