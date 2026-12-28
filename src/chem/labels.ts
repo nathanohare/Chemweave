@@ -5430,6 +5430,8 @@ export function elementListOf(label: string): string[] | null {
 const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   // (hydrazoic, isocyanic and isothiocyanic acid, whose one hydrogen ends the text)
   N3H: 'N=[N+]=[N-]', OCNH: 'N=C=O', SCNH: 'N=C=S',
+  // (cyanogen azide, and diazomethane with deuterium)
+  N3CN: 'N(=[N+]=[N-])C#N', NCN3: 'N(=[N+]=[N-])C#N', CD2N2: 'C([2H])([2H])=[N+]=[N-]', CHDN2: 'C([2H])=[N+]=[N-]', CDHN2: 'C([2H])=[N+]=[N-]',
   'I3-': '[I-](I)I', 'Br3-': '[Br-].BrBr', 'O2+': '[O+]=[O]',
   // (the 1,4-dioxane complex of germanium dichloride, as its two parts: the Ge(II) has no hydrogen)
   ...Object.fromEntries(['Cl', 'Br'].flatMap((x) => [`Ge${x}2(dioxane)`, `Ge${x}2·dioxane`, `Ge${x}2•dioxane`, `Ge${x}2(1,4-dioxane)`, `Ge${x}2·1,4-dioxane`, `Ge${x}2•1,4-dioxane`, `Ge${x}2·(dioxane)`, `${x}2Ge(dioxane)`, `${x}2Ge(1,4-dioxane)`].map((name) => [name, `[Ge](${x})${x}.C1COCCO1`]))),
@@ -5515,7 +5517,8 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   try {
     r = readLabel(chargeOnTheLine(label), ext, charge, mass, link);
     // (a carboxylate or sulfonate ion on its own, O2CMe−, is the one it is when bonded, not a peroxide with a C⁻)
-    if (ext === 0 && /^O2[CS]/.test(label) && r.g?.atoms[0]?.z === 8 && !r.g.atoms[0].charge) {
+    // (never one with its cation in it, O2CNa: whether that has a salt's anion is asked of this reading)
+    if (ext === 0 && /^O2[CS](?!.*(?:Li|Na|K|Rb|Cs|NH4)\)?\d?$)/.test(label) && r.g?.atoms[0]?.z === 8 && !r.g.atoms[0].charge) {
       const ion = readLabel(chargeOnTheLine(label), 1, charge, mass);
       if (ion.g?.atoms[0]?.z === 8 && ion.g.atoms[0].charge === -1 && ion.g.bonds.every((b) => (b.a && b.b) || [6, 16].includes(ion.g!.atoms[b.a || b.b].z))) r = { ...ion, over: ion.over.filter((o) => o.atom !== 0) };
     }
@@ -5972,6 +5975,78 @@ export const isOwnName = (label: string): boolean => isTheirs(label.trim()) || i
 /** Whether a name a person has defined starts at this character of a label. */
 const ownNameAt = (label: string, at: number): boolean => !!NICK_NAMES.get(label[at])?.some((n) => isTheirs(n) && label.startsWith(n, at) && !/[a-z]/.test(label[at + n.length] ?? ''));
 
+/** The d-block metals, zinc's group with them, and the lanthanides and actinides. */
+const dBlock = (z: number): boolean => { const n = groupNumber(z) ?? (z > 56 && isMetal(z) ? 3 : 0); return n >= 3 && n <= 12; };
+
+/**
+ * A label whose text says plainly what it is, but which read from its first letter on would be a chain with hydrogens nobody wrote,
+ * read by another spelling of it. Null for any other label.
+ */
+function respelled(label: string, ext: number, charge: number, link: boolean): LabelRead | null {
+  // (an ammonium salt as its potassium salt is read, CH3CO2NH4 and (NH4)2PdCl4: not a hydroxylamine, nor an amide on the metal)
+  const last = /(?:O2|O3|COO|O[ST]s|O[AT][cf]|OMs|O(?:Ph|Me|Et)|(?:Ac|Tf|Ts|Ms|Bz|Piv|Ph|Me|Et)O|S(?:Ph|Me|Et)?|SCN|NC[OS]|N3)NH4$|^O2[CS].{2,40}NH4$/.test(label) && !/^(?:[NO]\d|S|O[^2])NH4$/.test(label), first = last ? null : /^(?:NH4|\(NH4\)([2-6]?))(?=S$|[A-Z])/.exec(label);
+  if (last || (first && (/\)?2?S$/.test(label) && label.length < 8 || dBlock(leadingMetal(label.slice(first[0].length)) ?? 0)))) {
+    const n = Number(first?.[1] || 1), text = last ? `${label.slice(0, -3)}K` : `K${first![1] ?? ''}${label.slice(first![0].length)}`;
+    // (NH4NO2 has its cation first, and nothing else in a label is an ammonium: Pd(PPh3)NH4 is left)
+    const own = /K/.test(text.replace('K', '')) || elementNumber(text) !== undefined ? null : readLabel(text, ext, charge, 0, link), g = own?.g;
+    const at = (k: number) => g!.bonds.filter((b) => b.a === k || b.b === k), ks = g ? g.atoms.flatMap((a, k) => (a.z === 19 ? [k] : [])) : [];
+    // (the potassium of CO2K on a carbon has a bond to its oxygen, and K2S its two: those are the ions here)
+    const near = ks.map((k) => at(k).map((b) => (b.a === k ? b.b : b.a)));
+    // (the metal has the minus of the anion it is the middle of: NH4AuCl4, not NH4Au)
+    if (g && !own.over.length && ks.length === n && (last || ((g.atoms.some((a) => a.charge < 0) || near.some((x) => x.length)) && g.atoms.length > n + (label.endsWith('S') ? 0 : 2))) && near.every((x) => x.length < 2 && x.every((k) => [7, 8, 16].includes(g.atoms[k].z)))) {
+      const atoms = g.atoms.map((a, k) => (ks.includes(k) ? { z: 7, hCount: 4, charge: 1, aromatic: false, dummy: false } : { ...a }));
+      for (const [k] of near) if (k !== undefined) atoms[k].charge -= 1;
+      return { ...own, g: { atoms, bonds: g.bonds.filter((b) => !ks.includes(b.a) && !ks.includes(b.b)) }, pos: undefined, written: undefined, salt: new Set([...own.salt ?? [], ...ks]) };
+    }
+    return null;
+  }
+  if (ext || charge || link) return null;
+  // (a dimer in brackets, ((CO)2RhCl)2 or [Cp*RhCl2]2: two of what is in them, the ligands of each on its own metal)
+  const unit = halfOfDimer(label);
+  if (unit) {
+    const own = buildLabel(unit, 0), g = own.g, metals = g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
+    if (g && !own.over.length && metals.length === 1 && dBlock(metals[0].z) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
+      const n = g.atoms.length;
+      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))] }, pos: undefined, written: undefined, salt: undefined };
+    }
+  }
+  // (two cyanides or two azides, one on each side of the metal: NCZnCN and N3PdN3)
+  const sides = /^(NC|N3)([A-Z][a-z]?)(CN|N3)$/.exec(label);
+  if (sides && (sides[1] === 'N3') === (sides[3] === 'N3') && dBlock(elementNumber(sides[2]) ?? 0)) return { ...readLabel(`${sides[2]}(${sides[3]})2`, 0, 0), pos: undefined };
+  // (an azide on a metal with its groups after it, N3PbPh3)
+  const azide = /^N3((?:Pb|Hg|Zn|Tl|In|Ga|Al)(?:(?:Me|Et|Ph|Bu)\d?))$/.exec(label);
+  if (azide) return { ...readLabel(`${azide[1]}N3`, 0, 0), pos: undefined };
+  // (a nitrite, its metal last)
+  const nitrite = /^NO2(Li|Na|K|Rb|Cs|Ag)$/.exec(label);
+  if (nitrite) return { ...readLabel(`${nitrite[1]}NO2`, 0, 0), pos: undefined };
+  // (a thiocyanate from its nitrogen, NCSMe and NCSCH2Ph, not a thioamide, whose hydrogens would be written; on a silicon or tin the isothiocyanate or isocyanate it is)
+  const cyanate = /^NC([SO])(?=[A-Z(])/.exec(label), rest = cyanate ? groupWritten(label.slice(3)) : null, head = rest?.g.atoms[0];
+  if (cyanate && head && !head.dummy && !head.charge) {
+    const silyl = [14, 32, 50].includes(head.z);
+    if (silyl || (cyanate[1] === 'S' && head.z === 6)) return { g: joinedParts({ g: parseSmiles(silyl ? `N=C=${cyanate[1]}` : 'SC#N') }, 0, rest!, 3).g, over: [] };
+  }
+  return null;
+}
+
+/**
+ * What is in the brackets of a metal dimer's label, [Cp*RhCl2]2 or ((CO)2RhCl)2: a complex with a carbonyl, a cyclopentadienyl or an anion on
+ * its metal, as those that go in twos have. Not a complex ion short of its sign, [Ru(bpy)3]2 or [Fe(CN)6]2. Null for any other label.
+ */
+export function halfOfDimer(label: string): string | null {
+  const two = /^(?:\((.{3,60})\)|\[(.{3,60})\])2$/.exec(label), unit = two?.[1] ?? two?.[2];
+  return unit && holdsMetal(unit) && /Cl|Br|[FI](?![a-z])|O[A-Z(]|\([OS]R?|S[A-Z(]|CO(?!D)|Cp|\(H\)/.test(unit) && inOnePair(label) ? unit : null;
+}
+
+/** Is a label one pair of brackets with a count after it, the first bracket closed only by the last? */
+function inOnePair(label: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < label.length; i++) {
+    if (label[i] === '(' || label[i] === '[') depth++;
+    else if ((label[i] === ')' || label[i] === ']') && !--depth) return i === label.length - 2;
+  }
+  return false;
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone, or with its digit or all of it on the line, Ac3+, is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
@@ -6064,6 +6139,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     r.over = [...unit.over, ...unit.over.map((o) => ({ ...o, atom: o.atom + n }))];
     return r;
   }
+  const again = NICKNAMES[label] || mass ? null : respelled(label, ext, charge, link);
+  if (again) return again;
   // (an aryl isocyanide written out on a metal, Ni(CNC6H4Me)4, is not read: its CN is no nitrile on a ring, as in 4-CNC6H4)
   if (/(?:^|[^-])CNC6H[45]/.test(label) && isMetal(elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') ?? 0) && !NICKNAMES[label]) return r;
   // (nor is a salt of two or more alkali metals on a bond, which has no atom for it)

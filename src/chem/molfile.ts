@@ -819,6 +819,9 @@ const isMainGroup = (z: number): boolean => { const p = tablePosition(z); return
 /** The elements the chemistry engine gives no fourth bond as a dative one. */
 const ATE = GROUP_13;
 
+/** The most atoms labels are written out to in one molfile; a label past that is written as one that isn't read. */
+const MOST_WRITTEN = 100_000;
+
 /** The most atoms a group on a C=C is compared over for eitherDoubles' two-of-one-group test. */
 const MAX_TWIN = 200;
 /**
@@ -1047,6 +1050,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   let wedgesUnsaid = 0;
   // (wedges from a label with three bonds that are left to the one that says the same alone: keptMark)
   const unsaid = new Set<number>();
+  /** Double bonds to a label with nothing drawn on its other side, by their place in `bonds`. */
+  const sideless: number[] = [];
   // (those of them with no wedge left at their atom that says the same: the reader is told)
   const lost = new Set<number>();
   const inLabel: number[] = [];
@@ -1417,7 +1422,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (not a generic label, a lone Ar is the aryl group, not argon)
     const lone = a.label && !isGenericLabel(a.label) && !isOwnName(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
     // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)
-    if (lone && (!lone.expected || abbreviatedCation(a.label!, 'kind' in lone ? lone : null)) && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy)) {
+    if (lone && (!lone.expected || abbreviatedCation(a.label!, 'kind' in lone ? lone : null)) && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy) && (lone.graph.atoms.length < 2 || atoms.length + lone.graph.atoms.length <= MOST_WRITTEN)) {
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
@@ -1477,6 +1482,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // charge, added below, goes on the end N, which has none left, C=N⁺=N–Al⁻)
       const between = labelBridge(doc, a), bridge = charged.has(id) && between?.gives === undefined ? null : between;
       if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge); }
+      // (no more atoms than any drawing has: thousands of labels of thousands of atoms each, from a made-up file, would use up the memory)
+      if (g && g.atoms.length > 1 && atoms.length + g.atoms.length > MOST_WRITTEN) { g = null; bridgeEnd.delete(id); }
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)
@@ -1835,8 +1842,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           && !drawnCisRing(doc, b, inSet) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
+      // (one to a label with nothing drawn on its other side, C=CHMe or C=NOH: where the label's group is was not drawn, so its E or Z is not known either)
+      if (order === 2 && !stereo && [b.a1, b.a2].some((id) => { const k = attach.get(id); return !!doc.atoms.get(id)?.label && doc.degree(id) === 1 && k !== undefined && map[k + 1] === -1; })) sideless.push(bonds.length);
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });
     }
+  }
+  if (sideless.length) {
+    const either = eitherDoubles({ atoms: atoms.map((x) => ({ z: elementNumber(x.sym) ?? 0, charge: x.charge, aromatic: false, dummy: false })), bonds: bonds.map((x) => ({ a: x.a, b: x.b, order: x.order })) }, atoms.map(() => 0));
+    for (const k of sideless) if (either[k]) bonds[k] = { ...bonds[k], stereo: 3 };
   }
 
   // An H-Dot or H-Dash (a ring-fusion carbon's hydrogen toward or away from the reader, as the
