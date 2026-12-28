@@ -1259,10 +1259,22 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
   return out;
 }
 
-/** Whether two groups have the same heavy atoms, whatever their charges and hydrogens. */
+/**
+ * Whether two groups are built alike: the same heavy atoms, whatever their charges and hydrogens,
+ * joined by as many bonds between them, and both with double or aromatic bonds or neither. A name's
+ * ligand is only the group kept under it where the two are built the same way: a cyclopentadienide's
+ * five carbons in a ring with its double bonds are no cyclopentyl anion and no pentyl chain, which a
+ * file can leave under the name Cp.
+ */
 function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
-  const list = (g: MiniGraph) => g.atoms.map((x) => x.z).filter((z) => z !== 1).sort((x, y) => x - y).join();
-  return !!p && list(p) === list(q);
+  const heavy = (g: MiniGraph) => g.atoms.map((x, i) => [x, i] as const).filter(([x]) => x.z !== 1 && !x.dummy).map(([, i]) => i);
+  const sig = (g: MiniGraph) => {
+    const own = new Set(heavy(g));
+    const bonds = g.bonds.filter((b) => own.has(b.a) && own.has(b.b));
+    const loose = bonds.some((b) => b.order > 1) || [...own].some((i) => g.atoms[i].aromatic);
+    return `${[...own].map((i) => g.atoms[i].z).sort((x, y) => x - y).join()}|${bonds.length}|${loose}`;
+  };
+  return !!p && sig(p) === sig(q);
 }
 
 /**

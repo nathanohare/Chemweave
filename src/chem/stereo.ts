@@ -1639,7 +1639,11 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (a.stereoLabel?.manual) doc.updateAtom(id, { stereoLabel: untyped(a.stereoLabel) });
+      if (a.stereoLabel?.manual) {
+        const back = untyped(a.stereoLabel);
+        const now = { ...a, stereoLabel: back };
+        doc.updateAtom(id, { stereoLabel: placedAgain(back, atomStereoText(now, doc.stereo), a, (t) => atomStereoPlace(doc, { ...a, stereoLabel: undefined }, t, measure)) });
+      }
       return;
     }
     const p = atomStereoPlace(doc, a, t, measure);
@@ -1650,7 +1654,11 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     if (!t) {
       // the typed text goes too, so it isn't shown where the rules can't decide (or haven't yet);
       // the text it was typed over (a file's) comes back
-      if (b.stereoLabel?.manual) doc.updateBond(id, { stereoLabel: untyped(b.stereoLabel) });
+      if (b.stereoLabel?.manual) {
+        const back = untyped(b.stereoLabel), m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
+        const now = { ...b, stereoLabel: back };
+        doc.updateBond(id, { stereoLabel: placedAgain(back, bondStereoText(now, doc.stereo), { x: (m.x + n.x) / 2, y: (m.y + n.y) / 2 }, (t) => bondStereoPlace(doc, { ...b, stereoLabel: undefined }, t, measure)) });
+      }
       return;
     }
     const p = bondStereoPlace(doc, b, t, measure);
@@ -1708,4 +1716,15 @@ function untyped(l: StereoLabel): StereoLabel {
   const { typedOver, manual: _m, fromFile: _f, ...rest } = l;
   void _m; void _f;
   return { ...rest, text: typedOver?.text ?? '', ...(typedOver?.fromFile ? { fromFile: true } : {}) };
+}
+
+/**
+ * A label the program placed, placed again for the text it shows now: the typed text it stands under
+ * is seldom as wide as the automatic one, so keeping the typed label's place moved the label by that
+ * difference every time a text was typed and cleared. One moved or sized by hand stays where it is.
+ */
+function placedAgain(l: StereoLabel, text: string | null, where: Vec, place: (t: string) => PlacedLabel): StereoLabel {
+  if (!l.auto || !text) return l;
+  const p = place(text);
+  return { ...l, dx: p.x - where.x, dy: p.y - where.y, size: p.size };
 }

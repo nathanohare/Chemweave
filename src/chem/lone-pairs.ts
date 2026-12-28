@@ -22,7 +22,7 @@ import { circledShift, electronsOf, OCTET, sharedOrders, type Electrons } from '
 import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './elements';
 import { heldAtoms } from './hydrogens';
 import { makePin, RADICAL_IONS, shapeAxis, symbolOwner } from './pins';
-import { labelBridge } from './diatomic-bridge';
+import { labelBridge, ownBonds } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { pushAll } from '../io/min-max';
 import type { Measure } from '../editor/arrange';
@@ -254,7 +254,7 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   // (a hydrogen or ionic bond takes none of its electrons; one to a metal is counted as any other)
   // (OCH2 or CONH between two atoms: the bond that meets its other end is not this atom's)
   const link = a.group ? null : labelBridge(doc, a);
-  const { orders, given, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second).map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 }
+  const { orders, given, taken } = link ? { orders: ownBonds(doc, a).filter((b) => b.id !== link.second).map((b) => b.order), given: 0, taken: 0 }
     : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)

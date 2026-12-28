@@ -277,11 +277,13 @@ function singlyCharged(text: string, at: number): boolean {
   // (nor is it after an oxidation state, [Pd(0)]- and)
   if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && (!plus || ion.endsWith('(0)]'))) return false;
   if (plus) return /^\[.*\]$/.test(ion) ? /[A-Z].*[A-Z\d]/.test(ion) : ONE_PLUS.test(ion);
-  if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
-  // (one that may be a name as well: a hyphen before the rest of a list, F- and Cl-substituted or [Pd(PPh3)4]- and [Ni]-catalyzed,
-  // and after a name in brackets before any word)
+  // (one that may be a name as well: a hyphen before the rest of a list, NO2- and CF3-substituted or
+  // [Pd(PPh3)4]- and [Ni]-catalyzed, and after a name in brackets before any word. A list of ions,
+  // NO2- and NO3-, is no such list: leadsList passes over an item that ends with a sign of its own)
   const bracketed = /^\[.*\]$/.test(ion), rest = text.slice(at + 1, at + 200);
-  if (leadsList(rest) || bracketed && /^\s+[a-z]{2}/.test(rest)) return false;
+  if (leadsList(rest)) return false;
+  if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
+  if (bracketed && /^\s+[a-z]{2}/.test(rest)) return false;
   return bracketed ? /[A-Z].*[A-Z\d]/.test(ion) : PLAIN_ANIONS.has(ion);
 }
 

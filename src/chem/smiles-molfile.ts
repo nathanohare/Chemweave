@@ -1,6 +1,6 @@
 // A SMILES (or a CXSMILES with its |…| extras) as a molfile, by the chemistry engine (RDKit).
 
-import { cxForEngine, cxSmiles } from './reaction-io';
+import { cxFieldName, cxFields, cxForEngine, cxSmiles } from './reaction-io';
 import { elementNumber, groupNumber } from './elements';
 import { smilesGraph, hasMacrocycle } from './engine-guard';
 
@@ -65,7 +65,9 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
     // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a
     // macrocycle gets the engine's classic layout instead, as the layouts for Clean Up do; when
     // CoordGen fails or throws, the classic layout is tried)
-    if (!cx || !/(^|[,;])\(/.test(cx.extras)) {
+    // (the coordinates as a field of their own, however the program that wrote them parted the
+    // fields: a space before the bracket, or a semicolon in place of the comma, is still coordinates)
+    if (!cx || !cxFields(cx.extras).some((f) => cxFieldName(f) === '(')) {
       let laid = false;
       if (!hasMacrocycle(smilesGraph(smiles))) {
         try { laid = mol.set_new_coords(true) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }

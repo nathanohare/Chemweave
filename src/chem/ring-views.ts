@@ -808,7 +808,9 @@ export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: 
   const out = new Set<number>();
   for (const g of groups) {
     const left = g.inner.filter((id) => !atoms.has(id));
-    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+    // (a hydrogen bonded to nothing stands on no atom of the group, so it is not left out of one: it
+    // is an atom of its own, which is taken only where it is chosen itself)
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.degree(id) > 0 && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
   }
   return [...out];
 }
