@@ -120,7 +120,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -160,7 +160,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, isReservedNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -175,7 +175,7 @@ import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHig
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText, placeholderRect, scaleShapeData } from '../deck/deck';
-import { crossedBonds, lineAcross } from '../chem/fragments';
+import { brokenBonds, crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
@@ -1660,7 +1660,8 @@ export class Editor {
   private startGroupScale(d: Drag, grp: number): void {
     const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
     // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, go with it)
-    for (const id of [...sel.atoms]) for (const x of doc.fragmentOf(id)) if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x);
+    const seen = new Set<number>();
+    for (const id of [...sel.atoms]) if (!seen.has(id)) for (const x of doc.fragmentOf(id)) { seen.add(x); if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x); }
     const box = selectionBox(doc, sel, this.measure());
     if (!box) return;
     const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
@@ -6400,7 +6401,8 @@ export class Editor {
     const L = this.doc.style.bondLength;
     for (const id of frames) {
       const s = this.doc.shapes.get(id);
-      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked) continue;
+      // (a hidden or locked plate, as every ordinary press passes over it)
+      if (!s?.plate || s.plate.kind !== 'tlc' || s.plate.locked || !this.shapePickable(id)) continue;
       const at = plateFromBox(shapeBox(s), s.plate, L).at;
       const spot = tlcSpotAt(s.plate, at, L, p);
       if (spot) return { frame: id, ...spot, at };
@@ -8450,9 +8452,9 @@ export class Editor {
         const z = o.depth?.has(id) ? o.depth.get(id) : a.depth;
         // (a depth changed keeps the 3-D place in step, as the Perspective tools keep it)
         const deep = z !== a.depth ? { depth: z, ...(a.xyz ? { xyz: z === undefined ? undefined : [p.x, p.y, -z] as [number, number, number] } : {}) } : {};
-        // (an H-Dot or H-Dash turned over with a flipped layout)
+        // (an H-Dot or H-Dash turned over with a flipped layout, or put on a ring drawn flat from a chair, which showed it by its shape)
         const h = o.hDot?.get(id);
-        const dot = h && a.hDot && h !== a.hDot ? { hDot: h } : {};
+        const dot = a.hDot && o.unmark?.includes(id) ? { hDot: undefined } : h && h !== a.hDot ? { hDot: h } : {};
         if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-3 || z !== a.depth || 'hDot' in dot) moves.push([id, { x: p.x, y: p.y, ...deep, ...dot }]);
       }
       for (const [id, d] of o.displays) {
@@ -9086,6 +9088,8 @@ export class Editor {
     // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
     if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
+    // (NC is the isocyano group's own formula: that group may be written so, no other)
+    if (isReservedNickname(label) && !same && !g.smiles.includes('[C-]')) return `“${label}” is a formula. Choose another name.`;
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
     doc.edit('Contract Label', () => {
@@ -10093,10 +10097,12 @@ export class Editor {
   /**
    * After Redo: a text box it brought back empty (Add Caption, then Undo before anything was
    * typed) is open for typing again, as Add Caption left it, rather than an empty box nobody sees;
-   * left empty again, it goes with its step as it would have then.
+   * left empty again, it goes with its step as it would have then. Not one that only moved or changed in that step, nor
+   * one put in with other things: closing it would take all of that back.
    */
   reopenRedone(applied: string[] = this.doc.lastApplied): void {
-    const id = applied.filter((k) => k[0] === 'c').map((k) => Number(k.slice(1)))
+    const made = new Set(this.doc.lastMade());
+    const id = applied.filter((k) => k[0] === 'c' && made.has(k) && made.size === 1).map((k) => Number(k.slice(1)))
       .find((c) => { const cap = this.doc.captions.get(c); return !!cap && !cap.ph && !plainText(cap.runs).trim(); });
     if (id !== undefined && !this.captionEd?.isOpen) this.typeInto(id);
   }
@@ -10129,7 +10135,8 @@ export class Editor {
    * no selected bracket has one.
    */
   bracketPartnerState(): 'select' | 'deselect' | null {
-    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined);
+    // (a hidden or locked half can't be picked through the other)
+    const mates = [...this.sel.shapes].map((id) => bracketPartner(this.doc, id)).filter((x): x is number => x !== undefined && (this.sel.shapes.has(x) || this.shapePickable(x)));
     if (!mates.length) return null;
     return mates.every((m) => this.sel.shapes.has(m)) ? 'deselect' : 'select';
   }
@@ -10139,7 +10146,7 @@ export class Editor {
     const state = this.bracketPartnerState();
     if (!state) return;
     const sel = { ...this.sel, shapes: new Set(this.sel.shapes) };
-    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined) sel.shapes.add(m); }
+    if (state === 'select') for (const id of this.sel.shapes) { const m = bracketPartner(this.doc, id); if (m !== undefined && this.shapePickable(m)) sel.shapes.add(m); }
     else {
       // keep the half that was clicked: the one first in the selection
       const keep = new Set<number>();
@@ -12814,7 +12821,7 @@ export class Editor {
       ctx.lineWidth = Math.max(ctx.lineWidth, 3 / this.r.view.scale);
       ctx.strokeStyle = '#e0141e';
       ctx.beginPath();
-      for (const id of crossedBonds(doc, d.start, d.last)) {
+      for (const id of brokenBonds(doc, d.start, d.last)) {
         const b = doc.bonds.get(id)!, a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
         ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y);
       }
@@ -13414,16 +13421,4 @@ function depthMiddles(doc: Doc, ids: number[]): Map<number, number> {
     for (const x of part) out.set(x, mid);
   }
   return out;
-}
-
-/** Do these atoms' depths show a configuration (depthCentres: as the engine is shown the drawing)? */
-function depthShowsStereo(doc: Doc, ids: number[]): boolean {
-  const seen = new Set<number>();
-  for (const id of ids) {
-    if (seen.has(id) || !doc.atoms.has(id)) continue;
-    const f = doc.fragmentOf(id);
-    for (const x of f) seen.add(x);
-    if (depthCentres(doc, f).size) return true;
-  }
-  return false;
 }

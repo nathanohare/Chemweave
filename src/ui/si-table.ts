@@ -9,7 +9,7 @@
 import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
-import { mergeWhole, type Told } from '../si/table-merge';
+import { TooManyCells, mergeWhole, type Told } from '../si/table-merge';
 import { SiRichBox, keysNow, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
@@ -155,13 +155,19 @@ export class SiTableEditor {
 
   /** Save what is being typed; done when every save of this table has been written. */
   commit(): Promise<void> {
+    const saves = this.saves;
     for (const b of this.boxes) b.commit();
     this.noteBox?.commit();
     this.captionBox?.commit();
     // (a label typed and not left yet)
     if (this.t && !this.gone && this.labelBox.value.trim() !== String(this.t.label ?? '')) void this.saveLabel();
+    // (typed in a cell that was drawn again since it could not be saved: its new box knows nothing of that)
+    if (this.t && this.failed && saves === this.saves && JSON.stringify(this.t.rows) !== JSON.stringify(this.base?.rows)) void this.save();
     return this.pending;
   }
+  /** How many saves were begun, and whether the last one failed. */
+  private saves = 0;
+  private failed = false;
 
   /** Done when every save of this table so far has been written. */
   settled(): Promise<void> { return this.pending; }
@@ -432,7 +438,7 @@ export class SiTableEditor {
           label: this.host.label,
           mentionable: this.host.mentionable,
           refused: (m) => this.host.flash(m),
-          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; void this.save().then((ok) => { if (!ok) box.unsaved(); }); } },
+          changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; const ids = idsNow(this.t!); void this.save().then((ok) => { if (!ok) { box.unsaved(); if (!this.boxes.includes(box)) this.boxNow(ids, s.r, s.c)?.unsaved(); } }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
         td.addEventListener('mousedown', (e) => {
@@ -576,6 +582,7 @@ export class SiTableEditor {
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
     let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
+    this.saves++;
     this.pending = this.pending.then(async () => {
       try {
         const was = this.base;
@@ -591,11 +598,13 @@ export class SiTableEditor {
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
         this.base = saved;
+        this.failed = false;
         this.showNotes(was);
         // (the look of the whole table may be the file's)
         if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
       } catch (e) {
         ok = false;
+        this.failed = true;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
       }
     }).then(() => {}, () => {});
@@ -655,6 +664,13 @@ export class SiTableEditor {
     if (typing.sel) selectIn(box, typing.sel);
   }
 
+  /** The box of the cell that was at `r`, `c` when the rows and columns were called `ids`, in the table as it is shown now. */
+  private boxNow(ids: TableIds | null, r: number, c: number): SiRichBox | undefined {
+    const now = tableIds(this.t!), [i, j] = ids && now ? [now.rows.indexOf(ids.rows[r]), now.cols.indexOf(ids.cols[c])] : [r, c];
+    const el = this.grid.querySelector(`td[data-r="${i}"][data-c="${j}"] .si-rich`);
+    return this.boxes.find((b) => b.el === el);
+  }
+
   /** The cell being typed in, and what is selected in its text. */
   private typingNow(): Typing | null {
     const box = this.boxes.find((b) => b.el === document.activeElement)?.el, td = box?.closest('td');
@@ -702,7 +718,11 @@ export class SiTableEditor {
           // (one that can't be saved, which save says, is not shown either)
           if (!(await this.save())) {
             // (what came from the file while it was tried stays)
-            this.t = was && this.base && this.base !== was && this.merges !== had ? mergeWhole(was, before, this.base).table : before;
+            this.t = before;
+            if (was && this.base && this.base !== was && this.merges !== had) {
+              // (the two are too large together: the table as it was, still without the file's change, which the next save finds)
+              try { this.t = mergeWhole(was, before, this.base).table; } catch (e) { if (!(e instanceof TooManyCells)) throw e; this.base = was; }
+            }
             this.cache = null;
             ok = false;
             if (first) throw new Error('');
@@ -754,7 +774,7 @@ export class SiTableEditor {
       this.tell(got);
       this.merges++;
       this.repaint(ids, null);
-    } catch (e) { this.t = now; throw e; }
+    } catch (e) { this.t = now; throw e instanceof TooManyCells ? new Error(PAGE_FULL) : e; }
   }
 
   private align(a: Align): Promise<void> {

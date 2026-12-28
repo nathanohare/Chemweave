@@ -57,7 +57,7 @@ export function templateGroupOf(more: TemplateAtomMore | undefined): string | un
   return moreOf(more).group;
 }
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
-function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string; fileLabel?: boolean; hByRule?: boolean } {
+export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string; fileLabel?: boolean; hByRule?: boolean } {
   if (!m || typeof m !== 'object') return {};
   const { iso, rad, hd, es, grp, file } = m as TemplateAtomMore;
   const esOk = !!es && typeof es === 'object' && (es.type === 'abs' || ((es.type === 'and' || es.type === 'or') && (es.group === undefined || (Number.isInteger(es.group) && es.group > 0))));

@@ -76,12 +76,15 @@ export function drawnGroupProblem(drawing: Contents): string | null {
   return typeof a === 'string' ? a : null;
 }
 
+/** An atom whose charge a symbol beside it showed, with the charge in its label: the symbols are left behind (one whose label has the sign typed in it, N+H3, shows it already). */
+const chargeInLabel = <T extends Partial<Atom>>(a: T): T => { if (!a.hideCharge || /[+−⁺⁻]|-$/.test(a.label ?? '')) return a; const { hideCharge: _, ...rest } = a; return rest as T; };
+
 /**
  * Only the structure of a drawing: its atoms and bonds, and the chiral flag drawn beside it, which
  * says what its wedges mean (text, arrows and other shapes beside it are no part of a group).
  */
 export function groupOnly(drawing: Contents): Contents {
-  return { atoms: drawing.atoms, bonds: drawing.bonds, captions: [], arrows: [], shapes: drawing.shapes.filter(isChiralFlag) };
+  return { atoms: drawing.atoms.map(chargeInLabel), bonds: drawing.bonds, captions: [], arrows: [], shapes: drawing.shapes.filter(isChiralFlag) };
 }
 
 /** The chiral flag of a drawn group ('Absolute', 'Relative' or 'Racemic'), where it has one. */
@@ -100,6 +103,14 @@ function eitherWay(doc: Doc, b: Bond | undefined): void {
 
 const plainBond = (b: Bond): boolean => b.display === 'solid';
 
+/** Whether the carbon a label is bonded by (CF3, CH3, Ph) would have more than four bonds with bonds of these orders in all to the rest. */
+function labelOverfull(a: Atom, orders: number): boolean {
+  const g = atomLabelGraph(a), c = g?.atoms[0];
+  if (!g || !c || c.z !== 6 || c.dummy) return false;
+  const own = c.aromatic ? 3 : g.bonds.reduce((t, b) => (b.a === 0 || b.b === 0 ? t + b.order : t), 0);
+  return own + (c.hCount ?? 0) + Math.abs(c.charge) + orders > 4;
+}
+
 /** The middle angle of the widest gap between `taken` angles. */
 function openAngle(taken: readonly number[], at = 0.5): number {
   if (!taken.length) return 0;
@@ -113,7 +124,7 @@ function openAngle(taken: readonly number[], at = 0.5): number {
  * Put a drawn group in place of the R label on atom `id` of `doc`, inside an edit: turned to point away from
  * the core, at the core's bond length. False, with nothing changed, when it can't be: a drawing that is no one
  * group, wedges on both sides of the one bond, which can't say both centers' configurations, or a double bond
- * to an atom of the core with no hydrogen left for it.
+ * to an atom of the core with no hydrogen left for it, or from the core to such an atom of the group.
  */
 export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: number): boolean {
   const a = doc.atoms.get(id);
@@ -130,6 +141,10 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
     const far = doc.atoms.get(other(joint, id))!;
     if (!far.label && !far.multi && hasImplicitH(far.z) && implicitHydrogens(far.z, doc.valenceSum(far.id), far.charge) < bond.order - joint.order) return false;
   }
+  // (a bond to a metal, a hydrogen bond and the like take no hydrogen)
+  const extra = core.reduce((t, b) => t + (outsideValence(b) ? 0 : b.order), 0) - bond.order;
+  if (extra > 0 && first.label && labelOverfull(first, bond.order + extra)) return false;
+  if (core.length && extra > 0 && !first.label && hasImplicitH(first.z) && implicitHydrogens(first.z, g.valenceSum(first.id), first.charge) < extra) return false;
   // the way out: from the atoms the core bonds it by
   let dx = 0, dy = 0;
   for (const b of core) {
@@ -147,7 +162,7 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   const bare = (x: Atom): Partial<Atom> => {
     const { id: _id, x: _x, y: _y, xyz: _xyz, ...rest } = structuredClone(x);
     for (const f of OWN_FIELDS) delete (rest as Record<string, unknown>)[f];
-    return rest;
+    return chargeInLabel(rest);
   };
   const { x: ax, y: ay } = a, kept = doc.adj.get(id)?.length ? core : [];
   const ids = new Map<number, number>([[first.id, id]]);

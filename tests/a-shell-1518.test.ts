@@ -173,12 +173,14 @@ describe('Send Feedback, closed after the report went', () => {
     d.close();
     expect(title(open()).value).toBe('');
   });
-  it('starts empty after Close when the text was too long for GitHub’s form, but keeps what is typed after that', () => {
+  it('starts empty after Close when the text was too long for GitHub’s form, but keeps what is typed after that', async () => {
     const open = setup('');
     let d = open();
     title(d).value = 'Wedge flips';
     d.querySelector('textarea')!.value = 'x'.repeat(20000);
     d.querySelector('form')!.requestSubmit();
+    // (what was written goes once the clipboard has it)
+    await new Promise((r) => setTimeout(r));
     expect(d.open).toBe(true);
     const close = () => [...d.querySelectorAll('button')].find((b) => /^(Close|Cancel)$/.test(b.textContent!))!.click();
     close();
@@ -187,6 +189,7 @@ describe('Send Feedback, closed after the report went', () => {
     title(d).value = 'Wedge flips';
     d.querySelector('textarea')!.value = 'x'.repeat(20000);
     d.querySelector('form')!.requestSubmit();
+    await new Promise((r) => setTimeout(r));
     change(title(d), 'Another');
     close();
     d = open();
