@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8, zlibSync } from 'fflate';
 import { newDocument, runStyleOf, type DocText } from '../src/document/document';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
-import { listMarkers } from '../src/text/paragraphs';
+import { listMarkers, ownSchemeId } from '../src/text/paragraphs';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TableData, TextRun } from '../src/model';
 
@@ -56,6 +56,8 @@ describe('a group of figures in an .odt file', () => {
     // (one in the line of text keeps its pictures there)
     const line = readOdt(odt(P(`one<draw:g text:anchor-type="as-char">${picture('svg:x="10pt" svg:y="20pt"')}</draw:g>`), { picture: png(2835) }));
     expect(figures(line.doc).map((f) => f.x)).toEqual([undefined]);
+    const words = readOdt(odt(P(`one<draw:g text:anchor-type="as-char">${box('svg:x="10pt" svg:y="20pt"', 'Label')}</draw:g>`)));
+    expect(Object.values(words.doc.objects).map((o) => o.kind === 'textbox' && o.float?.inline)).toEqual([true]);
   });
 });
 
@@ -93,6 +95,14 @@ describe('a column break in an .odt file', () => {
     // (a style can switch its parent's off)
     const auto = para('Col', 'fo:break-before="column"') + para('No', 'fo:break-before="auto"', 'style:parent-style-name="Col"');
     expect(readOdt(odt(P('one') + P('two', 'Col') + P('three', 'No'), { auto })).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true, false]);
+    // (or have the break after it)
+    expect(readOdt(odt(P('one', 'After') + P('two'), { auto: para('After', 'fo:break-after="column"') })).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true]);
+  });
+  it('is kept before a table of contents', async () => {
+    const t: DocText = { ...text([['one'], [''], ['Intro', { style: 'Heading1' }]]), objects: { 1: { kind: 'toc', levels: 1 } } };
+    t.runs = [{ ...N, text: 'one\n' }, { ...N, obj: 1, text: '\uFFFC' }, { ...N, text: '\nIntro' }];
+    t.paras[1] = { colBreak: true };
+    expect(readOdt(await writeOdt(t)).doc.paras.map((p) => !!p.colBreak)).toEqual([false, true, false]);
   });
 });
 
@@ -125,6 +135,8 @@ describe('a table of contents that lists more than the headings', () => {
     expect(lines(got.doc)[0]).toBe('Something else\t1');
     expect(got.warnings.join(' ')).toContain('table of contents was kept as the text it had');
     expect(readOdt(odt(toc(''))).warnings).toEqual([]);
+    // (in a table's cell too, where none is live)
+    expect(readOdt(odt(`<table:table><table:table-column/><table:table-row><table:table-cell>${toc('')}</table:table-cell></table:table-row></table:table>`)).warnings.join(' ')).toContain('does not update');
   });
 });
 
@@ -133,6 +145,9 @@ describe('a reference to a caption that is opened as text', () => {
     const styles = '<style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>';
     const { doc } = readOdt(odt(P('See <text:sequence-ref text:ref-name="none" text:reference-format="category-and-value"><text:span text:style-name="B">Figure</text:span> 7</text:sequence-ref>.'), { auto: styles }));
     expect(rt.normalizeRuns(doc.runs).map((r) => [r.text, !!r.bold])).toEqual([['See ', false], ['Figure', true], [' 7.', false]]);
+    // (in a link, all of it is in the link)
+    const linked = readOdt(odt(P('<text:a xlink:href="https://example.org/"><text:sequence-ref text:ref-name="none" text:reference-format="category-and-value"><text:span text:style-name="B">Figure</text:span> 7</text:sequence-ref></text:a>'), { auto: styles })).doc;
+    expect(linked.runs.map((r) => [r.text, r.link])).toEqual([['Figure', 'https://example.org/'], [' 7', 'https://example.org/']]);
   });
 });
 
@@ -145,9 +160,9 @@ describe('damaged or unusual sizes in the styles of an .odt file', () => {
   });
   it('are of the style’s own where the paragraphs’ default is a percentage too', () => {
     const fallback = '<style:default-style style:family="paragraph"><style:text-properties fo:font-size="200%"/></style:default-style>';
-    const { doc } = readOdt(odt(P('x', 'A'), { styles: fallback + size('A', '150%', 'None') }));
-    // 150% of 12 pt, and not 200% of what is above it again
-    expect(doc.runs.find((r) => r.text === 'x')?.size).toBe(18);
+    const sizes = readOdt(odt(P('w') + P('x', 'A') + P('y', 'B') + P('z', 'C'), { styles: fallback + size('A', '150%', 'None') + size('B', '100%', 'None') + size('C', '10pt', 'A') })).doc;
+    const of = (t: string) => sizes.runs.find((r) => r.text.includes(t))!.size!;
+    expect([of('x') / of('w'), of('y') / of('w'), of('z')]).toEqual([1.5, 1, 10]);
   });
 });
 
@@ -161,5 +176,10 @@ describe('headings numbered with a level between that has no number', () => {
     const was = listMarkers(doc.paras);
     expect(was[2]).toMatch(/^2\..*1\.$/);
     expect(listMarkers(readOdt(await writeOdt(doc)).doc.paras)).toEqual(was);
+  });
+  it('and a list whose numbers show a level that is only words keeps them all', async () => {
+    const scheme = ownSchemeId([{ fmt: 'decimal', text: '%1.' }, { fmt: 'decimal', text: 'Part' }, { fmt: 'decimal', text: '%1.%2.%3)' }])!;
+    const t = text([['a', { list: 'number', scheme }], ['b', { list: 'number', level: 1, scheme }], ['c', { list: 'number', level: 2, scheme }], ['d', { list: 'number', level: 2, scheme }]]);
+    expect(listMarkers(readOdt(await writeOdt(t)).doc.paras)).toEqual(['1.', 'Part', '1.1.1)', '1.1.2)']);
   });
 });

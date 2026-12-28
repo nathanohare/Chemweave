@@ -148,7 +148,7 @@ const within = (v: number | null): number | null => (v === null ? null : boxLen(
 // ---------------------------------------------------------------- reading
 
 interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline as ODF gives it, each setting its own, as a style can set one alone (cleanText puts them together). */ uStyle?: string; uType?: string; uWidth?: string; uMode?: string; uColor?: string; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean; size?: number; /** A size given as a share of its parent's (fo:font-size in percent), until that is known (overText). */ sizeOf?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
-interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; colBreak?: boolean; keepNext?: boolean; /** A new page after the paragraph (fo:break-after). */ breakAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
+interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; colBreak?: boolean; keepNext?: boolean; /** A new page or column after the paragraph (fo:break-after). */ breakAfter?: boolean; columnAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
   // (each side's border and the room inside it a setting of its own, as a style can set one side alone; null for none)
   bTop?: BorderLine | null; bBottom?: BorderLine | null; bLeft?: BorderLine | null; bRight?: BorderLine | null; padLeft?: number; padRight?: number; /** False: paragraphs with the same borders each have their own (style:join-border). */ join?: boolean; /** Page numbers start again here, from this (style:page-number on a style that names a master page). */ restart?: number }
 /** A list as numbered so far (ODF 1.3 Part 3, 5.3): the number each level last had; lists that go on share one. */
@@ -187,9 +187,9 @@ export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPT
 
 /** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
 export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
-/** Said when something in a table's title or notes can't be kept (only text and page numbers are). */
 /** Said on opening of a table of contents that can't be a live one here (contentsKept, partOrMore). */
-export const ODT_CONTENTS_NOTE = 'A table of contents was kept as the text it had, because it lists something other than the headings here. It does not update: to have one that does, delete it and insert a new one.';
+export const ODT_CONTENTS_NOTE = 'A table of contents was kept as the text it had, and does not update. To have one that does, delete it and insert a new one.';
+/** Said when something in a table's title or notes can't be kept (only text and page numbers are). */
 export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titles and notes were left out.';
 
 /** The page number formats a field can have (style:num-format), as the document holds them. */
@@ -359,9 +359,9 @@ const pageShape = (el: Element): { el: Element; page: number } => {
 };
 
 /** A paragraph's or table's own page breaks, and column break before it (fo:break-before and fo:break-after, ODF 1.3 Part 3, 20.184 and 20.185). */
-function breaks(el: Element | null): Pick<ParaProps, 'pageBreak' | 'colBreak' | 'breakAfter'> {
+function breaks(el: Element | null): Pick<ParaProps, 'pageBreak' | 'colBreak' | 'breakAfter' | 'columnAfter'> {
   const before = attr(el, 'fo', 'break-before'), after = attr(el, 'fo', 'break-after');
-  return { ...(before ? { pageBreak: before === 'page', colBreak: before === 'column' } : {}), ...(after ? { breakAfter: after === 'page' } : {}) };
+  return { ...(before ? { pageBreak: before === 'page', colBreak: before === 'column' } : {}), ...(after ? { breakAfter: after === 'page', columnAfter: after === 'column' } : {}) };
 }
 
 /** A border as ODF gives it (fo:border, as XSL's: "width style color"), its lines' widths from style:border-line-width ("inner space outer") for a double one; null for none. */
@@ -924,10 +924,12 @@ class OdtReader {
     for (let n = 0; cur && n < 20 && !chain.includes(cur); n++) { chain.unshift(cur); cur = cur.parent ? this.styles.get(styleKey(family, cur.parent)) : undefined; }
     // (a paragraph starts from the paragraphs' default style)
     const out: Resolved = { text: {}, own: {}, para: family === 'paragraph' ? { ...this.defaults.para } : {} };
+    const fallback = this.defaults.text;
     for (const s of chain) {
       // (a size in percent is of the style's before it; a paragraph's first, of the paragraphs' default)
-      const before = out.own.size ?? (family === 'paragraph' ? this.defaults.text.size ?? 12 : undefined), of = out.own.sizeOf ?? 1;
+      const before = out.own.size ?? (family === 'paragraph' && fallback.sizeOf === undefined ? fallback.size ?? 12 : undefined), of = out.own.sizeOf ?? (family === 'paragraph' ? fallback.sizeOf : undefined) ?? 1;
       Object.assign(out.own, s.text);
+      if (s.text.size !== undefined) out.own.sizeOf = undefined;
       if (s.text.sizeOf !== undefined) { if (before !== undefined) { out.own.size = shareOf(before, s.text.sizeOf); out.own.sizeOf = undefined; } else out.own.sizeOf = of * s.text.sizeOf; }
       Object.assign(out.para, s.para);
       if (s.master !== undefined) out.master = s.master;
@@ -1074,6 +1076,7 @@ class OdtReader {
             titleBreak = false;
             this.table(el, title, notes, into, titlePage ?? undefined);
             if (t.para.breakAfter) this.b.pendingBreak = true;
+            if (t.para.columnAfter) this.b.pendingColumn = true;
           } else this.table(el, title, notes, into, titlePage ?? undefined);
           titlePage = null;
           title = undefined;
@@ -1090,10 +1093,10 @@ class OdtReader {
             if (heading) this.blocks(kids(heading), ctx);
             this.counter.step({});
             this.b.object({ kind: 'toc', levels: Math.min(3, Math.floor(depth)), ...(src.getElementsByTagNameNS(NS.text, 'index-entry-link-start').length ? {} : { noLinks: true }) }, this.b.styleLook({}));
-            this.b.endPara(this.contentsPara(heading ? undefined : kid(inside, 'p')));
+            this.b.endPara(this.contentsPara(kid(inside, 'p')));
             break;
           }
-          if (!into && src) this.warnings.add(ODT_CONTENTS_NOTE);
+          if (src) this.warnings.add(ODT_CONTENTS_NOTE);
           this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into);
           break;
         }
@@ -1252,8 +1255,8 @@ class OdtReader {
   }
 
   /** The page a paragraph begins: where its page numbers start again, those of the document's start are its first page's, and further on a section's on a new page. */
-  private pageBegun(p: ParaProps): Pick<ParaStyle, 'pageBreak' | 'section'> {
-    if (p.restart === undefined) return p.pageBreak ? { pageBreak: true } : {};
+  private pageBegun(p: ParaProps): Pick<ParaStyle, 'pageBreak' | 'colBreak' | 'section'> {
+    if (p.restart === undefined) return p.pageBreak ? { pageBreak: true } : p.colBreak ? { colBreak: true } : {};
     if (this.b.paraCount) return { section: { kind: 'nextPage', restart: p.restart } };
     this.firstPage = p.restart;
     return p.pageBreak ? { pageBreak: true } : {};
@@ -1383,6 +1386,7 @@ class OdtReader {
     this.pending.clear();
     this.b.endPara(cur);
     if (p.breakAfter) this.b.pendingBreak = true;
+    if (p.columnAfter) this.b.pendingColumn = true;
   }
 
   /** The references to caption numbers (text:sequence-ref) and the numbers they name. */
@@ -1543,7 +1547,7 @@ class OdtReader {
         case 'sequence-ref': {
           const to = attr(c, 'text', 'ref-name'), as = attr(c, 'text', 'reference-format');
           if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { this.inline(c, look, out, link, cell); break; }
-          this.holdObject(this.captions.add(to, this.shownRuns(c, look)).obj, out, look, cell, link);
+          this.holdObject(this.captions.add(to, this.shownRuns(c, look, link)).obj, out, look, cell, link);
           break;
         }
         // an index entry at a point (text:alphabetical-index-mark, ODF 1.3 Part 3): its paragraph's, as Word's XE field is
@@ -1563,10 +1567,10 @@ class OdtReader {
   }
 
   /** The words a field shows, each in its own look; one piece of no look where they are all alike. */
-  private shownRuns(el: Element, look: rt.RunStyle): TextRun[] {
+  private shownRuns(el: Element, look: rt.RunStyle, link: string | undefined): TextRun[] {
     const got: TextRun[] = [], text = bodyText(el).map(([t]) => t).join('');
     const line = this.line;
-    this.inline(el, look, got, undefined, true);
+    this.inline(el, look, got, link, true);
     this.line = line;
     // (a line break or an object in it, which no field shows: only its words)
     return got.length > 1 && got.every((r) => r.obj === undefined && r.text !== '\n') && got.map((r) => r.text).join('') === text ? got : [{ ...(got.length === 1 && got[0].obj === undefined ? got[0] : {}), text }];
@@ -1709,7 +1713,7 @@ class OdtReader {
     const g = this.graphicProps(attr(frame, 'draw', 'style-name'));
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
     // (one in the line of text, as-char, stays in it)
-    const inLine = attr(frame, 'text', 'anchor-type') === 'as-char';
+    const inLine = (attr(frame, 'text', 'anchor-type') ?? attr(group, 'text', 'anchor-type')) === 'as-char';
     const fill = get('draw', 'fill') === 'none' ? null : get('draw', 'fill-color') ?? get('fo', 'background-color');
     // its line: a solid border, "width solid color" (ODF 1.3 Part 3, 20.183 fo:border, as XSL's)
     const border = (get('fo', 'border') ?? '').trim().split(/\s+/);
@@ -2119,7 +2123,7 @@ function partOrMore(toc: Element, source: Element): boolean {
   if (lines.length && !lines.some((e) => kid(e, 'index-entry-page-number'))) return true;
   const body = kid(toc, 'index-body'), title = kid(body, 'index-title');
   if (!body) return false;
-  const first = title ? undefined : kid(body, 'p'), leading = new Set<Element>();
+  const first = kid(body, 'p'), leading = new Set<Element>();
   // (before any text of the line, as contentsPara reads them)
   for (let n = first?.firstChild; n && /^(?:bookmark|alphabetical-index-mark)$/.test((n as Element).localName ?? ''); n = n.nextSibling) leading.add(n as Element);
   return Array.from(body.getElementsByTagName('*')).some((e) => (e.namespaceURI === NS.draw || (e.namespaceURI === NS.text && /^(?:bookmark|bookmark-start|note|alphabetical-index-mark(?:-start)?)$/.test(e.localName)) || e.localName === 'annotation')
@@ -2363,7 +2367,7 @@ function levelLabel(l: SchemeLevel, level: number, levels: readonly SchemeLevel[
   // (a label with no number in it: only its text)
   if (!at.length) return { before: l.text, after: '', shown: 1, fmt: '' };
   // (a level above with no number of its own is passed over, with its dot, as it shows nothing: 1.1 of the first and third levels)
-  const numbers = (n: number) => Array.from({ length: n }, (_, k) => level - n + 1 + k).filter((k) => k === level || !levels[k - 1] || /%\d/.test(levels[k - 1].text)).map((k) => `%${k}`).join('.');
+  const numbers = (n: number) => Array.from({ length: n }, (_, k) => level - n + 1 + k).filter((k) => k === level || !levels[k - 1] || /%\d/.test(levels[k - 1].text) || l.text.includes(`%${k}`)).map((k) => `%${k}`).join('.');
   let shown = 1;
   for (let n = 2; n <= level && l.text.includes(numbers(n)); n++) if (numbers(n) !== numbers(shown)) shown = n;
   const mid = numbers(shown);
@@ -2423,10 +2427,10 @@ class OdtWriter {
     for (let n = 1; n <= levels; n++) source += `<text:table-of-content-entry-template text:outline-level="${n}" text:style-name="Contents_20_${n}">${o.noLinks ? '' : '<text:index-entry-link-start/>'}<text:index-entry-chapter/><text:index-entry-text/><text:index-entry-tab-stop style:type="right" style:leader-char="."/><text:index-entry-page-number/>${o.noLinks ? '' : '<text:index-entry-link-end/>'}</text:table-of-content-entry-template>`;
     const start = this.bookmarksXml(ps);
     // (a page begun by the contents is begun by its first line)
-    const brk = ps.pageBreak || (ps.section && ps.section.kind !== 'continuous');
+    const brk = ps.pageBreak || ps.colBreak || (ps.section && ps.section.kind !== 'continuous');
     const styleAt = (e: { level: number }, i: number) => {
       const level = Math.min(levels, e.level), name = `Contents_20_${level}`;
-      return !i && brk ? this.paraStyle({ pageBreak: ps.pageBreak, section: ps.section, indent: (level - 1) * TOC_INDENT }, name) : name;
+      return !i && brk ? this.paraStyle({ pageBreak: ps.pageBreak, colBreak: ps.colBreak, section: ps.section, indent: (level - 1) * TOC_INDENT }, name) : name;
     };
     const lines = entries.map((e, i) => `<text:p text:style-name="${styleAt(e, i)}">${i ? '' : start}${odText(e.num ? `${e.num} ` : '')}${(e.runs ?? [{ text: e.text }]).map((r) => this.span(r)).join('')}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
     return `<text:table-of-content text:name="Contents${++this.contents}">${source}</text:table-of-content-source><text:index-body>${lines.join('')}</text:index-body></text:table-of-content>`;
@@ -2971,7 +2975,7 @@ class OdtWriter {
     };
     for (const g of lineGroups(own, (p) => !!tableAt(p))) {
       const p = g[0], tb = tableAt(p);
-      if (tb) { out += lists.close(); out += await this.table(tb.table, 1000 + ++this.hfTables, { marks: paras[p].marks }); continue; }
+      if (tb) { out += lists.close(); out += await this.table(tb.table, 1000 + ++this.hfTables, { marks: paras[p].marks, xe: paras[p].xe }); continue; }
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += `${lists.enter(ps, p)}<text:p text:style-name="${this.paraStyle(ps, 'Standard')}">${this.bookmarksXml(ps)}${await this.inStyle('Standard', () => this.lines(g, runsOf, paras))}</text:p>`;
     }
