@@ -64,7 +64,8 @@ for (let seed = FROM; seed < FROM + RUNS; seed++) it(`comments, answers and reje
   }
 }, 30_000);
 
-for (let seed = FROM; seed < FROM + RUNS / 2; seed++) it(`comments, answers and rejections at the same time: ${seed}`, async () => {
+// (and seed 9021: a comment typed again after it was taken off, then decided by the other one, refused to save)
+for (const seed of new Set([...Array.from({ length: Math.ceil(RUNS / 2) }, (_, i) => FROM + i), 9021])) it(`comments, answers and rejections at the same time: ${seed}`, async () => {
   const next = random(seed * 104729), t = await two(), { a, b } = t, pick = <T,>(l: readonly T[]): T => l[Math.floor(next() * l.length)];
   const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id);
   const sync = async (): Promise<void> => { const l = pick([[a, b], [b, a]]); for (let i = 0; i < 3; i++) for (const p of l) { expect((await p.live.save()).problems).toEqual([]); settle(t.cloud); } };
