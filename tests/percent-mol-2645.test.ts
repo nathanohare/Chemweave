@@ -16,4 +16,17 @@ describe('a unit typed into a percentage cell', () => {
     expect(unitEntry('abc', '0%').input).toBe('abc');
     expect(unitEntry('5 mol%', 'yyyy-mm-dd').input).toBe('5 mol%');
   });
+
+  it('judges the part of the format that shows the number', () => {
+    expect(unitEntry('5 mol%', '[<0]0%;0.00" mol%"').input).toBe('5 mol%');
+    expect(unitEntry('-5 mol%', '0%;General').input).toBe('-5 mol%');
+    expect(unitEntry('5 mol%', '[=0]0;0.0%').input).toBe('0.05');
+  });
+
+  it('leaves very long text alone', () => {
+    const long = `${'1'.repeat(100_000)}\nx`;
+    const t = performance.now();
+    expect(unitEntry(long, '0%').input).toBe(long);
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
 });
