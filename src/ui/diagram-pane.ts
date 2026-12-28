@@ -132,9 +132,12 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
     // the file energy the numbers are measured from (the first species', or one since deleted): used only while every
     // imported state still sits where it says (one typed over keeps no eh); otherwise every energy is scaled
     const zero = energyZero(p, d.quantity, d.unit);
-    const refEh = Object.values(zero ?? {}).find((ref) => p.points.every((pt) =>
-      pt.eh === undefined || pt.g === null || !isFinite(pt.g) || Math.abs((pt.eh - ref) * fromK - pt.g) <= 0.01,
-    ));
+    // (the one that fits best: a free energy close to the electronic one fits nearly as well)
+    const off = (ref: number) => p.points.reduce((most, pt) =>
+      (pt.eh === undefined || pt.g === null || !isFinite(pt.g) ? most : Math.max(most, Math.abs((pt.eh - ref) * fromK - pt.g))), 0);
+    // (the kind these energies are of, where the file says, before the best fit)
+    const exact = Object.entries(zero ?? {}).find(([k, ref]) => off(ref) <= 0.01 && p.points.every((pt) => pt.eh === undefined || pt.ehs?.[k as 'G' | 'H' | 'E'] === pt.eh))?.[1];
+    const refEh = exact ?? Object.values(zero ?? {}).map((ref) => ({ ref, off: off(ref) })).filter((x) => x.off <= 0.01).sort((a, b) => a.off - b.off)[0]?.ref;
     const points: EnergyPoint[] = p.points.map((pt) => {
       if (pt.eh !== undefined && refEh !== undefined) {
         return { ...pt, g: round3((pt.eh - refEh) * toK) };

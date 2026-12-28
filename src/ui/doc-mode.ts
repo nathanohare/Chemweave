@@ -215,7 +215,7 @@ export interface DocModeHost {
    * Open an object's file in its own program (the desktop app; a browser saves it instead).
    * `changed` gets the file each time it is saved there. Resolves to a message when it can't.
    */
-  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null>;
+  openObjectFile?(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => unknown): Promise<string | null>;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style, with its own width in points; null when it can't be read. */
   chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
@@ -2842,7 +2842,7 @@ export class DocumentMode {
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
     const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where, ...(shown && Object.keys(shown).length ? { shown } : {}) });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
   }
 
@@ -3162,7 +3162,12 @@ export class DocumentMode {
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
       const kind = this.boxKind(f);
-      if (own && !plain && kind && own.box === kind) { this.pasteOwnInBox(own, kind); return; }
+      if (own && !plain && kind && own.box === kind) {
+        // (a drawing from another document brings compounds this one may not have, as one pasted into the text does)
+        const drawn = Object.values(own.objects).some((o) => o.kind === 'drawing') && BOX_TAKES[kind]('drawing');
+        if (!drawn || await this.ownLabelsFree(own)) this.pasteOwnInBox(own, kind);
+        return;
+      }
       const h = plain ? '' : html || read?.html || read?.mark || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
@@ -3410,7 +3415,7 @@ export class DocumentMode {
   private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted'): Promise<boolean> {
     const f = this.file;
     if (!f || !contents.length || !this.host.labelsAllow) return !!f;
-    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
+    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.hf?.page, f.box?.hf?.kind, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
     const at = place(), ed = f.textEd, picked = this.pickedObject();
     const replaced = new Set(usedObjects({ objects: f.t.objects, runs: rt.sliceRuns(ed.t.runs, ed.start, ed.end) }));
     if (picked !== null) replaced.add(picked);
@@ -6586,7 +6591,7 @@ export class DocumentMode {
       if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers', sec.index);
       else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers', sec.index);
       else if (v === 'suppress') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noLineNumbers;
         f.ed.setParas(a, b, { noLineNumbers: off || undefined }, 'spacing');
         this.updateRibbon();
@@ -6595,7 +6600,7 @@ export class DocumentMode {
     } else if (what === 'hyphen') {
       if (v === 'none' || v === 'auto') f.ed.update({ ...f.t, hyphen: { ...f.t.hyphen, auto: v === 'auto' } } as DocText, 'Hyphenation');
       else if (v === 'para') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noHyphen;
         f.ed.setParas(a, b, { noHyphen: off || undefined }, 'Hyphenation');
         this.updateRibbon();
@@ -7043,9 +7048,9 @@ export class DocumentMode {
       measuring: known,
       style: ds,
       initial: lastEditStyle(),
-      apply: (choice, look) => {
+      apply: (choice, look, chosen) => {
         if (this.file !== f || f.t.objects[id] !== o) { this.host.flash('The picture changed while the dialog was open, so no changes were applied.'); return; }
-        setLastEditStyle(choice);
+        if (chosen) setLastEditStyle(choice);
         // (a rotated one aligned on the page keeps its place: the alignment would be of the larger area)
         const fl = pic.rot && pic.float ? unaligned(pic.float, boxWidth(pic, size.w), this.objectPage(id)) : pic.float;
         const fig = figureFor(pic, size, choice, look, fl, pg.w - pg.left - pg.right);
@@ -7212,7 +7217,7 @@ export class DocumentMode {
     const file = fileInside(o.embed);
     if (!file) { this.host.flash(`This ${objectKind(o.embed)} cannot be opened here; it is preserved unchanged and opens in Word.`, 8000); return; }
     if (!this.host.openObjectFile) { this.host.flash('Opening objects in their associated programs requires the desktop app.'); return; }
-    const err = await this.host.openObjectFile(file, (bytes) => void this.objectSaved(f, id, file.name, bytes));
+    const err = await this.host.openObjectFile(file, (bytes) => this.objectSaved(f, id, file.name, bytes));
     if (err) this.host.flash(err, 8000);
   }
 
@@ -7289,9 +7294,9 @@ export class DocumentMode {
     return [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
   }
 
-  /** An embedded object's file was saved in its program: take it back, with a new picture. */
+  /** An embedded object's file was saved in its program: take it back, with a new picture. False when the document could not take it (what is in the file is then nowhere else). */
   private saveCount = new WeakMap<DocFile, Map<number, number>>();
-  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<void> {
+  private async objectSaved(f: DocFile, id: number, name: string, bytes: Uint8Array): Promise<boolean | void> {
     const cur = f.t.objects[id];
     if (cur?.kind !== 'picture' || !cur.embed) return;
     // (saves of one object are numbered as they start, and the latest started wins, whichever finishes first)
@@ -7300,19 +7305,19 @@ export class DocumentMode {
     const mine = (counts.get(id) ?? 0) + 1;
     counts.set(id, mine);
     const embed = withFile(cur.embed, { name, bytes });
-    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return; }
+    if (!embed) { this.host.flash(`Changes to ${name} can't be saved back into this type of object.`); return false; }
     const pic = this.host.objectPicture && !embed.icon ? await this.host.objectPicture(name, bytes, !!embed.icon) : null;
     const now = f.t.objects[id];
     if (now?.kind !== 'picture' || !now.embed) return;
     // (a save started after this one: that one is the newer file, and this one must not put its file over it)
     if (counts.get(id) !== mine) return;
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
-    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
+    if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return false; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
     // (the document may be behind another one by now)
-    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
+    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return false;
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
@@ -8198,7 +8203,7 @@ export class DocumentMode {
     // in a text box, note, cell or header: the box's typing so far is closed as its own step, and the
     // box's stops and the document's default go in as one step of the document's Undo (the box's own
     // Undo doesn't hold the document's default); the box is then opened again where it was
-    const [pa, pb] = ed.selectedParas();
+    const [pa, pb] = ed.wholeSelected();
     const paras = fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < pa || i > pb ? p : cleanPara({ ...p, ...stops })));
     const runs = ed.t.runs;
     const { id, cell, hf } = b;

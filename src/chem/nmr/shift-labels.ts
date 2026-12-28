@@ -39,8 +39,11 @@ const commaLabeled = (list: string): boolean => COMMA_LABELED.test(list) || labe
  *  "C1 – 171.36", "C14 – 17.2, C15 – 22.6" and "δ C5 – 9.8" are labels. */
 function isRange(list: string, w: string, spaced: boolean, n: number, shift: string): boolean {
   if (spaced && n <= 30) return false;
-  if (Number(shift) <= n || /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
+  if (Number(shift) <= n) return true;
   const later = LATER_LABEL.exec(list);
+  // (not where the next label goes on from it, "δC1 – 130.0 (m), C2 – 125.0 (m)", or the ends are too far apart for a multiplet)
+  // (but "δC 10 – 30.5 (br)", with the heading's C apart from the number, is a range however wide)
+  if ((/C\s/.test(w) || (Number(shift) - n <= 15 && !(later && Number(later[1]) >= n))) && /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
   // (a number over 50 with a much smaller label after it, "δC76 – 77.5, C1: 170.5", starts no labels, which stand in order)
   if (later) return n > 50 && Number(later[1]) < n - 1 && Number(shift) - n <= 5;
   return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
@@ -96,6 +99,8 @@ export function holdsAnotherShift(more: string): boolean {
 /** What a peak list names in the same way that is no atom of the compound: a solvent, a standard, an impurity, another value; so is a whole word, "Water", "Grease". */
 const NO_ATOM = /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|H2O|HDO|HOD|TMS|DSS|TSP|Me4Si|SiMe4|DMF|DMA|DMSO|NMP|Et2O|DCM|DCE|EtOAc|AcOEt|PhMe|PhH|MeOH|EtOH|i-?PrOH|t-?BuOH|MeCN|MeNO2|THF|AcOH|TFA|MTBE|TBME|NEt3|Et3N|BHT|DME|C6H6|Me2CO|PPh3|Hex|Tol|Lit|Ref|Cf|Rf|pKa|Conc|MP)$/i;
 
+/** A relaxation time in brackets after its symbol, "T1 (2.50, inversion recovery)", "T2 (0.80, CPMG)"; not the shift of an atom called T1, "T1 (7.26, d, 1H)". */
+export const RELAXATION = /^[\s,;]{0,6}T[12]\s{0,3}\([^()]{0,60}(?:recover|CPMG|relax|echo|satura)/i;
 /** A proton's or carbon's peak list with a group's label and its shift in brackets, "NH (8.10, 1H, s)", "Ha (7.26, d, J = 8.0 Hz)", "OMe (3.80, 3H, s)" or, of 13C,
  *  "C=O (170.5)", as the shift with its details. A proton's needs a count or a multiplicity; never what NO_ATOM names, "EtOAc (2.05, s)", nor a bracket of
  *  two shifts, "ArC (140.2, 128.4)". */
@@ -103,7 +108,7 @@ export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
   if (!BRACKETED_SHIFT_START.test(list)) return list;
   const outside = outsideBrackets();
   const item = (w: string, pre: string, label: string, v: string, more: string | undefined, at: number, all: string): string => {
-    if (!outside(all, at) || NO_ATOM.test(label) || /[a-z]{4}/.test(label) || findSolvent(label) || (more && holdsAnotherShift(more))) return w;
+    if (!outside(all, at) || RELAXATION.test(w) || NO_ATOM.test(label) || /[a-z]{4}/.test(label) || findSolvent(label) || (more && holdsAnotherShift(more))) return w;
     if (element === 'H' && !(more && (/^\s{0,3}\d{1,2}\s?H(?![A-Za-z])|[,;]\s{0,3}\d{1,2}\s?H(?![A-Za-z])/.test(more) || peakMultiplicity(more)))) return w;
     return `${pre}${v}${more ? ` (${more.trim()})` : ''}`;
   };

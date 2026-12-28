@@ -219,6 +219,9 @@ function pyStr(v: unknown): string {
  */
 export const parseValues = (text: string): Values => valuesWithPlaces(text).found;
 
+/** A bracket that gives an isolated yield and nothing else. */
+export const ISOLATED_ONLY = /^\s?(\d+(?:\.\d+)?)\s?%\s?(?:isolated(?:\syield)?|isol\.)\s?$|^\s?(?:isolated(?:\syield)?|isol\.)[\s:=]{1,3}(\d+(?:\.\d+)?)\s?%\s?$/i;
+
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
@@ -226,6 +229,9 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
+  /** The isolated yields in brackets by where they start, as they are kept among the other results; and the one right after an NMR yield. */
+  const isolated = new Map<number, { v: string; inner: string }>();
+  let own: { v: string; inner: string } | undefined;
   // a bracketed second result ("97% (58%: Pd = 3 mol %)") is kept whole as an alternative
   for (const m of all(/\((?=[^()]*%)[^()]*\)/g, t)) {
     const inner = m[0].slice(1, -1);
@@ -235,6 +241,8 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     if (PCT().test(before)) {
       ((found.alternative_results ??= []) as string[]).push(inner.trim());
       spans.push([m.index, m.index + m[0].length]);
+      const is = ISOLATED_ONLY.exec(inner);
+      if (is) isolated.set(m.index, { v: is[1] ?? is[2], inner: inner.trim() });
     }
   }
   const labelish = t.split(/\s+/).filter(Boolean).length <= 8;
@@ -251,9 +259,19 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
       if (m.groups!.u) v = `${v} ${m.groups!.u}`;
       else if (key === 'temperature' && /\d$/.test(v)) v = `${v} °C`;
       else if (key === 'loading') v = `${v} mol%`;
+      const end = m.index + m[0].length;
+      // (only after the first NMR yield, the one kept: a later one, and its bracket, is another product's)
+      if (key === 'yield_nmr' && !('yield_nmr' in found)) own = isolated.get(/\s/.test(t[end] ?? '') ? end + 1 : end);
       if (!(key in found)) found[key] = v;
       spans.push([m.index, m.index + m[0].length]);
     }
+  }
+  // ("95% NMR yield (85% isolated)": the bracket is the yield, where no other is given)
+  if (own && !('yield' in found)) {
+    const { v, inner } = own;
+    found.yield = v;
+    const others = (found.alternative_results as string[]).filter((_, i, l) => i !== l.indexOf(inner));
+    if (others.length) found.alternative_results = others; else delete found.alternative_results;
   }
   for (const m of all(PCT(), t)) {
     if (taken(m.index, m.index + m[0].length)) continue;
@@ -700,7 +718,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
-    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), true);
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), f === 'dr' ? 'dr' : true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,

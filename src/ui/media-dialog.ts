@@ -94,7 +94,14 @@ export function editMedia(m: Media): Promise<Media | null> {
     const loop = check('Loop until Stopped', !m.once, 'Repeat continuously until the slide changes or playback is clicked');
     const rewind = check('Rewind after Playing', !!m.rewind, 'Return to the beginning after playback finishes');
     const full = check('Play Full Screen', !!m.full, 'Fill the screen while it plays');
-    const hide = check('Hide During Show', !!m.hide, 'The loudspeaker isn\'t shown in the slide show (the sound still plays)');
+    const hide = check('Hide During Show', !!m.hide, 'The loudspeaker isn\'t shown in the slide show, so the sound starts automatically');
+    // (a hidden loudspeaker can't be clicked: with it, the sound starts by itself, or it could never be played)
+    if (m.audio) {
+      const startsItself = () => { if (hide.i.checked) start.value = 'auto'; };
+      startsItself();
+      hide.i.addEventListener('change', startsItself);
+      start.addEventListener('change', () => { if (start.value === 'click') hide.i.checked = false; });
+    }
     const across = check('Play Across Slides', !!m.across, 'Continue playing as background audio across subsequent slides');
 
     const buttons = document.createElement('p');

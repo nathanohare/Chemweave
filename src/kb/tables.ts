@@ -508,6 +508,8 @@ const PROTON_LETTERS = /[(,] ?(?:br )?(?:[sm]|[dtq]{1,4}|\d{1,2}H)(?= ?[,)]|$)/;
 /** What says that it is an enthalpy after all: its standard-state or activation sign, or a unit of energy, "ΔH° (s, kJ/mol)", "ΔH (kJ/mol, DMSO)". */
 const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|\bk?cal\b|\bm?eV\b/;
 /** Whether a heading names a nucleus at all. */
+/** A solvent's formula, or a frequency with no space, in a heading: their digits before a capital are no nucleus, "CD3OD", "(CD3)2CO", "101MHz". */
+const NO_NUCLEUS = /\((?:[A-Z][a-z]?\d?){1,4}\)\d[A-Z]{1,2}|(?:[A-Z][a-z]?\d{0,2}){1,6}[A-Z][a-z]?\d{0,2}|\d{1,4}(?:\.\d{1,3})? ?MHz/g;
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
 /**
@@ -519,7 +521,9 @@ const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus
 function headingShift(heading: string): '1H' | '13C' | null {
   // (¹³C as 13C; what was decoupled, the {1H} of 31P{1H}, is not whose shifts they are)
   const whole = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').replace(IN_BRACKETS, '$1').trim();
-  const rest = whole.replace(DECOUPLED_FROM, ' ').replace(DECOUPLED, ' ').trim();
+  const from = whole.replace(DECOUPLED_FROM, ' '), all = from.replace(DECOUPLED, ' ').trim();
+  // (the nucleus before a comma is the measured one where the heading names no other: "δ 13C, 1H-decoupled")
+  const rest = NAMES_ANY.test(all.replace(NO_NUCLEUS, (m) => (/\d(?:[A-Z]| ?MHz)/.test(m) ? ' ' : m))) ? all : from.replace(DECOUPLED, (m) => /^[^A-Za-z0-9]?(\d{1,3} ?[A-Z][a-z]?) ?,/.exec(m)?.[0].replace(',', ' ') ?? ' ').trim();
   // (a heading that starts with the only nucleus it names, "13C decoupled (ppm)", means a decoupled spectrum of that one)
   const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
   const named = /shift|ppm|δ/i.test(h);

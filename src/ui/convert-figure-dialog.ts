@@ -18,8 +18,11 @@ export interface ConvertFigureWindow {
   measuring: Promise<{ look: PictureLook; from: 'read' | 'lines' } | null>;
   style: DocStyle;
   initial: StyleChoice;
-  /** Convert to Figure pressed: the style, and the look (with any values changed). */
-  apply(choice: StyleChoice, look: PictureLook | null): void;
+  /**
+   * Convert to Figure pressed: the style, and the look (with any values changed). `chosen`: the person
+   * chose the style; false when the document's is used because the picture couldn't be measured.
+   */
+  apply(choice: StyleChoice, look: PictureLook | null, chosen: boolean): void;
 }
 
 /** One sample structure in a drawing style: a ring with a wedged carbon bearing an amide, labels and a double bond. */
@@ -148,14 +151,18 @@ export function openConvertFigureWindow(o: ConvertFigureWindow): void {
     return { bondLength: n(bond, measured.bondLength) ?? measured.bondLength, lineWidth: n(line, measured.lineWidth), labelSize: n(label, measured.labelSize), ...(measured.preset && bond.value === r1(measured.bondLength) ? { preset: measured.preset } : {}) };
   };
   const choice = (): StyleChoice => (mine.radio.checked && measured ? 'match' : 'default');
+  /** The picture's style is chosen but not measured yet: OK waits for it, so it never gives the document's style instead. */
+  const waits = () => mine.radio.checked && !measured;
   const redraw = () => {
+    ok.disabled = waits();
+    ok.title = ok.disabled ? 'Waiting for the picture to be measured' : '';
     const l = look();
     const styles = l ? [styleForLook(ds, l), ds] : [ds];
     const [a, b] = samples(styles, 230, 120);
     if (l) { mine.pv.replaceChildren(a); theirs.pv.replaceChildren(b); }
     else { theirs.pv.replaceChildren(a); }
-    mine.fig.classList.toggle('on', choice() === 'match');
-    theirs.fig.classList.toggle('on', choice() === 'default');
+    mine.fig.classList.toggle('on', mine.radio.checked);
+    theirs.fig.classList.toggle('on', !mine.radio.checked);
   };
   mine.radio.checked = o.initial === 'match';
   theirs.radio.checked = !mine.radio.checked;
@@ -163,25 +170,33 @@ export function openConvertFigureWindow(o: ConvertFigureWindow): void {
   for (const r of [mine.radio, theirs.radio]) r.addEventListener('change', redraw);
   for (const i of [bond, line, label]) i.addEventListener('input', () => { mine.radio.checked = true; redraw(); });
 
+  // (the document's style because the picture couldn't be measured, not because it was chosen)
+  let fellBack = false;
   let closed = false;
   const close = () => { closed = true; if (d.open) d.close(); d.remove(); };
   cancel.addEventListener('click', close);
   d.addEventListener('cancel', () => { closed = true; d.remove(); });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (waits()) return;
     const c = choice(), l = look();
     close();
-    o.apply(c, l);
+    o.apply(c, l, !fellBack);
   });
   showDialog(d);
   redraw();
   ok.focus();
-  void o.measuring.then((got) => {
+  // (OK takes the focus once it can be pressed, unless the person has gone somewhere else meanwhile)
+  const at = document.activeElement;
+  const okReady = () => { if (document.activeElement === at) ok.focus(); };
+  void o.measuring.catch(() => null).then((got) => {
     if (closed) return;
     if (!got) {
       how.textContent = 'This picture couldn\'t be measured: use the document style, or draw and change the style later.';
+      fellBack = mine.radio.checked;
       theirs.radio.checked = true;
       redraw();
+      okReady();
       return;
     }
     measured = got.look;
@@ -193,5 +208,6 @@ export function openConvertFigureWindow(o: ConvertFigureWindow): void {
     mine.radio.disabled = false;
     how.textContent = got.from === 'read' ? (got.look.preset ? `Measured from the picture: ${got.look.preset} at this size.` : 'Measured from the picture.') : 'Only the line width could be measured: the bond length is the document\'s. Change it to match the picture.';
     redraw();
+    okReady();
   });
 }

@@ -21,7 +21,7 @@ import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isOwnName, isocyanideLabel, L_LIGAND_NAMES, MAX_LABEL_ATOMS, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, withoutTypedCharge, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
-import { labelCharge } from '../label-charge';
+import { labelCharge, netCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium, unboxed } from './onium';
@@ -126,8 +126,7 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
 
 const unbracket = (s: string) => (/^\[[^\[\]]+\]$/.test(s) ? s.slice(1, -1) : s);
 
-/** A structure read from text or SMILES: the sum of its atoms' charges. */
-export const netCharge = (g: MiniGraph): number => g.atoms.reduce((s, a) => s + a.charge, 0);
+export { netCharge };
 
 /** Entries for an ion or a reagent, with their graphs parsed once. */
 const graphs = new Map<string, MiniGraph>();
