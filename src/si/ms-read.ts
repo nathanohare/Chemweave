@@ -31,7 +31,7 @@ import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 10;
+export const READER_VERSION = 11;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -570,7 +570,7 @@ export function wordTable(rows: string[][]): P.Table | null {
         const narrowed = last.length > 0 && last.length < own.length;
         if (narrowed) own = last;
         // ("97:3 (R:S)" and "97:3 (S:R)": the enantiomer there is more of is another one)
-        const isTurned = (f === 'ee' || f === 'er') && new Set(own.map((k) => majorOf(row[k])).filter(Boolean)).size > 1;
+        const isTurned = (f === 'ee' || f === 'er') && new Set(own.map((k) => majorOf(P.normalize(row[k]))).filter(Boolean)).size > 1;
         const differ = new Set(own.map(said)).size > 1 || isTurned;
         if (!differ) {
           // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known. The ee is theirs, not one of "Before")
@@ -579,7 +579,7 @@ export function wordTable(rows: string[][]): P.Table | null {
         }
         if (differ) {
           // ("ee / er" over an er: the er is as unknown, and one of "Before" is not the product's)
-          if (f === 'er' || (f === 'ee' && all.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
+          if (f === 'er' || (f === 'ee' && all.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }) && !cols.some((k) => row[k]?.trim() && P.headerField(titles[k]) === 'er' && !EARLIER.test(titles[k])))) { delete fields.er; delete fields.ee_from_er; }
           delete fields[f];
           continue;
         }

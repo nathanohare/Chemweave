@@ -128,6 +128,8 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
   tableIds(t);
   const n = colCount(theirs), isPlaced = isInPlace(base, theirs);
   let more = cloneJson(theirs.rows as unknown as Json) as unknown as unknown[][];
+  // (far too wide for even one row of it: said before its rows are compared at that width)
+  if (more.length) checkCells(rowsOf(t).length + 1, Math.max(n, colCount(t)), 2 * MAX_EDITED_CELLS);
   if ((rowsOf(t).length + more.length) * Math.max(n, colCount(t)) > room) {
     const { rows, other } = changedRows(base, theirs, Math.floor(room / Math.max(1, n, colCount(t))) - rowsOf(t).length - heads(theirs));
     if (rows.length < more.length) { more = rows.map((i) => more[i]); pushAll(replaced, other); if (rows.length) below.push('part'); }
@@ -227,13 +229,13 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
   }
   const placed = (l: (number | null)[]): Map<number, number> => new Map(l.flatMap((i, j) => (i === null ? [] : [[i, j] as const])));
   const rowThere = placed(its.rows), colThere = placed(its.cols), rowMine = placed(own.rows), colMine = placed(own.cols);
-  /** What a line added here or there says, by the lines it crosses: those both have, or its new ones. */
-  const saidAlong = (t: unknown[][], i: number, k: 'rows' | 'cols', across: (number | null)[]): string => JSON.stringify(across.flatMap((was, j) => { const x = contentOf(k === 'rows' ? t[i][j] : t[j][i]); return x ? [[was, x]] : []; }));
+  /** What a line added here or there says, by the lines it crosses, whatever their order: those both have, or new ones by their IDs. */
+  const saidAlong = (t: unknown[][], i: number, k: 'rows' | 'cols', across: (number | null)[], ids: readonly string[]): string => JSON.stringify(across.flatMap((was, j) => { const x = contentOf(k === 'rows' ? t[i][j] : t[j][i]); return x ? [`${was ?? `new ${ids[j]}`}: ${x}`] : []; }).sort());
   /** (A new line here and there with one ID is one while both say the same: the same was pasted in both, idsAfterPaste. Once one was typed over they are two, or what was typed there would give way to what was only pasted here.) */
   const linesIn = (from: (number | null)[], to: (number | null)[], there: Map<number, number>, k: 'rows' | 'cols'): Line[] => {
     const added = new Map(own.ids && its.ids ? its.ids[k].flatMap((id, j) => (to[j] === null ? [[id, j] as const] : [])) : []);
     const across = k === 'rows' ? 'cols' : 'rows';
-    const twin = (i: number): number | null => { const j = added.get(own.ids?.[k][i] ?? ''); return j !== undefined && saidAlong(M, i, k, own[across]) === saidAlong(T, j, k, its[across]) ? j : null; };
+    const twin = (i: number): number | null => { const j = added.get(own.ids?.[k][i] ?? ''); return j !== undefined && saidAlong(M, i, k, own[across], own.ids![across]) === saidAlong(T, j, k, its[across], its.ids![across]) ? j : null; };
     return from.map((was, i) => ({ was, mine: i, there: was === null ? twin(i) : there.get(was) ?? null }));
   };
   let rows = linesIn(own.rows, its.rows, rowThere, 'rows'), cols = linesIn(own.cols, its.cols, colThere, 'cols');

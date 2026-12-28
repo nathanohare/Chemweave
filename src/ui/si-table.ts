@@ -718,7 +718,11 @@ export class SiTableEditor {
           // (one that can't be saved, which save says, is not shown either)
           if (!(await this.save())) {
             // (what came from the file while it was tried stays)
-            this.t = was && this.base && this.base !== was && this.merges !== had ? mergeWhole(was, before, this.base).table : before;
+            this.t = before;
+            if (was && this.base && this.base !== was && this.merges !== had) {
+              // (the two are too large together: the table as it was, still without the file's change, which the next save finds)
+              try { this.t = mergeWhole(was, before, this.base).table; } catch (e) { if (!(e instanceof TooManyCells)) throw e; this.base = was; }
+            }
             this.cache = null;
             ok = false;
             if (first) throw new Error('');

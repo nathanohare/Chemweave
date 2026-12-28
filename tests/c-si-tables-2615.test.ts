@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { mergeTables } from '../src/si/table-merge';
-import { MAX_EDITED_CELLS, insertColumn, insertRow, insertRows, merge, pasteCells, squareUp, tableIds } from '../src/si/tables';
+import { MAX_EDITED_CELLS, deleteRow, insertColumn, insertRow, insertRows, merge, pasteCells, squareUp, tableIds } from '../src/si/tables';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
 import { wordTable } from '../src/si/ms-read';
 import { fixture } from './si-merge-fixture';
@@ -56,6 +56,17 @@ describe('two versions of a table', () => {
     // (pasted at its end here, and under a new row there: in the place it has here)
     const placed = both(table(), paste, (t) => { paste(t); insertRow(t, 1); t.rows[1][0].text = 'Xylene'; }).table;
     expect(texts(placed).map((r) => r[0])).toEqual(['Substrate', 'Xylene', 'Toluene', 'Benzene', 'Anisole', 'Furan', 'Thiophene']);
+    // (the columns moved there: the same row still)
+    const moved = both(table(), paste, (t) => { paste(t); for (const r of t.rows) r.reverse(); t.chemweave_ids.cols.reverse(); }).table;
+    expect(moved.rows).toHaveLength(6);
+  });
+
+  it('puts no value in a cell of pasted rows and columns where neither had it', () => {
+    // (two rows and two columns pasted in both, then 80 typed in other cells of them)
+    const paste = (t: Table): void => pasteCells(t, 3, 1, cells([['92', 'ee', 'er'], ['', '', ''], ['', '', '']]));
+    const got = both(table(), (t) => { paste(t); t.rows[4][2].text = '80'; t.rows[5][3].text = '80'; }, (t) => { paste(t); t.rows[4][3].text = '80'; t.rows[5][2].text = '80'; });
+    expect(texts(got.table).flat().filter((x) => x === '80')).toHaveLength(4);
+    for (const r of texts(got.table)) expect(r.filter((x) => x === '80').length, JSON.stringify(r)).toBeLessThan(2);
   });
 });
 
@@ -95,10 +106,39 @@ describe('a table editor whose file was changed meanwhile', () => {
   });
 });
 
+describe('a table near the most cells it can have', () => {
+  it('has a row back that could not be deleted, though it is too large together with the rows added there', async () => {
+    const ID = 't-1ece4eb2', folder = new MemoryFolder();
+    folder.files = new Map(fixture());
+    const p = await SiProject.open(folder), s = p.sections.find((x) => x.id === 's-c1aa3466')!, path = [...folder.files.keys()].find((k) => k.endsWith(`${ID}.json`))!;
+    const raw = (): Table => JSON.parse(new TextDecoder().decode(folder.files.get(path)));
+    const large = table(Array.from({ length: 10_000 }, (_, i) => [`Row ${i}`, String(i)]));
+    folder.files.set(path, new TextEncoder().encode(JSON.stringify({ ...raw(), ...large, id: ID })));
+    const flashes: string[] = [];
+    const e = new SiTableEditor({ project: p, section: s, flash: (m: string) => { flashes.push(m); }, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, cellsBeside: () => 0, textWidth: () => 468, painter: () => null, stopPainting: () => {}, step: (_l: string, f: () => Promise<void>) => f() } as unknown as SiTableHost, ID, 'Table S1');
+    // (its cells are not needed here, and 20,000 of them are slow to draw)
+    (e as unknown as { paint(): void }).paint = () => {};
+    await e.load();
+    const at = e as unknown as { t: Table; sel: { r: number; c: number; rows: number; cols: number } }, write = folder.writeText.bind(folder);
+    // (typed in the last row here, and not saved yet; there that row is gone and another one is added)
+    at.t.rows[9999][1] = { text: 'typed' };
+    const there = (await p.readTable(s, ID))! as Table;
+    deleteRow(there, 9999); insertRow(there, 1); there.rows[1] = cells([['Furan', '55']])[0];
+    await p.writeTable(s, there);
+    folder.writeText = async () => { throw new Error('disk full'); };
+    at.sel = { r: 9999, c: 0, rows: 1, cols: 1 };
+    await e.command('del-rows');
+    expect(flashes.join()).toContain('disk full');
+    expect(at.t.rows).toHaveLength(10_000);
+    expect(at.t.rows.at(-1)[1].text).toBe('typed');
+    folder.writeText = write;
+  }, 60_000);
+});
+
 describe('a Word table with results for several groups', () => {
   const fields = (groups: string[], title: string, ...row: string[]): Json => wordTable([['', '', ...groups], ['Entry', 'Product', ...groups.map(() => title)], ['1', '2a', ...row]])!.rows[0].fields as Json;
   it('gives no er when the order of its enantiomers differs', () => {
-    for (const [a, b] of [['97:3 (R:S)', '97:3 (S:R)'], ['97:3 (R/S)', '97:3 (S/R)'], ['97:3 (R,S)', '97:3 (S,R)']]) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), a).not.toHaveProperty('er');
+    for (const [a, b] of [['97:3 (R:S)', '97:3 (S:R)'], ['97:3 (R/S)', '97:3 (S/R)'], ['97:3 (R,S)', '97:3 (S,R)'], ['97∶3 (R∶S)', '97∶3 (S∶R)']]) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), a).not.toHaveProperty('er');
     // (one er in both, or with its order in one only)
     for (const [a, b] of [['97:3 (R:S)', '97:3 (R:S)'], ['97:3 (R:S)', '97:3']] as const) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), b).toMatchObject({ er: '97:3' });
   });
@@ -107,5 +147,8 @@ describe('a Word table with results for several groups', () => {
     expect(fields(['Run A', 'Run B', 'Before'], 'ee', '94 (97:3 er)', '94 (99:1 er)', '50')).not.toHaveProperty('er');
     // (nor its er)
     expect(fields(['Before', 'Run A', 'Run B'], 'ee', '3:97', '94 (97:3 er (R:S))', '94 (97:3 er (S:R))')).not.toHaveProperty('er');
+    // (an er in a column of its own stays, though "Before" has the same one)
+    const rows = [['', '', 'Before', 'Run A', 'Run B', ''], ['Entry', 'Product', 'ee', 'ee', 'ee', 'er'], ['1', '2a', '94 (97:3 er)', '94', '92', '97:3']];
+    expect(wordTable(rows)!.rows[0].fields).toMatchObject({ er: '97:3' });
   });
 });
