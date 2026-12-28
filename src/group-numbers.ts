@@ -29,8 +29,9 @@ export function groupNumberSource(used: Iterable<number>): () => number {
 /** The group numbers in a drawing, except those of things `skip` names (`a` + id for an atom, `c` caption, `r` arrow, `s` shape). */
 export function groupsInUse(doc: Doc, skip?: (key: string) => boolean): number[] {
   const out: number[] = [];
-  const lists: [string, Map<number, { id: number; grp?: number }>][] = [['a', doc.atoms], ['c', doc.captions], ['r', doc.arrows], ['s', doc.shapes]];
-  for (const [k, m] of lists) for (const e of m.values()) if (e.grp !== undefined && !skip?.(k + e.id)) out.push(e.grp);
+  const lists: [string, Map<number, { id: number; grp?: number; grpPath?: number[] }>][] = [['a', doc.atoms], ['c', doc.captions], ['r', doc.arrows], ['s', doc.shapes]];
+  // (and the groups inside each group, numbered from the same row)
+  for (const [k, m] of lists) for (const e of m.values()) if (e.grp !== undefined && !skip?.(k + e.id)) { out.push(e.grp); if (e.grpPath) for (const g of e.grpPath) out.push(g); }
   return out;
 }
 

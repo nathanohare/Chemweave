@@ -346,6 +346,12 @@ export function reversePath(path: string): string {
 
 // ---------------------------------------------------------------- paragraphs
 
+/** Each paragraph's text in a text box, for playing it a paragraph at a time (none for a turned text box, which plays whole). */
+export function captionParas(doc: Doc, id: number): string[] | null {
+  const c = doc.captions.get(id);
+  return c && !c.rot ? plainText(c.runs).split('\n') : null;
+}
+
 /**
  * The animations with each one that plays text a paragraph at a time made into one for each
  * paragraph that has text (`paras` gives the paragraphs' text for a text box), each starting
@@ -562,6 +568,13 @@ export function highlightParts(doc: Doc, within: Selection): Part[] {
     (k[0] === 'a' ? g.sel.atoms : g.sel.bonds).add(Number(k.slice(1)));
   }
   return [...groups.values()];
+}
+
+/** The highlights of a drawing with an atom or bond of the selection in them, or the bond `bond` (the one right-clicked). */
+export function highlightsPicked(doc: Doc, picked: Pick<Selection, 'atoms' | 'bonds'>, bond: number | null = null): Part[] {
+  const all = highlightParts(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }));
+  const some = (ids: Set<number>, of: Set<number>) => { for (const id of ids) if (of.has(id)) return true; return false; };
+  return all.filter((p) => (bond !== null && p.sel.bonds.has(bond)) || some(p.sel.atoms, picked.atoms) || some(p.sel.bonds, picked.bonds));
 }
 
 export function partHolds(part: Part, t: AnimTarget): boolean {

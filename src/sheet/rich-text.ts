@@ -143,6 +143,22 @@ export function runsFrom(text: string, looks: RunLook[]): TextRun[] | undefined 
   return out;
 }
 
+/** Runs with those of one look beside each other joined (what runsFrom gives for them): undefined when nothing differs from the cell's own look. */
+export function joinedRuns(runs: readonly TextRun[]): TextRun[] | undefined {
+  const out: TextRun[] = [];
+  for (const { text, ...look } of runs) {
+    if (!text) continue;
+    const l = cleanLook(look), last = out[out.length - 1];
+    // never split a surrogate pair between runs
+    const low = !!last && /^[\uDC00-\uDFFF]/.test(text) && /[\uD800-\uDBFF]$/.test(last.text);
+    if (low) last.text += text[0];
+    const rest = low ? text.slice(1) : text;
+    if (!rest) continue;
+    if (last && sameLook(last, l)) last.text += rest; else out.push({ ...l, text: rest });
+  }
+  return out.every(plain) ? undefined : out;
+}
+
 /**
  * The looks after the text changed from `before` to `after`: what stayed keeps its look, and
  * typed characters take the look of the one before them (as in Excel), or `typing` when set

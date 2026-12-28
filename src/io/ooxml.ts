@@ -715,7 +715,7 @@ export const isMadeAlt = (t: string): boolean => /^\s*(?:$|Chemical structure (?
  * said in words after the plain SMILES, so a screen reader doesn't read out bars and colons:
  * "racemic" or "relative configuration" when one group holds every stereocenter, otherwise
  * "with some stereocenters racemic or relative". A polymer's repeat groups (|Sg:n:1,2:n:ht|) are said too:
- * the plain SMILES has each unit once, and would be read as a small molecule ("with a polymer" beside other species).
+ * the plain SMILES has each unit once, and would be read as a small molecule ("including a polymer" beside other species).
  */
 export function structureAltText(smiles: string | null): string {
   if (!smiles) return 'Chemical structure or scheme';
@@ -729,6 +729,6 @@ export function structureAltText(smiles: string | null): string {
   const words = !kinds.has('o') && !kinds.has('&') ? ''
     : !whole ? 'with some stereocenters racemic or relative'
     : kinds.has('&') ? 'racemic' : 'relative configuration';
-  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'with ' : ''}a polymer with each repeat unit written once` : '';
+  const units = /[|,]Sg:n:/.test(smiles.slice(bar)) ? `, ${smiles.slice(0, bar).includes('.') ? 'including a polymer' : 'polymer'} (each repeat unit written once)` : '';
   return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}${units}`;
 }

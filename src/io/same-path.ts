@@ -16,10 +16,21 @@ export function pathsIgnoreCase(userAgent = typeof navigator === 'undefined' ? '
   return !/linux|android/i.test(userAgent);
 }
 
+/** A full path (separators as /) without its "." and empty pieces, and with each ".." taken together with the folder before it: a/./b, a//b and a/c/../b are a/b. The start of a server's path (//server) stays. */
+function plainPath(p: string): string {
+  if (!/^(?:\/|[a-z]:\/)/i.test(p) || !/\/(?:\.{0,2}\/|\.{1,2}$)/.test(p)) return p;
+  const start = /^(?:\/\/?|[a-z]:\/)/i.exec(p)![0], out: string[] = [];
+  for (const x of p.slice(start.length).split('/')) {
+    if (x === '..') out.pop();
+    else if (x && x !== '.') out.push(x);
+  }
+  return start + out.join('/');
+}
+
 /** A path in the form two names of the same file share. */
 export function pathKey(path: string, ignoreCase = pathsIgnoreCase()): string {
   // (a backslash is a separator only in a Windows path; on Mac and Linux it is a letter of a name)
-  const p = (windowsPath(path) ? path.replace(/\\/g, '/') : path).replace(/(.)\/+$/, '$1');
+  const p = plainPath((windowsPath(path) ? path.replace(/\\/g, '/') : path).replace(/(.)\/+$/, '$1'));
   // (a Windows drive letter is never told by case, whatever the app runs on)
   return ignoreCase || /^[a-z]:\//i.test(p) ? p.toLowerCase() : p;
 }
