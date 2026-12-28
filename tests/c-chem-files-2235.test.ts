@@ -94,7 +94,7 @@ describe('Canvas: Copy as SMILES and Copy as Molfile Text with a bond Shift+clic
     let text = '';
     const deps = {
       doc, editor: ed, molfileToSave, smilesMolfile, loneStructure, withoutLeftOut: extract.withoutLeftOut, structuresLeft: extract.structuresLeft, selectionHoldsStructure: () => true, selectedSpecies: () => [], groupedIons: () => [], placeSpecies: () => [], drawingSpecies: () => [],
-      drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, smilesForCopy: async (molblock: string) => { text = molblock; return null; },
+      drawnAtomIds: () => doc.atoms.keys(), chem: { ready: true }, sameDrawing: () => ({ left: () => false }), polymerForm: () => null, isPolymer: () => false, repeatGroups: () => [], smilesForCopy: async (molblock: string) => { text = molblock; return null; },
       flash: () => undefined, WHY: {}, NOTHING_TO_COPY: '', SELECT_STRUCTURE_TO_COPY: '', NO_STRUCTURE_TO_COPY: '', REPEAT_LEFT_SMILES: '', molfileNote: () => '', copyText: async (t: string) => { text = t; },
       withExtension: (n: string) => n, focusTab: () => ({ name: 'a' }), MOL: { extension: 'mol' }, saveCopy: async (_n: string, _t: unknown, write: (t: object) => Promise<void>) => write({}), writeFile: async (_r: unknown, _n: unknown, t: string) => { text = t; },
     };
