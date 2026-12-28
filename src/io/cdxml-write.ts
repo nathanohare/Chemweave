@@ -58,7 +58,7 @@ import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelS
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
-import { keptGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
+import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
@@ -2119,7 +2119,7 @@ class CdxmlWriter {
     const ours = (g: Element) => ['SRU', 'MultipleGroup'].includes(g.getAttribute('BracketUsage') ?? '');
     const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
-    const made = keptGroups(this.doc).filter((g) => g.inner.length).map((g) => {
+    const made = repeatGroups(this.doc).filter((g) => g.inner.length).map((g) => {
       // (a count of 0, which no Multiple Group has, is kept as the label it is)
       const count = g.count || null;
       const e = this.el('bracketedgroup', {

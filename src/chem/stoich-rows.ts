@@ -14,7 +14,7 @@ import { chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, without
 import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
-import { repeatGroups } from './polymer';
+import { visibleRepeatGroups } from './polymer';
 import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
@@ -38,7 +38,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   const left = new Set<StoichRow>(), noCount = new Set<StoichRow>();
   // (a repeat group with no count, [CH2]n, is as many units as the person wrote: one unit's formula and weight
   // would be another compound's, so such a structure is weighed no more than a numbered group too large to draw out)
-  const groups = repeatGroups(doc);
+  const groups = visibleRepeatGroups(doc);
   const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[]; repeatLeft?: boolean }, atoms: Iterable<number> = []) => {
     if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
     if (ex.repeatLeft) { row.generic = true; left.add(row); }

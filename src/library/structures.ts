@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, visibleRepeatGroups, speciesDrawnOut, withoutIons, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -117,7 +117,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (chargedWithRepeats(doc, p.atoms, (groups ??= repeatGroups(doc)))) {
+    if (chargedWithRepeats(doc, p.atoms, (groups ??= visibleRepeatGroups(doc)))) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
@@ -147,7 +147,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = repeatGroups(doc), madeOut?: RepeatExpansion | null): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groupsIn: readonly RepeatGroup[] = visibleRepeatGroups(doc), madeOut?: RepeatExpansion | null): string {
   // (brackets marked ‡, • or with a charge repeat nothing: a molfile has no place for them)
   const groups = withoutIons(groupsIn);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
@@ -207,7 +207,7 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
-  const groups = repeatGroups(doc), owners = flagOwnersOf(doc);
+  const groups = visibleRepeatGroups(doc), owners = flagOwnersOf(doc);
   return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
     const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);

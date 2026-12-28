@@ -1,84 +1,98 @@
+// Repeat brackets hidden in the Selection Pane or the Layers panel (coordinators #2691): a structure is read as it
+// shows, and the hidden brackets stay with it.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { heldGroups } from '../src/chem/move-structure';
+import { drawnOutMolfile } from '../src/chem/molfile';
 import { copiedIds } from '../src/io/extract-drawing';
-import { bracketRegions, labelBrackets, repeatGroups, repeatLoss, unpairedRepeats } from '../src/chem/polymer';
+import { labelBrackets, repeatGroups, repeatLoss, unpairedRepeats, visibleRepeatGroups } from '../src/chem/polymer';
 
-/** Pentane drawn as a chain, and repeat brackets round its three middle carbons, labeled 4 on the closing one. */
-function bracketed(): { doc: Doc; open: number; close: number } {
+/** Propane drawn as a chain with repeat brackets round its middle carbon, labeled 4 on the closing one: hexane. */
+function bracketed(repeat = '4'): { doc: Doc; atoms: number[]; open: number; close: number } {
   const doc = new Doc();
-  let open = 0, close = 0;
+  let atoms: number[] = [], open = 0, close = 0;
   doc.bulk(() => {
-  const c = [0, 1, 2, 3, 4].map((i) => doc.addAtom(i * 40, i % 2 ? 20 : 0).id);
-  for (let i = 0; i < 4; i++) doc.addBond(c[i], c[i + 1]);
-  open = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 20, y1: 50, x2: 20, y2: -30 } as never).id;
-  close = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 140, y1: -30, x2: 140, y2: 50, repeat: '4' } as never).id;
+    atoms = [0, 1, 2].map((i) => doc.addAtom(i * 40, i % 2 ? 20 : 0).id);
+    doc.addBond(atoms[0], atoms[1]); doc.addBond(atoms[1], atoms[2]);
+    open = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 20, y1: 50, x2: 20, y2: -30 } as never).id;
+    close = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 60, y1: -30, x2: 60, y2: 50, repeat } as never).id;
   });
-  return { doc, open, close };
+  return { doc, atoms, open, close };
 }
+const hide = (doc: Doc, ids: number[], hidden = true) => doc.bulk(() => { for (const id of ids) doc.updateShape(id, { hidden: hidden || undefined }); });
+/** How many carbons the chemistry engine is given. */
+const carbons = (doc: Doc): number => drawnOutMolfile(doc, doc.atoms.keys()).map.length;
+const sorted = (a: number[]) => [...a].sort((p, q) => p - q);
 
-const change = (doc: Doc, id: number, hidden: boolean) => doc.bulk(() => doc.updateShape(id, { hidden: hidden || undefined }));
-
-describe('a hidden repeat bracket and a shown structure (coordinators #2691)', () => {
-  it('reads two shown brackets as a group', () => {
-    const { doc } = bracketed();
-    expect(repeatGroups(doc).map((g) => [g.text, g.inner.length, g.crossing.length])).toEqual([['4', 3, 2]]);
+describe('a structure with hidden repeat brackets is read as it shows', () => {
+  for (const which of ['the opening bracket', 'the closing bracket', 'both brackets'] as const) {
+    it(`reads the drawn atoms alone with ${which} hidden, and the whole count when shown again`, () => {
+      const { doc, open, close } = bracketed();
+      const ids = which === 'both brackets' ? [open, close] : [which === 'the opening bracket' ? open : close];
+      // (CH3-[CH2]4-CH3 is hexane, six carbons; its drawn atoms alone are propane, three)
+      expect(carbons(doc)).toBe(6);
+      hide(doc, ids);
+      expect(carbons(doc)).toBe(3);
+      hide(doc, ids, false);
+      expect(carbons(doc)).toBe(6);
+    });
+  }
+  it('reads one hidden with its ChemDraw object, and a pair drawn as one shape, the same way', () => {
+    const { doc, open, close } = bracketed();
+    doc.bulk(() => { for (const id of [open, close]) doc.updateShape(id, { ole: { id: 1, hidden: true } } as never); });
+    expect(visibleRepeatGroups(doc)).toEqual([]);
+    const one = bracketed();
+    one.doc.bulk(() => { one.doc.removeShape(one.open); one.doc.updateShape(one.close, { pair: true, x1: 20, y1: 50, x2: 20, y2: -30 } as never); });
+    expect(visibleRepeatGroups(one.doc)).toHaveLength(1);
+    hide(one.doc, [one.close]);
+    expect(visibleRepeatGroups(one.doc)).toEqual([]);
   });
-  it('counts a hidden bracket as no half of a group, and warns for the shown labeled one', () => {
+  it('takes no polymer from a hidden n', () => {
+    const { doc, open, close } = bracketed('n');
+    hide(doc, [open, close]);
+    expect(visibleRepeatGroups(doc)).toEqual([]);
+  });
+  it('lets no hidden bracket come between two that show', () => {
+    const { doc, open, close } = bracketed();
+    let stray = 0;
+    doc.bulk(() => { stray = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 50, y1: -30, x2: 50, y2: 50, repeat: '9', hidden: true } as never).id; });
+    expect(doc.shapes.get(stray)!.hidden).toBe(true);
+    expect(visibleRepeatGroups(doc).map((g) => [g.text, sorted([g.label.id, g.other.id])])).toEqual([['4', sorted([open, close])]]);
+  });
+  it('warns of a labeled bracket whose other half is hidden', () => {
     const { doc, open } = bracketed();
-    change(doc, open, true);
-    expect(repeatGroups(doc)).toEqual([]);
+    expect(unpairedRepeats(doc)).toEqual([]);
+    hide(doc, [open]);
     expect(unpairedRepeats(doc).map((s) => s.repeat)).toEqual(['4']);
-    change(doc, open, false);
-    expect(repeatGroups(doc)).toHaveLength(1);
   });
-  it('reads a shown structure as drawn with its brackets hidden: no group', () => {
-    const { doc, open, close } = bracketed();
-    change(doc, open, true);
-    change(doc, close, true);
-    expect(repeatGroups(doc)).toEqual([]);
-    expect(bracketRegions(doc).every((r) => r.shapes.every((s) => s.hidden))).toBe(true);
-  });
-  it('keeps the group of a polymer hidden whole', () => {
-    const { doc, open, close } = bracketed();
-    for (const id of [open, close]) change(doc, id, true);
-    doc.bulk(() => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { ole: { id: 1, hidden: true } } as never); });
-    expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([3]);
-  });
-  it('still moves, copies and deletes hidden brackets with their structure', () => {
-    const { doc, open, close } = bracketed();
-    for (const id of [open, close]) change(doc, id, true);
-    const sel = { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
-    expect([...copiedIds(doc, sel).shapes].sort()).toEqual([open, close].sort());
-    expect(heldGroups(doc).map((g) => g.shapes.sort())).toEqual([[open, close].sort()]);
-    expect(repeatGroups(doc)).toEqual([]);
-  });
-  it('reads the same across a bond half hidden, whichever way the bond runs', () => {
-    const { doc } = bracketed();
-    const ids = [...doc.atoms.keys()];
-    doc.bulk(() => doc.updateAtom(ids[0], { ole: { id: 1, hidden: true } } as never));
-    expect(repeatGroups(doc).map((g) => g.crossing.length)).toEqual([1]);
+  it('still counts the brackets of a structure hidden whole, and locked ones', () => {
+    const { doc, atoms, open, close } = bracketed();
+    doc.bulk(() => { for (const id of [open, close]) doc.updateShape(id, { locked: true } as never); });
+    expect(visibleRepeatGroups(doc)).toHaveLength(1);
+    doc.bulk(() => {
+      for (const id of atoms) doc.updateAtom(id, { ole: { id: 1, hidden: true } } as never);
+      for (const id of [open, close]) doc.updateShape(id, { ole: { id: 1, hidden: true } } as never);
+    });
+    expect(visibleRepeatGroups(doc).map((g) => g.inner)).toEqual([[atoms[1]]]);
   });
 });
 
-describe('what keeps or saves a hidden repeat unit (coordinators #2691)', () => {
-  it('still refuses to make one label of part of it', () => {
-    const { doc, open, close } = bracketed();
-    for (const id of [open, close]) change(doc, id, true);
-    const ids = [...doc.atoms.keys()];
-    expect(repeatLoss(doc, new Set([ids[0], ids[1]]))).not.toBeNull();
+describe('hidden repeat brackets stay with their structure', () => {
+  it('keeps the group, moves and copies it, and refuses one label for part of it', () => {
+    const { doc, atoms, open, close } = bracketed();
+    const was = repeatGroups(doc).map((g) => [g.text, g.inner, g.crossing]);
+    hide(doc, [open, close]);
+    expect(repeatGroups(doc).map((g) => [g.text, g.inner, g.crossing])).toEqual(was);
+    expect(heldGroups(doc).map((g) => sorted(g.shapes))).toEqual([sorted([open, close])]);
+    const sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(sorted([...copiedIds(doc, sel).shapes])).toEqual(sorted([open, close]));
+    expect(repeatLoss(doc, new Set([atoms[0], atoms[1]]))).not.toBeNull();
   });
-  it('relabels a half-hidden pair as one', () => {
+  it('labels a half-hidden pair once', () => {
     const { doc, open, close } = bracketed();
-    change(doc, close, true);
+    hide(doc, [close]);
     doc.bulk(() => labelBrackets(doc, [open], '7'));
-    change(doc, close, false);
-    expect(repeatGroups(doc).map((g) => g.text)).toEqual(['7']);
-  });
-  it('moves the shown pair, not a stray hidden bracket', () => {
-    const { doc, open, close } = bracketed();
-    let stray = 0;
-    doc.bulk(() => { stray = doc.addShape({ kind: 'bracket', bracket: 'square', x1: 100, y1: -30, x2: 100, y2: 50, repeat: '9' } as never).id; doc.updateShape(stray, { hidden: true }); });
-    expect(heldGroups(doc).map((g) => g.shapes.sort())).toEqual([[open, close].sort()]);
+    hide(doc, [close], false);
+    expect(visibleRepeatGroups(doc).map((g) => g.text)).toEqual(['7']);
   });
 });

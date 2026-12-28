@@ -1,1 +1,1 @@
-Fixed: Canvas: a repeat bracket hidden in the Selection Pane or Layers panel no longer counts toward a repeat group round a structure that shows, so its mass, formula and name read as you see it. Hidden brackets still move and copy with their structure, and a polymer hidden whole keeps its brackets.
+Fixed: Canvas: a repeat bracket hidden in the Selection Pane or Layers panel no longer multiplies the structure it is round, so the mass, formula, name and SMILES are those of the structure you see. The hidden brackets stay with the structure, and count again when shown.

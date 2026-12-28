@@ -14,7 +14,7 @@ import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { pushAll } from './min-max';
 import { signsOf } from '../chem/pins';
-import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { visibleRepeatGroups, type RepeatGroup } from '../chem/polymer';
 import { flagEachPart } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
@@ -94,7 +94,7 @@ export function speciesLeft(doc: Doc, from: Doc, atoms: readonly number[], selec
     if (!others.length) { pushAll(first ? rest : whole, first ?? one); continue; }
     // (the two sides of a cut inside a repeat group's brackets stay one: a group is written with every atom it holds, or not at all)
     let parts = [first, ...others];
-    for (const g of (groups ??= repeatGroups(from))) {
+    for (const g of (groups ??= visibleRepeatGroups(from))) {
       const holds = parts.filter((p) => g.inner.some((x) => p.has(x)));
       if (holds.length < 2) continue;
       const joined = holds[0];

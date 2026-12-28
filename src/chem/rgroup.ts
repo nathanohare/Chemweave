@@ -9,7 +9,7 @@ import { haptoJoins, toMolfile, type MolExport, type MolfileOptions } from './mo
 import { flagsByAtom, flagsOfSource, putSourceFlags } from './chiral-flag';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
-import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
+import { bracketRegions, expandNumbered, movedCuts, repeatGroups, visibleRepeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
 import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, settleGroupFlags, type GroupValue, type PutGroup } from './rgroup-draw';
 import type { CopiedDrawing } from '../io/table-clip';
@@ -367,7 +367,7 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
   // Expand the core once, including any R labels inside a repeated unit.
   const ids = new Set(atomIds);
   if (unknownRepeat(doc, ids)) return rows.map(() => null);
-  const groups = repeatGroups(doc).filter((g) => g.inner.some((id) => ids.has(id)));
+  const groups = visibleRepeatGroups(doc).filter((g) => g.inner.some((id) => ids.has(id)));
   const expanded = expandNumbered(doc, ids, groups);
   const left = (expanded?.left ?? groups).filter((g) => g.count !== 1);
   return rows.map((r) => {
