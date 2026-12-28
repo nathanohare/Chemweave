@@ -3513,6 +3513,16 @@ export class Doc {
   get contentsKey(): object { return this.atoms; }
 
   /**
+   * What the rules first said of the labels from ChemDraw's file, for a copy of this drawing (a duplicated or pasted slide):
+   * a copy without it would take a label changed here since to be the file's still.
+   */
+  firstRead(): Map<string, string | null> | null {
+    const here = this.ownStereo?.firstOf ? firstLabelsIn(this, this.ownStereo) : null;
+    const all = new Map([...(this.firstLabels ?? []), ...(here ?? [])]);
+    return all.size ? all : null;
+  }
+
+  /**
    * Exchange everything drawn, with its style, file, the ChemDraw objects kept for writing back
    * (`kept`, so they are saved with their own drawing) and undo history, with another document. A
    * slide deck keeps each slide in a document of its own and swaps the one being edited into

@@ -1073,7 +1073,7 @@ const copyMotion = (m: Motion): Motion => ({
 });
 
 /** A slide copied out of a deck (Copy, or Reuse Slides): its layout, drawing, notes and the rest. */
-export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
+export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number ; /** What was first read of its file's stereo labels (Doc.firstRead). */ first?: [string, string | null][] }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
 export interface SlideSource {
@@ -2377,7 +2377,9 @@ export class Deck {
     if (!sorted.length) return;
     const copies = sorted.map((i) => {
       const c = this.docOf(i).contents();
-      return this.makeSlide(this.slides[i].layout, { ...c, shapes: c.shapes.map((s) => (s.chart ? { ...s, chart: apart(s.chart) } : s)) }, this.slides[i].notes, this.slides[i]);
+      const made = this.makeSlide(this.slides[i].layout, { ...c, shapes: c.shapes.map((s) => (s.chart ? { ...s, chart: apart(s.chart) } : s)) }, this.slides[i].notes, this.slides[i]);
+      made.doc.firstLabels = this.docOf(i).firstRead();
+      return made;
     });
     this.insert(sorted[sorted.length - 1] + 1, copies, sorted.length > 1 ? 'Duplicate Slides' : 'Duplicate Slide');
   }
@@ -2391,6 +2393,7 @@ export class Deck {
     const s = this.slides[i];
     if (!s) return;
     const copy = this.makeSlide(s.layout, contents, s.notes, { ...copyMotion(s), hidden: false, ...motion });
+    copy.doc.firstLabels = this.docOf(i).firstRead();
     const wasHidden = !!s.hidden;
     const put = (v: boolean) => { if (v) s.hidden = true; else delete s.hidden; this.looks++; };
     this.insert(i + 1, [copy], label, undefined, undefined, { redo: () => put(true), undo: () => put(wasHidden) });
@@ -3106,7 +3109,8 @@ export class Deck {
       ...(refs.length ? { refs: structuredClone(refs) } : {}),
       slides: sorted.map((i) => {
         const s = this.slides[i];
-        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s), id: s.id };
+        const first = this.docOf(i).firstRead();
+        return { layout: s.layout, contents: structuredClone(this.docOf(i).contents()), notes: s.notes, motion: copyMotion(s), id: s.id, ...(first ? { first: [...first] } : {}) };
       }),
     };
   }
@@ -3294,6 +3298,7 @@ export class Deck {
       if (resized && motion.canvas) motion.canvas = { ...motion.canvas, keys: motion.canvas.keys.map((x) => scaleKeyframe(x, from.size, this.size, 1)) };
       const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
+      if (c.first) made.doc.firstLabels = new Map(c.first);
       const kept = c.id !== undefined ? from.ids?.get(c.id) : undefined;
       if (kept !== undefined && !this.slides.some((x) => x.id === kept)) made.id = kept;
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
