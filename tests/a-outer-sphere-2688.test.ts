@@ -10,7 +10,6 @@ import { molfileToSave } from '../src/io/chem-formats';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
 import { oneBondSmiles } from '../src/chem/expand';
-import { outerSphere } from '../src/chem/outer-sphere';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -69,6 +68,6 @@ describe('halides that stay on the metal', () => {
   });
   it('keeps the warning of a state the metal hasn\'t got, and reads no count of 0', () => {
     expect(warned('Zn(NH3)6Cl3')).toContain('higher oxidation state');
-    expect(outerSphere('Co(NH3)6Cl0Br3')).toBeNull();
+    expect(ions(saved('Co(NH3)6Cl0Br3'))).toBe(0);
   });
 });
