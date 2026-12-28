@@ -1823,7 +1823,7 @@ async function cut(): Promise<void> {
   const now = editor.sel, picked = { atoms: new Set(now.atoms), bonds: new Set(now.bonds), captions: new Set(now.captions), arrows: new Set(now.arrows), shapes: new Set(now.shapes) };
   // (species Lock Structures holds stay, so nothing is copied as cut)
   if (editor.speciesHeld()) { editor.onSmartLocked(); return; }
-  const { took: s, smart, hydrogens } = editor.cutTargets();
+  const { took: s, smart, hydrogens, bridging } = editor.cutTargets();
   // (Smart Scheme species none of which can go: Delete says why)
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
@@ -1863,7 +1863,10 @@ async function cut(): Promise<void> {
     flash(msg.replace(/^Copied/, 'Cut') + kept + (why ? ` ${why}` : ''), why ? 6000 : undefined);
     return;
   }
-  editor.selectWithNotes({ atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
+  // (a hydride bridging a metal that stays was copied with the structure it is read by, and stays:
+  // deleting it would take its bond to that metal with it, which nothing asked for)
+  const stayingH = new Set(bridging ?? []);
+  editor.selectWithNotes({ atoms: keep(new Set([...took.atoms].filter((id) => !stayingH.has(id))), doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
   // (what was copied goes: a whole curved arrow, even with one of its joins pressed)
   editor.deleteSelection({ asIs: true, whole: true });
   flash(msg.replace(/^Copied/, 'Cut') + kept);

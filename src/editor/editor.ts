@@ -502,6 +502,9 @@ const bondOleHidden = (doc: Doc, b: Bond): boolean => !!doc.atoms.get(b.a1)?.ole
 /** How quickly a second click must follow for a double-click (the usual system default). */
 const DOUBLE_CLICK_MS = 500;
 
+/** How long Flatten's offer to flatten a structure it kept the depth of stands, where nothing else is done meanwhile. */
+const FLATTEN_AGAIN_MS = 30_000;
+
 /** What the status bar's hints go by (Editor.statusState). */
 export interface EditorStatus {
   /** The drag in hand, once it has moved ('none' when the button is up or it hasn't moved yet). */
@@ -7054,8 +7057,13 @@ export class Editor {
     return null;
   }
 
-  /** The drawing as Flatten left it when it last kept a structure's depth, and which structures it was asked for. */
-  private flattenHeld: { version: number; key: string } | null = null;
+  /**
+   * The drawing as Flatten left it when it last kept a structure's depth, which structures it was
+   * asked for, the selection it was asked on and when. Flattening those structures anyway is the
+   * answer to a second Flatten on the same selection, so a selection made again, half a minute, or
+   * any edit in between takes the offer away: the second Flatten is then a first one.
+   */
+  private flattenHeld: { version: number; key: string; sel: Selection; at: number } | null = null;
 
   /**
    * Flatten: the selected structures become ordinary flat drawings, looking as they do now. One that
@@ -7066,13 +7074,13 @@ export class Editor {
     const structures = structuresOf(this.doc, this.sel.atoms);
     if (!structures.length) return false;
     const key = structures.flat().sort((a, b) => a - b).join(), held = this.flattenHeld;
-    const anyway = held?.version === this.doc.version && held.key === key;
+    const anyway = held?.version === this.doc.version && held.key === key && held.sel === this.sel && Date.now() - held.at < FLATTEN_AGAIN_MS;
     let n = 0, kept = 0;
     this.doc.edit('Flatten', () => {
       if (anyway) n = flatten(this.doc, structures.flat());
       else ({ flattened: n, kept } = flattenSafely(this.doc, structures));
     });
-    this.flattenHeld = kept ? { version: this.doc.version, key } : null;
+    this.flattenHeld = kept ? { version: this.doc.version, key, sel: this.sel, at: Date.now() } : null;
     if (kept) {
       const one = kept === 1;
       this.onNotice(`${one ? 'A structure keeps its' : `${kept} structures keep their`} depth, because flat ${one ? 'it' : 'they'} may not show the same configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
@@ -7638,7 +7646,7 @@ export class Editor {
    * worked out on a copy of the drawing (empty when none of them can go; Delete then says why). `hydrogens`: those not
    * selected that go with the stereocentre they show.
    */
-  cutTargets(): { took: Selection; smart: boolean; hydrogens?: number[] } {
+  cutTargets(): { took: Selection; smart: boolean; hydrogens?: number[]; bridging?: number[] } {
     const doc = this.doc;
     const plan = this.smartSpeciesPicked();
     if (plan) {
@@ -7662,8 +7670,13 @@ export class Editor {
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
+    // (one of those hydrogens that is bonded to an atom that stays too, a hydride bridging a metal
+    // left behind, is copied with the structure it is read by but stays where it is: Delete leaves
+    // an atom still bonded to the drawing, and taking it would take the bond to that metal with it)
+    const going = new Set([...all.atoms, ...hs]);
+    const bridging = hs.filter((h) => doc.neighbors(h).some((n) => !going.has(n.id)));
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs.filter((h) => !bridging.includes(h)) } : {}), ...(bridging.length ? { bridging } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {

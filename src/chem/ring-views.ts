@@ -1263,8 +1263,12 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
       hs.push(o);
     }
     if (!hs?.length) continue;
+    const wedged = adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
+    // (a deuterium or a tritium is a group of its own, never a hydrogen the drawing could write
+    // again: left out of a centre that shows a configuration, it takes the configuration with it)
+    const heavy = hs.some((h) => { const a = doc.atoms.get(h)!; return !!a.isotope || a.label === 'D' || a.label === 'T'; });
     // (an H and a D are two of its groups: with neither copied, both say what it is)
-    const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
+    const needed = heavy ? wedged : hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && wedged;
     // (one between two centers that both read it, a bridging hydride, once)
     if (needed) for (const h of hs) if (!out.includes(h)) out.push(h);
   }

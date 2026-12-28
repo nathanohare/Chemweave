@@ -9,6 +9,7 @@ import { isMetal } from './elements';
 import { det3, type V3 } from './perspective';
 import { possibleStereocentres } from './stereo';
 import { drawnCisRing } from './stereo-ring';
+import { freeHydrogens } from './markush';
 
 /** The least of a center's volume, or of the sine of the angle at a double bond, that shows which way round it is. */
 const CLEAR = 0.05;
@@ -100,6 +101,10 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     if (least < CLEAR || inMacrocycle(doc, drawn)) continue;
     const cls = (like ??= likeAtoms(mol));
     if (ends.some((l) => l.length === 2 && cls[l[0].to] === cls[l[1].to])) continue;
+    // (a hydrogen drawn on an end that has hydrogens the drawing doesn't write, a terminal alkene's
+    // CH2 with one of its two drawn, is one of a pair alike: that end chooses no side either)
+    const bareH = (i: number) => { const x = doc.atoms.get(map[i]); return !!x && x.z === 1 && !x.label && !x.isotope && !x.charge && !x.radical; };
+    if ([b.a, b.b].some((end, k) => ends[k].length === 1 && bareH(ends[k][0].to) && freeHydrogens(doc, map[end]) > 0)) continue;
     out.set(`${Math.min(p, q)}=${Math.max(p, q)}`, { way: Math.sign(sines[0][0] * sines[1][0]), sure: least >= SURE && ![along, ...arms.flat()].some((d) => d.short), picture: [along, ...arms.flat()].map((d) => d.at).join(' ') });
   }
   return out;
