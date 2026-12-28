@@ -67,22 +67,32 @@ describe('a label of a metal or a group read from either end', () => {
     expect(reads('PhCHO')).toBe(canon('O=Cc1ccccc1'));
   });
   it('is read quickly when it holds thousands of groups in brackets', () => {
-    // (before: 1.6 s to go through this label, which is too long to read in the end; now under a tenth of that,
-    // and the limit is well above what a busy machine takes)
-    const text = '4-Me' + '(CH2)'.repeat(2000) + 'C6H4';
-    const at = Date.now();
-    expect(labelGraph(text, 1)).toBeNull();
-    expect(Date.now() - at).toBeLessThan(600);
+    // (before: 1.6 s to go through this label, which is too long to read in the end, and four times
+    // that for twice as many groups; the test asks how the time grows, so that it says the same thing
+    // on a busy machine as on a quiet one)
+    const took = (groups: number): number => {
+      const text = '4-Me' + '(CH2)'.repeat(groups) + 'C6H4';
+      const at = performance.now();
+      expect(labelGraph(text, 1)).toBeNull();
+      return Math.max(1, performance.now() - at);
+    };
+    // (four times the groups took sixteen times as long; now it takes about four times as long)
+    expect(took(8000) / took(2000)).toBeLessThan(12);
     // (one short enough to read is read as the same chain written without the brackets)
     expect(labelGraph('(CH2)20C6H4', 1)?.atoms.length).toBe(labelGraph('CH2'.repeat(20) + 'C6H4', 1)?.atoms.length);
   });
   it('is drawn out quickly when it holds thousands of groups on a metal', () => {
-    // (before: 1.1 s to go through this label, which is too long to draw out in the end; now about a sixth of that,
-    // and the limit is well above what a busy machine takes)
-    const { doc } = drawn('Pd' + 'CH2'.repeat(4000));
-    const at = Date.now();
-    expect(toMolfile(doc, doc.atoms.keys()).molblock).not.toContain('Pd');
-    expect(Date.now() - at).toBeLessThan(600);
+    // (before: 1.1 s to go through this label, which is too long to draw out in the end, and four times
+    // that for twice as many groups; the test asks how the time grows, so that it says the same thing
+    // on a busy machine as on a quiet one)
+    const took = (groups: number): number => {
+      const { doc } = drawn('Pd' + 'CH2'.repeat(groups));
+      const at = performance.now();
+      expect(toMolfile(doc, doc.atoms.keys()).molblock).not.toContain('Pd');
+      return Math.max(1, performance.now() - at);
+    };
+    // (four times the groups took sixteen times as long; now it takes about four times as long)
+    expect(took(8000) / took(2000)).toBeLessThan(12);
     // (one short enough is still drawn out)
     expect(reads('Pd' + 'CH2'.repeat(10))).toBe(reads('Pd(CH2)10'));
   });
@@ -223,23 +233,27 @@ describe('a ring drawn on an atom that is bonded to a metal', () => {
 
 describe('a drawing with a line from every atom of a chain to one metal', () => {
   it('is read without looking through the chain again for every atom', () => {
-    const doc = new Doc();
-    let metal = 0;
-    doc.edit('Draw', () => {
-      metal = doc.addAtom(0, 0, 26).id;
-      let last = -1;
-      for (let k = 0; k < 4000; k++) {
-        const a = doc.addAtom(20 + 20 * k, 40, 6).id;
-        if (last >= 0) doc.addBond(last, a);
-        doc.addBond(metal, a, 1, 'dative');
-        last = a;
-      }
-    });
-    // (before: 1.4 s for 4,000 atoms, and four times that for 8,000; now about 15 ms, and the limit is
-    // well above what a busy machine takes)
-    const at = Date.now();
-    expect(lineLigands(doc, [metal], new Set(doc.atoms.keys()))[0]?.atoms.length).toBe(4000);
-    expect(Date.now() - at).toBeLessThan(400);
+    // (before: 1.4 s for 4,000 atoms, and four times that for 8,000; the test asks how the time grows,
+    // so that it says the same thing on a busy machine as on a quiet one)
+    const took = (atoms: number): number => {
+      const doc = new Doc();
+      let metal = 0;
+      doc.edit('Draw', () => {
+        metal = doc.addAtom(0, 0, 26).id;
+        let last = -1;
+        for (let k = 0; k < atoms; k++) {
+          const a = doc.addAtom(20 + 20 * k, 40, 6).id;
+          if (last >= 0) doc.addBond(last, a);
+          doc.addBond(metal, a, 1, 'dative');
+          last = a;
+        }
+      });
+      const at = performance.now();
+      expect(lineLigands(doc, [metal], new Set(doc.atoms.keys()))[0]?.atoms.length).toBe(atoms);
+      return Math.max(1, performance.now() - at);
+    };
+    // (four times the atoms took sixteen times as long; now it takes about four times as long)
+    expect(took(8000) / took(2000)).toBeLessThan(12);
   });
 });
 
