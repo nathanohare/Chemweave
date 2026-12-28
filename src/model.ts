@@ -638,6 +638,12 @@ export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line
 export function carryStereo(out: Doc, info: StereoInfo | null): void {
   out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
   if (out.ownsStereo || !info?.firstOf) return;
+  const first = firstLabelsIn(out, info);
+  if (first) out.firstLabels = first;
+}
+
+/** What the rules first said of a drawing's labels from ChemDraw's file (Doc.firstLabels), as `info` has them; null when nothing. */
+function firstLabelsIn(out: Doc, info: StereoInfo): Map<string, string | null> | null {
   const first = new Map<string, string | null>();
   const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
     if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
@@ -646,7 +652,7 @@ export function carryStereo(out: Doc, info: StereoInfo | null): void {
   };
   for (const a of out.atoms.values()) add('a', a);
   for (const b of out.bonds.values()) add('b', b);
-  if (first.size) out.firstLabels = first;
+  return first.size ? first : null;
 }
 
 export interface Bond {
@@ -3485,8 +3491,11 @@ export class Doc {
    */
   swap(other: Doc): void {
     if (this.tx || other.tx) throw new Error('Cannot swap documents in the middle of an edit');
+    // (the labels as first read go with their drawing: a slide swapped out would otherwise trust a file's
+    // (S) again after its wedge was changed)
+    for (const d of [this, other]) if (d.ownStereo?.firstOf) d.firstLabels = firstLabelsIn(d, d.ownStereo);
     const fields = ['style', 'background', 'page', 'guides', 'source', 'kept', 'textStyles', 'atoms', 'bonds', 'captions', 'arrows', 'shapes', 'adj', 'centresOf',
-      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born'] as const;
+      'grid', 'atomCell', 'maxBondLen', 'bondLenStale', 'bondLenShrunk', 'sigmaBondCount', 'undoStack', 'redoStack', 'born', 'firstLabels'] as const;
     const a = this as unknown as Record<string, unknown>, b = other as unknown as Record<string, unknown>;
     for (const f of fields) { const t = a[f]; a[f] = b[f]; b[f] = t; }
     // ids stay unique across both, so things moved between them never clash

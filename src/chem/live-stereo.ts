@@ -76,11 +76,15 @@ export class LiveStereo implements StereoInfo {
     const d = kind === 'a' ? this.atom(id) : this.bond(id);
     if (d === undefined) return true;
     const key = kind + id;
-    if (!this.first.has(key)) this.first.set(key, d);
+    if (!this.first.has(key)) this.first.set(key, this.doc.firstLabels?.has(key) ? this.doc.firstLabels.get(key)! : d);
     return this.first.get(key) === d;
   }
 
-  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.first.get(kind + id); }
+  /** (A drawing swapped in brings what was first read of it: Doc.firstLabels.) */
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined {
+    const key = kind + id;
+    return this.first.has(key) ? this.first.get(key) : this.doc.firstLabels?.get(key);
+  }
 
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
