@@ -62,6 +62,17 @@ export async function hasChangesBeside(path: string, call: Call): Promise<boolea
   const at = new DiskStore(path, call);
   return (await at.changeFiles()).length > 0 || (await at.files()).length > 0;
 }
+
+/**
+ * What the change files beside the project file at `path` are now, as one text to compare with a
+ * later look: a project shared with others changes in them without its own file changing at all,
+ * so a reader that only watches the file would never see their work. '' when there are none.
+ */
+export async function changesBeside(path: string, call: Call): Promise<string> {
+  const at = new DiskStore(path, call);
+  const files = await at.changeFiles().catch(() => []);
+  return files.map((f) => `${f.name}@${f.stamp}`).sort().join('\n');
+}
 /**
  * Save a copy without its history of a project that is open by itself (a .zip of a shared one, say). False when
  * something else was written there meanwhile; `path` is written once, whole, or not at all. It keeps no format

@@ -15,7 +15,7 @@ import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
 import { isFormula } from '../text/chemtext';
-import { ionCharge } from './species';
+import { captionSpecies, groupedIons, ionCharge, speciesSmiles } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -529,9 +529,25 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     const { from, groups: said } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
     if (!got.length || got.includes('')) return;
     const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
-    for (const a of f) out.set(a, key);
+    // (a counterion written as a text box and grouped with the structure belongs to the compound as
+    // much as one drawn out does: two salts of one cation are not the same compound, and so may
+    // carry the same ID only where their counterions agree too)
+    const ions = textIons(doc, f);
+    for (const a of f) out.set(a, ions ? `${key} ${ions}` : key);
   });
   return out;
+}
+
+/** The counterions of a structure that are written as text boxes grouped with it, as one text for its key ('' with none). */
+function textIons(doc: Doc, atoms: Iterable<number>): string {
+  const said: string[] = [];
+  for (const c of groupedIons(doc, atoms)) {
+    const sp = captionSpecies(doc, c);
+    // (its charge as counted too: a text read as an ion without one is not the same counterion)
+    if (sp) said.push(`${speciesSmiles(sp)}/${sp.charge}`);
+  }
+  // (in one order however they were drawn)
+  return said.length ? `{${said.sort().join(' ')}}` : '';
 }
 
 /**
