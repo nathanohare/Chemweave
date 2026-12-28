@@ -356,7 +356,7 @@ describe('Whole Scheme', () => {
 describe('high-severity app fixes (set app)', () => {
   /** Code of main.ts made runnable, with what it uses from the rest of the app passed in. */
   const run = <T>(src: string, deps: Record<string, unknown>): T =>
-    new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+    new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace(/^"use strict";\n/, '').trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
 
   it('leaving a slide while a structure is drawn in a box over it keeps that structure, as Done does', () => {
     // the slide's drawing is put away by Deck.detach, which calls onLeave first: the structure being

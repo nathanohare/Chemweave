@@ -133,7 +133,7 @@ export class DocFind {
       const look = b.dataset.look as keyof ReplaceLook | undefined;
       if (look) { this.toggleLook(look); this.withBox.focus(); return; }
       switch (b.dataset.act) {
-        case 'toggle': this.showReplace(this.replaceEl.hidden); break;
+        case 'toggle': this.showReplace(!!this.replaceEl.hidden); break;
         case 'prev': this.go(-1); break;
         case 'next': this.go(1); break;
         case 'close': this.close(); break;

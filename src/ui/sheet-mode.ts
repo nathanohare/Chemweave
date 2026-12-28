@@ -29,7 +29,7 @@ import { shiftFormula } from '../sheet/formula';
 import { calculatedIn, cellHoldsContent, contentOf, mergedAcross, calculatedAt } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
-import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, deleteCount, lastLine, lineAreas, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -1718,7 +1718,7 @@ export class SheetMode {
     kind ??= this.linesPicked();
     if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
     // (above or left of each block selected, as many as it has)
-    const lines = selectedLines(v.areas(), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
+    const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
@@ -1733,8 +1733,8 @@ export class SheetMode {
     kind ??= this.linesPicked();
     if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
-    const lines = selectedLines(v.areas(), kind, (a) => deleteCount(a, kind, kind === 'row' ? s.lastRow : s.lastCol)), blocks = JSON.stringify(v.areas());
-    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => { for (const { at, n } of lines) if (kind === 'row') sh.deleteRows(at, n); else sh.deleteCols(at, n); });
+    const lines = selectedLines(lineAreas(v.areas(), kind), kind, (a) => deleteCount(a, kind, kind === 'row' ? s.lastRow : s.lastCol)), blocks = JSON.stringify(v.areas());
+    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => { if (kind === 'row') sh.deleteRowRuns(lines); else for (const { at, n } of lines) sh.deleteCols(at, n); });
     // a filtered column going shows the rows the other conditions let through: when a condition's
     // column is among those deleted, the matches of the substructure conditions left are found
     // first, so a row that fails one is not shown as unknown
@@ -3505,6 +3505,8 @@ export class SheetMode {
       // (as in Excel, which won't put a table over part of another)
       const table = cut && cut.sheet.tablesCut(cut.range, s, top - cut.range.r1, left - cut.range.c1).inTheWay;
       if (table) { this.host.flash(`The cut table would overlap table ${table.name} (${rangeName(table.range)}). Paste it somewhere else.`, 6000); return null; }
+      const split = cut && cut.sheet.dataTableSplit(cut.range, s, top - cut.range.r1, left - cut.range.c1);
+      if (split) { this.host.flash(`The cut cells would cover part of the data table in ${rangeName(split)}, and part of a data table can’t be changed. Paste them somewhere else.`, 6000); return null; }
       const input = cut && cut.sheet.dataTableInputLeft(cut.range, s);
       if (input) { this.host.flash(`The cut data table tries its values in ${rangeName(input)}, which is not among the cells cut. Cut that cell too, or paste on the same sheet.`, 7000); return null; }
       // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
@@ -3546,7 +3548,7 @@ export class SheetMode {
       if (!to) return;
     }
     const { cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
-    let whole = true, covers = false;
+    let whole = true, covers = false, unmerged = false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
@@ -3561,7 +3563,7 @@ export class SheetMode {
         if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what, again);
       }
       sh.takeColumns(again);
-      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; } }, { merges: true, conditional: true, validation: what === 'all' });
+      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined, covers: () => { covers = true; }, unmerged: () => { unmerged = true; } }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
     // (said where a cut says nothing of it below)
     const noPictures = !cut && !cutClip && what !== 'formats' && b.from !== wb && b.cells.some((row) => row.some((x) => x?.rich && x.input === '#VALUE!'));
@@ -3577,9 +3579,10 @@ export class SheetMode {
       sh.clear(cutClip.range, 'all');
       for (const [k, c, note] of stay) { sh.setCell(rowOf(k), colOf(k), c); if (note) sh.setNote(rowOf(k), colOf(k), note); }
       // (its merged cells and rules went along too, unless there were too many pieces to paste: then they stay here)
-      if (b.extras && whole) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
+      if (b.extras && whole) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: !unmerged, conditional: true, validation: true });
     })) {
       if (pictures) say.unshift(pictures === 1 ? 'The picture placed in a cell stays there: it can’t go to another workbook.' : 'The pictures placed in cells stay there: they can’t go to another workbook.');
+      if (unmerged && what !== 'values') say.push('Cells in a table can’t be merged: the merged cells stay merged in the other workbook.');
       say.unshift('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.');
     }
     if (cutClip) { this.clip = null; v.copied = null; }
