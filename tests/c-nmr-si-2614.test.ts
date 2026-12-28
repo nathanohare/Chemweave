@@ -119,6 +119,7 @@ describe('melting and boiling points', () => {
     both('Does not decompose at 200 °C', null);
     both('Does not decompose but darkens at 200 °C; bp 250 °C', 250);
     // (not where steam or an azeotrope does)
+    both('Soluble in water. Distills at 120 °C', 120);
     both('Steam distills at 99 °C', null);
     both('Water azeotrope distills at 85 °C; bp 110 °C', 110);
   });
