@@ -65,6 +65,8 @@ describe('NMR lists', () => {
     expect(found('13C, 1H-decoupled (ppm)', '128.6')).toBe(1);
     for (const more of ['CD3OD, ppm', 'D2O, ppm', '101MHz, ppm']) expect(found(`δ 13C, 1H-decoupled (${more})`, '128.6'), more).toBe(1);
     expect(found('δ 13C (1H-decoupled) (ppm)', '128.6')).toBe(1);
+    // (a nucleus named in capitals, or by its letters after the δ, is still one)
+    for (const h of ['CARBON shift, 1H-decoupled (ppm)', 'CARBON shift, 101MHz (ppm)', 'δCO (ppm)', 'δCO, 1H-decoupled (ppm)']) expect(found(h, '128.6'), h).toBe(1);
     expect(found('δ 31P, 1H and 13C decoupled (ppm)', '128.6')).toBe(0);
   });
 });
