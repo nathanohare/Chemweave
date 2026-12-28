@@ -3406,7 +3406,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           if (input === undefined) {
             if (typeof value === 'number') {
               const isDate = date1904 && t !== 'd' && holdsDate(style?.numFmt, value + DAYS_1900_TO_1904), n = isDate ? value + DAYS_1900_TO_1904 : value;
-              if (isDate) { const on = dates1904.get(s); if (on) on.add(keyOf(r, col)); else dates1904.set(s, new Set([keyOf(r, col)])); }
+              // (a date written out, t="d", is one too, with no days to add)
+              if (isDate || (date1904 && t === 'd')) { const on = dates1904.get(s); if (on) on.add(keyOf(r, col)); else dates1904.set(s, new Set([keyOf(r, col)])); }
               // (one too large to hold stays as the file wrote it, as typing it does)
               input = Number.isFinite(n) ? String(n) : textInput(v?.trim() ?? '');
             }

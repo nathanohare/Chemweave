@@ -325,7 +325,8 @@ function workbookName(world: FormulaWorld, name: string): string {
   // (in a name's own formula too, which any sheet can use)
   if (!on || (world.here !== undefined && !on.has(world.here))) return name;
   const free = world.sheetNames.findIndex((_, i) => !on.has(i));
-  if (free < 0) { if (world.here === undefined) return name; throw new Unreadable('name'); }
+  // (every sheet has its own: none can be said for the workbook's, so the file's value is shown)
+  if (free < 0) throw new Unreadable('name');
   return `${quoteSheets(world.sheetNames[free], world.sheetNames[free])}!${name}`;
 }
 
@@ -505,11 +506,13 @@ function blankUnreadNames(recs: { name: string; builtin: boolean; itab: number; 
   let relative = 0;
   const uses = new Map<number, number[]>();
   const gone: { i: number; far: boolean }[] = [];
+  // (one world for them all, so that the names of each sheet are looked through once)
+  const mine: FormulaWorld = { ...world };
   recs.forEach((n, i) => {
     // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
     if (n.builtin || /^_xl(?:fn|pm)\./i.test(n.name) || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
-    const used = new Set<number>();
-    try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) {
+    const used = mine.used = new Set<number>();
+    try { formulaText(n.d, n.at, n.at + n.cce, null, 0, mine, n.breaks); } catch (e) {
       gone.push({ i, far: e instanceof RelativeName });
     }
     for (const u of used) { const l = uses.get(u); if (l) l.push(i); else uses.set(u, [i]); }
@@ -776,7 +779,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // (a column past XFD is from a damaged file: Excel's sheets end there)
         if (c >= MAX_COLS || (input === undefined && !style)) return;
         s.setCell(r, c, { input: input || undefined, style });
-        if (date1904 && input && !input.startsWith('=') && holdsDate(style?.numFmt, Number(input))) { const on = dates1904.get(s); if (on) on.add(keyOf(r, c)); else dates1904.set(s, new Set([keyOf(r, c)])); }
+        if (date1904 && input && Number.isFinite(Number(input)) && holdsDate(style?.numFmt, Number(input))) { const on = dates1904.get(s); if (on) on.add(keyOf(r, c)); else dates1904.set(s, new Set([keyOf(r, c)])); }
         listed.add(r);
       };
       const blanks = new BlankBlocks(blankRoom);

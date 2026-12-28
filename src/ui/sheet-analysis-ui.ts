@@ -726,7 +726,8 @@ export class SheetAnalysis {
       if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
       if (sh.spillOwner.has(ck)) return 'Cell must contain a value (the changing cell can\'t be part of a spilled array).';
       // (a drawn structure, or a Compound card, is what its cell is worth, whatever number is put in it)
-      if (sh.cells.get(ck)?.structure || sh.cells.get(ck)?.compound) return 'Cell must contain a value (the changing cell can\'t hold a structure).';
+      if (sh.cells.get(ck)?.structure) return 'Cell must contain a value (the changing cell can\'t hold a structure).';
+      if (sh.cells.get(ck)?.compound) return 'Cell must contain a value (the changing cell can\'t hold a compound).';
       const target = this.numberOf(to, 'To value');
       if (typeof target === 'string') return 'Invalid value: enter the number the formula should reach.';
       const start = sh.values.get(ck);
@@ -786,6 +787,7 @@ export class SheetAnalysis {
         else if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
         if (s.spillOwner.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value of its own: it can\'t be part of a spilled array.';
         if (s.cell(c.range.r1, c.range.c1)?.structure) return 'The input cell must hold a value, not a structure.';
+        if (s.cell(c.range.r1, c.range.c1)?.compound) return 'The input cell must hold a value, not a compound.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');

@@ -147,6 +147,29 @@ describe('results still being calculated', () => {
     expect(clip.text).toBe('C\t16.043\r\n');
     expect([s.cell(3, 0)?.input, s.cell(3, 1)?.input]).toEqual(['C', '=MW(A4)']);
   });
+
+  it('a paste after a copy that waits pastes nothing when the copy came to nothing, and Escape ends such a copy', async () => {
+    for (const escape of [false, true]) {
+      const clip = { own: '', text: 'before' };
+      const { wb, s, mode, give, flashes } = waiting({
+        writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+        readCells: async () => ({ own: clip.own || undefined, text: clip.text }),
+      });
+      wb.edit('t', () => fill(s, [['C', '=MW(A1)']]));
+      mode.view.select(R(0, 0, 0, 1), { r: 0, c: 0 });
+      const copied = mode.copy();
+      mode.view.selectCell(3, 0);
+      const pasted = mode.paste(null);
+      // (Escape, or a change of the workbook, for which the copy is given up: what was on the clipboard before is not pasted for it)
+      if (escape) { mode.escapeCopy(); expect(flashes.at(-1)).toBe('The cells were not copied.'); await pasted; } else wb.edit('t', () => s.setInput(9, 0, 'x'));
+      expect(s.cell(3, 0)?.input).toBe(undefined);
+      // (a paste asked for after Escape is of the clipboard as it is, at once)
+      if (escape) { await mode.paste(null); expect(s.cell(3, 0)?.input).toBe('before'); }
+      give();
+      await Promise.all([copied, pasted]);
+      expect([clip.text, s.cell(3, 0)?.input]).toEqual(['before', escape ? 'before' : undefined]);
+    }
+  });
 });
 
 describe('windows and commands', () => {
@@ -296,6 +319,29 @@ describe('an Excel file', () => {
     expect(warnings.filter((w) => w.includes('1904')).join()).toContain('than in Excel: Data!F1. Its value');
   });
 
+  it('counting its days from 1904 tells today\'s days in cells shown as dates and in names from others', async () => {
+    const said = async (cells: string, names = '') => (await readXlsx(excel(`<row r="1"><c r="A1" s="1"><v>43000</v></c>${cells}</row>`, `<workbookPr date1904="1"/>${names}`))).warnings.filter((w) => w.includes('1904')).join();
+    // (a week from today, shown as a date, and the days until then)
+    expect(await said('<c r="B1" s="1"><f>TODAY()</f><v>43100</v></c><c r="C1" s="1"><f>B1+7</f><v>43107</v></c><c r="D1"><f>C1-A1</f><v>107</v></c>')).toBe('');
+    // (a date that is another one here: twice a date)
+    expect(await said('<c r="B1" s="1"><f>A1*2</f><v>86000</v></c>')).toContain('Data!B1');
+    // (a name is found whole: "Day" is not in the name Daybreak, nor the function DAY; and one that reads such a name is one too)
+    const NAMES = (x: string) => `<definedNames>${x}</definedNames>`, day = '<definedName name="Day">TODAY()</definedName><definedName name="Daybreak">6</definedName><definedName name="Later">Day+1</definedName>';
+    const parts = (f: string, v: number) => { const x = partsOf(excel(`<row r="1"><c r="A1" s="1"><v>43000</v></c><c r="B1"><f>${f}</f><v>${v}</v></c></row>`, '<workbookPr date1904="1"/>')); return zip({ ...x, 'xl/workbook.xml': x['xl/workbook.xml'].replace('</sheets>', `</sheets>${NAMES(day)}`) }); };
+    const of = async (f: string, v: number) => (await readXlsx(parts(f, v))).warnings.filter((w) => w.includes('1904')).join();
+    expect(await of('A1-43000+Daybreak', 6)).toContain('Data!B1');
+    expect(await of('A1-43000+DAY(5)', 5)).toContain('Data!B1');
+    expect(await of('A1-Later', 100)).toBe('');
+  });
+
+  it('counting its days from 1904 with thousands of names of today\'s date opens at once', async () => {
+    const n = 6000, x = partsOf(excel(`<row r="1"><c r="A1" s="1"><v>43000</v></c></row>${Array.from({ length: n }, (_, i) => `<row r="${i + 2}"><c r="A${i + 2}"><f>2+${i}</f><v>${i + 2}</v></c></row>`).join('')}`, '<workbookPr date1904="1"/>'));
+    const names = Array.from({ length: n }, (_, i) => `<definedName name="day_${i}">TODAY()</definedName>`).join('');
+    const t = performance.now();
+    await readXlsx(zip({ ...x, 'xl/workbook.xml': x['xl/workbook.xml'].replace('</sheets>', `</sheets><definedNames>${names}</definedNames>`) }));
+    expect(performance.now() - t).toBeLessThan(6000);
+  }, 60_000);
+
   it('keeps Excel\'s value of a formula it can\'t calculate when the cell is formatted', async () => {
     const { book } = await readXlsx(excel('<row r="1"><c r="A1"><f>CUBEVALUE("Sales","[All]")</f><v>42</v></c></row>'));
     book.edit('Bold', () => book.sheet.patchStyle(R(0, 0), { bold: true }));
@@ -382,17 +428,30 @@ describe('files of other kinds', () => {
     // (name 3 is the workbook's Y, =X)
     const names = [...NAME('X', 0, INT(100)), ...NAME('X', 1, INT(5)), ...NAME('Y', 0, USE(1))], sheet = [...BOF(0x10), ...FORMULA(0, 100, USE(3)), ...EOF];
     expect(readXls(xls(names, [sheet, sheet])).book.sheets.map((s) => s.value(0, 0))).toEqual([100, 100]);
+    // (where every sheet has its own X, the values Excel saved)
+    const both = [...NAME('X', 0, INT(100)), ...NAME('X', 1, INT(5)), ...NAME('X', 2, INT(6)), ...NAME('Y', 0, USE(1))], uses = [...BOF(0x10), ...FORMULA(0, 100, USE(4)), ...EOF];
+    expect(readXls(xls(both, [uses, uses])).book.sheets.map((s) => s.value(0, 0))).toEqual([100, 100]);
   });
+
+  it('an .xls file with thousands of names that use one another opens at once', () => {
+    const n = 6000, names: number[] = [];
+    for (let i = 0; i < n; i++) for (const b of NAME(`N${i}`, i % 2, i ? USE(i) : INT(1))) names.push(b);
+    const sheet = [...BOF(0x10), ...FORMULA(0, 1, INT(1)), ...EOF], file = xls(names, [sheet, sheet]), t = performance.now();
+    readXls(file);
+    expect(performance.now() - t).toBeLessThan(4000);
+  }, 60_000);
 
   it('an .ods formula that can\'t be calculated here saves with the value the file had', async () => {
     const O = 'urn:oasis:names:tc:opendocument:xmlns:';
     const cell = (v: string) => `<table:table-cell table:formula="of:=CUBEVALUE(&quot;Sales&quot;;&quot;[All]&quot;)" ${v}/>`;
     const { book } = readOds(zip({
       mimetype: 'application/vnd.oasis.opendocument.spreadsheet',
-      'content.xml': `<office:document-content xmlns:office="${O}office:1.0" xmlns:table="${O}table:1.0" xmlns:text="${O}text:1.0"><office:body><office:spreadsheet><table:table table:name="Data"><table:table-row>${cell('office:value-type="float" office:value="42"')}${cell('office:value-type="string" office:string-value="many"')}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+      'content.xml': `<office:document-content xmlns:office="${O}office:1.0" xmlns:table="${O}table:1.0" xmlns:text="${O}text:1.0"><office:body><office:spreadsheet><table:table table:name="Data"><table:table-row>${cell('office:value-type="float" office:value="42"')}${cell('office:value-type="string" office:string-value="many"')}${cell('office:value-type="boolean"')}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
     }));
     expect(codeOf(book.sheet.value(0, 0))).toBe('#NAME?');
     expect(await cellXml(book, 'A1')).toContain('<v>42</v>');
     expect(await cellXml(book, 'B1')).toContain('<v>many</v>');
+    // (nor is a value made up where the file has none)
+    expect(await cellXml(book, 'C1')).not.toContain('<v>0</v>');
   });
 });

@@ -1677,6 +1677,8 @@ export class SheetMode {
 
   /** Escape: no cells are marked as copied, and a pending Cut is off. */
   escapeCopy(): void {
+    // (nor does one that still waits for results go on the clipboard)
+    if (this.copying) { this.copyAsked++; this.copying = null; this.copyOver(false); this.host.flash('The cells were not copied.'); }
     if (this.view.copied) { this.view.copied = null; this.view.render(); }
     this.endCut();
   }
@@ -2886,8 +2888,10 @@ export class SheetMode {
 
   /** How many copies were asked for (one that waits for results gives way to a later one). */
   private copyAsked = 0;
-  /** A copy waiting for results, over once its cells are on the clipboard (or it gave up). */
-  private copying: Promise<void> | null = null;
+  /** A copy waiting for results, over once its cells are on the clipboard (true, as when another copy took its place) or it gave up (false: a paste waiting for it has nothing to paste). */
+  private copying: Promise<boolean> | null = null;
+  /** Ends the wait of a paste for that copy. */
+  private copyOver: (ok: boolean) => void = () => {};
 
   /** Copy (or cut) the selected cells. A single structure goes as a drawing, for ChemDraw and Word. */
   async copy(cut = false): Promise<void> {
@@ -2896,6 +2900,8 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb || !this.finishTyping()) return;
     const asked = ++this.copyAsked;
+    // (one that still waits gives way to this one: a paste asked for from here on is of these cells)
+    this.copying = null;
     // every block selected: they copy together when they share their rows (side by side) or their columns (one above the other), as in Excel
     const areas = v.areas().map((a) => growToMerges(s, a));
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
@@ -2955,29 +2961,30 @@ export class SheetMode {
       const turn = copyTurnNow();
       const wait = this.settledValues(s, pending);
       // (a paste asked for meanwhile is of these cells: it waits until they are on the clipboard)
-      let done = (): void => {};
-      const copying = this.copying = new Promise<void>((ok) => { done = ok; });
+      let done = (_ok: boolean): void => {}, ok = false;
+      const copying = this.copying = new Promise<boolean>((over) => { done = this.copyOver = over; });
       try {
         const got = await wait;
         // (another copy asked for meanwhile, here or elsewhere in Chemweave, is the one wanted)
-        if (asked !== this.copyAsked || turn !== copyTurnNow()) return;
+        if (asked !== this.copyAsked || turn !== copyTurnNow()) { ok = true; return; }
+        if (!this.host.isOpen(wb)) return;
         if (got === 'changed') { this.host.flash('The workbook changed while the selected cells were being calculated, so they were not copied. Copy them again.', 8000); return; }
         if (got === 'busy') { this.host.flash('The selected cells are still being calculated, so they were not copied. Copy them again in a moment.', 8000); return; }
-        await this.copyBlock(cut, s, R, sel, rowList, colList);
-      } finally { done(); if (this.copying === copying) this.copying = null; }
+        ok = await this.copyBlock(cut, s, R, sel, rowList, colList);
+      } finally { done(ok); if (this.copying === copying) this.copying = null; }
       return;
     }
     await this.copyBlock(cut, s, R, sel, rowList, colList);
   }
 
-  /** The cells of these rows and columns of a block go on the clipboard (their values are all in). */
-  private async copyBlock(cut: boolean, s: Sheet, R: Range, sel: Range, rowList: number[], colList: number[]): Promise<void> {
+  /** The cells of these rows and columns of a block go on the clipboard (their values are all in). Whether they did. */
+  private async copyBlock(cut: boolean, s: Sheet, R: Range, sel: Range, rowList: number[], colList: number[]): Promise<boolean> {
     const v = this.view;
     for (const r of rowList) for (const c of colList) {
       const failure = s.chemistryFailureAt(keyOf(r, c));
       if (!failure) continue;
       this.host.flash(`${failure.detail} The selected cells could not be copied.`, 10000);
-      return;
+      return false;
     }
     const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
     // (a cut moves every cell of its range, so its cells are all kept)
@@ -3008,11 +3015,13 @@ export class SheetMode {
       if (cut && took === 'text') {
         if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
-        return;
+        return true;
       }
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
+      return true;
     } catch (e) {
       this.host.flash('Could not use the clipboard: ' + String(e));
+      return false;
     }
   }
 
@@ -3263,7 +3272,10 @@ export class SheetMode {
     // (changed while another tab showed: Undo in the other workbook, a change put in by a look-up)
     this.endStaleCut();
     // (what the paste's own event holds is from before that copy)
-    if (this.copying) { await this.copying; e = null; }
+    while (this.copying) { // bounded: one round for each copy asked for while this waits
+      if (!(await this.copying)) return null;
+      e = null;
+    }
     let got: ClipboardCells;
     try {
       // (a cut pending: the clipboard's mark says whether it is still that copy, in browsers that can't keep our own cells)
