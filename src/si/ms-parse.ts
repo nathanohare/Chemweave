@@ -27,6 +27,16 @@ const NORM_RE = new RegExp(`[${Object.keys(NORM).join('')}]`, 'g');
 
 export const normalize = (text: unknown): string => String(text ?? '').replace(NORM_RE, (c) => NORM[c]);
 
+/**
+ * A decimal comma before a unit of a result or an amount ("94,5% yield", "1,2 equiv"), or on both
+ * sides of a ratio ("97,5:2,5"), read as a decimal point; the text keeps its length. One or two
+ * digits after the comma only ("1,250 mmol" may be 1250), and never before a hyphen, as the locants
+ * of "1,2:5,6-di-O-isopropylidene" are.
+ */
+const decimalCommas = (t: string): string => t
+  .replace(/(^|[^\d,.])(\d{1,3}),(\d{1,2})(?=\s?(?:%|(?:equiv|eq|equivalents?)\b))/g, '$1$2.$3')
+  .replace(/(^|[^\d,.])(\d{1,3}),(\d)(\s?:\s?)(\d{1,3}),(\d)(?![\d,.-])/g, '$1$2.$3$4$5.$6');
+
 /** NMR as a method, with the nucleus it was run on: "NMR", "1H NMR", "¹⁹F NMR", "qNMR", "31P{1H} NMR". */
 const NMR = String.raw`(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s?[A-Z][a-z]?(?:\s?\{[^{}]{0,20}\})?[\s-]{0,2})?q?NMR`;
 
@@ -211,7 +221,7 @@ export const parseValues = (text: string): Values => valuesWithPlaces(text).foun
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = ratioPoints(slashErs(oneSpace(normalize(text))));
+  const t = ratioPoints(slashErs(decimalCommas(oneSpace(normalize(text)))));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -1159,7 +1169,7 @@ const TIME_TO_MIN: Record<string, number> = { min: 1, mins: 1, minute: 1, minute
 
 /** The reaction conditions written in a text: temperatures, times ("3 h" but not "3h"), equivalents, mol%, scale, concentrations and named solvents/reagents. */
 export function quantities(text: string, reagentsToo = true): Quantity[] {
-  const t = normalize(text).replace(/�C/g, '°C');
+  const t = decimalCommas(normalize(text).replace(/�C/g, '°C'));
   const out: Quantity[] = [];
   for (const m of all(TEMP, t)) out.push({ kind: 'temperature', value: Number(m[1] ?? m[2]), text: m[0].trim() });
   for (const m of all(TEMP_WORD, t)) {
