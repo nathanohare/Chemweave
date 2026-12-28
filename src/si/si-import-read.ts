@@ -73,13 +73,16 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * citations, 2–3, is none, also with a space after its dash; a plus makes none: 2+ and then citation 3.
  */
 const CHARGE = /^[•·]{0,2}\s?[2-9]\s?[•·]{0,2}\s?(?:[+⁺][•·]{0,2}|[\-−–⁻][•·]{0,2}(?!\s*\d))/;
+/** A charge right after, with a radical's dots: not a hyphen that joins a name, (OMe)₂-phenyl. */
+const CHARGE_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9([{])/;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
  * look as superscript digits, one character for each digit, so the formula readers can tell a
  * mass number from a count ("C¹³CH5O2" from "C13CH5O2"). Only the neighboring runs' last and
  * first characters are looked at. A charge of two or more after a formula ("C10H16N2²⁺") keeps its
- * superscript number in the same way, so it isn't read as part of the last count. A nucleus after a space ("¹H NMR") and what people see
+ * superscript number in the same way, so it isn't read as part of the last count. A subscript count between a closing bracket and
+ * a charge ([C60]₂⁺) stays a subscript, so it isn't read as the charge. A nucleus after a space ("¹H NMR") and what people see
  * (paraMarkup) are as they were.
  */
 function matchingText(runs: Run[]): string {
@@ -95,7 +98,13 @@ function matchingText(runs: Run[]): string {
       for (let k = i; k < runs.length && runs[k].valign === 'super' && raised.length < 40; k++) raised += runs[k].text;
       charge = CHARGE.exec(raised)?.[0].length ?? 0;
     } else if (r.valign !== 'super') charge = 0;
-    out += t.replace(/\d/g, (d, at: number) => (mass || at < charge ? SUPER_DIGITS[Number(d)] : d));
+    let count = r.valign === 'sub' && /^\d{1,2}$/.test(t) && /[\])}]$/.test(out);
+    if (count) {
+      let next = '';
+      for (let k = i + 1; k < runs.length && next.length < 12; k++) next += runs[k].text;
+      count = CHARGE_NEXT.test(next);
+    }
+    out += t.replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || at < charge ? SUPER_DIGITS[Number(d)] : d));
     charge = Math.max(0, charge - t.length);
   }
   return out;

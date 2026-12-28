@@ -430,6 +430,34 @@ function groupsOut(f: string, ion = false): string {
   // (isotope labels outside the groups stay, [13C]H3(CH2)2)
   return out === f || /[^A-Za-z0-9]/.test(out.replace(/\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, '')) ? '' : out;
 }
+/** A whole ion's brackets, square, braces or round, with a lowered count after them, [C60]₂; not an adduct's, [M]₂. */
+const COUNTED = String.raw`(?:\[(?!\s?\d?M(?![a-z]))((?:\[\d{1,3}[A-Z][a-z]?\]|[^\[\]{}]){1,120})\]|\{(?!\s?\d?M(?![a-z]))([^{}]{1,120})\}|\((?!\s?\d?M(?![a-z]))((?:[^()]|\([^()]{0,40}\)){1,120})\))([₂-₉]|[₁-₉][₀-₉])`;
+/** The charge after it, with a radical's dots: not a sign that joins an adduct or a name, +Na. */
+const THEN_CHARGE = String.raw`(?=\s?[•·]{0,2}\s?(?:(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}|[2-9])\s?[•·]{0,2}\s?)?[+\-−–⁺⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9({\[]))`;
+const WRAPPED_COUNT = rx(String.raw`\[(${COUNTED})\]${THEN_CHARGE}`, 'g');
+const WHOLE_COUNT = rx(String.raw`(^|[\s:;,=])${COUNTED}${THEN_CHARGE}`, 'g');
+/** Whether an m/z printed near a lowered number is that of the number as the charge and not as a count: [Fe(CN)₆]₄− typed all in subscripts, with 52.9880. */
+function loweredCharge(flat: string, n: number, near: string): boolean {
+  let mass: number;
+  try { mass = chem.infoFromCounts(chem.labeledFormula(labelsFromSuperscripts(flat))).exact; } catch { return false; }
+  const printed = (near.match(/\d{2,5}\.\d{2,6}/g) ?? []).map(Number), fits = (mz: number): boolean => printed.some((p) => Math.abs(p - mz) < 0.1);
+  return fits(mass / n) && !fits(mass * n);
+}
+/**
+ * A lowered count after a whole ion's brackets is how many of it, not the charge: [C60]₂+ is counted out, [C120]+, before
+ * subscripts are read as plain digits; only an m/z printed that says it is the charge keeps it as one. One whose atoms can't
+ * be counted is kept in two brackets, so that no formula is read.
+ */
+function countedOut(text: string): string {
+  return text.replace(WRAPPED_COUNT, '$1').replace(WHOLE_COUNT, (all, before: string, square: string | undefined, brace: string | undefined, round: string | undefined, count: string, at: number, whole: string) => {
+    const inside = subToDigits((square ?? brace ?? round)!), n = Number(subToDigits(count));
+    const bare = plainGroups(inside).replace(OXIDATION_STATE, '$1');
+    const flat = bare.includes('(') ? groupsOut(bare, true) : bare;
+    if (!/^(?:(?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][a-z]?)\d{0,4})+$/.test(flat)) return `${before}[(${inside})${n}]`;
+    if (loweredCharge(flat, n, whole.slice(Math.max(0, at - 80), at + all.length + 80))) return all;
+    return `${before}[${flat.replace(/(\[\d{1,3}[A-Z][a-z]?\]|[A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => `${el}${Number(c || 1) * n}`)}]`;
+  });
+}
 /** Whether every bracket is closed after it is opened. */
 function balanced(t: string): boolean {
   let open = 0;
@@ -684,7 +712,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])]/g, raisedMassNumbers).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, raisedMassNumbers).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
   // (no adduct stays none: adductIn('') would name one)
   const adduct = search(ADDUCT, read)?.[0];
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adduct ? adductIn(adduct) : '');

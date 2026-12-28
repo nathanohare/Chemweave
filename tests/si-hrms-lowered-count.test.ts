@@ -1,0 +1,57 @@
+// A lowered count after an ion's brackets, [C60]₂+, is how many of it, not the charge.
+import { describe, expect, it } from 'vitest';
+import { newCompound, parseData, parseHrms } from '../src/si/si-import';
+import { newPara, paraText, R } from '../src/si/si-import-read';
+
+// Masses: ¹²C is exactly 12 (IUPAC), the electron 0.000549 (NIST CODATA), so the C120 cation is 120 × 12 − 0.000549 =
+// 1439.9995. Fullerene C60: PubChem CID 123591. Cyclooctadiene (COD) is C8H12: NIST Chemistry WebBook.
+const ion = (s: string): string => parseHrms(`HRMS (ESI) m/z calcd ${s}`)[2];
+const stored = (s: string) => {
+  const c = newCompound();
+  parseData(s, c);
+  return c.values.hrms;
+};
+
+describe('HRMS: a lowered count after brackets', () => {
+  it('counts the dimer and keeps the charge printed', () => {
+    for (const s of ['[C60]₂+', '[C60]₂⁺', '{C60}₂+', '(C60)₂+', '[{C60}₂]+', '[[C60]₂]+', '[C60]₂ +']) expect(ion(`for ${s} 1439.9995`), s).toBe('C120+');
+    expect(ion('for [C60]₂− 1440.0005')).toBe('C120−');
+    for (const s of ['[C60]₂²+', '[C60]₂2+', '{C60}₂²⁺']) expect(ion(`for ${s} 719.9995`), s).toBe('C120²+');
+    expect(ion('for [C60]₂•+ 1439.9995')).toBe('C120+');
+    expect(ion('for {Rh(COD)Cl}₂⁺ 491.9')).toBe('Rh2C16H24Cl2+');
+    expect(ion('for [Rh(COD)Cl]₂+ 491.9')).toBe('Rh2C16H24Cl2+');
+  });
+  it('stores the formula and the calculated mass', () => {
+    const c = newCompound();
+    parseData('HRMS (ESI) m/z: calcd for [C60]₂+ 1439.9995; found 1439.9991.', c);
+    expect(c.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C120' });
+    expect(c.hrms_calcd).toBe('1439.9995');
+  });
+  it('leaves a charge on the line, and a count with no formula to count, as they were', () => {
+    expect(ion('for [C60]2+ 360.0000')).toBe('C60²+');
+    expect(ion('for [C60]²+ 360.0000')).toBe('C60²+');
+    // (a group that isn't known: no formula, never a charge of 2)
+    expect(ion('for [C10H12(Unknown)]₂+ 500.0000')).toBe('');
+    // (an adduct after the count is not a charge)
+    expect(ion('for [C10H12O2]₂Na+ 351.1567')).toBe('C10H12O2');
+  });
+  it('takes a lowered number as the charge where the m/z printed says so', () => {
+    // (hexacyanoferrate FeC6N6, m/z 52.99 as its 4− ion: IUPAC atomic masses)
+    expect(stored('HRMS (ESI) m/z: found 52.9880, calcd for [Fe(CN)₆]₄−.')).toMatchObject({ adduct: '[M]4−' });
+    expect(ion('for [C60]₂+ 360.0000')).toBe('C60²+');
+  });
+  it('reads a subscript of a Word or PDF file as a count too', () => {
+    const text = paraText(newPara([R('HRMS (ESI) m/z: calcd for [C60]'), R('2', false, false, 'sub'), R('+', false, false, 'super'), R(' 1439.9995; found 1439.9991.')]));
+    expect(stored(text)).toMatchObject({ adduct: '[M]+', formula: 'C120' });
+    // (a subscript that no charge follows is read as before, a name's hyphen too)
+    expect(paraText(newPara([R('3,4-(OMe)'), R('2', false, false, 'sub'), R('-phenyl')]))).toBe('3,4-(OMe)2-phenyl');
+    expect(paraText(newPara([R('[Rh(cod)Cl]'), R('2', false, false, 'sub'), R(' (5 mg)')]))).toBe('[Rh(cod)Cl]2 (5 mg)');
+  });
+  it('a thousand lines take time in step with their number', () => {
+    const lines = 'calcd for [C60]₂+ 1439.9995 '.repeat(1000);
+    const t = Date.now();
+    parseHrms(lines);
+    paraText(newPara(Array.from({ length: 1000 }, () => [R('[C60]'), R('2', false, false, 'sub'), R('+ ', false, false, 'super')]).flat()));
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+});
