@@ -59,6 +59,22 @@ describe('a structure with hidden repeat brackets is read as it shows', () => {
     expect(doc.shapes.get(stray)!.hidden).toBe(true);
     expect(visibleRepeatGroups(doc).map((g) => [g.text, sorted([g.label.id, g.other.id])])).toEqual([['4', sorted([open, close])]]);
   });
+  it('reads the brackets left showing as the page shows them, as if the hidden ones were deleted', () => {
+    // [A]4[B]5 with ]4 and the second [ hidden is drawn as [AB]5
+    const chain = (gone: 'hidden' | 'deleted') => {
+      const doc = new Doc();
+      doc.bulk(() => {
+        const c = [0, 1, 2, 3].map((i) => doc.addAtom(i * 40, i % 2 ? 20 : 0).id);
+        for (let i = 0; i < 3; i++) doc.addBond(c[i], c[i + 1]);
+        const at = (x: number, opens: boolean, repeat?: string) => doc.addShape({ kind: 'bracket', bracket: 'square', x1: x, y1: opens ? 50 : -30, x2: x, y2: opens ? -30 : 50, repeat } as never).id;
+        at(20, true); at(100, false, '5');
+        for (const id of [at(55, false, '4'), at(65, true)]) { if (gone === 'hidden') doc.updateShape(id, { hidden: true }); else doc.removeShape(id); }
+      });
+      return doc;
+    };
+    expect(visibleRepeatGroups(chain('hidden')).map((g) => [g.text, g.inner])).toEqual(visibleRepeatGroups(chain('deleted')).map((g) => [g.text, g.inner]));
+    expect(visibleRepeatGroups(chain('hidden')).map((g) => [g.text, g.inner.length])).toEqual([['5', 2]]);
+  });
   it('warns of a labeled bracket whose other half is hidden', () => {
     const { doc, open } = bracketed();
     expect(unpairedRepeats(doc)).toEqual([]);
