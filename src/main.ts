@@ -14890,7 +14890,7 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     // shown the file alone while their work waits beside it. Nothing is written where they share:
     // the changes go into this read's own copy)
     const shared = await linkedSharedProject(path, files);
-    if (shared) { siLinked.set(path, shared.p); void siSignature(shared.p); siLinkedCopies.set(path, { w: shared.w, stamp, changes: shared.changes }); return shared.p; }
+    if (shared && typeof shared !== 'string') { siLinked.set(path, shared.p); void siSignature(shared.p); siLinkedCopies.set(path, { w: shared.w, stamp, changes: shared.changes, shared: true }); return shared.p; }
     // (what is beside the file now, even where there is nothing: someone sharing it later writes
     // their changes beside it without the file itself changing at all, and the next look sees that)
     const beside = await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => undefined);
@@ -14904,7 +14904,10 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
       await files.note(w, { file: path, title: p.title, opened: new Date().toISOString(), unsaved: false, stamp, root: w.root });
       siLinked.set(path, p);
       void siSignature(p);
-      siLinkedCopies.set(path, { w, stamp, ...(beside === undefined ? {} : { changes: beside }) });
+      // (others' changes that came beside it meanwhile, or that couldn't be read just now, are not in this copy: the
+      // listing isn't noted, so the next look reads them. Those this version can't read at all are not tried again)
+      const missed = beside === undefined || shared === 'unread' || (beside && sharesSi() && shared !== 'alone');
+      siLinkedCopies.set(path, { w, stamp, ...(missed ? {} : { changes: beside }), ...(shared === 'unread' ? { unread: true } : {}) });
       return p;
     } catch (e) {
       await files.discard(w).catch(() => {});
@@ -14923,15 +14926,17 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
 /**
  * A project file shared with others, read for a document linked to it: a copy of its own with the
  * change files beside the project taken in, as opening it in a tab takes them in. Null when it is
- * not shared, or its changes could not be read (it is then read as the file alone).
+ * not shared, 'alone' when it can't be read as a shared one (a history of a newer version, say), and
+ * 'unread' when its changes could not be read just now: it is then read as the file alone.
  */
-async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: SiProjectT; w: SiWorkingT; changes: string } | null> {
+async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: SiProjectT; w: SiWorkingT; changes: string } | null | 'alone' | 'unread'> {
   // (sharing switched off: a tab opens the file alone, and so does this read)
   if (!sharesSi()) return null;
-  const [{ changesBeside, hasChangesBeside, openShared }, packed, { SiProject }, { DiskFolder }] = await Promise.all([import('./ui/si-share'), import('./si/packed'), import('./si/project'), import('./si/folder')]);
-  if (!(await hasChangesBeside(path, siCall).catch(() => false))) return null;
+  const [{ changesBeside, hasChangesBeside, openShared }, packed, { SiProject }, { DiskFolder }, { HistoryError }] = await Promise.all([import('./ui/si-share'), import('./si/packed'), import('./si/project'), import('./si/folder'), import('./si/merge/history')]);
+  const has = await hasChangesBeside(path, siCall).catch(() => 'unread' as const);
+  if (has !== true) return has || null;
   let w: SiWorkingT;
-  try { w = await files.fresh(packed.siFileStem(path)); } catch { return null; }
+  try { w = await files.fresh(packed.siFileStem(path)); } catch { return 'unread'; }
   try {
     // (read before the project is, so a change written while it is read is seen at the next look)
     const changes = await changesBeside(path, siCall).catch(() => '');
@@ -14945,15 +14950,15 @@ async function linkedSharedProject(path: string, files: SiFilesT): Promise<{ p: 
     // all of their work, so the next look reads again rather than resting on this listing)
     const waiting = got.live.first.missing.length > 0 || got.live.first.problems.some((x) => x.what === 'later');
     return { p, w, changes: waiting ? '' : changes };
-  } catch {
+  } catch (e) {
     // (what can't be shared, a history this version can't read: the file itself is read instead)
     await files.discard(w).catch(() => {});
-    return null;
+    return e instanceof HistoryError ? 'alone' : 'unread';
   }
 }
 
 /** The copies linked project files were read from (by file), and the file as it was then. */
-const siLinkedCopies = new PathMap<{ w: SiWorkingT; stamp: FileStamp; /** The change files beside a shared project when it was read (si-share.ts changesBeside). */ changes?: string }>();
+const siLinkedCopies = new PathMap<{ w: SiWorkingT; stamp: FileStamp; /** The change files beside the project when it was read (si-share.ts changesBeside); undefined when they couldn't be listed or aren't in the copy. */ changes?: string; /** Read with the others' changes in it. */ shared?: true; /** Read without them, as they couldn't be read just then. */ unread?: true }>();
 /** A linked project file's copy is no longer needed. */
 function dropLinkedCopy(path: string, keep?: SiWorkingT): void {
   const c = siLinkedCopies.get(path);
@@ -15012,7 +15017,8 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     // (and, for a shared project, what the others have written beside it: their work reaches the
     // change files long before the project file itself is written again)
     if (copy && !always && sameStamp(copy.stamp, await stampOf({ kind: 'path', path }))
-      && (copy.changes === undefined || copy.changes === await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => copy.changes))) return false;
+      // (with nothing noted, a folder that couldn't be listed: nothing beside it now is nothing to read)
+      && (copy.changes ?? '') === await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => copy.changes ?? '')) return false;
     siLinked.delete(path);
     if (copy) siLinkedCopies.delete(path);
     let fresh: SiProjectT | null = null;
@@ -15022,6 +15028,8 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     if (ws.tabs.some((t) => !!t.si && samePath(t.si.key, path))) { siLinked.delete(path); dropLinkedCopy(path); discard(copy); return false; }
     // (it can't be read just now, a cloud folder offline, say: what was read before is kept)
     if (!fresh) { siLinked.set(path, old); if (copy) siLinkedCopies.set(path, copy); return false; }
+    // (nor is it read back to the file alone, without the others' work that was in it, where their changes can't be read just now)
+    if (copy?.shared && siLinkedCopies.get(path)?.unread) { dropLinkedCopy(path); siLinked.set(path, old); siLinkedCopies.set(path, copy); return false; }
     // (the copy read before goes; what was read now is kept)
     discard(copy);
     await keepKnownFiles(fresh, old);

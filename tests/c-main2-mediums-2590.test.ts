@@ -6,12 +6,15 @@
 // its own parts are read or run from its source, as the other guards on it are.
 
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { nameInPlaceOf } from '../src/chem/take-place';
-import { structureKeys } from '../src/chem/compound-numbers';
+import { structureKeys, type AnalyzeMols } from '../src/chem/compound-numbers';
+import { PathMap, samePath } from '../src/io/same-path';
+import { respond } from '../src/worker/chem-respond';
 import { copyMarkIn } from '../src/io/table-clip';
 import * as clipboard from '../src/io/clipboard';
 import { mayBeRaised, RAISES } from '../src/sheet/raised-text';
@@ -51,6 +54,10 @@ describe('Structure from Name on a text box that a reaction step names', () => {
   });
 });
 
+let RDKit: Parameters<typeof respond>[0];
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 60000);
+const analyze: AnalyzeMols = async (mols) => { const r = respond(RDKit, { type: 'analyze', id: 1, mols }); if (r.type !== 'analyze') throw new Error('no analysis'); return { results: r.results }; };
+
 describe('two salts of one cation that differ only in a typed counterion', () => {
   it('are not the same compound, so each takes an ID of its own', async () => {
     const doc = new Doc();
@@ -58,13 +65,12 @@ describe('two salts of one cation that differ only in a typed counterion', () =>
     const made = doc.edit('build', () => {
       const out: { atom: number }[] = [];
       for (const [i, ion] of ['Cl⁻', 'Br⁻'].entries()) {
-        const grp = doc.addGroup?.() ?? undefined;
-        const a = doc.addAtom(i * 100, 0, 'N', { charge: 1 });
+        const a = doc.addAtom(i * 100, 0, 7, { charge: 1 });
         const b = doc.addAtom(i * 100 + 12, 0);
         doc.addBond(a.id, b.id);
         const c = doc.addCaption({ x: i * 100 + 30, y: 0, runs: [{ text: ion }] });
         // (grouped: Format ▸ Group puts the same group number on the atoms and the text)
-        const g = grp ?? i + 1;
+        const g = i + 1;
         doc.updateAtom(a.id, { grp: g });
         doc.updateAtom(b.id, { grp: g });
         doc.updateCaption(c.id, { grp: g });
@@ -72,10 +78,7 @@ describe('two salts of one cation that differ only in a typed counterion', () =>
       }
       return out;
     });
-    // (the engine stands in for itself: the cation is the same structure in both, so the keys can
-    // only differ by what is grouped with it)
-    const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map(() => ({ smiles: 'C[NH3+]' })) });
-    const keys = await structureKeys(doc, doc.fragments().filter((f) => f.size), analyze as never);
+    const keys = await structureKeys(doc, doc.fragments().filter((f) => f.size), analyze);
     const got = made.map((m) => keys.get(m.atom));
     expect(got[0]).toBeTruthy();
     expect(got[0]).not.toBe(got[1]);
@@ -89,19 +92,71 @@ describe('a structure grouped with a typed ion', () => {
       // (a neutral compound and a cation, grouped together as a scheme is, with one typed anion in the group)
       const n = doc.addAtom(0, 0), m = doc.addAtom(12, 0);
       doc.addBond(n.id, m.id);
-      const cat = doc.addAtom(100, 0, 'N', { charge: 1 }), c2 = doc.addAtom(112, 0);
+      const cat = doc.addAtom(100, 0, 7, { charge: 1 }), c2 = doc.addAtom(112, 0);
       doc.addBond(cat.id, c2.id);
       const ion = doc.addCaption({ x: 140, y: 0, runs: [{ text: 'Cl⁻' }] });
       for (const id of [n.id, m.id, cat.id, c2.id]) doc.updateAtom(id, { grp: 1 });
       doc.updateCaption(ion.id, { grp: 1 });
       return { neutral: n.id, cation: cat.id };
     });
-    const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((_, i) => ({ smiles: i === 0 ? 'CC' : 'C[NH3+]' })) });
-    const keys = await structureKeys(doc, doc.fragments().filter((f) => f.size), analyze as never);
+    const keys = await structureKeys(doc, doc.fragments().filter((f) => f.size), analyze);
     // (the neutral one keeps the key it has on its own, so it carries the same ID inside the group and outside)
     expect(keys.get(made.neutral)).toBe('CC');
     // (and the cation is the salt, written as its ions are, so the same salt drawn out is the same compound)
     expect(keys.get(made.cation)).toBe('C[NH3+] . [Cl-]');
+  });
+});
+
+describe('counterions typed as text and grouped with a structure', () => {
+  /** A methylammonium at `x` in the groups `path` (outermost first), as its nitrogen. */
+  const cation = (doc: Doc, x: number, path: number[]): number => {
+    const extra = { grp: path[0], ...(path.length > 1 ? { grpPath: path } : {}) };
+    const n = doc.addAtom(x, 0, 7, { charge: 1, ...extra }).id;
+    doc.addBond(n, doc.addAtom(x + 12, 0, 6, extra).id);
+    return n;
+  };
+  const text = (doc: Doc, x: number, ion: string, path: number[]): void => { doc.addCaption({ x, y: 0, runs: [{ text: ion }], grp: path[0], ...(path.length > 1 ? { grpPath: path } : {}) }); };
+  const keysOf = (doc: Doc) => structureKeys(doc, doc.fragments().filter((f) => f.size), analyze);
+
+  it('have the key of the same ion drawn out', async () => {
+    const doc = new Doc();
+    const at = doc.edit('build', () => {
+      const typed = ['OAc−', 'CH3COO−'].map((ion, i) => { const n = cation(doc, i * 100, [i + 1]); text(doc, i * 100 + 40, ion, [i + 1]); return n; });
+      // (the acetate drawn atom by atom)
+      const c = doc.addAtom(300, 0).id, x = doc.addAtom(312, 0).id;
+      doc.addBond(c, x); doc.addBond(x, doc.addAtom(318, 10, 8).id, 2); doc.addBond(x, doc.addAtom(318, -10, 8, { charge: -1 }).id);
+      return { typed, x };
+    });
+    const keys = await keysOf(doc), acetate = keys.get(at.x)!;
+    expect(acetate).toBeTruthy();
+    for (const n of at.typed) expect(keys.get(n)!.split(' . ')).toContain(acetate);
+    expect(keys.get(at.typed[0])).toBe(keys.get(at.typed[1]));
+  });
+
+  it('go with the cation in their own group, not with every one round it', async () => {
+    const doc = new Doc();
+    // (two salts, each a group of its own, in one larger group)
+    const [a, b, alone] = doc.edit('build', () => {
+      const p = cation(doc, 0, [9, 1]), q = cation(doc, 100, [9, 2]), r = cation(doc, 200, [9]);
+      text(doc, 40, 'Cl−', [9, 1]); text(doc, 140, 'Br−', [9, 2]);
+      return [p, q, r];
+    });
+    const keys = await keysOf(doc);
+    expect(keys.get(a)).toContain('[Cl-]'); expect(keys.get(a)).not.toContain('[Br-]');
+    expect(keys.get(b)).toContain('[Br-]'); expect(keys.get(b)).not.toContain('[Cl-]');
+    // (nothing says that the ions of the others are this one's)
+    expect(keys.get(alone)).not.toMatch(/Cl|Br/);
+  });
+
+  it('are no cation’s in a grouped scheme', async () => {
+    const doc = new Doc();
+    const n = doc.edit('build', () => {
+      const at = cation(doc, 0, [1]);
+      text(doc, 200, 'Cl−', [1]);
+      doc.addArrow({ tail: { x: 60, y: 0 }, head: { x: 120, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 2, grp: 1 } as never);
+      return at;
+    });
+    expect((await keysOf(doc)).get(n)).not.toContain('Cl');
   });
 });
 
@@ -155,6 +210,34 @@ describe('a manuscript linked to an SI project', () => {
     expect(reread.indexOf('siBump(link.path)')).toBeLessThan(reread.indexOf('await rereadLinkedSi(link.path, true);'));
   });
 
+  /** rereadLinkedSi of a project file that hasn't changed, whose copy was read as `was`: what is beside it now, and the copy a new read makes. */
+  const look = async (was: object, listing: () => Promise<string>, now: object = {}) => {
+    const old = {}, copies = new PathMap<object>(false), linked = new PathMap<object>(false), at = '/shared/Project.chemsi';
+    linked.set(at, old); copies.set(at, { w: {}, stamp: 1, ...was });
+    const read = vi.fn(async () => { const p = {}; linked.set(at, p); copies.set(at, { w: {}, stamp: 1, ...now }); return p; });
+    const i = main.indexOf('const siRereading = '), src = main.slice(i, main.indexOf('\n}\n', i) + 3).replaceAll("import('./ui/si-share')", 'Promise.resolve(share)');
+    const deps: Record<string, unknown> = {
+      ws: { tabs: [] }, siLinked: linked, siLinkedCopies: copies, samePath, PathMap, sameStamp: () => true, stampOf: async () => 1, siCall: null, share: { changesBeside: listing },
+      siProjectAt: read, siFiles: async () => ({ discard: async () => {} }), dropLinkedCopy: (p: string) => { copies.delete(p); }, siSignature: async (p: object) => (p === old ? 'old' : 'new'), keepKnownFiles: async () => {}, siBump: () => {},
+    };
+    const reread = new Function(...Object.keys(deps), `${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return rereadLinkedSi;`)(...Object.values(deps)) as (p: string, a: boolean) => Promise<boolean>;
+    return { changed: await reread(at, false), read: read.mock.calls.length, kept: linked.get(at) === old };
+  };
+
+  it('goes on looking beside the file after the folder once could not be listed', async () => {
+    expect(await look({}, async () => 'b.change@2', { shared: true })).toEqual({ changed: true, read: 1, kept: false });
+    // (still not to be listed, or nothing there: nothing is read again)
+    expect(await look({}, async () => { throw new Error('offline'); })).toMatchObject({ read: 0, kept: true });
+    expect(await look({}, async () => '')).toMatchObject({ read: 0, kept: true });
+  });
+
+  it('keeps the others’ work it has where their changes can’t be read just now', async () => {
+    expect(await look({ shared: true, changes: 'a.change@1' }, async () => 'a.change@2', { unread: true })).toEqual({ changed: false, read: 1, kept: true });
+    // (the copy made from the file alone doesn't note the changes it lacks, so they are looked for again)
+    const read = body('async function readSiProjectAt(');
+    expect(read).toContain("const missed = beside === undefined || shared === 'unread' || (beside && sharesSi() && shared !== 'alone');");
+  });
+
   it('is shown what the others have saved beside a shared project file, not the file alone', () => {
     const read = body('async function readSiProjectAt(');
     expect(read).toContain('const shared = await linkedSharedProject(path, files);');
@@ -167,7 +250,6 @@ describe('a manuscript linked to an SI project', () => {
     expect(linked).toContain('await files.discard(w).catch(() => {});');
     // (and a later look sees their next change, which never touches the project file itself,
     // whether or not anything was beside it when it was first read)
-    expect(body('function rereadLinkedSi(')).toContain('m.changesBeside(path, siCall)');
     expect(read).toContain("const beside = await import('./ui/si-share').then((m) => m.changesBeside(path, siCall)).catch(() => undefined);");
     // (a change whose files have not arrived leaves nothing to rest on)
     expect(linked).toContain("const waiting = got.live.first.missing.length > 0 || got.live.first.problems.some((x) => x.what === 'later');");
