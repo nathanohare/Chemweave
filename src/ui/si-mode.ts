@@ -6169,7 +6169,7 @@ export class SiMode {
   }
 
   /** The fill of a compound's Found box that could not be saved (its value and the reports' match), and when that was: not tried again at once until one of them changes. */
-  private readonly fillFailed = new WeakMap<SiCompound, { fill: string; at: number }>();
+  private readonly fillFailed = new WeakMap<SiCompound, { fill: string; at: number; again?: boolean }>();
 
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
@@ -6189,13 +6189,19 @@ export class SiMode {
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
       // (nor one that could not be saved a moment ago: the save's end draws this again, and the same fill would be tried without end; later it is tried again)
       const fill = JSON.stringify([value, m]), tried = this.fillFailed.get(c), waits = tried?.fill === fill && Date.now() - tried.at < FILL_AGAIN;
+      // (on a page left alone nothing else draws this again: once, when the wait is over)
+      if (waits && tried.at !== Infinity && !tried.again) {
+        tried.again = true;
+        setTimeout(() => { if (this.project === p && this.pick === shownFor) this.paintReports(c); }, tried.at + FILL_AGAIN - Date.now());
+      }
       if (!p.readOnly && !undone && !waits && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
         await this.act(async () => {
-          this.fillFailed.set(c, { fill, at: Infinity });
+          const again = tried?.fill === fill && !!tried.again;
+          this.fillFailed.set(c, { fill, at: Infinity, again });
           // (the wait starts when the save has failed: one that fails slowly would be tried without end)
           try { await this.saveFound(c, p); } catch (e) {
-            this.fillFailed.set(c, { fill, at: Date.now() });
+            this.fillFailed.set(c, { fill, at: Date.now(), again });
             // (nobody asked for this one: made again later, it never goes over what another program has there)
             if (e instanceof ChangedOutsideError) p.asking(e);
             throw e;
@@ -7120,8 +7126,9 @@ export class SiMode {
         { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
       ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops ${isText ? 'what you typed' : 'your change'}. ${cancel}`)).then((pick) => {
       this.isAsking = false;
-      // (Cancel in a field leaves the other version too)
-      if (pick === 'theirs' || (pick === 'cancel' && !isText)) p.takeTheirs(e);
+      // (Cancel in a field leaves the other version too; so does Cancel over a value of a data file, typed in a box
+      // that keeps it: the old value typed there again is then a change of its own, not taken for no change)
+      if (pick === 'theirs' || (pick === 'cancel' && (!isText || e.text === null))) p.takeTheirs(e);
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
     });
