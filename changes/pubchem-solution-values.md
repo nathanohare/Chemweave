@@ -1,1 +1,2 @@
 Fixed: Analysis panel and Spreadsheet: when PubChem lists a solution's boiling point, melting point or density beside the pure compound's, the pure compound's is now the one shown, not left out or replaced by an estimate. Measured vapor pressures, flash points and refractive indexes further down PubChem's list are found too.
+Under the hood: Knowledge Base: the script that builds Physical Constants from PubChem's records takes the pure compound's value before a solution's.

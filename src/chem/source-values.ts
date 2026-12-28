@@ -5,6 +5,10 @@
 
 import { oneSpace } from '../text/space-runs';
 import { guardedAt } from '../regex-behind';
+// (kept there because the script that builds the compound tables loads that file in Node, where it can import nothing)
+import { SLASH_REMARK, ofASolution, saidInSolution, solutionNamed } from '../kb/pubchem-record';
+
+export { SLASH_REMARK, solutionNamed };
 
 export const num = (s: string): number => Number(s.replace('−', '-').replace(/[\s,]/g, ''));
 /** Up to `d` decimals, without trailing zeros. */
@@ -482,23 +486,8 @@ export const densityText = (text: string): string => plainDegrees(text)
     return (hasNumber(next) && !/\bliq/i.test(next)) || /\bair\b|g\s?\/\s?L/i.test(next.slice(0, 40)) ? m : ', ';
   });
 
-/**
- * A remark between slashes after a density ("1.77 /Sodium hypophosphite monohydrate/"), as HSDB writes
- * them: a word or name ("1-Octene") that starts no unit of volume, closed by a slash that ends a word ("/cu cm at 20/4 °C" is none).
- */
-export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
-/** A remark that starts with a solution's strength: "/30% in water/", "/51% w/v aqueous technical/". */
-const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
 /** Every one of them in a text. */
 const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
-/**
- * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
- * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
- */
-const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?)\b|(?:\b(?:in|for|of|as|over) (?:an? |the )?(?:water|aqueous|saturated)|(?:[CFK]|Hg|\d)\)? in) (?:solutions?|solns?)\b|\( ?water ?\)/i;
-/** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
-const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
-const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
 /** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
 const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
 /** The same after a value with no brackets: "1.07 for a 10% solution", "1.07 g/mL, 10% aq."; not the next value's label, "10% solution: 1.03". */
@@ -513,10 +502,9 @@ const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|interme
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
-  for (const [remark] of after.matchAll(SLASH_REMARK)) {
-    if (DISSOLVED.test(remark)) return true;
-    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
+  if (saidInSolution(after)) return true;
+  if (own) for (const [remark] of after.matchAll(SLASH_REMARK)) {
+    if ((remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
   }
   return false;
 }
@@ -538,8 +526,6 @@ const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal(?! (?:atm|press|cond|temp
 const ONLY_SOLUTION = /^[([] ?(?:aq(?:ueous)?\.?|(?:aq(?:ueous|\.)? )?(?:solution|soln\.?)) ?[)\]]$/i;
 /** Whether what stands in brackets beside a value says that it is a solution's. */
 const ofSolution = (b: string): boolean => ONLY_SOLUTION.test(b) || OF_STRENGTH.test(b) || STRENGTH_WORDS.test(b) || (SOLUTION_WORDS.test(b) && [...b.matchAll(/(\d+(?:\.\d+)?) ?(?:wt\.? ?)?(?:%|per ?cent\b)/gi)].some((p) => Number(p[1]) < 100));
-/** Whether the text before a value, or a whole text, names a solution as what it is of. */
-export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
 export function solutionDensity(before: string): boolean {
   if (solutionNamed(before)) return true;
@@ -569,7 +555,7 @@ export const PER_AMOUNT = /^ ?(?:\/|per\b|in\b) ?\d+ ?(?:[mcd]?l|cc|c\. ?c|cu|cu
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
  * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
  */
-export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !ofASolution(part)).join(';');
 
 /**
  * A vapor pressure's text up to its first part, between semicolons, that is a solution's or another salt's ("5 mm Hg
