@@ -43,7 +43,7 @@ function body(start: string): string {
   return main.slice(at, main.indexOf('\n}\n', at) + 2);
 }
 const run = <T>(src: string, deps: Record<string, unknown>): T =>
-  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+  new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace(/^"use strict";\n/, '').trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
 
 afterEach(() => { document.body.replaceChildren(); });
 

@@ -26,6 +26,11 @@ describe('command-line packages', () => {
     expect(NODE_VERSION).toBe(JSON.parse(readFileSync('node_modules/jsdom/package.json', 'utf8')).engines.node);
   });
 
+  it('names the same Node versions in the guide', () => {
+    const named = [...NODE_VERSION.matchAll(/(?:\^|>=)(\d+)\.(\d+)\.0/g)].map(([, major, minor]) => (minor === '0' ? major : `${major}.${minor}`));
+    expect(readFileSync('docs/guide/command-line.md', 'utf8')).toContain(`${named.join(', ')} or newer`);
+  });
+
   it('locks every package the command line needs, and only those, to the tested versions', () => {
     const deps = runtimeVersions(lock);
     const w = shrinkwrap(lock, 'chemweave', '0.1.5', deps);
