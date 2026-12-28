@@ -4253,7 +4253,7 @@ class RtfWriter {
     const runsOf = splitParagraphs(t.runs), ends = endRevs(t.runs);
     const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
-    const paras = laidParas(own);
+    const paras = laidParas(own, ownParagraph(t));
     let out = '';
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);

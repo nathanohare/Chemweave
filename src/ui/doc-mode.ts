@@ -6591,7 +6591,7 @@ export class DocumentMode {
       if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers', sec.index);
       else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers', sec.index);
       else if (v === 'suppress') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noLineNumbers;
         f.ed.setParas(a, b, { noLineNumbers: off || undefined }, 'spacing');
         this.updateRibbon();
@@ -6600,7 +6600,7 @@ export class DocumentMode {
     } else if (what === 'hyphen') {
       if (v === 'none' || v === 'auto') f.ed.update({ ...f.t, hyphen: { ...f.t.hyphen, auto: v === 'auto' } } as DocText, 'Hyphenation');
       else if (v === 'para') {
-        const [a, b] = f.ed.selectedParas();
+        const [a, b] = f.ed.wholeSelected();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noHyphen;
         f.ed.setParas(a, b, { noHyphen: off || undefined }, 'Hyphenation');
         this.updateRibbon();
@@ -8203,7 +8203,7 @@ export class DocumentMode {
     // in a text box, note, cell or header: the box's typing so far is closed as its own step, and the
     // box's stops and the document's default go in as one step of the document's Undo (the box's own
     // Undo doesn't hold the document's default); the box is then opened again where it was
-    const [pa, pb] = ed.selectedParas();
+    const [pa, pb] = ed.wholeSelected();
     const paras = fitParas(ed.t.paras, paraCount(ed.text)).map((p, i) => (i < pa || i > pb ? p : cleanPara({ ...p, ...stops })));
     const runs = ed.t.runs;
     const { id, cell, hf } = b;

@@ -47,7 +47,7 @@ import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { PartRefused, PartTooDeep, nestedDeeperThan, parseNoDoctype } from './xml';
-import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches, type CacheWork } from './xlsx-chart';
+import { chartXml, chartAnchorXml, readChartXml, themeLook, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches, type CacheWork } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, onSecondAxis, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
@@ -2163,6 +2163,9 @@ function filterColumnXml(colId: number, cond: Condition): string {
 
 // ---------------------------------------------------------------- reading
 
+/** A theme's colors in the order cells number them (18.8.3: light 1 before dark 1). */
+// duplicate-ok: the order counts here, and it is not that of dml-color.ts's set of names
+const THEME_SLOTS = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
 /** Colours of Office's standard theme, for files that don't carry their own. */
 const OFFICE_THEME = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72'];
 /** The first colours of Excel's old numbered palette. */
@@ -2406,8 +2409,7 @@ export function readTheme(doc: Document | null): string[] {
     const c = el?.firstElementChild;
     return c ? themeSlotHex(c) ?? undefined : undefined;
   };
-  const order = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
-  return order.map((n, i) => colour(n) ?? OFFICE_THEME[i]);
+  return THEME_SLOTS.map((n, i) => colour(n) ?? OFFICE_THEME[i]);
 }
 
 /**
@@ -2711,6 +2713,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
+  const chartTheme = Object.fromEntries(THEME_SLOTS.map((n, i) => [n, theme[i]]));
   const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged or missing and were left out; the cells were read.');
   // (only a cell's number format tells a date from a number: without them the 1462 days a 1904 workbook's dates are lower by can't be put back)
   if (date1904 && !stylesDoc && relTarget(RELS.styles)) warnings.push('This workbook counts its dates from 1904. Without its cell styles, dates in it can\'t be told from other numbers: its dates, and formulas that use them, may be about four years (1,462 days) too early.');
@@ -3857,6 +3860,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
           const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
+          themeLook(got.chart, chartTheme);
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
           const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;
