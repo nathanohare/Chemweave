@@ -241,6 +241,18 @@ export function withoutLiteratureShifts(text: string): string {
   if (!/[Ll]it|LIT|eported/.test(text)) return text;
   const heads = [...text.matchAll(/NMR|δ\s?[HC](?![a-z])/g)].map((m) => m.index);
   if (!heads.length) heads.push(text.search(/δ/));
+  // (the first number after the δ from a heading on, looked for once for each heading)
+  let asked = -1, found = Infinity;
+  const numberAfterDelta = (at: number): number => {
+    if (asked !== at) {
+      const delta = /[δ𝛿]/gu, digit = /\d/g;
+      delta.lastIndex = at; asked = at;
+      const d = delta.exec(text);
+      if (d) digit.lastIndex = d.index;
+      found = (d ? digit.exec(text)?.index : undefined) ?? Infinity;
+    }
+    return found;
+  };
   let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, ofCommas = false, opening: ReturnType<typeof shiftsAround> = null;
   for (const m of text.matchAll(LITERATURE_FIRST)) {
     const start = m.index + m[1].length;
@@ -258,7 +270,7 @@ export function withoutLiteratureShifts(text: string): string {
     const first = opening.first, last = closing.last, low = Math.min(opening.low, closing.low), high = Math.max(opening.high, closing.high);
     // ("reported δ" is the literature's only after a shift the report has given after a δ of its own, and after a comma or stop: not "referenced to 77.16
     // ppm and reported δ 170.5", nor another isomer's, "minor rotamer, reported δ 7.60")
-    if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || ISOMER_BEFORE.test(before) || !/[δ𝛿][^]*\d/u.test(text.slice(at, start)))) continue;
+    if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || ISOMER_BEFORE.test(before) || !(numberAfterDelta(at) < start))) continue;
     const end = m.index + m[0].length, labeled = /^(?:[a-z]-?)?[A-Z]/.test(text.slice(end, end + 3)) ? /[([]\s{0,3}([-−]?\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 48)) : null, typed = labeled?.[1] ?? /[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(points(text.slice(end, end + 12)))?.[0];
     if (typed === undefined) continue;
     const value = Number(typed.replace('−', '-'));
@@ -885,8 +897,10 @@ export function isAcidity(text: string, at: number): boolean {
   const ends = [...before.matchAll(/\.\s/g)].filter((m) => !/\b(?:br|ca|approx|app|c)$/i.test(before.slice(Math.max(0, m.index - 7), m.index))), here = before.slice(ends.length ? ends[ends.length - 1].index + 1 : 0);
   const next = text.slice(at, at + 60).split(/\.\s/)[0];
   // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
-  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d|\d\s{0,3}\([^()]{0,40}[om]H\)/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?),\s?(?:3|4)?J)/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
-    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)));
+  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d|\d\s{0,3}\([^()]{0,40}[om]H\)/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?),\s?(?:3|4)?J)/,
+    // (a whole number only with its multiplicity and count, "pH 7 (t, 1H)")
+    wholePeak = /^\d{1,2}\s{0,3}\(\s{0,3}(?:(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?)\s{0,3},\s{0,3}\d{1,2}\s?H|\d{1,2}\s?H\s{0,3},\s{0,3}(?:br\.?\s?)?(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?))\s{0,3}[,)]/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:(]?\s{0,3}$/.test(before)
+    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)) || wholePeak.test(text.slice(at, at + 60)));
   return !proton && /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ][\d₁₂₃]?)\s{0,3}\(?\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before) || (!proton && secondOf(before, text.slice(at, at + 24)));
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
@@ -1296,6 +1310,14 @@ export function reportHeaders(text: string): ReportHeader[] {
   return out;
 }
 
+/** Whether a peak list follows a header's bracket, before other data (LIST_END). Only the text up to its first number is looked at, so many headers are read in one pass. */
+function listFollows(rest: string): boolean {
+  const m = /[δ𝛿]|\d\.\d|\d\s{0,3}[(,;]/u.exec(rest);
+  if (!m) return false;
+  const at = rest.slice(0, m.index + 300).search(LIST_END);
+  return at < 0 || m.index + m[0].length <= at;
+}
+
 /** Where the peak list starts in a header that holds it, "(101 MHz, CDCl3, δ 170.5, 128.4)", "(101 MHz, CDCl3, δ 170.5 (C=O))", from `after` its
  *  frequency: the place of its δ; -1 for none. Two shifts, or one with a count of H, C or its atom's label after it: one alone,
  *  "(101 MHz, CDCl3, δ 77.16)", "δ 7.26 (CHCl3)", "δ 2.50 (quint)", is the reference's. Only where no list follows the bracket (`rest`), and
@@ -1303,8 +1325,8 @@ export function reportHeaders(text: string): ReportHeader[] {
 function listInHeader(after: string, rest: string): number {
   const m = /[,;]\s{0,3}(?:δ|𝛿)\s{0,3}[HC]?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}\.\d)/u.exec(after);
   if (!m) return -1;
-  const at = m.index + m[0].search(/[δ𝛿]/u), list = after.slice(at), end = rest.search(LIST_END);
-  if (/\d,\d/.test(list) || list.search(LIST_END) >= 0 || /[δ𝛿]|\d\.\d|\d\s{0,3}[(,;]/u.test(end < 0 ? rest : rest.slice(0, end))) return -1;
+  const at = m.index + m[0].search(/[δ𝛿]/u), list = after.slice(at);
+  if (/\d,\d/.test(list) || list.search(LIST_END) >= 0 || listFollows(rest)) return -1;
   const first = after.slice(m.index + m[0].length), one = /^[-−]?\d{1,3}\.\d{1,4}(?:\s{0,3}[-‒–—−]\s{0,3}\d{1,3}\.\d{1,4})?\s{0,3}(?=\(|([,;])\s{0,3}[-−]?\d{1,3}\.\d)/.exec(first);
   if (!one || holdsReferenceWord(list) || findSolvent(list) || /\b(?:residual|solvent)\b/i.test(list)) return -1;
   // (a condition after the reference is no second shift: "δ 77.16, 25.0 °C")

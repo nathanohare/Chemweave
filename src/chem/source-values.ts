@@ -42,8 +42,8 @@ const LISTED = /(?:(?:melt|boil|dec|subl|explo)[a-z]{0,10}\.?, ){0,3}(?:melt|boi
 const denialOf = (before: string): RegExpExecArray | null => DENIED.exec(before.replace(LISTED, ''));
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
 const NOT_WITHOUT = /\b(?:not|fail(?:s|ed|ure)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
-/** A denial that holds only up to a temperature, or under vacuum or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo", "only under vacuum". */
-const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:only |solely )?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|mtorr|[hk]?pa\b|m?bars?\b|(?:cm|in\.?) ?hg|microns?\b)|0?\.[0-8]\d{0,3} ?atm(?:ospheres?)?\b))/i;
+/** A denial that holds only up to a temperature, or under vacuum (not at 1 atm, "at 760 mm Hg", "at 101.3 kPa") or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo", "only under vacuum". */
+const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:only |solely )?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|(?!(?:7[56]\d(?:\.\d{1,3})? ?(?:mm(?: ?hg)?|torr)|76(?:\.\d)? ?cm|10[12](?:\.\d{1,4})? ?kpa|101[34](?:\.\d{1,3})? ?(?:hpa|mbar)|1(?:\.0\d{0,4})? ?bar)\b)\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|mtorr|[hk]?pa\b|m?bars?\b|(?:cm|in\.?) ?hg|microns?\b)|0?\.[0-8]\d{0,3} ?atm(?:ospheres?)?\b))/i;
 /** Does the text say the change `what` happens, not only deny it (`limited`: a denial for some conditions only is none)? */
 function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
@@ -530,8 +530,10 @@ export function solutionDensity(before: string): boolean {
   }
   return false;
 }
-/** Whether the parts after a density's, between semicolons, are the word gas or vapor and at most the source, which says what the density is of: "1.25; gas; (NTP, 1992)"; not "0.637; vapor; about 3.4", the vapor's own. */
-export const gasAlone = (part: string | undefined, next: string | undefined): boolean => /^\s*(?:gas|vapou?r)\s*$/i.test(part ?? '') && /^\s*(?:\(|$)/.test(next ?? '');
+/** Whether the parts after a density's, between semicolons, are the word gas or vapor and at most the source, which says what the density is of: "1.25; gas; (NTP, 1992)"; not "0.637; vapor; about 3.4" or "0.79; vapor; (air = 1) 2.4", the vapor's own. */
+export const gasAlone = (part: string | undefined, next: string | undefined): boolean => /^\s*(?:gas|vapou?r)\s*$/i.test(part ?? '') && /^\s*(?:\(|$)/.test(next ?? '')
+  // (only a vapor's own number after the bracket: "(air = 1)" alone says that the number before is against air)
+  && !(/vap/i.test(part ?? '') && /^\s*\( ?air ?= ?1(?:\.0{1,3})? ?\) ?:? ?\d/i.test(next ?? ''));
 /** Whether a part of a density's text gives a gas's in kg/m³, g/dm³ or their powers: "1.25 kg/m³", "1.25 g/dm³", "1.25 g L-1", under 50; not "1050 g/dm³" or a solubility. The number after it is then against air. */
 export function gasInUnit(part: string): boolean {
   const m = /^[^\d]{0,40}(\d+(?:\.\d+)?)\s?(?:kg ?(?:\/ ?(?:cu\.? ?m|m\^?[3³])|[·.]? ?m ?\^?[-−⁻][3³])|g ?(?:\/ ?dm\^?[3³]|[·.]? ?(?:dm ?\^?[-−⁻][3³]|l ?\^?[-−⁻][1¹])))/i.exec(part.slice(0, 200));
@@ -584,9 +586,12 @@ const MIXTURE = /\bfor (?:an?|the) [2-8]\d ?(?:%|[:/] ?\d\d) (?:[^;()°.]|\.\d){
 function withoutMixture(part: string): string {
   const at = MIXTURE.exec(part)?.index;
   if (at === undefined) return part;
+  const before = part.slice(0, at), last = [...before.matchAll(/\d ?° ?[CF]\b/g)].pop()?.index ?? -1;
   // (from the last comma, period or "and" with a reading after it: "127 °C (closed cup), 132 °C (open cup) for the 80:20 mixture")
-  for (const m of [...part.slice(0, at).matchAll(/[,.] | and /g)].reverse()) if (/\d ?° ?[CF]\b/.test(part.slice(m.index, at))) return part.slice(0, m.index);
-  return '';
+  const from = [...before.slice(0, Math.max(0, last)).matchAll(/[,.] | and /g)].pop()?.index ?? 0;
+  // (and a reading after it that is said to be the pure compound's stays: "132 °C (open cup) for the 80:20 mixture, 127 °C (closed cup) for the pure compound")
+  const pure = /\bmixture\b[^,.]{0,40}[,.] ?((?:[a-z]+ ){0,2}[<>~]? ?\d{1,4}(?:\.\d{1,2})? ?° ?[CF]\b(?: ?\((?:open|closed)[- ]cup\))? ?(?:\((?:pure|neat|undiluted)\)|(?:for|of) (?:the )?(?:pure|neat|undiluted) (?:compound|substance|material|product|liquid|chemical|solvent|isomer)\b))/i.exec(part.slice(at));
+  return [part.slice(0, from), pure?.[1] ?? ''].filter(Boolean).join(', ');
 }
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;

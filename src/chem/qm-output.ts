@@ -522,7 +522,13 @@ function reorderedChange(a: QmAtom[], b: QmAtom[]): number {
       return out;
     });
   };
-  const from = around(a), to = around(b);
+  const one = around(a), other = around(b);
+  // (both ways: each atom of an equilateral triangle is like one of an isosceles one, but not each of that like one of it)
+  return Math.max(leastChange(a, b, one, other), leastChange(b, a, other, one));
+}
+
+/** The largest difference left when each atom of `a` goes with the atom of `b` most like it, by their sorted distances (reorderedChange). */
+function leastChange(a: QmAtom[], b: QmAtom[], from: Float64Array[], to: Float64Array[]): number {
   let most = 0;
   a.forEach((x, i) => {
     let least = Infinity;
