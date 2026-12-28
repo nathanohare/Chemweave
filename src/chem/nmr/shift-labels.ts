@@ -312,8 +312,8 @@ function shiftsIn(inside: string, points: boolean): { shifts: GroupShift[]; comm
 /** Two shifts or more in a bracket. */
 const SEVERAL = /\d[.,]\d[^]*?(?:[,;)/]|and\s)\s{0,3}[−-]?\d{1,3}[.,]\d/;
 /** A solvent's, standard's or impurity's shifts in its bracket, "DMSO (39.5, 40.1)", "Acetone (206.3)", or numbers that are other
- *  data, "HPLC (12.4, 13.5)", "Minor (169.5)" (NOT_A_GROUP): [1] what is before, [2] the name. */
-const OTHERS_IN_BRACKET = /([,;]\s{0,3}|δC?\s{0,3})([A-Za-z][A-Za-z₂₃\d]{0,18}(?:\s[A-Za-z][a-z]{2,11})?(?:\s[AB①-⑳])?(?:-d\d{0,2})?)\s{0,3}\(\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?){0,8}\s{0,3}\)/g;
+ *  data, "HPLC (12.4, 13.5)", "HPLC [12.4]", "Minor (169.5)" (NOT_A_GROUP): [1] what is before, [2] the name. */
+const OTHERS_IN_BRACKET = /([,;]\s{0,3}|δC?\s{0,3})([A-Za-z][A-Za-z₂₃\d]{0,18}(?:\s[A-Za-z][a-z]{2,11})?(?:\s[AB①-⑳])?(?:-d\d{0,2})?)\s{0,3}[([]\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?){0,8}\s{0,3}[)\]]/g;
 /** A word before a bracket of numbers that are not the compound's list: another isomer, a 2D or edited spectrum, a chromatogram, a coupling. */
 const NOT_A_GROUP = /^(?:[Mm]inor(?:\s(?:[Ii]so|[Rr]ota|[Dd]iastereo|[Cc]onfor)mer)?(?:\s[AB①-⑳])?|HPLC|GC|DEPT\d{0,3}|APT|HMBC|HSQC|HMQC|COSY|NOESY|NOE|ROESY|TOCSY|J|(?:[A-Za-z]+\s)?(?:point|yield|purity|conversion|rotation|grease|impurity|plasticizer|contaminant|byproduct|standard|solvent|weight|mass|time|wavelength|coupling|calculated|predicted)|[Mm]inor\s[a-z]+|(?:[Oo]ther|[Ss]econd)\s(?:isomer|rotamer|conformer|diastereomer|epimer|species|compound|product))$/;
 /** The heading of a list and its element, the last before a place: "13C NMR", "δH". */
@@ -382,7 +382,8 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   if (/[([]\s{0,3}[−-]?\d/.test(text)) {
     for (const [re, to] of LABELS) text = text.replace(re, to);
   }
-  text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? `${pre}${a}–${b}` : w))
+  // (a range with no details from its higher end, "7.20 to 7.80" too: the readers take one written so)
+  text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 5 : bare !== undefined ? 1 : 3) ? (bare !== undefined && Number(a.replace(',', '.')) < Number(b.replace(',', '.')) ? `${pre}${b}–${a}` : `${pre}${a}–${b}`) : w))
     .replace(LETTER_BEFORE_BRACKET, '$1$2 ($3, ')
     .replace(BARE_RANGE, (w: string, pre: string, range: string, letter: string, at: number, all: string) => (besideBarePeak(all, at) ? w : `${pre}${range} (${letter})`))
     // (labels with a comma after them, then one with its bracket, "δ C1, 14, C2 (21.0)")
@@ -390,7 +391,9 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   // (carbons' labels with whole-number shifts, two or more, "C1 (170), C2 (128)", or one too large for a count, "C1 (170)")
   // (and not in the words after a list whose shifts stand on their own, "170.5 (C1), 21.0; C1 (15), C2 (20) were assigned")
   // (labels with whole-number shifts and no brackets, two or more from the start of the list, "δ C-1 145, C-2 136", as the shifts; straight after the header the list gets the δ it leaves out)
-  if (CARBON_LIST.test(text)) text = text.replace(LABELED_WHOLES, (w: string, pre: string, list: string, at: number, all: string) => REMARK_AFTER.test(`, ${all.slice(at + w.length, at + w.length + 160)}`) ? w : `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${list.replace(/(?:and\s{1,3})?C(?:-?\d{1,2}[a-z'′]?|=[OCN]|q|H[23₂₃]?)(?:\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}\)|\s{1,3}(?=\d))/g, '$1')}`);
+  // (and the C, where only its labels said that it is a carbon list)
+  const carbonNamed = /13\s?C|¹³C|[Cc]arbon/.test(text);
+  if (CARBON_LIST.test(text)) text = text.replace(LABELED_WHOLES, (w: string, pre: string, list: string, at: number, all: string) => REMARK_AFTER.test(`, ${all.slice(at + w.length, at + w.length + 160)}`) ? w : `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${!/C/.test(pre) && !carbonNamed ? 'C ' : ''}${list.replace(/(?:and\s{1,3})?C(?:-?\d{1,2}[a-z'′]?|=[OCN]|q|H[23₂₃]?)(?:\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}\)|\s{1,3}(?=\d))/g, '$1')}`);
   // (a carbon's kind after its bracket, "C1 (170) quaternary, C2 (128)", says nothing of its shift)
   if (CARBON_LIST.test(text)) text = text.replace(/(C-?\d{1,2}[a-z'′]{0,2}\s{0,3}\(\s{0,3}\d{2,3}\s{0,3}\))\s{1,3}(?:quat(?:ernary|\.)?|tertiary|secondary|primary|aromatic|aliphatic|olefinic|vinylic|carbonyl)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g, '$1');
   // (first without a remark's, "C1 (15) was assigned", "C=O (165) not observed")

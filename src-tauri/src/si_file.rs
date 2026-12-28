@@ -690,6 +690,29 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     Ok((project, renamed, left))
 }
 
+/// Whether a path is itself a link, wherever it leads.
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Write one of the app's own hidden files in a project folder (`path`): to a new file beside it,
+/// renamed over it. A pack reading it meanwhile sees the old one or the new one, never a half-written
+/// one that would drop every kept file; and a link of its name is replaced, never written through.
+fn write_own(project: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
+    // (one left by a run that was cut off, whose process number has come round again)
+    let _ = std::fs::remove_file(&temp);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    // (tried again for a moment when a virus scanner or a sync tool holds the file: rename_retrying)
+    written.and_then(|()| rename_retrying(&temp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
 /// Write a working copy's list of the hidden files to keep (empty for a new project): a working
 /// copy without one was made by an earlier version, and keeps every hidden file (`pack_working`).
 /// Non-empty lists terminate each path with a NUL byte so names containing line breaks stay whole.
@@ -700,17 +723,13 @@ fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
         bytes.extend_from_slice(rel.as_bytes());
         bytes.push(0);
     }
-    // (written beside and renamed over: a pack reading the list meanwhile sees the old list or the
-    // new one, never a half-written one that would drop every kept file)
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
-    std::fs::write(&temp, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))?;
-    // (tried again for a moment when a virus scanner or a sync tool holds the list: rename_retrying)
-    rename_retrying(&temp, &list).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        format!("Could not write {}: {e}", list.display())
-    })
+    // (the list is right again: a save keeps the files it names, not every hidden file)
+    let done = write_own(project, &list, &bytes).map_err(|e| format!("Could not write {}: {e}", list.display()));
+    // (the list holds them now: whoever wrote it read the moves over the old list, kept_hidden_of)
+    if done.is_ok() {
+        let _ = std::fs::remove_file(project.join(KEPT_HIDDEN_MOVED));
+    }
+    done
 }
 
 /// Held while a project's files are listed for a pack, and while one is moved, with the change to its
@@ -758,24 +777,10 @@ pub(crate) fn move_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
     let (Some(from_rel), Some(to_rel)) = (rel_slash(project, from), rel_slash(project, to)) else {
         return Ok(());
     };
-    let text = std::fs::read_to_string(&list).map_err(|e| format!("Could not read {}: {e}", list.display()))?;
-    let prefix = format!("{from_rel}/");
-    let mut changed = false;
-    let updated: Vec<String> = parse_kept_hidden(&text)
-        .into_iter()
-        .map(|k| {
-            if k == from_rel {
-                changed = true;
-                to_rel.clone()
-            } else if let Some(rest) = k.strip_prefix(&prefix) {
-                changed = true;
-                format!("{to_rel}/{rest}")
-            } else {
-                k
-            }
-        })
-        .collect();
-    if changed {
+    // (with the moves kept beside it, so one that could not be written is written now)
+    let Some(kept) = kept_hidden_of(project)? else { return Ok(()) };
+    let updated = moved_in_kept(kept.clone(), &from_rel, &to_rel, false);
+    if updated != kept || !kept_hidden_moves(project)?.is_empty() {
         write_kept_hidden(project, &updated)?;
     }
     Ok(())
@@ -795,9 +800,9 @@ pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
     if to_rel.split('/').any(app_file) {
         return Ok(());
     }
-    let text = std::fs::read_to_string(&list).map_err(|e| format!("Could not read {}: {e}", list.display()))?;
+    // (with the moves kept beside it: a file copied from one that moved is listed where it is now)
+    let Some(mut kept) = kept_hidden_of(project)? else { return Ok(()) };
     let prefix = format!("{from_rel}/");
-    let mut kept = parse_kept_hidden(&text);
     let mut added = Vec::new();
     for k in &kept {
         let next = if k == &from_rel {
@@ -811,7 +816,7 @@ pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
             }
         }
     }
-    if !added.is_empty() {
+    if !added.is_empty() || !kept_hidden_moves(project)?.is_empty() {
         kept.extend(added);
         write_kept_hidden(project, &kept)?;
     }
@@ -821,19 +826,113 @@ pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
 /// Drop entries under `removed` from a working copy's `.~hidden-kept` after a Trash folder is deleted. The
 /// caller holds `hold_files` from before the delete, so no pack lists files that are going.
 pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
-    let list = project.join(KEPT_HIDDEN);
-    let Ok(text) = std::fs::read_to_string(&list) else { return };
+    // (with the moves kept beside the list, so a file deleted where it moved to is taken off it)
+    let Ok(Some(before)) = kept_hidden_of(project) else { return };
     let Some(rel) = rel_slash(project, removed) else { return };
     let prefix = format!("{rel}/");
-    let before = parse_kept_hidden(&text);
     let after: Vec<String> = before.iter().filter(|k| **k != rel && !k.starts_with(&prefix)).cloned().collect();
-    if after.len() != before.len() {
+    if after.len() != before.len() || kept_hidden_moves(project).is_ok_and(|m| !m.is_empty()) {
         let _ = write_kept_hidden(project, &after);
     }
 }
 
 /// Where a working copy lists the hidden files its project file had (see `unpack`), NUL-terminated.
 const KEPT_HIDDEN: &str = ".~hidden-kept";
+
+/// Beside the list (KEPT_HIDDEN): the moves inside the project that could not be written into the
+/// list (a virus scanner or a sync tool holding it), as NUL-terminated pairs of paths, old then new.
+/// Without them the list would name hidden files where they no longer are, and the next save would
+/// leave them out of the project file for good. Everything that reads the list reads these over it
+/// (`kept_hidden_of`), and they go as soon as a list holding them is written.
+const KEPT_HIDDEN_MOVED: &str = ".~hidden-kept.moved";
+
+/// Keep a change inside the project that could not be written into the list of hidden files to keep
+/// (`KEPT_HIDDEN_MOVED`), so that everything reading the list reads it with the change applied.
+/// `copied`: the file was copied, so the one it came from stays on the list as well. Nothing is
+/// kept when this file can't be written either: the save then goes by the list, as it did before.
+pub(crate) fn kept_hidden_moved(project: &Path, from: &Path, to: &Path, copied: bool) {
+    let (Some(from_rel), Some(to_rel)) = (rel_slash(project, from), rel_slash(project, to)) else {
+        return;
+    };
+    let path = project.join(KEPT_HIDDEN_MOVED);
+    // (written whole each time, never added to: a write cut short (a full disk) would otherwise
+    // leave half a path that the next one joins onto, and every change after it would be read wrong)
+    // (a link, in a folder from someone else, leads to a file that is not the app's: not read,
+    // and the file written below takes the link's place, so nothing is written through it)
+    let read = if is_link(&path) { Ok(String::new()) } else { std::fs::read_to_string(&path) };
+    let mut text = match read {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!("SI project: the moves kept beside the list of hidden files could not be read: {e}");
+            return;
+        }
+    };
+    // (a tail that is not a whole change, from a write cut short, is left out rather than joined onto)
+    if let Some(end) = text.rfind('\0') { text.truncate(end + 1) } else { text.clear() }
+    text.push_str(&format!("{}\0{from_rel}\0{to_rel}\0", if copied { 'c' } else { 'm' }));
+    if let Err(e) = write_own(project, &path, text.as_bytes()) {
+        eprintln!("SI project: the move of {from_rel} could not be kept beside the list of hidden files: {e}");
+    }
+}
+
+/// The changes kept beside the list, oldest first: whether the file was copied, and its old and new paths.
+fn kept_hidden_moves(project: &Path) -> Result<Vec<(bool, String, String)>, String> {
+    let path = project.join(KEPT_HIDDEN_MOVED);
+    // (a link is none of the app's: nothing was kept in it, kept_hidden_moved)
+    if is_link(&path) {
+        return Ok(Vec::new());
+    }
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // (never read as "nothing was kept": the save stops, as it does for a list it can't read)
+        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+    };
+    let parts: Vec<&str> = text.split('\0').collect();
+    Ok(parts
+        .chunks(3)
+        // (only whole changes: a tail from a write cut short is no change)
+        .filter(|c| c.len() == 3 && (c[0] == "m" || c[0] == "c") && !c[1].is_empty() && !c[2].is_empty())
+        .map(|c| (c[0] == "c", c[1].to_string(), c[2].to_string()))
+        .collect())
+}
+
+/// One change applied to a list of kept hidden paths: the file itself, and anything in it. A copy
+/// puts the new paths beside the old ones; a move puts them in their place.
+fn moved_in_kept(kept: Vec<String>, from_rel: &str, to_rel: &str, copied: bool) -> Vec<String> {
+    let prefix = format!("{from_rel}/");
+    let moved = |k: &String| -> Option<String> {
+        if k == from_rel { Some(to_rel.to_string()) } else { k.strip_prefix(&prefix).map(|rest| format!("{to_rel}/{rest}")) }
+    };
+    if copied {
+        let mut out = kept.clone();
+        for k in &kept {
+            if let Some(n) = moved(k) {
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        out
+    } else {
+        kept.iter().map(|k| moved(k).unwrap_or_else(|| k.clone())).collect()
+    }
+}
+
+/// The hidden files a working copy keeps: the list it holds, with the changes that could not be
+/// written into it applied over it (`KEPT_HIDDEN_MOVED`). Err when the list, or those changes, are
+/// there and can't be read, so a save stops rather than writing a project file without them;
+/// Ok(None) when there is no list.
+fn kept_hidden_of(project: &Path) -> Result<Option<Vec<String>>, String> {
+    let list = project.join(KEPT_HIDDEN);
+    let kept = match std::fs::read_to_string(&list) {
+        Ok(text) => parse_kept_hidden(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Could not read {}: {e}", list.display())),
+    };
+    Ok(Some(kept_hidden_moves(project)?.into_iter().fold(kept, |k, (copied, from, to)| moved_in_kept(k, &from, &to, copied))))
+}
 
 /// The file in a working folder that says its project is still being unpacked (`unpack_working`).
 const UNPACKING: &str = ".~unpacking";
@@ -853,7 +952,7 @@ fn is_hidden(rel: &str) -> bool {
 /// project: the .lock saying who has it open, the keeper's .~lock. and .~sweep. files, a save
 /// being written (.~saving.…, .….saving-…), and macOS's .DS_Store.
 fn app_file(name: &str) -> bool {
-    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
+    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || name == KEPT_HIDDEN_MOVED || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
 }
 
 /// SI project files Chemweave writes via `write_bytes`: a leftover `<base>.<pid>-<n>.saving` from
@@ -1107,11 +1206,11 @@ fn pack_working_once(root: &Path, file: &Path, skip: &[String], gone: &Gone) -> 
     // (only those its project file had: see `unpack`; a new project's working copy has none. One
     // made by an earlier version has no list, and keeps every hidden file it has, as that version did.
     // A list that can't be read stops the save, so the file isn't replaced by one without them.)
-    let list = root.join(KEPT_HIDDEN);
-    let kept: std::collections::HashSet<String> = match std::fs::read_to_string(&list) {
-        Ok(text) => parse_kept_hidden(&text).into_iter().collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held),
-        Err(e) => return Err(format!("Could not read {}: {e}", list.display())),
+    // (with the moves that could not be written into the list applied over it, so a hidden file
+    // moved inside the project is saved where it is now rather than left out of the project file)
+    let kept: std::collections::HashSet<String> = match kept_hidden_of(root)? {
+        Some(kept) => kept.into_iter().collect(),
+        None => return pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN), gone, held),
     };
     pack_once(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&kept), gone, held)
 }
@@ -2732,6 +2831,98 @@ mod tests {
         assert!(unpack(&base.join("missing.chemsi"), &base.join("w3"), cfg!(windows)).is_err());
         // a folder that isn't a project is not packed
         assert!(pack(&base.join("w2"), &base.join("x.chemsi"), &[]).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_a_hidden_file_moved_while_the_list_of_them_could_not_be_written() {
+        let base = tmp("moved-kept");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections/s-1")).unwrap();
+        std::fs::create_dir_all(p.join("sections/s-2")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/s-1/.data"), b"hidden, and the project file had it").unwrap();
+        write_kept_hidden(&p, &["sections/s-1/.data".to_string()]).unwrap();
+        // (moved inside the project, with the list not written again: here, as when a scanner holds it)
+        std::fs::rename(p.join("sections/s-1/.data"), p.join("sections/s-2/.data")).unwrap();
+        let saved = base.join("si.chemsi");
+        pack_working(&p, &saved, &[]).unwrap();
+        // (the list names it where it was, so the save would leave it out of the project file for good)
+        assert!(!names_in(&saved).iter().any(|n| n == "sections/s-2/.data"), "{:?}", names_in(&saved));
+        kept_hidden_moved(&p, &p.join("sections/s-1/.data"), &p.join("sections/s-2/.data"), false);
+        let kept = base.join("kept.chemsi");
+        pack_working(&p, &kept, &[]).unwrap();
+        let names = names_in(&kept);
+        assert!(names.iter().any(|n| n == "sections/s-2/.data"), "{names:?}");
+        // (only the files the project file had, still: one made in the working copy since is not the person's)
+        std::fs::write(p.join("sections/.swap"), b"an editor's own, made since").unwrap();
+        let more = base.join("more.chemsi");
+        pack_working(&p, &more, &[]).unwrap();
+        assert!(!names_in(&more).iter().any(|n| n == "sections/.swap"), "{:?}", names_in(&more));
+        // (nor the file the move was kept in, which goes as soon as a list holding the move is written)
+        assert!(!names_in(&more).iter().any(|n| n.contains(KEPT_HIDDEN_MOVED)), "{:?}", names_in(&more));
+        std::fs::rename(p.join("sections/s-2/.data"), p.join("sections/s-1/.data")).unwrap();
+        move_kept_hidden(&p, &p.join("sections/s-2/.data"), &p.join("sections/s-1/.data")).unwrap();
+        assert!(!p.join(KEPT_HIDDEN_MOVED).exists());
+        let back = base.join("back.chemsi");
+        pack_working(&p, &back, &[]).unwrap();
+        assert!(names_in(&back).iter().any(|n| n == "sections/s-1/.data"), "{:?}", names_in(&back));
+        // (a list that can't be read still stops the save, so a project file is never written without them)
+        std::fs::remove_file(p.join(KEPT_HIDDEN)).unwrap();
+        std::fs::create_dir(p.join(KEPT_HIDDEN)).unwrap();
+        assert!(pack_working(&p, &base.join("unread.chemsi"), &[]).is_err());
+        std::fs::remove_dir(p.join(KEPT_HIDDEN)).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_move_in_its_own_file_never_through_a_link_of_that_name() {
+        let base = tmp("moved-link");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("sections/s-1")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("sections/.data"), b"hidden, and the project file had it").unwrap();
+        write_kept_hidden(&p, &["sections/s-1/.data".to_string()]).unwrap();
+        // (a file outside the project that its folder, from someone else, has a link to: it even reads as a list of moves)
+        let outside = base.join("outside.txt");
+        std::fs::write(&outside, "m\0sections/s-1/.data\0sections/elsewhere\0").unwrap();
+        std::os::unix::fs::symlink(&outside, p.join(KEPT_HIDDEN_MOVED)).unwrap();
+        assert!(kept_hidden_moves(&p).unwrap().is_empty());
+        kept_hidden_moved(&p, &p.join("sections/s-1/.data"), &p.join("sections/.data"), false);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "m\0sections/s-1/.data\0sections/elsewhere\0");
+        // (and the move is kept all the same)
+        assert!(!is_link(&p.join(KEPT_HIDDEN_MOVED)));
+        assert_eq!(kept_hidden_moves(&p).unwrap(), vec![(false, "sections/s-1/.data".to_string(), "sections/.data".to_string())]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_a_hidden_file_copied_while_the_list_of_them_could_not_be_written() {
+        let base = tmp("copied-kept");
+        let p = base.join("SI");
+        std::fs::create_dir_all(p.join("schemes/k-1")).unwrap();
+        std::fs::create_dir_all(p.join("schemes/k-2")).unwrap();
+        std::fs::write(p.join("project.json"), b"{}").unwrap();
+        std::fs::write(p.join("schemes/k-1/.data"), b"hidden, and the project file had it").unwrap();
+        std::fs::write(p.join("schemes/k-2/.data"), b"the copy of it").unwrap();
+        write_kept_hidden(&p, &["schemes/k-1/.data".to_string()]).unwrap();
+        // (duplicating a scheme copies it, and the list could not be written: kept beside it)
+        kept_hidden_moved(&p, &p.join("schemes/k-1/.data"), &p.join("schemes/k-2/.data"), true);
+        let saved = base.join("si.chemsi");
+        pack_working(&p, &saved, &[]).unwrap();
+        let names = names_in(&saved);
+        // (both are kept: a copy leaves the file it came from where it is)
+        assert!(names.iter().any(|n| n == "schemes/k-1/.data") && names.iter().any(|n| n == "schemes/k-2/.data"), "{names:?}");
+        // (a tail from a write cut short is no change, and does not take the one before it with it)
+        std::fs::write(p.join(KEPT_HIDDEN_MOVED), "c\0schemes/k-1/.data\0schemes/k-2/.data\0m\0schemes/k-1/.da").unwrap();
+        let again = base.join("again.chemsi");
+        pack_working(&p, &again, &[]).unwrap();
+        let names = names_in(&again);
+        assert!(names.iter().any(|n| n == "schemes/k-1/.data") && names.iter().any(|n| n == "schemes/k-2/.data"), "{names:?}");
+        // (and changes that can't be read stop the save, rather than writing a file without them)
+        std::fs::write(p.join(KEPT_HIDDEN_MOVED), [0xffu8, 0xfe, 0x00]).unwrap();
+        assert!(pack_working(&p, &base.join("unread.chemsi"), &[]).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
