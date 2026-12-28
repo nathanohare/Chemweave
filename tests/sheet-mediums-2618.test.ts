@@ -43,7 +43,7 @@ describe('spreadsheet faults (coordinators #2618)', () => {
     expect(fits).toBe(true);
   });
 
-  it('reads a column name, not a heading above, with Header Row off', () => {
+  it('reads a unit from a column name, not a heading above, with Header Row off', () => {
     const { wb, s } = book([['Mass (g)'], [''], ['1']]);
     wb.edit('table', () => s.setTables([{ ...newTable({ r1: 2, c1: 0, r2: 3, c2: 0 }, []), header: false, columns: [{ name: 'Mass (mg)' }] }]));
     expect(s.headerUnit(2, 0)).toBe('mg');
