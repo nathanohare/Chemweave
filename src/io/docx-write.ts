@@ -47,7 +47,7 @@ import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, savedFieldTexts, hfFieldsLeftOut, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
 import { atFirstColumn, hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
@@ -446,6 +446,8 @@ class DocxWriter {
   /** The same for the fields there that the view shown leaves out, which count everything. */
   private leftOutCache: typeof this.fieldCache = {};
   private hfLeftOut: Set<number> | undefined;
+  /** What the fields of the text show with everything counted: for those the view shown leaves out. */
+  private shownAll: Map<number, string> | undefined;
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -3069,7 +3071,9 @@ class DocxWriter {
           const o = t.objects[id];
           if (o?.kind === 'field' && !this.shown.has(id)) {
             const out = (this.hfLeftOut ??= hfFieldsLeftOut(t, this.gone)).has(id);
-            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, out ? this.leftOutCache : this.fieldCache, 0, this.shown, out ? undefined : this.gone));
+            const at = this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined;
+            if (out) this.shownAll ??= fieldTexts(t, at, this.pageTotal);
+            this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, at, out ? this.leftOutCache : this.fieldCache, 0, out ? this.shownAll : this.shown, out ? undefined : this.gone));
           } else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };

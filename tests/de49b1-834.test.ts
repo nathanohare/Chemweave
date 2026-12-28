@@ -112,7 +112,7 @@ describe('Find Next on to a later sheet', () => {
     const view = {
       wb, get sheet() { return this.wb.sheet; }, sel: { active: { r: 0, c: 0 }, range: { r1: 0, c1: 0, r2: 0, c2: 0 }, anchor: { r: 0, c: 0 } },
       goSheet(i: number) { wb.active = i; }, selectCell(r: number, c: number) { this.sel.active = { r, c }; this.sel.range = { r1: r, c1: c, r2: r, c2: c }; },
-      select() {}, commitEdit() {}, refresh() {}, focus() {}, place: () => undefined,
+      areas() { return [this.sel.range]; }, select() {}, commitEdit() {}, refresh() {}, focus() {}, place: () => undefined,
     };
     const ui = new SheetData({ view: view as unknown as SheetView, edit() {}, flash: (m: string) => { flashes.push(m); }, table: () => null, goTo() {}, pasteSpecial() {} });
     (ui as unknown as { lastFind: object }).lastFind = { text: 'ethanol', lookIn: 'formulas', within: 'workbook', replace: '' };
