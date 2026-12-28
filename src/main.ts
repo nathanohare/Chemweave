@@ -3,6 +3,7 @@
 // mode), and the panels on the right.
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
+import { hiddenObjects } from './document/inner-objects';
 import './ui/modal-guard';
 import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
@@ -21670,12 +21671,13 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
   if (t.deck) return deckDrawings(t.deck, t.mode === 'design');
   if (t.document) {
     let n = 0;
+    const hidden = hiddenObjects(t.document.t.objects);
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
       if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
       const k = ++n;
-      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
+      if (!hidden.has(id)) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
   } else if (t.book) {
     // (walked again only once the workbook has changed: this runs every few seconds on an idle sheet)

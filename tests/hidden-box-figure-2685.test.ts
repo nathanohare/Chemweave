@@ -10,7 +10,8 @@ import * as rt from '../src/richtext';
 import type { Contents, TextRun } from '../src/model';
 import { readOffice } from '../src/cli/office';
 import { describe as account } from '../src/cli/ops';
-import { drawingObjects } from '../src/cli/compare';
+import { drawingObjects, compareDrawings } from '../src/cli/compare';
+import { hiddenObjects } from '../src/document/inner-objects';
 import { view } from '../src/cli/tool-args';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -45,8 +46,20 @@ describe('a figure inside a hidden text box', () => {
     const d = await read(hidden);
     expect(await account(d)).toEqual({ name: 'a', counts: {}, structures: [] });
     expect(await drawingObjects(d)).toEqual([]);
-    expect(await view(d)).toEqual([]);
+    expect(await view(d)).toEqual([{ type: 'text', text: expect.stringContaining('No picture') }]);
     await expect(view(d, true)).rejects.toThrow('hidden');
+  });
+
+  it('is not compared, since nothing of it could be told apart', async () => {
+    const d = await read(hidden);
+    await expect(compareDrawings(d, d)).rejects.toThrow('hidden');
+  });
+
+  it('reads and saves a hidden box with very many objects in it', async () => {
+    const t = boxed(hidden);
+    const box = t.objects[1] as Extract<DocObject, { kind: 'textbox' }>;
+    const many = { ...t, objects: { ...t.objects, 1: { ...box, runs: Array.from({ length: 200000 }, () => box.runs[0]) } } };
+    expect(hiddenObjects(many.objects)).toEqual(new Set([1, 2]));
   });
 
   it('is told as usual when the box is shown', async () => {

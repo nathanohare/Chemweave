@@ -56,8 +56,9 @@ export function previewBackground(p: Picture): string {
 export async function view(d: Drawing, strict = false): Promise<Content[]> {
   // (a Word figure hidden in the Selection Pane: nothing of it is shown)
   if (d.unseen) {
-    if (strict) throw new Error(`${d.name}: the figure is hidden in Word's Selection Pane.`);
-    return [];
+    const why = "the figure is hidden in Word's Selection Pane (itself or the text box it is in)";
+    if (strict) throw new Error(`${d.name}: ${why}.`);
+    return [{ type: 'text', text: `No picture: ${why}.` }];
   }
   try {
     d = asWordShows(d);

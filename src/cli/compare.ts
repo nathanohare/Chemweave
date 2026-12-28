@@ -370,7 +370,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
 /** Describe the drawing with the scale and orientation Word applies to the whole figure. */
 export async function drawingObjects(d: Drawing, notes: string[] = []): Promise<DrawnObject[]> {
   if (d.unseen) {
-    notes.push(`${d.name} is hidden in Word's Selection Pane, so nothing of it is listed.`);
+    notes.push(`${d.name} is hidden in Word's Selection Pane (itself or the text box it is in), so nothing of it is listed.`);
     return [];
   }
   d = asWordShows(d);
@@ -761,6 +761,8 @@ export function compareObjects(a: DrawnObject[], b: DrawnObject[], tolerance = 3
 
 /** Compare two drawings (as read from their files), object by object. */
 export async function compareDrawings(original: Drawing, copy: Drawing, tolerance = 3): Promise<CompareResult> {
+  // (nothing of a hidden figure is listed, so two of them would compare as the same whatever they hold)
+  for (const [d, which] of [[original, 'the original'], [copy, 'the copy']] as const) if (d.unseen) throw new Error(`The figure in ${which} is hidden in Word's Selection Pane (itself or the text box it is in), so it cannot be compared.`);
   const na: string[] = [], nb: string[] = [];
   const a = await drawingObjects(original, na), b = await drawingObjects(copy, nb);
   return compareObjects(a, b, tolerance, [...na.map((n) => `the original: ${n}`), ...nb.map((n) => `the copy: ${n}`)]);

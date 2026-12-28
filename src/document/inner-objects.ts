@@ -4,6 +4,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
 import type { PageText } from './pages-left';
+import { pushAll } from '../io/min-max';
 
 /** Ids of the objects in the text, in order. */
 export function objectsInText(runs: TextRun[]): number[] {
@@ -28,7 +29,7 @@ export function hiddenObjects(objects: Record<number, DocObject>): Set<number> {
     const id = stack.pop()!;
     if (out.has(id)) continue;
     out.add(id);
-    stack.push(...innerObjects(objects[id]));
+    pushAll(stack, innerObjects(objects[id]));
   }
   return out;
 }
