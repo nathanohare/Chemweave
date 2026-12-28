@@ -1,4 +1,4 @@
-Fixed: Going to a structure from the Accessibility pane with Lock Structures on shows it without selecting it, so Delete no longer takes it off the slide.
+Fixed: With Lock Structures on, going to a structure from the Accessibility pane or the Selection pane doesn't select it, so Delete no longer takes it off the slide.
 Fixed: In a browser, reloading or leaving the page while a cell's typing waits on a data validation alert asks first.
 Fixed: A Mass Fragmentation line across two structures breaks the bonds of the one it meets first, and only those bonds are shown in red.
 Fixed: Mass Fragmentation labels nothing when the structure is given a numbered repeat label while the masses are being calculated.

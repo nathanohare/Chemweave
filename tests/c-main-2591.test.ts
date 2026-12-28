@@ -80,6 +80,11 @@ describe('an accessibility issue about a structure, with Lock Structures on', ()
     expect(go(true, { atoms: [1, 2] })).toEqual({ shown: [['atom', 1]], atoms: [], shapes: [], said: 1 });
     expect(go(false, { atoms: [1, 2] })).toEqual({ shown: [['atom', 1]], atoms: [1, 2], shapes: [], said: 0 });
     expect(go(true, { shapes: [3] })).toEqual({ shown: [], atoms: [], shapes: [3], said: 0 });
+    // (nor picked by its row in the Selection pane)
+    const editor = { structuresLocked: true, selectThese: vi.fn() };
+    const pick = run<{ pick(w: object): void }>(`const pane = { ${part('  pick: (w) => { finishTyping(); const held', ' },\n')} };`, 'pane', { finishTyping: noop, flash: noop, LOCKED_WHY: '', editor });
+    pick.pick({ atoms: [1], captions: [2], arrows: [], shapes: [] });
+    expect(editor.selectThese.mock.calls[0][0]).toMatchObject({ atoms: new Set(), captions: new Set([2]) });
   });
 });
 
@@ -260,7 +265,7 @@ describe('Page Setup on a ChemDraw poster', () => {
   const setUp = async (doc: Doc, change: Record<string, string> = {}) => {
     const flash = noop, fields = { ...change };
     await run<() => Promise<void>>(part('async function pageSetup('), 'pageSetup', {
-      doc, PAPER, wallsOf, pageCount, pageExtent, pageSizeFields: sizes.pageSizeFields, pageSizeOf: sizes.pageSizeOf, staysPoster: sizes.staysPoster, sameDrawing: () => ({ left: () => false }), SIDES, SIDE_NAMES, inchesText: String, setWall, fixedCount, keepOnPage,
+      doc, PAPER, wallsOf, pageCount, pageExtent, pageSizeFields: sizes.pageSizeFields, pageSizeOf: sizes.pageSizeOf, posterStill: sizes.posterStill, sameDrawing: () => ({ left: () => false }), SIDES, SIDE_NAMES, inchesText: String, setWall, fixedCount, keepOnPage,
       ask: async (_t: string, list: { name: string; value?: string }[]) => ({ ...Object.fromEntries(list.map((f) => [f.name, f.value ?? ''])), ...fields }),
       ws: { noteChange: noop }, defaultPage: null, storeSettings: noop, flash, editor: { changed: noop, requestScene: noop }, renderer: { repaintAll: noop },
     })();
@@ -274,6 +279,11 @@ describe('Page Setup on a ChemDraw poster', () => {
     expect(readCdxml(text).doc.page).toMatchObject({ w: 1500, h: 1000, poster: true });
     // (a poster of another size is one still)
     expect((await setUp(poster(), { w: '30' })).poster).toBe(true);
+    // (one of nearly a paper's size, shown as that paper, left as it is and turned)
+    const near = () => { const x = new Doc(); x.page = { w: 540.4, h: 719.7, grow: false, poster: true }; return x; };
+    expect(await setUp(near())).toMatchObject({ w: 540.4, h: 719.7, poster: true });
+    expect(await setUp(near(), { way: 'landscape' })).toMatchObject({ w: 719.7, h: 540.4, poster: true });
+    expect((await setUp(near(), { paper: 'a4' })).poster).toBeUndefined();
     for (const other of [{ paper: 'a4' }, { across: '2' }, { grow: 'grow' }]) expect((await setUp(poster(), other as Record<string, string>)).poster, JSON.stringify(other)).toBeUndefined();
   });
 });
@@ -332,6 +342,9 @@ describe('a measured peak matched to an OH in the Spectrum window', () => {
     const o = measuredOverlay({ list, res, pred, rowIdx: [0, 1], basis: [{}, { exch: { lo: 1, hi: 5 } }] } as never, '1H', 400);
     expect(o.links.map((l) => l.m)).toEqual([3.72]);
     expect(o.marks.filter((m) => m.ppm === 2.61).map((m) => m.text)).toEqual(['OH']);
+    // (also where it is off from what was predicted)
+    const off = { ...res, rows: res.rows.map((r) => ({ ...r, status: 'off' as const, delta: 0.5 })) };
+    expect(measuredOverlay({ list, res: off, pred, rowIdx: [0, 1], basis: [{}, { exch: {} }] } as never, '1H', 400).marks.map((m) => m.text)).toEqual(['Δ 0.50', 'OH: Δ 0.50']);
   });
 });
 

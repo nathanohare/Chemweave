@@ -407,14 +407,15 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
   const { list, res, pred } = r;
   // (a hydrogen that exchanges is not in the drawn spectrum: its measured peak is named, with no line to a place where nothing is)
   const undrawn = (row: number) => nuc === '1H' && !!(r.basis[r.rowIdx[row]] as { exch?: unknown } | undefined)?.exch;
+  const named = (row: number) => (pred[row] && undrawn(row) ? `${pred[row].label}: ` : '');
   const links = res.rows.filter((m) => m.peak !== null && pred[m.row] && !undrawn(m.row)).map((m) => ({ m: list.peaks[m.peak!].value, p: pred[m.row].shift, sev: m.status === 'off' ? 'warn' as const : 'ok' as const }));
   const marks = [
     ...res.extras.map((e) => {
       const solvent = e.maybe === 'Water' || e.maybe?.startsWith('Residual');
       return { ppm: list.peaks[e.peak].value, text: solvent ? (e.maybe === 'Water' ? 'water' : e.maybe!.replace('Residual ', '')) : e.maybe ? `${e.maybe}?` : `extra${nuc === '1H' ? ` ${e.n}H` : ''}`, sev: solvent ? 'info' as const : 'bad' as const };
     }),
-    ...res.rows.filter((m) => m.status === 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `Δ ${Math.abs(m.delta).toFixed(nuc === '1H' ? 2 : 1)}`, sev: 'warn' as const })),
-    ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
+    ...res.rows.filter((m) => m.status === 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${named(m.row)}Δ ${Math.abs(m.delta).toFixed(nuc === '1H' ? 2 : 1)}`, sev: 'warn' as const })),
+    ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${named(m.row)}${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
     ...res.rows.filter((m) => !m.pattern && m.status !== 'off' && m.peak !== null && pred[m.row] && undrawn(m.row)).map((m) => ({ ppm: list.peaks[m.peak!].value, text: pred[m.row].label, sev: 'info' as const })),
   ];
   return nuc === '1H'

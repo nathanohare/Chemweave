@@ -335,7 +335,7 @@ import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type AskWindow, type Field } from './ui/ask';
 import { markDialogChanged } from './ui/outside-click';
 import { heldNotice } from './ui/held-notice';
-import { pageSizeFields, pageSizeOf, staysPoster } from './ui/page-size-fields';
+import { pageSizeFields, pageSizeOf, posterStill } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
@@ -7979,7 +7979,8 @@ layers = new LayersPanel($('#layers-section'), {
   selected: () => editor.selectedShapes(),
   // (what it hides leaves the selection, so Delete can't take out something not drawn)
   edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.dropHiddenFromSelection(); editor.changed(); },
-  pick: (w) => { finishTyping(); editor.selectThese({ atoms: new Set(w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
+  // (a structure held by Lock Structures is not picked, so Delete can't take it out)
+  pick: (w) => { finishTyping(); const held = editor.structuresLocked && w.atoms.length > 0; if (held) flash(LOCKED_WHY, 6000); editor.selectThese({ atoms: new Set(held ? [] : w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
   picked: () => ({ shapes: [...editor.sel.shapes], captions: [...editor.sel.captions], atoms: [...editor.sel.atoms], arrows: [...editor.sel.arrows] }),
   dragging: () => editor.dragging,
 });
@@ -11742,7 +11743,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one exported: focusTab)
-  const tab = focusTab(), deck = tab.deck, only = deck && currentSlide ? pickedPage(deck) : null;
+  const tab = focusTab(), deck = tab.deck;
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
@@ -11766,6 +11767,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
+    const only = currentSlide ? pickedPage(deck) : null;
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
     refreshZooms(deck);
@@ -24150,7 +24152,7 @@ async function pageSetup(): Promise<void> {
       next.walls = w2;
     }
   }
-  if (next && staysPoster(p, next)) next.poster = true;
+  if (next) next = posterStill(p, next);
   // one step of Undo (the page, and the drawing moved back onto fixed pages)
   let fits = true;
   doc.edit('Page Setup', () => {
@@ -24158,7 +24160,12 @@ async function pageSetup(): Promise<void> {
     if (next && !next.grow) fits = keepOnPage(doc);
   });
   ws.noteChange();
-  if (got.dflt === 'true') { defaultPage = next && { ...next, ...(next.walls ? { walls: { ...next.walls } } : {}) }; storeSettings(); }
+  if (got.dflt === 'true') {
+    // (the poster is this drawing's: a new one starts on a page of that size)
+    const { poster: _poster, ...page } = next ?? {} as PageSetup;
+    defaultPage = next && { ...page, ...(next.walls ? { walls: { ...next.walls } } : {}) };
+    storeSettings();
+  }
   if (!fits) flash('The drawing is larger than its pages, so it can\'t all be kept on them. Choose more pages, a larger page, or add pages as it grows.', 7000);
   editor.changed();
   renderer.repaintAll();

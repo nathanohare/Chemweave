@@ -2373,7 +2373,7 @@ export class Workspace {
         if (!(await this.save(t))) return false;
       }
     }
-    // (an SI project's file is listed where it is: the project saves itself, and its folder has no file to open it by)
+    // (an SI project's file is listed where it is, and saved by its own Save; a project kept as a folder has no file to open it by)
     const listed = this.tabs.filter((t) => own.includes(t) || (t.mode === 'si' && t.ref.kind === 'path' && extensionOf(t.ref.path) === CHEMSI.extension));
     const index = new Map(listed.map((t, i) => [t, i]));
     const tabs: WorkspaceEntry[] = listed.map((t) => {
@@ -2408,9 +2408,9 @@ export class Workspace {
       return;
     }
     if (!this.workspacesOpening.length) { this.listedNotOpened = false; this.workspacesDone.clear(); }
-    // (nor one opened already, listed again: its files are open, and many lists of lists would read them over and over)
-    const done = this.workspacesDone.get(here);
-    if (done) { if (listedBy) listedBy.shown = done.shown; return; }
+    // (nor one opened already, listed again, which is not the same as one opened again by hand: its files are open, and many lists of lists would read them over and over)
+    const done = listedBy && this.workspacesDone.get(here);
+    if (done) { listedBy.shown = done.shown; return; }
     const mine: Listing = listedBy ?? { shown: null };
     this.workspacesDone.set(here, mine);
     this.workspacesOpening.push(here);
