@@ -155,13 +155,19 @@ export class SiTableEditor {
 
   /** Save what is being typed; done when every save of this table has been written. */
   commit(): Promise<void> {
+    const saves = this.saves;
     for (const b of this.boxes) b.commit();
     this.noteBox?.commit();
     this.captionBox?.commit();
     // (a label typed and not left yet)
     if (this.t && !this.gone && this.labelBox.value.trim() !== String(this.t.label ?? '')) void this.saveLabel();
+    // (typed in a cell that was drawn again since it could not be saved: its new box knows nothing of that)
+    if (this.t && this.failed && saves === this.saves && JSON.stringify(this.t.rows) !== JSON.stringify(this.base?.rows)) void this.save();
     return this.pending;
   }
+  /** How many saves were begun, and whether the last one failed. */
+  private saves = 0;
+  private failed = false;
 
   /** Done when every save of this table so far has been written. */
   settled(): Promise<void> { return this.pending; }
@@ -576,6 +582,7 @@ export class SiTableEditor {
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
     let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
+    this.saves++;
     this.pending = this.pending.then(async () => {
       try {
         const was = this.base;
@@ -591,11 +598,13 @@ export class SiTableEditor {
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
         this.base = saved;
+        this.failed = false;
         this.showNotes(was);
         // (the look of the whole table may be the file's)
         if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
       } catch (e) {
         ok = false;
+        this.failed = true;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
       }
     }).then(() => {}, () => {});

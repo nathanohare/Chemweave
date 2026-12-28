@@ -519,7 +519,7 @@ function majorOf(cell: string): string {
   if (!m) return '';
   if (m[4]) return m[4];
   const [a, b] = [m[1], m[2]].map((x) => Number(x.replace(',', '.')));
-  return a >= b ? m[3] : m[3] === 'R' ? 'S' : 'R';
+  return a === b ? '' : a > b ? m[3] : m[3] === 'R' ? 'S' : 'R';
 }
 
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
@@ -561,7 +561,8 @@ export function wordTable(rows: string[][]): P.Table | null {
       const fields = P.rowFields(cells);
       // (two groups' results that differ: which is the row's isn't known)
       for (const f of RESULTS) {
-        let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
+        const all = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
+        let own = all;
         const last = own.filter((k) => !EARLIER.test(titles[k]));
         // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
         const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])(?:\)|\s?[,;]\s)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
@@ -577,8 +578,8 @@ export function wordTable(rows: string[][]): P.Table | null {
           if (!narrowed) continue;
         }
         if (differ) {
-          // ("ee / er" over an er: the er is as unknown)
-          if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
+          // ("ee / er" over an er: the er is as unknown, and one of "Before" is not the product's)
+          if (f === 'er' || (f === 'ee' && all.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
           delete fields[f];
           continue;
         }

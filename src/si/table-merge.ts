@@ -227,10 +227,14 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
   }
   const placed = (l: (number | null)[]): Map<number, number> => new Map(l.flatMap((i, j) => (i === null ? [] : [[i, j] as const])));
   const rowThere = placed(its.rows), colThere = placed(its.cols), rowMine = placed(own.rows), colMine = placed(own.cols);
-  /** (A new line here and there with one ID is one: the same was pasted in both, idsAfterPaste.) */
+  /** What a line added here or there says, by the lines it crosses: those both have, or its new ones. */
+  const saidAlong = (t: unknown[][], i: number, k: 'rows' | 'cols', across: (number | null)[]): string => JSON.stringify(across.flatMap((was, j) => { const x = contentOf(k === 'rows' ? t[i][j] : t[j][i]); return x ? [[was, x]] : []; }));
+  /** (A new line here and there with one ID is one while both say the same: the same was pasted in both, idsAfterPaste. Once one was typed over they are two, or what was typed there would give way to what was only pasted here.) */
   const linesIn = (from: (number | null)[], to: (number | null)[], there: Map<number, number>, k: 'rows' | 'cols'): Line[] => {
     const added = new Map(own.ids && its.ids ? its.ids[k].flatMap((id, j) => (to[j] === null ? [[id, j] as const] : [])) : []);
-    return from.map((was, i) => ({ was, mine: i, there: (was === null ? added.get(own.ids?.[k][i] ?? '') : there.get(was)) ?? null }));
+    const across = k === 'rows' ? 'cols' : 'rows';
+    const twin = (i: number): number | null => { const j = added.get(own.ids?.[k][i] ?? ''); return j !== undefined && saidAlong(M, i, k, own[across]) === saidAlong(T, j, k, its[across]) ? j : null; };
+    return from.map((was, i) => ({ was, mine: i, there: was === null ? twin(i) : there.get(was) ?? null }));
   };
   let rows = linesIn(own.rows, its.rows, rowThere, 'rows'), cols = linesIn(own.cols, its.cols, colThere, 'cols');
   const at = (l: unknown[][], r: number | null, c: number | null): unknown => (r === null || c === null ? undefined : l[r][c]);
@@ -413,7 +417,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
   const [hb, hm, ht] = [base, mine, theirs].map(heads);
   const isHead = (r: Line): boolean => {
     const m = r.mine !== null && r.mine < hm, h = r.there !== null && r.there < ht;
-    return r.there === null ? m : r.was === null ? (r.mine === null ? h : m) : m !== r.was < hb ? m : h;
+    return r.there === null ? m : r.was === null ? h || m : m !== r.was < hb ? m : h;
   };
   let n = rows.findIndex((r) => !isHead(r));
   if (n < 0) n = rows.length;

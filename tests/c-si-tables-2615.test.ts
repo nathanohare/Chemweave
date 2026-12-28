@@ -47,10 +47,10 @@ describe('two versions of a table', () => {
     const once = both(table(), paste, paste);
     expect([texts(once.table), once.replaced]).toEqual([[...START, ['Furan', '55'], ['Thiophene', '60']], []]);
     expect(new Set(once.table.chemweave_ids.rows).size).toBe(6);
-    // (typed in one of them there, in the other here, and in one cell by both)
-    const more = both(table(), (t) => { paste(t); t.rows[4][1].text = '56'; t.rows[5][0].text = '2-Thienyl'; }, (t) => { paste(t); t.rows[4][1].text = '57'; t.rows[5][1].text = '61'; });
-    expect(texts(more.table).slice(4)).toEqual([['Furan', '56'], ['2-Thienyl', '60']]);
-    expect(more.replaced).toEqual(['“57”', '“Thiophene”', '“61”']);
+    // (one was typed over there, as a row pasted to be filled in, or a cell of it emptied: both are there)
+    const more = both(table(), paste, (t) => { paste(t); t.rows[4][0].text = 'Cumene'; t.rows[4][1].text = '70'; t.rows[5][1].text = ''; });
+    expect([texts(more.table).slice(4).sort(), more.replaced]).toEqual([[['Cumene', '70'], ['Furan', '55'], ['Thiophene', ''], ['Thiophene', '60']], []]);
+    expect(new Set(more.table.chemweave_ids.rows).size).toBe(8);
     // (pasted by one only, or other rows by each: all of them)
     expect(texts(both(table(), paste, (t) => pasteCells(t, 4, 0, cells([['Pyrrole', '40']]))).table)).toHaveLength(7);
     // (pasted at its end here, and under a new row there: in the place it has here)
@@ -83,6 +83,15 @@ describe('a table editor whose file was changed meanwhile', () => {
     // (nothing more is typed: the page is left)
     await e.commit(); await e.settled();
     expect(texts(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '99'], START[2], START[3]]);
+    // (nor when a command that could not be saved either drew the cells again)
+    folder.writeText = async () => { throw new Error('disk full'); };
+    const next = e.el.querySelector('td[data-r="3"][data-c="1"] .si-rich')!;
+    next.dispatchEvent(new Event('focus')); next.textContent = '75'; next.dispatchEvent(new Event('input', { bubbles: true }));
+    await e.commit(); await e.settled();
+    await e.command('row-below');
+    folder.writeText = write;
+    await e.commit(); await e.settled();
+    expect(texts(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '99'], ['Benzene', '75'], START[3]]);
   });
 });
 
@@ -91,10 +100,12 @@ describe('a Word table with results for several groups', () => {
   it('gives no er when the order of its enantiomers differs', () => {
     for (const [a, b] of [['97:3 (R:S)', '97:3 (S:R)'], ['97:3 (R/S)', '97:3 (S/R)'], ['97:3 (R,S)', '97:3 (S,R)']]) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), a).not.toHaveProperty('er');
     // (one er in both, or with its order in one only)
-    for (const [a, b] of [['97:3 (R:S)', '97:3 (R:S)'], ['97:3 (R:S)', '97:3']]) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), b).toMatchObject({ er: '97:3' });
+    for (const [a, b] of [['97:3 (R:S)', '97:3 (R:S)'], ['97:3 (R:S)', '97:3']] as const) expect(fields(['Ligand A', 'Ligand B'], 'er', a, b), b).toMatchObject({ er: '97:3' });
   });
   it('gives no ee of before a purification when the later ones have two ers', () => {
     expect(fields(['Run A', 'Run B', 'Before'], 'ee', '94 (97:3 er)', '94 (99:1 er)', '50')).toMatchObject({ ee: '94' });
     expect(fields(['Run A', 'Run B', 'Before'], 'ee', '94 (97:3 er)', '94 (99:1 er)', '50')).not.toHaveProperty('er');
+    // (nor its er)
+    expect(fields(['Before', 'Run A', 'Run B'], 'ee', '3:97', '94 (97:3 er (R:S))', '94 (97:3 er (S:R))')).not.toHaveProperty('er');
   });
 });
