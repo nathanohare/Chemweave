@@ -5515,7 +5515,8 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   let r = graphCache.get(key);
   if (r) return r;
   try {
-    r = readLabel(chargeOnTheLine(label), ext, charge, mass, link);
+    // (O2CNa on the way to a longer label, or O2CCH2K: a sodium on that carbon is no compound anyone means)
+    r = /^O2[CS](?:Li|Na|K|Rb|Cs)\d?$/.test(label) || (ext === 0 && /^O2C.{1,60}(?:[a-z\d)]|[^C]H)(?:Li|Na|K|Rb|Cs)$/.test(label)) ? { g: null, over: [] } : readLabel(chargeOnTheLine(label), ext, charge, mass, link);
     // (a carboxylate or sulfonate ion on its own, O2CMe−, is the one it is when bonded, not a peroxide with a C⁻)
     // (never one with its cation in it, O2CNa: whether that has a salt's anion is asked of this reading)
     if (ext === 0 && /^O2[CS](?!.*(?:Li|Na|K|Rb|Cs|NH4)\)?\d?$)/.test(label) && r.g?.atoms[0]?.z === 8 && !r.g.atoms[0].charge) {
@@ -6005,9 +6006,11 @@ function respelled(label: string, ext: number, charge: number, link: boolean): L
   const unit = halfOfDimer(label);
   if (unit) {
     const own = buildLabel(unit, 0), g = own.g, metals = g?.atoms.filter((a) => !a.dummy && isMetal(a.z)) ?? [];
+    // (halves with no halide or the like to share are held by a bond between their metals: Co2(CO)8, Mn2(CO)10, [CpFe(CO)2]2)
+    const bond = !SHARED.test(unit);
     if (g && !own.over.length && metals.length === 1 && dBlock(metals[0].z) && g.atoms.length > 1 && g.atoms.every((a) => !a.dummy)) {
-      const n = g.atoms.length;
-      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))] }, pos: undefined, written: undefined, salt: undefined };
+      const n = g.atoms.length, m = g.atoms.indexOf(metals[0]);
+      return { ...own, g: { atoms: [...g.atoms, ...g.atoms].map((a) => ({ ...a })), bonds: [...g.bonds, ...g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), ...(bond ? [{ a: m, b: m + n, order: 1 as const }] : [])] }, pos: undefined, written: undefined, salt: undefined };
     }
   }
   // (two cyanides or two azides, one on each side of the metal: NCZnCN and N3PdN3)
@@ -6028,13 +6031,23 @@ function respelled(label: string, ext: number, charge: number, link: boolean): L
   return null;
 }
 
+/** What two metals of a dimer share: a halide, an alkoxide, a thiolate or a hydride (not the Cl of a ligand's name). */
+const SHARED = /Cl|Br|[FI](?![a-z])|O(?!C\))[A-Z(]|S[A-Z(]|\(H\)/;
+
 /**
- * What is in the brackets of a metal dimer's label, [Cp*RhCl2]2 or ((CO)2RhCl)2: a complex with a carbonyl, a cyclopentadienyl or an anion on
- * its metal, as those that go in twos have. Not a complex ion short of its sign, [Ru(bpy)3]2 or [Fe(CN)6]2. Null for any other label.
+ * What is in the brackets of a metal dimer's label, [Cp*RhCl2]2 or ((CO)2RhCl)2: a metal of groups 3 to 11 with a carbonyl, a cyclopentadienyl or another
+ * ligand bonded by carbon, and a halide or the like to share; or one with carbonyls whose half has 17 electrons, Co(CO)4, Mn(CO)5 or CpFe(CO)2, which goes in
+ * twos by a bond between the metals (Elschenbroich, Organometallics, 3rd ed., the 18-electron rule). Not a complex ion short of its sign, [PdCl4]2 or
+ * [Fe(CN)6]2. Null for any other label.
  */
 export function halfOfDimer(label: string): string | null {
   const two = /^(?:\((.{3,60})\)|\[(.{3,60})\])2$/.exec(label), unit = two?.[1] ?? two?.[2];
-  return unit && holdsMetal(unit) && /Cl|Br|[FI](?![a-z])|O[A-Z(]|\([OS]R?|S[A-Z(]|CO(?!D)|Cp|\(H\)/.test(unit) && inOnePair(label) ? unit : null;
+  if (!unit || !holdsMetal(unit) || !/\(?CO\)?(?!D)|Cp|C\d?H|allyl|cod|COD|nbd|NBD/.test(unit) || !inOnePair(label)) return null;
+  if (SHARED.test(unit)) return unit;
+  const of = /^((?:Cp\*?)?)((?:\((?:CO|OC)\)[2-6]?)?)([A-Z][a-z]?)((?:Cp\*?)?)((?:\((?:CO|OC)\)[2-6]?)?)$/.exec(unit);
+  const metal = of && elementNumber(of[3]), column = metal && dBlock(metal) ? groupNumber(metal) ?? 0 : 0;
+  if (!of || !column || !of[2] === !of[5]) return null;
+  return column + (of[1] ? 5 : 0) + (of[4] ? 5 : 0) + 2 * Number(/\d$/.exec(of[2] || of[5])?.[0] ?? 1) === 17 ? unit : null;
 }
 
 /** Is a label one pair of brackets with a count after it, the first bracket closed only by the last? */

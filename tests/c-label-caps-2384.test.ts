@@ -63,13 +63,26 @@ describe('Labels read as what they say', () => {
   it('a metal dimer in brackets is two of what is in them, whichever way its ligands are written', () => {
     for (const label of ['((CO)2RhCl)2', '[(CO)2RhCl]2', '(Rh(CO)2Cl)2', '[Rh(CO)2Cl]2']) expect([label, counts(label)]).toEqual([label, { 6: 4, 8: 4, 17: 2, 45: 2 }]);
     for (const label of ['(Cp*RhCl2)2', '[Cp*RhCl2]2', '[RhCp*Cl2]2']) expect([label, counts(label)]).toEqual([label, { 6: 20, 17: 4, 45: 2 }]);
-    all([['((CO)4Co)2', '[Co].[Co].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+]'], ['((C2H4)2RhCl)2', 'C=C.C=C.C=C.C=C.[Cl][Rh].[Cl][Rh]'], ['[Rh(C2H4)2Cl]2', 'C=C.C=C.C=C.C=C.[Cl][Rh].[Cl][Rh]']]);
+    all([['((C2H4)2RhCl)2', 'C=C.C=C.C=C.C=C.[Cl][Rh].[Cl][Rh]'], ['[Rh(C2H4)2Cl]2', 'C=C.C=C.C=C.C=C.[Cl][Rh].[Cl][Rh]']]);
+    // (two halves of 17 electrons are held by a bond between their metals)
+    for (const [label, z] of [['((CO)4Co)2', 27], ['(Co(CO)4)2', 27], ['(Mn(CO)5)2', 25], ['(CpFe(CO)2)2', 26], ['(CpMo(CO)3)2', 42]] as const) {
+      const g = labelGraph(label, 0)!, metals = g.atoms.flatMap((a, k) => (a.z === z ? [k] : []));
+      expect([label, metals.length, g.bonds.filter((b) => metals.includes(b.a) && metals.includes(b.b)).map((b) => b.order)]).toEqual([label, 2, [1]]);
+    }
+    // (calomel and dichromium tetraacetate keep the bond they had)
+    for (const [label, z] of [['(HgCl)2', 80], ['(Cr(OAc)2)2', 24]] as const) {
+      const g = labelGraph(label, 0)!, metals = g.atoms.flatMap((a, k) => (a.z === z ? [k] : []));
+      expect([label, g.bonds.some((b) => metals.includes(b.a) && metals.includes(b.b))]).toEqual([label, true]);
+    }
     // (a complex ion short of its sign is no dimer)
-    for (const label of ['[Ru(bpy)3]2', '[Fe(CN)6]2']) expect([label, labelGraph(label, 0)]).toEqual([label, null]);
+    for (const label of ['[Ru(bpy)3]2', '[Fe(CN)6]2', '[PdCl4]2', '[PtCl6]2', '[Fe(CO)4]2']) expect([label, labelGraph(label, 0)]).toEqual([label, null]);
   });
   it('a phosphine or carbene with no brackets before an anion is a ligand of the metal', () => {
-    const salts: [string, string][] = [['AuPPh3SbF6', 'Au(PPh3)SbF6'], ['AgPPh3BF4', 'Ag(PPh3)BF4'], ['AuPPh3ClO4', 'Au(PPh3)ClO4'], ['AgPPh3NO3', 'Ag(PPh3)NO3'], ['AuPPh3N3', 'Au(PPh3)N3'], ['AuPPh3SCN', 'Au(PPh3)SCN'], ['AuIPrSbF6', 'Au(IPr)SbF6']];
+    const salts: [string, string][] = [['AuPPh3SbF6', 'Au(PPh3)SbF6'], ['AgPPh3BF4', 'Ag(PPh3)BF4'], ['AuPPh3ClO4', 'Au(PPh3)ClO4'], ['AgPPh3NO3', 'Ag(PPh3)NO3'], ['AuPPh3N3', 'Au(PPh3)N3'], ['AuPPh3SCN', 'Au(PPh3)SCN'], ['AuIPrSbF6', 'Au(IPr)SbF6'], ['AuIPrOTf', 'Au(IPr)OTf']];
     for (const [label, same] of salts) { expect(read(same)).not.toBe('not read'); expect([label, read(label)]).toEqual([label, read(same)]); }
+  });
+  it('the N of a diisopropylaminoethyl is no nickel', () => {
+    for (const label of ['(C2H4)NiPr2', '(C2H4)PtBu2', '(C2H4)NiPrMe']) { expect(read(label, true)).not.toMatch(/Ni|Pt|\*|not read/); expect(labelGraph(label, 1)?.atoms.some((a) => a.z === (label[6] === 'N' ? 7 : 15))).toBe(true); }
   });
   it('a thiocyanate from its nitrogen, and a silyl isothiocyanate and isocyanate', () => {
     all([['NCSCH3', 'CSC#N'], ['NCSMe', 'CSC#N'], ['NCSPh', 'N#CSc1ccccc1'], ['NCSSiMe3', 'C[Si](C)(C)N=C=S'], ['NCOSiMe3', 'C[Si](C)(C)N=C=O'], ['NCS', read('NCS')]]);
@@ -85,6 +98,7 @@ describe('Labels read as what they say', () => {
   it('typing O2CNa on the way to a longer label does not stop with an error', () => {
     for (const label of ['O2CNa', 'O2CK', 'O2CLi', 'O2CNa2', 'O2CNH4']) for (const ext of [0, 1, 2]) expect(() => labelGraph(label, ext)).not.toThrow();
     expect(() => readSpecies('O2CNa')).not.toThrow();
+    expect([labelGraph('O2CNa', 0), labelGraph('O2CNa', 1)]).toEqual([null, null]);
   });
 });
 
@@ -101,6 +115,13 @@ describe('Labels in a molfile', () => {
       return toMolfile(doc, [...doc.atoms.keys()], undefined, { files: true }).molblock;
     };
     for (const y of [85, 115]) for (const [label, smiles] of [['CHMe', 'CC=C(C)F'], ['CHPh', 'CC(F)=Cc1ccccc1'], ['NOH', 'CC(F)=NO'], ['NOMe', 'CC(F)=NOC'], ['CMeEt', 'CCC(C)=C(C)F']]) expect([label, y, canonical(alkene(label, y))]).toEqual([label, y, canonical(smiles)]);
+    // (R groups by their names and atoms by their isotopes: two different groups on the carbon)
+    const two = (a1: object, a2: object, files: boolean) => {
+      const doc = new Doc();
+      doc.edit('draw', () => { const a = doc.addAtom(100, 100, 6); doc.addBond(a.id, doc.addAtom(126, 85, 6, { label: 'NOH' }).id, 2); doc.addBond(a.id, doc.addAtom(87, 77, 6, a1).id, 1); doc.addBond(a.id, doc.addAtom(87, 123, 6, a2).id, 1); });
+      return canonical(toMolfile(doc, [...doc.atoms.keys()], undefined, { files }).molblock);
+    };
+    for (const files of [true, false]) expect([two({ label: 'R1' }, { label: 'R2' }, files), two({}, { isotope: 13 }, files)].filter((s) => /[\\/]/.test(s) || s === 'not read')).toEqual([]);
     // (and with no E or Z to leave open the bond is a plain one)
     const marked = (mb: string) => mb.split('\n').some((l) => /^ *\d+ +\d+ +2 +3\b/.test(l) || /CFG=2/.test(l));
     expect([marked(alkene('CHMe', 115)), marked(alkene('CMe2', 115)), marked(alkene('CHMe', 115, 6)), marked(alkene('CH2', 115))]).toEqual([true, false, false, false]);

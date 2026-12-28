@@ -509,7 +509,7 @@ function phosphineBracketed(label: string): string {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
     const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me|Et|Ph|Bn|TFA|(?:[int]-?)?(?:Pr|Bu))|S(?:Me|Et|Ph|Bn|H|(?:[int]-?)?(?:Pr|Bu))|OCOCF3|NTf2|CN|SCN|NCS|N3(?!\d)|NO3(?!\d)|ClO4|BF4|PF6|AsF6|SbF6|H(?=$))(?:\d?(?:$|[A-Z(+−-])|\d?\d[+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     // (an N-heterocyclic carbene before an anion that has no bond to it, AuIPrSbF6)
-    const carbene = /^S?I(?:Pr|Mes)(?=(?:ClO4|BF4|PF6|AsF6|SbF6|NO3|N3|NCS|SCN|H)$)/.exec(label.slice(from))?.[0];
+    const carbene = /^S?I(?:Pr|Mes)(?=(?:ClO4|BF4|PF6|AsF6|SbF6|NO3|N3|NCS|SCN|OT[fs]|H)$)/.exec(label.slice(from))?.[0];
     if (carbene) return `${label.slice(0, from)}(${carbene})${label.slice(from + carbene.length)}`;
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's; never one that a count follows, PdPPh2Me2Cl)
@@ -774,7 +774,8 @@ function spellMetal(label: string): string {
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
   // (an ethylene complex from its ligands, (C2H4)2RhCl or (C2H4)Pt(PPh3)2: from its metal, where the ethylene is a ligand of its own, not a chain's CH2CH2)
   const ethylene = /^(\(C2H4\)[2-4]?)([A-Z][a-z]?)(?=[A-Z(])(?![A-Z(].*C2H4)(.{1,40})$/.exec(t), ethyleneOn = ethylene && !GROUP_LIKE.has(ethylene[2]) ? groupNumber(elementNumber(ethylene[2]) ?? 0) ?? 0 : 0;
-  if (ethylene && ethyleneOn > 4 && ethyleneOn < 12) return spellMetal(`${ethylene[2]}${ethylene[3]}${ethylene[1]}`);
+  // (not an aminoethyl's or a phosphinoethyl's N or P before its propyls or tert-butyls: (C2H4)NiPr2, (C2H4)PtBu2)
+  if (ethylene && !/\)[2-4]?(?:Ni(?:Pr|Bu)|PtBu)/.test(t) && ethyleneOn > 4 && ethyleneOn < 12) return spellMetal(`${ethylene[2]}${ethylene[3]}${ethylene[1]}`);
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
   const metal = elementNumber(lead?.[2] ?? '') ?? 0, column = groupNumber(metal) ?? 0;

@@ -1848,7 +1848,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
   if (sideless.length) {
-    const either = eitherDoubles({ atoms: atoms.map((x) => ({ z: elementNumber(x.sym) ?? 0, charge: x.charge, aromatic: false, dummy: false })), bonds: bonds.map((x) => ({ a: x.a, b: x.b, order: x.order })) }, atoms.map(() => 0));
+    // (R groups by their names, and atoms by their isotopes: R1 is not R2, nor CH3 CD3)
+    const named = new Map(genericAt), kind = (x: MAtom, k: number) => ({ z: elementNumber(x.sym) ?? 0, charge: x.charge, aromatic: false, ...(x.iso ? { iso: x.iso } : {}), ...(named.has(k) ? { dummy: true, generic: named.get(k) } : { dummy: false }) });
+    const either = eitherDoubles({ atoms: atoms.map(kind), bonds: bonds.map((x) => ({ a: x.a, b: x.b, order: x.order })) }, atoms.map(() => 0));
     for (const k of sideless) if (either[k]) bonds[k] = { ...bonds[k], stereo: 3 };
   }
 
