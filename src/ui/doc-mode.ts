@@ -7651,6 +7651,7 @@ export class DocumentMode {
         did(() => f.ed.replace(i, i + 1, runs, undefined, kind()));
         f.ed.select(shift(anchor), shift(focus));
       },
+      tracking: () => (f.t.track ? f.ed.track?.() ?? null : null),
       picked: () => (cite !== undefined && f.t.objects[cite]?.kind === 'cite' ? cite : this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       // (nor in a protected document that would turn the citation away)
       canInsert: () => this.file === f && !(f.box && !f.box.cell) && (!f.t.protect || (f.t.protect.edit === 'trackedChanges' && !!f.t.track)),

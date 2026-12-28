@@ -25,7 +25,8 @@
 
 import * as rt from '../richtext';
 import type { TextRun } from '../model';
-import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
+import { objectOffsets, nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
+import { parseRev, trackedReplace } from './revisions';
 import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
@@ -49,6 +50,8 @@ export interface ZoteroHost {
   change(t: DocText): void;
   /** Put runs in place of an object's character (none: take it out), in the text or a table's cell. */
   replaceObject(id: number, runs: TextRun[]): void;
+  /** Who changes are being tracked for, and when; null (or left out) when they aren't tracked. */
+  tracking?(): { author: string; date: string } | null;
   /** The citation or bibliography picked (its object's id), or null. */
   picked(): number | null;
   /** Whether a citation can go where the caret is. */
@@ -227,12 +230,21 @@ export function replaceInCells(t: DocText, id: number, runs: TextRun[]): DocText
 
 /** The run that puts an object in the text (in a table's cell, a footnote, a text box or a header or footer too), or undefined. */
 function objectRunOf(t: DocText, id: number): TextRun | undefined {
-  return t.runs.find((r) => r.obj === id) ?? partsOf(t).map((p) => p.runs.find((r) => r.obj === id)).find((r) => r);
+  const of = (ok: (r: TextRun) => boolean): TextRun | undefined => t.runs.find((r) => r.obj === id && ok(r)) ?? partsOf(t).map((p) => p.runs.find((r) => r.obj === id && ok(r))).find((r) => r);
+  // (one not struck through first: a citation moved with changes tracked leaves its old place behind)
+  return of((r) => !isDeleted(r)) ?? of(() => true);
 }
+
+const isDeleted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
 
 /** The footnote or endnote a citation is in (its id), or undefined. */
 function noteHolding(t: DocText, id: number): number | undefined {
-  for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'note' && o.runs.some((r) => r.obj === id)) return Number(k);
+  for (const [k, o] of Object.entries(t.objects)) {
+    // (not where it is struck through, nor in a note whose number is: both are what Reject All would bring back)
+    if (o.kind !== 'note' || !o.runs.some((r) => r.obj === id && !isDeleted(r))) continue;
+    const mark = objectRunOf(t, Number(k));
+    if (!mark || !isDeleted(mark)) return Number(k);
+  }
   return undefined;
 }
 
@@ -450,7 +462,7 @@ class DocStore implements ZoteroStore {
       const holder = noteHolding(t, id);
       if (want > 0 && holder === undefined) {
         // (citations in the text itself; those in a table's cells stay where they are)
-        const run = t.runs.find((r) => r.obj === id);
+        const run = t.runs.find((r) => r.obj === id && !isDeleted(r));
         if (!run) return;
         const noteId = nextObjectId(t);
         this.host.change({ ...t, objects: { ...t.objects, [noteId]: { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...run, sup: undefined }] } } });
@@ -471,6 +483,8 @@ class DocStore implements ZoteroStore {
       // out of the note, where its number was (the note goes when nothing else is in it)
       const mark = t.runs.find((r) => r.obj === holder);
       if (!mark) return;
+      const who = this.host.tracking?.();
+      if (who) { this.moveOutTracked(holder, id, lastOut, who); return; }
       const citeRun: TextRun = { ...mark, obj: id, sup: undefined };
       const rest = n.runs.filter((r) => r.obj !== id);
       const before = lastOut.get(holder), beforeRun = before === undefined ? undefined : t.runs.find((r) => r.obj === before);
@@ -486,6 +500,31 @@ class DocStore implements ZoteroStore {
       if (beforeRun) this.host.replaceObject(before!, [beforeRun, citeRun]);
       else this.host.replaceObject(holder, [mark, citeRun]);
     });
+  }
+  /**
+   * A citation out of its footnote with changes tracked, as one change: put into the text as inserted, and struck through
+   * in the note (or the note's number struck through, when the citation was all the note held), so Reject All gives the
+   * footnote back as it was. One whose own text, or footnote number, already has a tracked change stays where it is.
+   */
+  private moveOutTracked(holder: number, id: number, lastOut: Map<number, number>, who: { author: string; date: string }): void {
+    const t = this.t, n = t.objects[holder];
+    const i = t.runs.findIndex((r) => r.obj === holder);
+    if (n?.kind !== 'note' || i < 0) return;
+    const mark = t.runs[i], j = n.runs.findIndex((r) => r.obj === id);
+    if (mark.rev || mark.fmt || j < 0 || n.runs[j].rev || n.runs[j].fmt) return;
+    const offsets = objectOffsets(t.runs), at = offsets.get(holder)!;
+    const before = lastOut.get(holder), after = (before === undefined ? at : offsets.get(before) ?? at) + 1;
+    const put = trackedReplace(t, after, after, [{ ...mark, obj: id, sup: undefined }], undefined, who).t;
+    const holds = n.runs.some((r, k) => k !== j && !isDeleted(r) && (r.obj !== undefined || r.text.trim()));
+    let next: DocText;
+    if (holds) {
+      const o = rt.plainText(n.runs.slice(0, j)).length;
+      // (its paragraphs as they were: a note with none of its own gets none, which restricted documents would refuse)
+      const { runs } = trackedReplace({ runs: n.runs, paras: n.paras ?? [] }, o, o + 1, [], undefined, who).t;
+      next = { ...put, objects: { ...put.objects, [holder]: { ...n, runs } } };
+    } else next = trackedReplace(put, at, at + 1, [], undefined, who).t;
+    this.host.change(next);
+    lastOut.set(holder, id);
   }
   choose(text: string, labels: string[]): Promise<number> { return this.host.choose(text, labels); }
   activate(): void { this.host.activate(); }
