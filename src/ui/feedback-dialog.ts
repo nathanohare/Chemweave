@@ -337,6 +337,8 @@ export class FeedbackDialog {
       if (cut) {
         const text = feedbackText(issue);
         void this.host.copyText(text, 'Copied the full text: paste it over the shortened text on GitHub.').catch(() => false).then((copied) => {
+          // (the window was closed meanwhile: its draft is kept, and another may be open)
+          if (!d.open || gone || swapped) return;
           if (copied === false) { say('This was too long to fill in completely, and the clipboard couldn’t be used, so the full text is only here: copy it from this window into the issue on GitHub.', true); return; }
           say('This was too long to fill in completely, so the full text is on the clipboard: paste it into the issue on GitHub.');
           if (feedbackText(feedbackIssue(read())) === text) sent();
@@ -412,6 +414,8 @@ export class FeedbackDialog {
       if (empty(f)) { say('Write a title or a few words first.', true); details.focus(); return; }
       const text = feedbackText(feedbackIssue(f));
       void this.host.copyText(text, 'Copied your feedback, ready to paste into an email or message.').catch(() => false).then((copied) => {
+        // (the window was closed meanwhile: its draft is kept, and another may be open)
+        if (!d.open || gone || swapped) return;
         // (not copied: the draft is all there is of it)
         if (copied === false) { say('The clipboard couldn’t be used, so nothing was copied.', true); return; }
         // (written further meanwhile: that is not in the copy)

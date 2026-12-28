@@ -176,6 +176,72 @@ export function complete(A: MScene, B: MScene, nm: NodeMap, passes = 8): NodeMap
   return out;
 }
 
+/** The most atoms looked at for matchTurned (two poses of 1,000 atoms take a fraction of it). */
+const TURN_STEPS = 5_000_000;
+
+/**
+ * Pair two poses by the turn between them: three atoms bonded in a row, laid on every three like them in the other
+ * pose, and the turn that puts every atom on one of its element. Nothing is found where no turn does (poses
+ * that aren't one shape). Where several do (a symmetric molecule) the one that keeps the most bonds with their orders is taken,
+ * so a double bond stays on its atoms; never a mirror image, which no turn gives.
+ */
+function matchTurned(A: MScene, B: MScene, ka: readonly string[], kb: readonly string[]): NodeMap {
+  const at = (sc: MScene, k: string) => sc.nodes.get(k)!.xyz!, far = (p: V3, q: V3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  const inA = new Set(ka), inB = new Set(kb);
+  const lengths = (sc: MScene, own: ReadonlySet<string>) => [...sc.bonds.values()].flatMap((b) => (own.has(b.b) && own.has(b.e) ? [far(at(sc, b.b), at(sc, b.e))] : [])).filter((l) => l > 0);
+  const la = lengths(A, inA), lb = lengths(B, inB);
+  if (!la.length || !lb.length) return new Map();
+  // (one pose may be drawn larger)
+  const bond = median(lb), scale = bond / median(la), tol = 0.25 * bond;
+  const P = new Map(ka.map((k) => [k, at(A, k).map((v) => v * scale) as V3])), Q = new Map(kb.map((k) => [k, at(B, k)]));
+  const el = (sc: MScene, k: string) => sc.nodes.get(k)!.el;
+  /** Three atoms in a row, not on one line. */
+  const rows = function* (sc: MScene, own: ReadonlySet<string>, pos: ReadonlyMap<string, V3>, mids: Iterable<string>): Generator<[string, string, string]> {
+    for (const m of mids) {
+      const near = (sc.nbr.get(m) ?? []).filter((n) => own.has(n));
+      for (const x of near) for (const y of near) {
+        if (x === y) continue;
+        const [p, c, q] = [pos.get(x)!, pos.get(m)!, pos.get(y)!], a = far(p, c), b = far(c, q), e = far(p, q);
+        if (e < 0.97 * (a + b) && e > 0.1 * bond) yield [x, m, y];
+      }
+    }
+  };
+  // (the rarest middle atom first: fewest places to try)
+  const kind = (sc: MScene, k: string) => `${el(sc, k)}/${sc.nbr.get(k)?.length ?? 0}`, count = new Map<string, number>();
+  for (const k of kb) count.set(kind(B, k), (count.get(kind(B, k)) ?? 0) + 1);
+  const mids = [...ka].filter((k) => count.has(kind(A, k))).sort((x, y) => count.get(kind(A, x))! - count.get(kind(A, y))!);
+  const three = rows(A, inA, P, mids).next().value as [string, string, string] | undefined;
+  if (!three) return new Map();
+  const [p0, p1, p2] = three.map((k) => P.get(k)!), byEl = new Map<string, string[]>();
+  for (const k of kb) { const l = byEl.get(el(B, k)); if (l) l.push(k); else byEl.set(el(B, k), [k]); }
+  const order = new Map([...B.bonds.values()].map((b) => [[b.b, b.e].sort().join('|'), b.order]));
+  let best: NodeMap = new Map(), most = -1, steps = 0;
+  for (const other of rows(B, inB, Q, kb.filter((k) => kind(B, k) === kind(A, three[1])))) {
+    const [q0, q1, q2] = other.map((k) => Q.get(k)!);
+    if (el(B, other[0]) !== el(A, three[0]) || el(B, other[2]) !== el(A, three[2])) continue;
+    if (Math.abs(far(p0, p1) - far(q0, q1)) > tol || Math.abs(far(p1, p2) - far(q1, q2)) > tol || Math.abs(far(p0, p2) - far(q0, q2)) > tol) continue;
+    const { axis, angle, pc, qc } = hornFit([p0, p1, p2], [q0, q1, q2]), R = rotation(axis, angle);
+    const nm: NodeMap = new Map(), used = new Set<string>();
+    for (const k of ka) {
+      const p = P.get(k)!, v = mul(R, [p[0] - pc[0], p[1] - pc[1], p[2] - pc[2]]), to: V3 = [v[0] + qc[0], v[1] + qc[1], v[2] + qc[2]];
+      let hit = '', near = tol;
+      const like = byEl.get(el(A, k)) ?? [];
+      steps += like.length;
+      for (const b of like) if (!used.has(b)) { const e = far(to, Q.get(b)!); if (e < near) { near = e; hit = b; } }
+      if (!hit) break;
+      nm.set(k, hit);
+      used.add(hit);
+    }
+    if (nm.size === ka.length) {
+      let same = 0;
+      for (const b of A.bonds.values()) { const o = order.get([nm.get(b.b) ?? '', nm.get(b.e) ?? ''].sort().join('|')); if (o !== undefined) same += o === b.order ? 1.001 : 1; }
+      if (same > most) { most = same; best = nm; }
+    }
+    if (steps > TURN_STEPS) break;
+  }
+  return best;
+}
+
 /** A starting pair for connectivity: the rarest (element, degree) found exactly once in each. */
 function seedByElement(A: MScene, B: MScene): NodeMap {
   const key = (sc: MScene, k: string) => sc.nodes.get(k)!.el + '/' + sc.nbr.get(k)!.length;
@@ -219,10 +285,11 @@ export function pairSolid(SA: MScene, SB: MScene): [NodeMap, string] {
     const [ok, tested] = pairingQuality(SA, SB, inOrder);
     // (a turn makes and breaks no bond: an order that keeps too few of them is another order of the same elements)
     if (ok === tested) return [inOrder, 'document order'];
-    // (from the one atom of its kind where there is one, else wherever most bonds are kept)
+    // (by the turn between them where they are one shape, else from the one atom of its kind where there is one)
     const keeps = (nm: NodeMap) => (nm.size < small ? -1 : pairingQuality(SA, SB, nm)[0]);
+    const turned = matchTurned(SA, SB, ka, kb);
     let grown = complete(SA, SB, seedByElement(SA, SB));
-    if (keeps(grown) < tested) { const other = matchConnectivity(SA, SB); if (keeps(other) > keeps(grown)) grown = other; }
+    if (keeps(turned) >= keeps(grown)) grown = turned;
     if (keeps(grown) <= ok) {
       if (2 * ok >= tested) return [inOrder, 'document order'];
       throw new TurnError(UNPAIRED);

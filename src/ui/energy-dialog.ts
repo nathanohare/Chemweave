@@ -48,7 +48,7 @@ import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
-import { AwaitedAnswers, waitingText } from './awaited-answers';
+import { AwaitedAnswers, arrivedText, waitingText } from './awaited-answers';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -950,7 +950,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let cellKeys = 0;
     // (which of the answers asked for a species is the newest: a slow lookup never replaces a later change)
     const answers = new AnswerOrder<number>();
-    const okWaits = new AwaitedAnswers(() => { if (d.open) form.requestSubmit(); });
+    const okName = editing ? 'Redraw' : 'Insert';
+    // (a note of what went wrong with it stays)
+    const okWaits = new AwaitedAnswers(() => { const n = $<HTMLParagraphElement>('.energy-import-note'); if (n.textContent === waitingText(okName)) n.textContent = arrivedText(okName); });
     /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
@@ -1364,6 +1366,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastName = null;
       lastJ = 0;
       activeCol = 0;
+      // (a span begun on what was there before)
+      if (spanMode) setSpanMode(false);
       unitNote(false);
       for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label, q.rich));
       for (const w of importsFor) w.j = null;
@@ -2015,6 +2019,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           lastName = { i: hitCol, j: lastJ };
           setSpanMode(false);
           renderSpanChips();
+          syncPathBar();
           syncInspector();
           renderOverlay();
           redraw();
@@ -2093,7 +2098,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             return;
           }
         }
-        hit = energyLevelAt(cur, { x: 0, y: 0 }, L, docPt, lastJ);
+        hit = energyLevelAt(cur, { x: 0, y: 0 }, L, docPt, spanMode && spanFrom !== null ? spanPath : lastJ);
       }
       if (!hit) return;
 
@@ -2238,7 +2243,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // note, so a row "12.5<tab>-<tab>3.1" pasted is three energies, not a name and two energies)
       const isNumber = (s: string) => energy(s) !== null && looksNumeric(numberText(s)?.text ?? s);
       const isNumericCell = (s: string) => s === '' || noValueMark(s) || isNumber(s);
-      const numbersOnly = (cols: string[]) => fieldKind === 'g' && cols.every(isNumericCell);
+      const allNumbers = (cols: string[]) => fieldKind === 'g' && cols.every(isNumericCell);
+      // (names and energies in turn, as another line says they are: one whose names are left empty is no line of energies alone)
+      const named = grid.some((cols) => cols.length > 1 && !allNumbers(cols) && cols.some((v, k) => k % 2 === 1 && v !== '' && isNumericCell(v)) && cols.every((v, k) => k % 2 === 0 || isNumericCell(v)));
+      const numbersOnly = (cols: string[]) => allNumbers(cols) && !(named && cols.every((v, k) => k % 2 === 1 || v === ''));
       // (a new pathway for each column, or name and energy, past the last that holds something, an empty one between them
       // too: tabs left at the end of a line add none)
       let wanted = paths.length;
@@ -2715,7 +2723,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
     let unreadWarned = '';
-    // (written on meanwhile: the window doesn't close under it)
+    // (written on meanwhile: OK is asked about anew)
     form.addEventListener('input', () => { if (okWaits.callOff()) $<HTMLParagraphElement>('.energy-import-note').hidden = true; });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2724,7 +2732,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const n = $<HTMLParagraphElement>('.energy-import-note');
         n.hidden = false;
         n.setAttribute('role', 'status');
-        n.textContent = waitingText(editing ? 'Redraw' : 'Insert');
+        n.textContent = waitingText(okName);
         return;
       }
       await ensureFlat();

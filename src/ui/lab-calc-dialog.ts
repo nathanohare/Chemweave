@@ -699,7 +699,9 @@ export class LabCalculatorPane {
       if (!r) {
         dropCalculatedEquiv();
         for (const [b] of sources) if (b !== src) write(b, undefined);
-        aNote.textContent = !((read(purity) ?? 100) > 0)
+        aNote.textContent = value < 0
+          ? 'An amount can’t be negative.'
+          : !((read(purity) ?? 100) > 0)
           ? 'A purity of 0% or less makes up no amount.'
           : given === 'volume'
           ? 'A volume of the neat liquid needs its molecular weight and density.'
@@ -727,7 +729,11 @@ export class LabCalculatorPane {
       if (lim && lim > 0 && r.mmol >= 0 && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
-      } else if (!lim || lim < 0 || r.mmol < 0) dropCalculatedEquiv();
+      } else if (!lim || lim < 0 || r.mmol < 0) {
+        dropCalculatedEquiv();
+        // (ones left from before the amount was typed belong to no negative limiting reagent)
+        if (lim && lim < 0 && !equivTyped) write(equiv, undefined);
+      }
       aNote.textContent = '';
       aNote.hidden = true;
       lastAmountsSolved = { mmol: r.mmol, massMg: massOk, neatMl: r.neatMl, solutionMl: r.solutionMl };

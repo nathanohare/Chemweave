@@ -15,7 +15,7 @@ Fixed: Energy Diagram ▸ Geometry View: the view chosen goes to the species it 
 Fixed: Energy Diagram: when the axis changes between electronic and free energies, the level of theory in the caption says so too, unless it was typed by hand.
 Fixed: Energy Diagram: a span being measured stays on the pathway it was started on when another pathway is chosen before its end is clicked.
 Fixed: Arrange Scheme: Cancel after trying a layout leaves what could be redone before.
-Fixed: Diagram and Energy Diagram: Apply, Insert and Redraw wait for a structure that is still being read or looked up; before, the diagram was made without it.
+Fixed: Diagram and Energy Diagram: Apply, Insert and Redraw say when a structure is still being read or looked up, and when it is in; before, the diagram was made without it.
 Fixed: Send Feedback: when the clipboard can't be used, Copy Text and Open on GitHub keep what was written.
 Fixed: Lab Calculator: a dilution says to add solvent up to the final volume, with the volume of solvent as a rough figure, since the volumes of two liquids don't always add up.
 Fixed: Lab Calculator: Guided shows the amount that is known after equivalents were typed in Standard.

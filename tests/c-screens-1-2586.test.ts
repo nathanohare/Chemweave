@@ -62,8 +62,7 @@ const slides = (n: number): Deck => { const d = Deck.blank(new Doc()); d.attach(
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!;
 
 /** 2-Methylpentane's carbons, C1–C2(–C6)–C3–C4–C5 as a zigzag, put in the document in the order `order`, turned by `turn` about y. */
-function pose(order: number[], turn: number) {
-  const at: [number, number, number][] = [[0, 0, 0], [12, 7, 0], [24, 0, 0], [36, 7, 0], [48, 0, 0], [12, 21, 4]];
+function pose(order: number[], turn: number, double?: [number, number], at: [number, number, number][] = [[0, 0, 0], [12, 7, 0], [24, 0, 0], [36, 7, 0], [48, 0, 0], [12, 21, 4]], bonds: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5]]) {
   const doc = new Doc();
   doc.style = { ...ACS_1996 };
   const ids: number[] = [];
@@ -72,7 +71,7 @@ function pose(order: number[], turn: number) {
     const [x, y, z] = at[i], c = Math.cos(turn), s = Math.sin(turn), p: [number, number, number] = [c * x + s * z, y, c * z - s * x];
     ids[i] = doc.addAtom(p[0], p[1], 6, { xyz: p }).id;
   }
-  for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5]]) doc.addBond(ids[a], ids[b]);
+  for (const [a, b] of bonds) doc.addBond(ids[a], ids[b], double && a === double[0] && b === double[1] ? 2 : 1);
   });
   const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
   return { scene: withMeasure(arialWidth, () => sceneOf(doc, order.map((i) => ids[i]), r)), ids };
@@ -88,6 +87,28 @@ describe('two 3-D poses drawn in different orders', () => {
     // the same order is kept as it is
     const C = pose([0, 1, 2, 3, 4, 5], 0.5);
     expect(pairSolid(A.scene, C.scene)[1]).toBe('document order');
+  });
+  it('keep a double bond on its atoms, and are no mirror images', () => {
+    // but-1-ene's carbons as a U whose two ends look alike, all bonds one length, turned half way round about the axis between them (no source needed: made-up places)
+    const u: [number, number, number][] = [[0, 0, 0], [0, 14, 0], [14, 14, 0], [14, 0, 0]], chain: [number, number][] = [[0, 1], [1, 2], [2, 3]];
+    const A = pose([0, 1, 2, 3], 0, [0, 1], u, chain), B = pose([1, 3, 0, 2], Math.PI, [0, 1], u, chain);
+    const [map] = pairSolid(A.scene, B.scene);
+    expect(A.ids.map((a) => map.get(String(a)))).toEqual(B.ids.map(String));
+    // (a chain bent out of the plane: turned, each atom lands on itself, never on the other end's)
+    const bent: [number, number, number][] = [[0, 0, 5], [0, 14, 0], [14, 14, 0], [14, 0, 5]];
+    const C = pose([0, 1, 2, 3], 0, [0, 1], bent, chain), D = pose([2, 0, 3, 1], 2, [0, 1], bent, chain);
+    expect(C.ids.map((a) => pairSolid(C.scene, D.scene)[0].get(String(a)))).toEqual(D.ids.map(String));
+  });
+  it('of a large molecule are paired in a moment', () => {
+    // a sheet of 30 × 30 carbons, its atoms in another order (no source needed: made-up places)
+    const n = 30, at: [number, number, number][] = [], bonds: [number, number][] = [];
+    for (let i = 0; i < n * n; i++) { const x = i % n, y = Math.floor(i / n); at.push([14 * x, 14 * y, (x * x) / 9 + (i === 5 ? 6 : 0)]); if (x) bonds.push([i - 1, i]); if (y) bonds.push([i - n, i]); }
+    const all = at.map((_, i) => i), A = pose(all, 0, undefined, at, bonds), B = pose(all.map((i) => (i * 7) % (n * n)), 0.7, undefined, at, bonds);
+    // (a budget, not a race: the pairs of all atoms with all others took many seconds)
+    const t = performance.now(), [map] = pairSolid(A.scene, B.scene);
+    expect(performance.now() - t).toBeLessThan(5000);
+    expect(map.size).toBe(n * n);
+    expect(map.get(String(A.ids[7]))).toBe(String(B.ids[7]));
   });
   it('match a drawing to a pose with an atom that has no 3-D place', () => {
     const A = pose([0, 1, 2, 3, 4, 5], 0), B = pose([0, 1, 2, 3, 4, 5], 0);
@@ -166,7 +187,7 @@ describe('a kiosk show in the audience’s window', () => {
 });
 
 describe('the Animation Painter on another slide', () => {
-  const paint = (trigger: Anim['trigger'], elsewhere = true) => {
+  const paint = (trigger: Anim['trigger'], elsewhere = true, start: Anim['start'] = 'click') => {
     const doc = new Doc();
     let id = 0;
     doc.edit('box', () => { id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10 }).id; });
@@ -174,15 +195,18 @@ describe('the Animation Painter on another slide', () => {
     let got: Anim[] = [];
     const slide = {};
     const fake = {
-      painter: { anims: [{ target: { kind: 'shape', id: 90 }, effect: 'fade', start: 'click', dur: 0.5, delay: 0, trigger }], from, slide, sticky: false },
+      painter: { anims: [{ target: { kind: 'shape', id: 90 }, effect: 'fade', start, dur: 0.5, delay: 0, trigger }], from, slide, sticky: false },
       hooks: { doc: () => doc, deck: () => ({ current: elsewhere ? {} : slide }), selection: () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) }) },
       anims: () => [], setAnims: (a: Anim[]) => { got = a; }, stopPainter: noop, picked: null,
     };
     expect((AnimationUI.prototype as any).paint.call(fake)).toBe(true);
-    return { trigger: got[0].trigger && targetKey(got[0].trigger), own: targetKey({ kind: 'shape', id }) };
+    return { start: got[0].start, trigger: got[0].trigger && targetKey(got[0].trigger), own: targetKey({ kind: 'shape', id }) };
   };
   it('does not start on a click of whatever has the same number there', () => {
     expect(paint({ kind: 'shape', id: 91 }).trigger).toBeUndefined();
+    // (one that waited for that click, with others or after them, waits for a click still)
+    expect(paint({ kind: 'shape', id: 91 }, true, 'after').start).toBe('click');
+    expect(paint({ kind: 'shape', id: 91 }, false, 'after').start).toBe('after');
     const self = paint({ kind: 'shape', id: 90 });
     expect(self.trigger).toBe(self.own);
     expect(paint({ kind: 'shape', id: 91 }, false).trigger).toBe(targetKey({ kind: 'shape', id: 91 }));
@@ -287,6 +311,10 @@ describe('energies pasted into the Energy Diagram window for several pathways', 
     paste(w.d, 'A\t0\t\t\tC\t0\nB\t12\t\t\tD\t18');
     const got = await w.done();
     expect(got.paths.at(-1)!.points.map((x) => [x.label, x.g])).toEqual([['C', 0], ['D', 18]]);
+    // (a line whose names are left empty, among lines with names, has the same two pathways)
+    const u = await openEnergy(energy([{ label: 'SM', g: 0 }, { label: 'TS', g: 1 }]));
+    paste(u.d, 'A\t0\tC\t1\n\t12\t\t15');
+    expect((await u.done()).paths.map((p) => p.points.map((x) => x.g))).toEqual([[0, 12], [1, 15]]);
     const v = await openEnergy(energy([{ label: 'SM', g: 0 }, { label: 'TS', g: 1 }]));
     paste(v.d, `${'1\t'.repeat(40)}1\n${'2\t'.repeat(40)}2`);
     const note = v.d.querySelector<HTMLElement>('.energy-import-note')!;
@@ -343,6 +371,8 @@ describe('a span between two states of an energy diagram', () => {
     pick(0, 0);
     w.d.querySelector<HTMLElement>('[data-path-pill="1"]')!.click();
     pick(0, 1);
+    // (the bar shows that pathway again, the one Delete would take)
+    expect(w.d.querySelector('[data-path-pill].active, [data-path-pill][aria-pressed="true"], [data-path-pill][aria-selected="true"]')?.getAttribute('data-path-pill')).toBe('0');
     expect((await w.done()).brackets).toEqual([{ path: 0, from: 0, to: 1 }]);
   });
 });
@@ -397,9 +427,13 @@ describe('Apply in the Diagram window while a structure is still being read', ()
     d.querySelector('form')!.requestSubmit();
     await tick();
     expect(closed).toBe(false);
-    expect(d.textContent).toContain('Waiting for a structure that is still being read.');
+    expect(d.textContent).toContain('A structure is still being read. Click Apply again to go on without it.');
     answer(chain.contents());
     await tick();
+    // (it says so, and goes on only when asked again: what was read may come with a warning)
+    expect(closed).toBe(false);
+    expect(d.textContent).toContain('The structure was added. Click Apply to go on.');
+    d.querySelector('form')!.requestSubmit();
     await pending;
     expect(Object.keys(saved ?? {})).toEqual(['2']);
   });
@@ -426,6 +460,10 @@ describe('Insert in the Energy Diagram window while a structure is still being r
     const w = await start();
     expect(w.closed()).toBe(false);
     w.answer();
+    await tick(20);
+    expect(w.closed()).toBe(false);
+    expect(w.d.querySelector('.energy-import-note')!.textContent).toContain('The structure was added.');
+    w.d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     expect((await w.got)!.paths[0].points[0].drawn?.atoms).toHaveLength(2);
   });
   it('stays open when the structure can’t be read, or the diagram is worked on meanwhile', async () => {
@@ -458,6 +496,23 @@ describe('Copy Text in Send Feedback', () => {
   };
   it('keeps what was written when the clipboard can’t be used', async () => {
     expect(await copy(false)).toEqual([true, 'Wedge flips']);
+    // (or when the window is closed before the clipboard answers: the draft is kept)
+    document.body.replaceChildren();
+    let answer: (v: boolean) => void = noop;
+    const dlg = new FeedbackDialog({ openWebPage: noop, copyText: () => new Promise<boolean>((r) => { answer = r; }), about: () => ({}), relay: '', send: async () => ({ number: 1, visibility: 'private' }) } as never);
+    dlg.open('problem');
+    const first = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+    first.querySelector<HTMLInputElement>('input[type=text]')!.value = 'Wedge flips';
+    button(first, 'Copy Text').click();
+    first.close();
+    dlg.open('problem');
+    answer(true);
+    await tick();
+    const again = document.querySelector<HTMLDialogElement>('dialog.feedback-dialog')!;
+    expect([again.open, again.querySelector<HTMLInputElement>('input[type=text]')!.value]).toEqual([true, 'Wedge flips']);
+    again.close();
+    dlg.open('problem');
+    expect(document.querySelector<HTMLInputElement>('dialog.feedback-dialog input[type=text]')!.value).toBe('Wedge flips');
     expect((await copy(true))[0]).toBe(false);
     expect(readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8')).toContain('copyText: copiedText');
   });

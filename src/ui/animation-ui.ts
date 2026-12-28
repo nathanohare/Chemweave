@@ -17,7 +17,7 @@ import type { Rect, Vec } from '../geom';
 import { pushAll } from '../io/min-max';
 import { fullStyle, highlightSizes } from '../render/highlight';
 import {
-  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
+  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, partHolds, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
@@ -144,7 +144,7 @@ export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 /** Something else is selected: the same atoms selected again later are the structure. */
 function dropHighlightPick(sel: Selection): void {
   const same = (a: Set<number>, b: Set<number>) => a.size === b.size && [...a].every((x) => b.has(x));
-  if (highlightPick && !(same(highlightPick.atoms, sel.atoms) && same(highlightPick.bonds, sel.bonds))) highlightPick = null;
+  if (highlightPick && !(!sel.captions.size && !sel.arrows.size && !sel.shapes.size && same(highlightPick.atoms, sel.atoms) && same(highlightPick.bonds, sel.bonds))) highlightPick = null;
 }
 
 /** A number box's value; NaN when it is emptied (Number('') would be 0: no time, no turn, fully see-through), so the box goes back to what it was. */
@@ -449,7 +449,7 @@ export class AnimationUI {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
       // (what starts it is a thing on the slide it came from: on another slide it is the object itself, when it was that there, or a click anywhere)
-      if (elsewhere && copy.trigger) { if (targetKey(copy.trigger) === targetKey(targetOf(pt.from))) copy.trigger = t; else delete copy.trigger; }
+      if (elsewhere && copy.trigger) { if (partHolds(pt.from, copy.trigger)) copy.trigger = t; else { delete copy.trigger; if (!k && !j) copy.start = 'click'; } }
       if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
