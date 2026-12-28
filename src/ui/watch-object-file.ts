@@ -106,6 +106,7 @@ export async function bringInObjectSaves(owner?: unknown): Promise<void> {
 export function watchObjectFile(o: {
   stamp: () => Promise<string>;
   read: () => Promise<Uint8Array | null>;
+  /** Puts a save in the document; false (or an error) when it couldn't. */
   changed: (bytes: Uint8Array) => unknown;
   alive: () => boolean;
   /** The tab the object is in now, whose closing brings in its last save (bringInObjectSaves). */
@@ -133,17 +134,22 @@ export function watchObjectFile(o: {
   let putting: Promise<boolean> = Promise.resolve(true);
   // (the save the document failed to take: closing tries it once more)
   let failed = '';
+  // (the file was found changed since what the document has)
+  let newer = false;
   // (what of the file was read and is not all of it: not read again until it changes; and what closing gave up on)
   let partial = '', gaveUp = '';
   const put = (now: string, bytes: Uint8Array, closing = false) => {
     seen = now;
     pending = '';
     failed = '';
-    putting = (async () => o.changed(bytes))().then(() => true, () => {
+    newer = false;
+    const not = (said: boolean): boolean => {
       if (seen === now) failed = now;
-      if (!closing) void o.missed?.(false);
+      if (!closing && !said) void o.missed?.(false);
       return false;
-    });
+    };
+    // (false: the document didn't take it, and has said why)
+    putting = (async () => o.changed(bytes))().then((r) => (r === false ? not(true) : true), () => not(false));
   };
   /** What closing the tab does: a save not seen yet is read as soon as the file stops changing. */
   const bringIn = async () => {
@@ -151,7 +157,7 @@ export function watchObjectFile(o: {
     const start = Date.now(), limit = start + BRING_IN_MS;
     let was = '', late = false, since2 = 0;
     // (when the file was found gone, and whether a save not seen yet was there before)
-    let goneAt = 0, saving = false;
+    let goneAt = 0, saving = newer || !!failed;
     const settle = async (): Promise<boolean> => {
       for (;;) { // bounded: by `limit`
         const now = await o.stamp();
@@ -204,7 +210,8 @@ export function watchObjectFile(o: {
     const mine = ++look;
     void o.stamp().then(async (now) => {
       if (mine !== look) return;
-      if (!now || now === seen) { pending = ''; looks = 0; return; }
+      if (!now || now === seen) { pending = ''; looks = 0; if (now) newer = false; return; }
+      newer = true;
       // wait for one more look at the same stamp: the program may still be writing
       if (now !== pending) { pending = now; looks = 1; return; }
       looks++;

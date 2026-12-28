@@ -255,6 +255,31 @@ describe('an embedded object saved in its program as its tab closes', () => {
       stop();
     } finally { vi.useRealTimers(); }
   });
+  it('is said not to be in the document when the document didn’t take it, or it went half written before the tab closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const missed = vi.fn(), changed = vi.fn(() => false);
+      const stop = watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1, 2]), changed, alive: () => true, missed }, 's1');
+      await vi.advanceTimersByTimeAsync(4 * watch.WATCH_EVERY_MS);
+      // (why was said by what puts it in)
+      expect([changed.mock.calls.length, missed.mock.calls.length]).toEqual([1, 0]);
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(missed.mock.calls).toEqual([[true]]);
+      stop();
+      missed.mockClear();
+      let now = 's1';
+      const gone = watch.watchObjectFile({ stamp: async () => now, read: async () => new Uint8Array([1]), changed: () => {}, alive: () => true, missed, whole: () => false }, 's1');
+      now = 's2';
+      await vi.advanceTimersByTimeAsync(3 * watch.WATCH_EVERY_MS);
+      now = '';
+      await vi.advanceTimersByTimeAsync(2 * watch.WATCH_EVERY_MS);
+      void watch.bringInObjectSaves();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(missed.mock.calls).toEqual([[true]]);
+      gone();
+    } finally { vi.useRealTimers(); }
+  });
   it('is left alone once its document is closed', async () => {
     const changed = vi.fn(), gone = vi.fn();
     watch.watchObjectFile({ stamp: async () => 's2', read: async () => new Uint8Array([1]), changed, alive: () => false, gone }, 's1');
@@ -434,6 +459,15 @@ describe('the Assistant with another tab in front', () => {
     send();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)).toContain('CCN');
+    // (back on the first tab, before it is listed anew: something else may be selected there now)
+    tab = a;
+    a.s = 'CCS';
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    box.value = 'And now?';
+    send();
+    await vi.waitFor(() => expect(bar.el.textContent).toContain('SMILES of CCS'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetch).toHaveBeenCalledTimes(1);
     // (one that couldn't be read when it was listed)
     const c = { s: 'CCF' };
     fails = true;
@@ -447,6 +481,34 @@ describe('the Assistant with another tab in front', () => {
     await vi.waitFor(() => expect(bar.el.textContent).toContain('SMILES of CCF'));
     await new Promise((r) => setTimeout(r, 20));
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the Assistant just opened', () => {
+  afterEach(() => { vi.unstubAllGlobals(); clearRequestLog(); document.body.replaceChildren(); });
+  it('sends nothing before the list of what would be sent is there', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    let answer: () => void = () => {}, reads = 0;
+    const tab = {}, items = [{ id: 'selection', label: 'SMILES of CCO', text: 'CCO', on: true }];
+    const bar = new AssistantBar({
+      prefs: () => ({ provider: 'compatible', model: 'm', base: 'http://localhost:11434/v1', localOnly: true, assistant: true }), savePrefs: () => {}, mode: () => 'drawing',
+      items: () => (reads++ ? Promise.resolve(items) : new Promise((r) => { answer = () => r(items); })), apply: async () => '', markStep: () => true, undo: () => {}, position: () => [], openSettings: async () => {},
+      area: () => new DOMRect(0, 0, 1000, 700), tab: () => tab,
+    } as unknown as AssistantHost);
+    const shown = bar.show();
+    const box = bar.el.querySelector('textarea')!, send = () => [...bar.el.querySelectorAll('button')].find((x) => x.textContent === 'Send')!.click();
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    box.value = 'What is it?';
+    send();
+    await vi.waitFor(() => expect(bar.el.textContent).toContain('SMILES of CCO'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(box.value).toBe('What is it?');
+    answer();
+    await shown;
+    send();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   });
 });
 

@@ -335,9 +335,6 @@ export class AssistantBar {
     this.drawChips();
   }
 
-  /** What "Will send" last listed as on, for each tab. */
-  private shown = new WeakMap<object, Set<SendItem['id']>>();
-
   /** Show the list as read just now. One that couldn't be read leaves the last one, when it is of the same tab. */
   private listed(got: SendItem[] | null | 'unread'): void {
     const tab = this.host.tab();
@@ -345,7 +342,6 @@ export class AssistantBar {
     else if (tab !== this.itemsTab) this.items = [];
     // (nothing was read of a tab that came to the front meanwhile, or that couldn't be read, so nothing of it is listed yet)
     this.itemsTab = got === null || (got === 'unread' && tab !== this.itemsTab) ? {} : tab;
-    if (Array.isArray(got)) this.shown.set(tab, new Set(got.flatMap((i) => (i.on ? [i.id] : []))));
     this.drawChips();
   }
 
@@ -449,13 +445,13 @@ export class AssistantBar {
       if (convo === this.convo) this.note('Another tab or page came to the front while the question was being prepared, so nothing was sent. Try again.', 'warn');
       return;
     }
-    // (nothing of a tab goes before "Will send" has listed it for that tab: the list still showed what the last one had)
-    const unseen = this.itemsTab !== null && this.itemsTab !== tab && got !== 'unread' && got.some((i) => i.on && !this.shown.get(tab)?.has(i.id));
+    // (nothing of a tab goes before "Will send" lists it for that tab: the list was still empty, or showed what the last tab had)
+    const first = this.itemsTab === null, unseen = this.itemsTab !== tab && got !== 'unread' && got.some((i) => i.on);
     this.listed(got);
     if (unseen) {
       if (convo === this.convo) {
         if (!this.input.value) { this.input.value = question; this.fit(); }
-        this.note('Another tab is in front now. Check what is listed under “Will send”, then send your question again.', 'warn');
+        this.note(`${first ? '' : 'Another tab is in front now. '}Check what is listed under “Will send”, then send your question again.`, 'warn');
       }
       return;
     }
