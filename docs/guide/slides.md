@@ -18,7 +18,7 @@ The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font,
 - **Slide size:** **Design & Transitions** tab ▸ **Size**, or **Format ▸ Slide Size ▸ Widescreen (16:9)** / **Standard (4:3)** / **Custom Slide Size…** (see [Slide size](#slide-size)).
 - **Speaker notes:** type them in the box under the slide. A slide with notes shows a small mark in the slide list. **View** tab ▸ **Notes** (or **✎ Notes** in the status bar) hides or shows the box.
 - **Moving around a slide:** each slide opens fitted to the window. Zoomed in, scrolling stops just past the slide's edges, and a slide that fits the window stays in its middle. To go on to the next slide by scrolling past the bottom of one (and back past the top), as in PowerPoint, turn on **Scroll wheel moves between slides at slide edges** in **Edit ▸ Settings ▸ Canvas Page and Navigation**.
-- **Pane sizes:** drag the slide list's right edge to make it wider or narrower (the pictures grow with it), and drag the top edge of the notes box to make it taller or shorter. Double-click an edge for the usual size. The sizes are remembered.
+- **Pane sizes:** drag the slide list's right edge to make it wider or narrower (the pictures grow with it), or move it with the arrow keys, Page Up and Page Down once it has the focus, with Home for the usual width and End for the widest it goes. Drag the top edge of the notes box to make it taller or shorter. Double-click an edge for the usual size. The sizes are remembered.
 
 ### The slide list
 

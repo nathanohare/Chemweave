@@ -256,6 +256,15 @@ export class JournalFolder implements SiFolder {
   /** The step begun (openStep) may be taken back if it fails part way: what it leaves nothing to Redo is kept until then. */
   mayTakeBack(step: UndoStep): void { this.takeable.add(step); }
 
+  /**
+   * What the open step wrote to a file was taken off it again, and what another program saved in it meanwhile stays: Undo of the
+   * step has nothing to put back there (it would go over that save).
+   */
+  leaveOut(rel: string): void {
+    const path = norm(rel);
+    if (this.open) this.open.changes = this.open.changes.filter((c) => c.kind !== 'write' || c.path !== path);
+  }
+
   /** Take the oldest steps off the history while it is too long or holds too many bytes; the steps taken off. */
   private trim(): UndoStep[] {
     const out: UndoStep[] = [];
