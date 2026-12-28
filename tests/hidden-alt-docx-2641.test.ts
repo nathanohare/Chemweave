@@ -8,6 +8,8 @@ import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText, type Float } from '../src/document/document';
 import * as rt from '../src/richtext';
 import type { Contents, TextRun } from '../src/model';
+import { readOffice } from '../src/cli/office';
+import { describe as account } from '../src/cli/ops';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
 const deps: DocxDeps = {
@@ -33,5 +35,10 @@ describe('a figure hidden in Word\'s Selection Pane', () => {
     const hidden = await xml({ wrap: 'square', x: 10, y: 10, hidden: true });
     expect(hidden).toContain('hidden="1"');
     expect(hidden).not.toContain('descr="');
+  });
+
+  it('is not described by the command line', async () => {
+    const got = await readOffice('a.docx', await writeDocx(docWith({ wrap: 'square', x: 10, y: 10, hidden: true }), deps), 'a');
+    expect((await account(got[0]!)).structures).toEqual([]);
   });
 });
