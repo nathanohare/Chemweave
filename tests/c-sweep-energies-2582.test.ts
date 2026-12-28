@@ -17,7 +17,7 @@ describe('a job of a Gaussian log that prints no coordinates', () => {
   const frequencies = job('#p opt freq b3lyp/6-31g(d)', [...orientation(WATER), scf('-76.4089533'), ' Sum of electronic and thermal Enthalpies=           -76.380000', ' Sum of electronic and thermal Free Energies=        -76.390000']);
   const single = (says: string[]) => readQmOutput(`${frequencies}\n${job('#p b3lyp/6-311g(d) nosymm', [...says, scf('-56.5479000')])}`, 'a.log')!;
   it('gets no thermal corrections or geometry of another molecule', () => {
-    for (const says of [[' Stoichiometry    H3N'], [' Charge =  0 Multiplicity = 1', ' N                     0.        0.        0.1', ' H  0. 0.94 -0.27', ' H  0.81 -0.47 -0.27', ' H  -0.81 -0.47 -0.27', '']]) {
+    for (const says of [[' Stoichiometry    H3N'], [' Stoichiometry    D3N'], [' Charge =  0 Multiplicity = 1', ' N                     0.        0.        0.1', ' H  0. 0.94 -0.27', ' H  0.81 -0.47 -0.27', ' H  -0.81 -0.47 -0.27', ''], [' Charge =  0 Multiplicity = 1', ' N                     0.        0.        0.1', ' D  0. 0.94 -0.27', ' D  0.81 -0.47 -0.27', ' T  -0.81 -0.47 -0.27', '']]) {
       const r = single(says);
       expect([r.scf, r.free, r.enthalpy, r.atoms]).toEqual([-56.5479, null, null, []]);
       expect(r.note).toContain('Job 1 of the log is on another molecule: not used.');

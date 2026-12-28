@@ -406,6 +406,9 @@ const formulaKey = (atoms: QmAtom[]): string => {
   return countsKey(n);
 };
 
+/** Deuterium and tritium as the hydrogen they are in a formula, D3N as H3N; any other symbol as it is. */
+const plainHydrogen = (el: string): string => (el === 'D' || el === 'T' ? 'H' : el);
+
 /** Element counts as a key, in symbol order (formulaKey's form). */
 const countsKey = (n: Map<string, number>): string => [...n].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([el, c]) => `${el}${c}`).join(' ');
 /** The molecule of a job as a key: its geometry's formula (ghost atoms aside), else what it says of it without one (`made`); '' when it says nothing. */
@@ -426,8 +429,9 @@ function listedKey(lines: Iterable<string>, ends: RegExp): string {
     if (!m) return '';
     const el = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     if (m[2] || /^(?:X|Xx|Bq|Da)$/.test(el)) continue;
-    if (!SYMBOLS.includes(el)) return '';
-    n.set(el, (n.get(el) ?? 0) + 1);
+    const of = plainHydrogen(el);
+    if (!SYMBOLS.includes(of)) return '';
+    n.set(of, (n.get(of) ?? 0) + 1);
   }
   return '';
 }
@@ -436,7 +440,8 @@ function listedKey(lines: Iterable<string>, ends: RegExp): string {
 function stoichiometryKey(text: string): string {
   const formula = text.split('(')[0], n = new Map<string, number>();
   let read = 0;
-  for (const [whole, el, count] of formula.matchAll(/([A-Z][a-z]?)(\d*)/g)) {
+  for (const [whole, symbol, count] of formula.matchAll(/([A-Z][a-z]?)(\d*)/g)) {
+    const el = plainHydrogen(symbol);
     read += whole.length;
     if (el === 'Bq') continue;
     if (!SYMBOLS.includes(el)) return '';
