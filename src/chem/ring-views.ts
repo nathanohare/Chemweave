@@ -15,7 +15,7 @@
 // wedges; a chair or boat is read back by fitting the template to it.
 
 import { haworthRings } from './haworth';
-import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
+import { Doc, isWedge, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
@@ -372,12 +372,12 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
-        if (unknownFrom(doc, b, vr.ring[i]) || b.faceGuessed) { out.set(x.first, 0); continue; }
+        if (unknownFrom(doc, b, vr.ring[i]) || unsaid(doc, b, vr.ring[i])) { out.set(x.first, 0); continue; }
         // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
         // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
         // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
         // place the chair happened to put it in
-        const sense = b.order === 1 && nextToDouble(doc, x.first) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
+        const sense = b.order === 1 && (b.faceGuessed || nextToDouble(doc, x.first)) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
         if (!sense) continue;
         // (a ring turned in 3-D is not seen from one of its faces: the wedge is read against the
         // atom's bonds as they lie on the page, and turns the group over only where it says the
@@ -400,7 +400,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     const agrees = tilted ? wedgeAgrees(doc, at) : 0;
     const seen = here.map((x): Face => {
       const b = doc.bonds.get(x.bond)!;
-      const lies = tilted && agrees && !unknownFrom(doc, b, at) && !b.faceGuessed ? (agrees * sideOfPlane(doc, tilted, at, x.first)) as Face : 0;
+      const lies = tilted && agrees && !unknownFrom(doc, b, at) && !unsaid(doc, b, at) ? (agrees * sideOfPlane(doc, tilted, at, x.first)) as Face : 0;
       if (lies) return lies;
       const sense = wedgeFrom(doc, b, at);
       return sense === 0 ? 0 : ((sense * nz) as Face);
@@ -564,6 +564,9 @@ export interface RingLayout {
 
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
 
+/** Is a group's place on a chair or boat noted as no face given (Bond.faceGuessed)? Not once a wedge drawn at the ring's atom says it. */
+const unsaid = (doc: Doc, b: Bond, at: number): boolean => !!b.faceGuessed && !(b.order === 1 && isWedge(b.display) && wedgeFrom(doc, b, at));
+
 /** Which way three directions from an atom run round it in the order given: +1 or −1, 0 when two lie together. */
 function turnOf(a: Vec, b: Vec, c: Vec): number {
   const from = Math.atan2(a.y, a.x);
@@ -580,7 +583,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   const bonds: RingLayout['bonds'] = new Map();
   let guessed: Set<number> | undefined;
   let given: Set<number> | undefined;
-  const marked: number[] = [];
+  // (an H-Dot or H-Dash that can't be read, on a ring seen from its edge, would say something on the new ring)
+  const unread = vr.ring.some((id) => doc.atoms.get(id)!.hDot) ? openSheet(doc, [...doc.fragmentOf(vr.ring[0])])?.unread : undefined;
+  const marked = vr.ring.filter((id) => doc.atoms.get(id)!.hDot && unread?.has(id));
   const ringAt: Vec[] = [];
   // where each substituent's first atom goes: direction from its ring atom, length (bond lengths), depth
   const subTo = new Map<number, { dir: Vec; len: number; depth?: number }>();

@@ -738,6 +738,8 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
 const PROBE_VALENCE: Record<string, number> = { B: 3, C: 4, N: 3, O: 2, Si: 4, P: 3, S: 2, Ge: 4, As: 3, Se: 2, Sn: 4, Sb: 3, Te: 2, Pb: 4, F: 1, Cl: 1, Br: 1, I: 1 };
 /** The stand-in elements in the CIP order (by atomic number), for the in-between probes. */
 const PROBE_ORDER = ['B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Ge', 'As', 'Se', 'Br', 'Sn', 'Sb', 'Te', 'I', 'Pb']; // duplicate-ok: must be in the CIP order; the NMR list is the order of a model's features
+/** Those of them few structures have. */
+const RARE_PROBES: ReadonlySet<string> = new Set(['Ge', 'As', 'Sn', 'Sb', 'Te', 'Pb']);
 
 /** A molfile's connection table, V2000 or V3000, and a way to write it again with atoms changed and added. */
 export interface Ctab {
@@ -903,7 +905,12 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
     if (present[k] - present[k - 1] < 2) continue;
     const between = PROBE_ORDER.slice(present[k - 1] + 1, present[k]), [lo, hi] = [present[k - 1], present[k]].map((i) => elementNumber(PROBE_ORDER[i])!);
     if (others.some((z) => z > lo && z < hi)) for (const e of between) elements.add(e);
-    else elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+    else {
+      // (the middle one of the common elements too, where another of those between is the middle one of all)
+      const common = between.filter((e) => !RARE_PROBES.has(e));
+      elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
+      if (common.length) elements.add(common[((common.length + 1) >> 1) - 1]);
+    }
   }
   /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
   const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {

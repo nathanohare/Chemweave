@@ -140,6 +140,35 @@ describe('A chair beside a group whose own wedge is on the bond between them', (
     doc.edit('Wedge', () => doc.updateBond(bond, { display: 'wedge', a1: own }));
     expect(smilesOf(doc).match(/@+/g)).toHaveLength(1);
   });
+  it('gives the ring the one the wedge says once it starts at the ring, turned end for end with or without another look', () => {
+    const seen = new Set<string>();
+    for (const patch of [{}, { display: 'hashWedge' as const }]) {
+      const { doc, bond, own, ring } = chair('wedge');
+      doc.edit('Reverse', () => doc.updateBond(bond, { a1: ring, a2: own, ...patch }));
+      const now = smilesOf(doc);
+      expect(['CC1CCCC[C@H]1C(C)F', 'CC1CCCC[C@@H]1C(C)F'].map(canonical)).toContain(now);
+      seen.add(now);
+      shape(doc, 'flat');
+      expect(smilesOf(doc)).toBe(now);
+    }
+    expect(seen.size).toBe(2);
+  });
+  it('and between two rings only where the wedge starts at the chair’s own atom', () => {
+    const doc = drawn('CC1CCCCC1C1CCCC1F'), ringC = [...doc.atoms.values()].filter((a) => doc.degree(a.id) === 3);
+    const own = ringC.find((a) => doc.neighbors(a.id).some((n) => doc.neighbors(n.id).some((x) => x.z === 9)) && doc.neighbors(a.id).filter((n) => doc.degree(n.id) === 3).length === 2 && !doc.neighbors(a.id).some((n) => doc.neighbors(n.id).some((x) => doc.degree(x.id) === 1 && x.z === 6)))!.id;
+    const ring = doc.neighbors(own).find((n) => doc.degree(n.id) === 3 && !doc.neighbors(n.id).some((x) => x.z === 9))!.id, bond = doc.bondBetween(own, ring)!.id;
+    doc.bulk(() => doc.updateBond(bond, { a1: own, a2: ring, display: 'wedge' }));
+    shape(doc, 'chair');
+    const was = smilesOf(doc);
+    expect(was.match(/@+/g)).toHaveLength(1);
+    doc.edit('Plain', () => doc.updateBond(bond, { display: 'solid' }));
+    expect(smilesOf(doc)).not.toContain('@');
+    doc.edit('Wedge', () => doc.updateBond(bond, { display: 'wedge', a1: own, a2: ring }));
+    expect(smilesOf(doc)).toBe(was);
+    doc.edit('Reverse', () => doc.updateBond(bond, { a1: ring, a2: own }));
+    expect(smilesOf(doc).match(/@+/g)).toHaveLength(1);
+    expect(smilesOf(doc)).not.toBe(was);
+  });
   it('nor when that bond is wavy', () => {
     expect(smilesOf(chair('wavy').doc)).not.toContain('@');
   });
@@ -159,6 +188,11 @@ describe('A chair beside a group whose own wedge is on the bond between them', (
     expect(doc.atoms.get(ring)!.hDot).toBeUndefined();
     const was = smilesOf(doc);
     expect(was.match(/@+/g)).toHaveLength(3);
+    // (Clean Up draws it flat too)
+    const ed = editorFor(extractDrawing(doc, null));
+    ed.sel.atoms = new Set(ed.doc.atoms.keys());
+    expect(ed.cleanUp()).toBeTruthy();
+    expect(smilesOf(ed.doc)).toBe(was);
     shape(doc, 'flat');
     expect([smilesOf(doc), doc.atoms.get(ring)!.hDot, doc.neighbors(own).length]).toEqual([was, 'dot', 3]);
   });
@@ -181,6 +215,9 @@ it('a ring seen from its edge, whose H-Dots say nothing, gets no configuration a
   const was = smilesOf(doc);
   expect(was).not.toContain('@');
   shape(doc, 'chair');
+  expect(smilesOf(doc)).toBe(was);
+  expect([...doc.atoms.values()].some((a) => a.hDot)).toBe(false);
+  shape(doc, 'flat');
   expect(smilesOf(doc)).toBe(was);
 });
 
