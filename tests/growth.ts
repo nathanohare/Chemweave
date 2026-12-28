@@ -4,7 +4,7 @@
 // Times are compared with each other, in one worker; the few that are counted in milliseconds are for one
 // machine, and are scaled by how long a fixed piece of work takes on this one.
 // Sizes: 500 copies of everything first, and 125 and 1,000 of what takes long. What looks out of step is
-// timed at 2,000 and 4,000, and at both again before it counts, so one pause doesn't.
+// timed at 2,000 and 4,000, and at both again before it counts; then all of it once more, in a new worker.
 // Add a reader to tests/growth-files.ts and a sample to tests/growth-samples.ts.
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
@@ -79,7 +79,7 @@ parentPort.on('message', async ([f, ...a]) => { try { parentPort.postMessage({ g
     if (!this.w) await this.start();
     return this.ask(['time', this.kind, n, k, runs, rest], LIMIT * Math.max(1, this.slow) * runs * Math.max(1, k / 1000));
   }
-  stop(): void { void this.w?.terminate(); }
+  stop(): void { void this.w?.terminate(); this.w = undefined; }
 }
 
 function say(g: Growth, steps: number[], copies: string, by: (i: number) => number): void {
@@ -102,7 +102,10 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
     };
     if (name.endsWith('to be read')) {
       // (no longer label is read, so only what the longest takes counts; once, as what was read of one is kept for the next)
-      const half = await at(1000, 1), whole = half?.some((ms) => ms >= 25 * small) ? await at(2000, 1) : undefined;
+      // (a known one is only asked whether it is mended: it takes a fifth of that, on any machine)
+      const had = [0, 1].some((i) => known(name, i)), half = had ? undefined : await at(1000, 1);
+      const whole = had || half?.some((ms) => ms >= 25 * small) ? await at(2000, 1) : undefined;
+      if (whole && had) { g.near = [0, 1].filter((i) => whole[i] >= READ_MS / 5); return g; }
       g.near = whole ? [0, 1].filter((i) => whole[i] >= READ_MS * run.slow) : [];
       if (whole && g.near.length) { g.steps = g.near; g.problem = `the longest label that is read takes ${(Math.max(...whole) / 1000).toFixed(1)} s`; }
       return g;
@@ -158,7 +161,12 @@ export async function growthOf(kind: string, labels: string[] = [], known: (name
     return g;
   };
   try {
-    for (const [n, name] of run.names.entries()) if (only(name)) { const g = await one(n, name); out.push(g); seen(g); }
+    for (const [n, name] of run.names.entries()) if (only(name)) {
+      let g = await one(n, name);
+      // (what isn't known already is looked at again from the start, in a new worker: a busy moment doesn't come twice)
+      if (g.problem && (g.steps ? g.steps.some((i) => !known(name, i)) : !known(name, 0) && !known(name, 1))) { run.stop(); await run.start(); g = await one(n, name); }
+      out.push(g); seen(g);
+    }
   } finally { run.stop(); }
   return out;
 }

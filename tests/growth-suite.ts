@@ -24,7 +24,7 @@ export const KNOWN: Record<string, Record<string, RegExp>> = {
   },
   xlsx: {
     'edit (src/sheet/workbook.ts): each picture put on a sheet is compared with all those there': /^open: \S+drawing1\.xml: (?:what is in )?xdr:wsDr(?:\/xdr:twoCellAnchor)?(?:, each .*)?$/,
-    'colHasFormulas (src/sheet/workbook.ts): the columns that hold formulas are listed again for formula after formula': /^show: \S+sheet1\.xml: (?:what is in worksheet\/sheetData|worksheet\/sheetData\/row)(?:, each .*)?$/,
+    'colHasFormulas (src/sheet/workbook.ts): the columns that hold formulas are listed again for formula after formula, on opening too': /^(?:open|show): \S+sheet1\.xml: (?:what is in worksheet\/sheetData|worksheet\/sheetData\/row)(?:, each .*)?$/,
   },
   ods: { 'the cells of a row, repeated in it': /^open: \S+: what is in \S*\/table:table-row(?:, each .*)?$/ },
   text: {
