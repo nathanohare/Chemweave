@@ -39,6 +39,6 @@ describe('a figure hidden in Word\'s Selection Pane', () => {
 
   it('is not described by the command line', async () => {
     const got = await readOffice('a.docx', await writeDocx(docWith({ wrap: 'square', x: 10, y: 10, hidden: true }), deps), 'a');
-    expect((await account(got[0]!)).structures).toEqual([]);
+    expect(await account(got[0]!)).toEqual({ name: 'a', counts: {}, structures: [] });
   });
 });
