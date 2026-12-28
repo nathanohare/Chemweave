@@ -80,7 +80,9 @@ export function holdsAnotherShift(more: string): boolean {
   // (decimal commas, "d, J = 8,0, 7,30, d", as points)
   if (!/\d\.\d/.test(more)) more = more.replace(/(\d),(?=\d)/g, '$1.');
   const rest = more.replace(/(?:\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:,|and|&)\s{0,3}){0,8}\d{1,3}(?:\.\d{1,3})?\s{0,3}Hz/g, ' Hz').replace(/J[^=(),;]{0,14}=\s{0,3}((?:\d{1,3}(?:\.\d{1,3})?(?![\d.]|\s?H(?!z))\s{0,3}(?:,|and|&)?\s{0,3}){1,8})/g, (w: string, values: string, at: number, all: string) => {
-    const said = couplingsSaid(all.slice(0, at)), typed = [...values.matchAll(/\d{1,3}(?:\.\d{1,3})?/g)];
+    // (or the multiplicity typed after the values, "J = 8.0, 1.5, dd, 2H": it says how many they are)
+    const after = /^\s{0,3}([dtq]{2,5})(?![A-Za-z])/.exec(all.slice(at + w.length, at + w.length + 10))?.[1];
+    const said = couplingsSaid(all.slice(0, at)) || (after?.length ?? 0), typed = [...values.matchAll(/\d{1,3}(?:\.\d{1,3})?/g)];
     let n = said || typed.length;
     // (with no multiplicity to say how many, the last of several right before a letter or a count of H is a shift's)
     if (!said && n > 1 && /^(?:br\s|[sdtqm]{1,4}\b|\d{1,2}\s?H)/.test(all.slice(at + w.length))) n--;
@@ -398,7 +400,7 @@ export function plainReport(textIn: string, /** Whether a text with no heading i
   const outside = outsideBrackets();
   text = text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (!pre.startsWith('δ') || /^\s{0,3}[,;]/.test(all.slice(at + w.length, at + w.length + 4))) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w));
   // (the isomers' ratio, "rotamers (60.0/40.0)", is no shift)
-  text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
+  text = text.replace(/[,;]\s{0,3}(?:[Rr]ota|[Dd]iastereo|[Ii]so|[Cc]onfor)mers\s{0,3}\(\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}[/:]\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3}\)(?=\s{0,3}(?:[,;]|\.(?!\d)|$))/g, (w: string, a: string, b: string, at: number, all: string) => (Math.abs(Number(a) + Number(b) - 100) < 0.6 && outside(all, at) ? '' : w));
   const unwrap = (w: string, pre: string, group: string, inside: string, at: number): string | null => {
     const from = at + pre.length, formula = FORMULA_NAME.test(group) || LABELED_CARBON.test(group);
     if (!(formula || GROUPS.test(group)) || !inCarbonList(text, from, carbon)) return null;

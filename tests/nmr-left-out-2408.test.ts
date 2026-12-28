@@ -267,3 +267,13 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     expect(performance.now() - t).toBeLessThan(8000);
   });
 });
+
+describe('after the two readers were joined with later changes', () => {
+  it('couplings with no Hz typed before their multiplicity are not taken for a second shift', () => {
+    const t = `${H}7.60, H-2 (7.40, J = 8.0, 1.5, dd, 2H), 1.00.`;
+    expect(readPeaks(t).peaks.map((p) => p.shift)).toEqual([7.6, 7.4, 1]);
+  });
+  it('an isomer ratio followed by more text is no pair of shifts', () => {
+    read(`${C}170.0, 14.1; rotamers (60.0/40.0). Data for the major isomer.`, [170, 14.1]);
+  });
+});
