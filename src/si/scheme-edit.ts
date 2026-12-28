@@ -422,7 +422,9 @@ export async function linkCompound(p: SiProject, k: SiScheme, id: string, compou
   const mol = p.hasStructure(c) ? '' : await ownMol(p, k, f.box);
   // (the structure first: a scheme never shows a compound whose structure is not there; a link that can't be saved leaves the compound as it was)
   const undrawn = mol ? await drawnFirst(p, c, mol) : undefined;
-  await savedOr(p, k, showCompound(k, f.box, compoundId), undrawn);
+  // (one that another program took off the scheme's list is on it again)
+  const unlist = p.listAgain(k.children, compoundId), hide = showCompound(k, f.box, compoundId);
+  await savedOr(p, k, () => { hide(); unlist(); }, undrawn);
 }
 
 /** Gives a compound without one its structure, and what takes it out again; one that can't be saved is taken out at once. */
