@@ -130,10 +130,14 @@ describe('ChemDraw files: a ligand on a metal with a charge typed in its text', 
   it('opens as it was beside a metal label with a charge of its own', () => {
     for (const first of [true, false]) for (const metal of ['PtCl3-', 'ZnCl3-', '[M]-', 'MLn-']) expect(ligand(readCdxml(writeCdxml(drawn('H2NCH2CH2NH3+', 0, 7, metal, first))).doc), `${metal} ${first}`).toEqual(['H2NCH2CH2NH3+', 0]);
   });
-  it('opens as it was where the line is said to meet the N at the metal by its place in the text', () => {
-    const doc = drawn('H2NCH2CH2NH3+', 0, 7, 78), a = [...doc.atoms.values()].find((x) => x.label === 'H2NCH2CH2NH3+')!, b = [...doc.bonds.values()][0];
-    doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: 2 } : { endAttach: 2 }); });
-    expect(ligand(readCdxml(writeCdxml(doc)).doc)).toEqual(['H2NCH2CH2NH3+', 0]);
+  it.each([['H2NCH2CH2NH3+', 7, 2], ['Me2NCH2CH2NMe3+', 7, 3], ['Ph2PCH2CH2NMe3+', 15, 3], ['Et2NCH2CH2NMe3+', 7, 3]] as const)('%s opens as it was where the line is said to meet its first atom by the place in the text', (label, z, i) => {
+    const doc = drawn(label, 0, z, 78), a = [...doc.atoms.values()].find((x) => x.label === label)!, b = [...doc.bonds.values()][0];
+    doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: i } : { endAttach: i }); });
+    expect(headDonations(doc, a).size).toBe(1);
+    expect(ligand(readCdxml(writeCdxml(doc)).doc)).toEqual([label, 0]);
+    // (the N of its other end, not its own pair to give along that line)
+    doc.edit('at', () => { doc.updateBond(b.id, b.a1 === a.id ? { beginAttach: label.lastIndexOf('N') } : { endAttach: label.lastIndexOf('N') }); });
+    expect(headDonations(doc, a).size).toBe(0);
   });
   it('gives its first atom\'s pair only along a line to that atom', () => {
     // (ethanolamine, HOCH2CH2NH2, on Pt by its O, or by the N its ninth character is)
